@@ -1,4 +1,5 @@
 using Bwc.Gpo.Store;
+using Bwc.Policy.Admx;
 using Bwc.Update;
 
 namespace Bwc.Policy.Store;
@@ -57,37 +58,161 @@ public sealed class TemplateStoreWriter
 
     /// <summary>Creates the store folder with the protected ACL when it is missing, then checks it.</summary>
     /// <exception cref="TemplateStoreException">The store cannot be created or is not acceptable.</exception>
-    public void EnsureStore() => EnsureFolder(StoreRoot);
+    public void EnsureStore()
+    {
+        ProtectedFolderProblem? existingProblem = ProtectedDataRoot.Verify(dataRoot, StoreRoot, acl);
+        if (existingProblem is not null && existingProblem.Status != ProtectedFolderStatus.Missing)
+        {
+            throw Refusal(existingProblem);
+        }
+
+        using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
+        {
+            EnsureFolder(StoreRoot);
+        }
+    }
 
     /// <summary>
-    /// Writes a template: the ADML into its language folder first, then the ADMX. When the ADMX write fails, an ADML
-    /// that this call created is removed again.
+    /// Writes a template: the ADML into its language folder first, then the ADMX. If the ADMX write fails, the ADML
+    /// returns to its previous bytes or is removed when this call created it.
     /// </summary>
     /// <param name="admxFileName">The ADMX file name (a safe segment ending in <c>.admx</c>).</param>
     /// <param name="admx">The ADMX bytes.</param>
     /// <param name="culture">The language folder name for the ADML (a safe segment).</param>
     /// <param name="adml">The ADML bytes.</param>
-    /// <exception cref="TemplateStoreException">Nothing is left half written, except an orphan ADML no load reads.</exception>
+    /// <exception cref="TemplateStoreException">A write or rollback failure; recovery errors identify their path.</exception>
     public void WriteTemplate(string admxFileName, byte[] admx, string culture, byte[] adml)
+    {
+        using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
+        {
+            _ = WriteTemplateCore(admxFileName, admx, culture, adml);
+        }
+    }
+
+    internal TemplateStoreWriteReceipt WriteTemplateForImport(string admxFileName, byte[] admx, string culture, byte[] adml)
+    {
+        using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
+        {
+            return WriteTemplateCore(admxFileName, admx, culture, adml);
+        }
+    }
+
+    internal void RollbackTemplate(TemplateStoreWriteReceipt receipt)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
+        {
+            var failures = new List<TemplateStoreException>();
+            RestoreFile(receipt.AdmxPath, receipt.PreviousAdmx, failures);
+            RestoreFile(receipt.AdmlPath, receipt.PreviousAdml, failures);
+            if (failures.Count > 0)
+            {
+                throw failures[0].WithRecoveryFailures(failures.Skip(1));
+            }
+        }
+    }
+
+    private TemplateStoreWriteReceipt WriteTemplateCore(string admxFileName, byte[] admx, string culture, byte[] adml)
     {
         ArgumentNullException.ThrowIfNull(admx);
         ArgumentNullException.ThrowIfNull(adml);
         RequireAdmxName(admxFileName);
         RequireSegment(culture, "culture");
-        EnsureStore();
+        EnsureFolder(StoreRoot);
         var languageFolder = Path.Combine(StoreRoot, culture);
         EnsureFolder(languageFolder);
+        var admxPath = Path.Combine(StoreRoot, admxFileName);
         var admlPath = Path.Combine(languageFolder, TemplateFileNames.AdmlNameOf(admxFileName));
-        var admlExisted = File.Exists(admlPath);
+        var previousAdmx = ReadExistingFile(admxPath);
+        var previousAdml = ReadExistingFile(admlPath);
         WriteFile(languageFolder, TemplateFileNames.AdmlNameOf(admxFileName), adml);
         try
         {
             WriteFile(StoreRoot, admxFileName, admx);
         }
-        catch (TemplateStoreException) when (!admlExisted)
+        catch (TemplateStoreException failure)
         {
-            TryDelete(admlPath);
+            var rollbackFailures = new List<TemplateStoreException>();
+            if (previousAdmx is not null && !File.Exists(admxPath))
+            {
+                RestoreFile(admxPath, previousAdmx, rollbackFailures);
+            }
+
+            RestoreFile(admlPath, previousAdml, rollbackFailures);
+            throw rollbackFailures.Count == 0
+                ? failure
+                : failure.WithRecoveryFailures(rollbackFailures);
+        }
+
+        return new TemplateStoreWriteReceipt(admxPath, admlPath, previousAdmx, previousAdml);
+    }
+
+    private byte[]? ReadExistingFile(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        RequireDirectChild(path);
+        if (TemplateStoreChecks.IsReparsePoint(path))
+        {
+            throw TemplateStoreException.Refused(TemplateStoreFailure.ReparsePoint, "Read", path, "the target is a reparse point");
+        }
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > AdmxLimits.MaxFileBytes)
+            {
+                throw TemplateStoreException.Refused(
+                    TemplateStoreFailure.Io,
+                    "Read",
+                    path,
+                    "the existing template file exceeds the ADMX/ADML size limit");
+            }
+
+            byte[] bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+            return bytes;
+        }
+        catch (TemplateStoreException)
+        {
             throw;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw TemplateStoreException.FromIo("Read", path, e);
+        }
+    }
+
+    private void RestoreFile(string path, byte[]? previous, List<TemplateStoreException> failures)
+    {
+        try
+        {
+            RequireDirectChild(path);
+            var folder = Path.GetDirectoryName(path)!;
+            if (Directory.Exists(folder))
+            {
+                CheckFolder(folder);
+            }
+            else if (previous is not null)
+            {
+                EnsureFolder(folder);
+            }
+
+            if (previous is null)
+            {
+                DeleteIfPresent(path, []);
+            }
+            else
+            {
+                WriteFile(folder, Path.GetFileName(path), previous);
+            }
+        }
+        catch (TemplateStoreException e)
+        {
+            failures.Add(e);
         }
     }
 
@@ -99,6 +224,14 @@ public sealed class TemplateStoreWriter
     /// <returns>The paths that were deleted.</returns>
     /// <exception cref="TemplateStoreException">A delete failed. The ADMX is gone if only an ADML delete failed.</exception>
     public IReadOnlyList<string> RemoveTemplate(string admxFileName)
+    {
+        using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
+        {
+            return RemoveTemplateCore(admxFileName);
+        }
+    }
+
+    private IReadOnlyList<string> RemoveTemplateCore(string admxFileName)
     {
         RequireAdmxName(admxFileName);
         var removed = new List<string>();
@@ -115,10 +248,21 @@ public sealed class TemplateStoreWriter
 
         DeleteIfPresent(Path.Combine(StoreRoot, admxFileName), removed);
         TemplateStoreException? failure = null;
-        foreach (var folder in EnumerateLanguageFolders())
+        List<string> languageFolders;
+        try
+        {
+            languageFolders = EnumerateLanguageFolders();
+        }
+        catch (TemplateStoreException e)
+        {
+            throw e.WithPartialPaths(removed);
+        }
+
+        foreach (var folder in languageFolders)
         {
             try
             {
+                CheckFolder(folder);
                 DeleteIfPresent(Path.Combine(folder, TemplateFileNames.AdmlNameOf(admxFileName)), removed);
             }
             catch (TemplateStoreException e)
@@ -127,7 +271,7 @@ public sealed class TemplateStoreWriter
             }
         }
 
-        return failure is null ? removed : throw failure;
+        return failure is null ? removed : throw failure.WithPartialPaths(removed);
     }
 
     private List<string> EnumerateLanguageFolders()

@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Bwc.E2E.ConsoleFrame;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Gpedit.Commands;
@@ -125,7 +126,8 @@ public sealed class GpeditTemplatesLoadErrorTests
 
         // VIEW-039: the template loads, its category and its policy show and open. BWC lists the problem as
         // well (declared difference).
-        checks.Record("notice", run.WaitNoticeCount(1), $"the notice holds 1; notice='{run.Notice()}'.");
+        checks.Record("notice.suppressed", run.WaitNotice(shown: false), $"a loaded system-source UndefinedUsing is listed but does not make the default notice actionable; notice='{run.Notice()}'.");
+        checks.Record("problem.count", run.Count("Problems") == 1, $"Problems={run.Str("Problems")}; the complete problem list keeps the unresolved using.");
         run.GoTo(GpeditTemplatesRun.AdminComputer);
         const string category = "Bad fixture UndefinedUsing";
         checks.Record("tree.category", run.WaitRow(category), $"rows={string.Join("|", run.RowNamesNow())}.");
@@ -290,6 +292,96 @@ public sealed class GpeditTemplatesLoadErrorTests
         checks.Record("noReloadStarted", run.Count("TemplateReloads") == 0 && run.Count("Refreshes") <= 0, $"TemplateReloads={run.Str("TemplateReloads")}, Refreshes={run.Str("Refreshes")}: browsing starts no reload.");
 
         run.WriteArtifacts("gpedit-templates-notice-stable.png");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Gpedit")]
+    [TestCategory("E2EOnly")]
+    public void Gpedit_Templates_Notice_ActionableProblems()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new GpeditChecks("templates", "notice.actionable");
+        GpeditSandbox sandbox = GpeditSandbox.Create("gpedit-templates-notice-actionable");
+        sandbox.SeedStandard();
+        sandbox.UseTemplatesWithBadCases("UndefinedUsing", "MalformedXml");
+        var sources = new ImportSources(sandbox);
+        var systemReferences = new TemplateSpec(
+            "SystemReferences",
+            "BWC.Policies.SystemReferences",
+            "BWC.Policies.NotInstalled",
+            "MissingCategory");
+        string systemReferenceSource = sources.Write("system-references", systemReferences);
+        XDocument systemDocument = XDocument.Load(systemReferenceSource, LoadOptions.PreserveWhitespace);
+        XElement systemRoot = systemDocument.Root ?? throw new InvalidDataException($"The system fixture has no root: {systemReferenceSource}.");
+        XNamespace systemNs = systemRoot.Name.Namespace;
+        XElement policy = systemRoot.Descendants(systemNs + "policy").Single();
+        XElement supportedOn = policy.Element(systemNs + "supportedOn")
+            ?? throw new InvalidDataException($"The system fixture has no supportedOn reference: {systemReferenceSource}.");
+        supportedOn.SetAttributeValue("ref", "dep:MissingSupported");
+        systemDocument.Save(systemReferenceSource);
+        sources.AddToSystemFolder(systemReferenceSource);
+
+        var imported = new TemplateSpec("NoticeActionable", "BWC.Policies.Imported.NoticeActionable");
+        string source = sources.Write("notice-actionable", imported);
+        using GpeditRun run = GpeditRun.Open("gpedit-templates-notice-actionable", sandbox);
+
+        // The UndefinedUsing fixture and the synthetic system file are loaded. Their unresolved namespace, category and
+        // supported-on references remain in the complete problem list; the malformed system file is the sole notice item.
+        checks.Record("system.notice", run.WaitNoticeCount(1), $"notice='{run.Notice()}'.");
+        checks.Record("system.problemCount", run.Count("Problems") == 5, $"Problems={run.Str("Problems")}; expected all system fixture problems.");
+        run.GoTo(GpeditTemplatesRun.AdminComputer);
+        using (GpeditTemplatesDialog? dialog = GpeditTemplatesDialog.Open(run))
+        {
+            List<ProblemRow> problems = dialog?.Problems() ?? [];
+            checks.Record("system.list", problems.Count == 5
+                && problems.Any(p => p.Name.StartsWith("BwcUndefinedUsing", StringComparison.Ordinal) && p.Code == "UndefinedUsing")
+                && problems.Any(p => p.Name.StartsWith("BwcMalformedXml", StringComparison.Ordinal) && p.Code == "MalformedXml")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedUsing")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedCategory")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedSupportedOn"),
+                $"problems={problems.Describe()}.");
+            checks.Record("import.added", dialog is not null && dialog.AddFile(source, out _) == AddOutcome.Added, $"rows={dialog?.Rows().Describe()}.");
+            checks.Record("dialog.closes", dialog?.Close() == true, "Close closes after the successful import.");
+        }
+
+        checks.Record("import.reload", run.WaitDialogReload(1), $"TemplateReloads={run.Str("TemplateReloads")}.");
+
+        // Mutate the imported fixture after its verified import. A loaded imported template with an unresolved using
+        // is still listed as actionable even though the same unresolved-reference code is tolerated for system templates.
+        string stored = Path.Combine(sandbox.ImportStore, imported.AdmxName);
+        XDocument document = XDocument.Load(stored, LoadOptions.PreserveWhitespace);
+        XElement root = document.Root ?? throw new InvalidDataException($"The imported fixture has no root: {stored}.");
+        XNamespace ns = root.Name.Namespace;
+        XElement namespaceBlock = root.Element(ns + "policyNamespaces")
+            ?? throw new InvalidDataException($"The imported fixture has no policyNamespaces: {stored}.");
+        namespaceBlock.Add(new XElement(ns + "using",
+            new XAttribute("prefix", "missing"),
+            new XAttribute("namespace", "BWC.Policies.NotInstalled")));
+        document.Save(stored);
+
+        run.GoTo(GpeditTemplatesRun.AdminComputer);
+        _ = run.FocusPane("tree");
+        run.Press(GpeditKeys.F5);
+        checks.Record("refresh", run.WaitCount("Refreshes", 1) && run.WaitReloadSettled(), $"Refreshes={run.Str("Refreshes")}, Reloading={run.Str("Reloading")}.");
+        checks.Record("mixed.notice", run.WaitNoticeCount(2), $"notice='{run.Notice()}'; expected the malformed system file and imported unresolved using.");
+        checks.Record("mixed.problemCount", run.Count("Problems") == 6, $"Problems={run.Str("Problems")}; expected all six recorded problems.");
+        using (GpeditTemplatesDialog? dialog = GpeditTemplatesDialog.Open(run))
+        {
+            List<ProblemRow> problems = dialog?.Problems() ?? [];
+            checks.Record("mixed.list", problems.Count == 6
+                && problems.Any(p => p.Name.StartsWith("BwcUndefinedUsing", StringComparison.Ordinal) && p.Code == "UndefinedUsing")
+                && problems.Any(p => p.Name.StartsWith("BwcMalformedXml", StringComparison.Ordinal) && p.Code == "MalformedXml")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedUsing")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedCategory")
+                && problems.Any(p => p.Name == systemReferences.AdmxName && p.Code == "UndefinedSupportedOn")
+                && problems.Any(p => p.Name == imported.AdmxName && p.Code == "UndefinedUsing"),
+                $"problems={problems.Describe()}.");
+            _ = dialog?.Close();
+        }
+
+        run.Measure("problems", "system UndefinedUsing, UndefinedCategory, UndefinedSupportedOn and MalformedXml + imported UndefinedUsing; footer counts MalformedXml and the imported problem.");
+        run.WriteArtifacts("gpedit-templates-notice-actionable.png");
         checks.AssertAllPassed();
     }
 }

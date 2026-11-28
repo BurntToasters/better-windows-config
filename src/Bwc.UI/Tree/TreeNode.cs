@@ -99,11 +99,21 @@ public sealed class TreeNode
     public TreeNode AddChild(TreeNode child)
     {
         ArgumentNullException.ThrowIfNull(child);
-        child.Parent = this;
-        child.Depth = Depth + 1;
+        child.RebaseDepth(Depth + 1, this);
         _children.Add(child);
         HasChildren = true;
         return child;
+    }
+
+    /// <summary>Reassigns parent links and depths for a subtree that is being attached to the visible tree.</summary>
+    internal void RebaseDepth(int depth, TreeNode? parent)
+    {
+        Parent = parent;
+        Depth = depth;
+        foreach (var child in _children)
+        {
+            child.RebaseDepth(depth + 1, this);
+        }
     }
 
     /// <summary>Adds every child in order.</summary>

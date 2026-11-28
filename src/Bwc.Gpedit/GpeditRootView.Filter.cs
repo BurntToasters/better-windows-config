@@ -2,6 +2,7 @@ using System.Globalization;
 using Bwc.Core;
 using Bwc.Gpedit.Filter;
 using Bwc.Gpedit.List;
+using Bwc.Gpedit.Policy;
 using Bwc.Gpedit.Tree;
 using Bwc.Policy.Filter;
 using Bwc.UI.Console.List;
@@ -50,6 +51,7 @@ public sealed partial class GpeditRootView
 
     private readonly GpeditFilterState _filter = new();
     private readonly Dictionary<string, List<ConsoleListSortKey>> _sortStacks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<ConsoleListSortKey>> _legacySortStacks = new(StringComparer.Ordinal);
     private GpeditFilterOptionsDialog? _filterDialog;
     private (bool HasFilter, bool Ready, bool On, bool HasTemplates)? _filterUiState;
     private string? _sortNodeKey;
@@ -477,7 +479,8 @@ public sealed partial class GpeditRootView
 
     // ---- sort ---------------------------------------------------------------------------------------
 
-    /// <summary>Reads the sort of each node from the settings. A column or direction that is not known is skipped.</summary>
+    /// <summary>Reads the sort of each node from settings. Old caption paths wait for the loaded model
+    /// to resolve safely.</summary>
     private void LoadSortStacks()
     {
         foreach (KeyValuePair<string, List<string>> pair in _settings.Sorts ?? [])
@@ -497,7 +500,48 @@ public sealed partial class GpeditRootView
 
             if (stack.Count > 0)
             {
-                _sortStacks[pair.Key] = stack;
+                Dictionary<string, List<ConsoleListSortKey>> destination = pair.Key.StartsWith(GpeditTreeSource.IdentityKeyPrefix, StringComparison.Ordinal)
+                    ? _sortStacks
+                    : _legacySortStacks;
+                destination[pair.Key] = stack;
+                if (!pair.Key.StartsWith(GpeditTreeSource.IdentityKeyPrefix, StringComparison.Ordinal))
+                {
+                    // Keep an unresolved legacy entry round-trippable until the model shows whether it is unique.
+                    _sortStacks[pair.Key] = stack;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Upgrades old visible-caption sort keys only when the complete unfiltered model has exactly one node with that path.
+    /// Ambiguous keys are dropped, since applying one to either same-caption category would leak sort state.
+    /// </summary>
+    private void UpgradeLegacySortKeys(GpeditModel model)
+    {
+        if (_legacySortStacks.Count == 0)
+        {
+            return;
+        }
+
+        var source = new GpeditTreeSource(Task.FromResult(model));
+        IReadOnlyDictionary<string, IReadOnlyList<TreeNode>> matches = source.FindLegacyPaths(_legacySortStacks.Keys, model);
+        foreach (KeyValuePair<string, List<ConsoleListSortKey>> pair in _legacySortStacks.ToArray())
+        {
+            if (matches.TryGetValue(pair.Key, out IReadOnlyList<TreeNode>? nodes))
+            {
+                if (nodes.Count == 1)
+                {
+                    string key = GpeditTreeSource.IdentityKeyOf(nodes[0]);
+                    _sortStacks.TryAdd(key, pair.Value);
+                    _ = _sortStacks.Remove(pair.Key);
+                    _ = _legacySortStacks.Remove(pair.Key);
+                }
+                else if (nodes.Count > 1)
+                {
+                    _ = _sortStacks.Remove(pair.Key);
+                    _ = _legacySortStacks.Remove(pair.Key);
+                }
             }
         }
     }
@@ -505,7 +549,7 @@ public sealed partial class GpeditRootView
     /// <summary>The list shows the sort of this node: every click made there, in order, or none.</summary>
     private void ApplySortOf(TreeNode node)
     {
-        _sortNodeKey = GpeditTreeSource.PathOf(node);
+        _sortNodeKey = GpeditTreeSource.IdentityKeyOf(node);
         _list.SetSortStack(_sortStacks.TryGetValue(_sortNodeKey, out List<ConsoleListSortKey>? stack) ? stack : []);
     }
 

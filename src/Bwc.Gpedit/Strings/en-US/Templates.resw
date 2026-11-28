@@ -75,6 +75,9 @@
   <data name="TemplatesStatusNotLoaded" xml:space="preserve">
     <value>Not loaded</value>
   </data>
+  <data name="TemplatesRemovedFiles" xml:space="preserve">
+    <value>Files already removed: {0}</value>
+  </data>
   <data name="TemplatesDetailsCaption" xml:space="preserve">
     <value>Template details</value>
   </data>

@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bwc.Policy\Bwc.Policy.csproj" />
     <ProjectReference Include="..\..\src\Bwc.Gpo\Bwc.Gpo.csproj" />
+    <ProjectReference Include="..\Bwc.Policy.Store.Worker\Bwc.Policy.Store.Worker.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <!-- Compile the UI-free save adapter and its dialog seam here, so partial-write behavior is tested without WinUI. -->
@@ -22,5 +23,23 @@
   <ItemGroup>
     <None Include="..\..\docs\parity\oracle\gpedit\fixture\**\*" Link="Fixture\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- The cross-process recovery test launches this build's worker from beside the test assembly. -->
+  <Target Name="CopyPolicyStoreWorkerRuntime" AfterTargets="Build">
+    <PropertyGroup>
+      <_PolicyStoreWorkerRuntimeDirectory>$(MSBuildProjectDirectory)\..\Bwc.Policy.Store.Worker\bin\$(Platform)\$(Configuration)\$(TargetFramework)</_PolicyStoreWorkerRuntimeDirectory>
+      <_PolicyStoreWorkerRuntimeDirectory Condition="'$(Platform)' == '' Or '$(Platform)' == 'AnyCPU'">$(MSBuildProjectDirectory)\..\Bwc.Policy.Store.Worker\bin\$(Configuration)\$(TargetFramework)</_PolicyStoreWorkerRuntimeDirectory>
+    </PropertyGroup>
+    <Error
+      Condition="!Exists('$(_PolicyStoreWorkerRuntimeDirectory)\Bwc.Policy.Store.Worker.dll')"
+      Text="Could not find the built Bwc.Policy.Store.Worker runtime output at '$(_PolicyStoreWorkerRuntimeDirectory)' for platform '$(Platform)' and configuration '$(Configuration)'." />
+    <ItemGroup>
+      <_PolicyStoreWorkerRuntimeFiles Include="$(_PolicyStoreWorkerRuntimeDirectory)\**\*" />
+    </ItemGroup>
+    <Copy
+      SourceFiles="@(_PolicyStoreWorkerRuntimeFiles)"
+      DestinationFiles="@(_PolicyStoreWorkerRuntimeFiles->'$(OutDir)TemplateStoreWorker\%(RecursiveDir)%(Filename)%(Extension)')"
+      SkipUnchangedFiles="true" />
+  </Target>
 
 </Project>

@@ -56,6 +56,9 @@ internal sealed class GpeditNodeInfo
     /// <summary>The resource key of the description of a navigation node, or null.</summary>
     public string? DescriptionKey { get; init; }
 
+    /// <summary>The tree resource key of a Windows Settings placeholder, or null.</summary>
+    public string? PlaceholderResourceKey { get; init; }
+
     /// <summary>True for a node that opens the "not available yet" page.</summary>
     public bool IsPlaceholder => Kind is GpeditNodeKind.SoftwareSettings or GpeditNodeKind.WindowsSettingsChild;
 

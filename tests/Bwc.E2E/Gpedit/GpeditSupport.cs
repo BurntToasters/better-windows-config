@@ -158,6 +158,10 @@ internal sealed class GpeditSandbox
         WriteRecords(GpoSide.Machine, records);
     }
 
+    /// <summary>Seeds fixture records from a dedicated test fixture helper.</summary>
+    internal void SeedRecords(GpoSide side, IReadOnlyList<(string Key, string Name, uint Type, byte[] Data)> records) =>
+        WriteRecords(side, records);
+
     private void WriteRecords(GpoSide side, IReadOnlyList<(string Key, string Name, uint Type, byte[] Data)> records)
     {
         using var bytes = new MemoryStream();
@@ -1228,7 +1232,7 @@ internal sealed class GpeditContents
 
     internal bool IsOpen => _owner.Find(GridId, 0.5) is not null;
 
-    internal AutomationElement? Cell(int row, int column) => _owner.Find($"{GridId}.R{row}C{column}", 2);
+    internal AutomationElement? Cell(int row, int column, double seconds = 2) => _owner.Find($"{GridId}.R{row}C{column}", seconds);
 
     internal string CellText(int row, int column)
     {
@@ -1243,7 +1247,13 @@ internal sealed class GpeditContents
         }
     }
 
-    internal string CellName(int row, int column) => ShellRun.SafeName(Cell(row, column));
+    internal string CellName(int row, int column) => ShellRun.SafeName(Cell(row, column, 0.2));
+
+    internal int RealizedCellCount()
+    {
+        AutomationElement? grid = _owner.Find(GridId, 0.5);
+        return grid?.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit)).Length ?? 0;
+    }
 
     /// <summary>The texts of the rows that hold something (the empty last row is left out).</summary>
     internal List<string[]> Rows(int columns)

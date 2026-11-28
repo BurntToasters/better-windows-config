@@ -80,20 +80,14 @@ public sealed class TemplateSources
     public ProtectedAcl Acl { get; }
 
     /// <summary>A read-only look at the store folder.</summary>
-    public (TemplateStoreStatus Status, string Detail) InspectStore()
-    {
-        var full = TemplateStoreChecks.Normalize(StoreFolder);
-        return full is null
-            ? (TemplateStoreStatus.Unreadable, StoreFolder)
-            : TemplateStoreChecks.Inspect(full, Acl);
-    }
+    public (TemplateStoreStatus Status, string Detail) InspectStore() => InspectStoreCore();
 
     /// <summary>Loads the system folder and, when it is usable, the import store.</summary>
     /// <param name="uiCulture">The UI culture name, or null for en-US.</param>
     /// <param name="cancellationToken">Checked once per file.</param>
     public TemplateSourcesResult Load(string? uiCulture = null, CancellationToken cancellationToken = default)
     {
-        var (status, detail) = InspectStore();
+        var (status, detail) = InspectStoreCore();
         var folders = status == TemplateStoreStatus.Ready ? new[] { SystemFolder, StoreFolder } : [SystemFolder];
         var set = TemplateLoader.Load(folders, uiCulture, cancellationToken);
         var shadowed = new List<ShadowedTemplate>();
@@ -109,6 +103,14 @@ public sealed class TemplateSources
             ? set.Files.Where(f => f.SourceIndex == StoreSourceIndex).ToArray()
             : [];
         return new TemplateSourcesResult(set, status, detail, shadowed, imported);
+    }
+
+    private (TemplateStoreStatus Status, string Detail) InspectStoreCore()
+    {
+        var full = TemplateStoreChecks.Normalize(StoreFolder);
+        return full is null
+            ? (TemplateStoreStatus.Unreadable, StoreFolder)
+            : TemplateStoreChecks.Inspect(full, Acl);
     }
 
     private bool IsInStore(string path)

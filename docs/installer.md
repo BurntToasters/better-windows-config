@@ -78,8 +78,9 @@ node scripts/build-installer.js --rid win-arm64 --dry-run
 
 ## Third-party notices
 
-`scripts/generate-nuget-licenses.js` reads `obj/project.assets.json` of `Bwc.Hub`,
-`Bwc.Regedit.App`, `Bwc.Gpedit.App`, and `Bwc.Update`. It keeps the NuGet packages that ship for the chosen RID
+`scripts/generate-nuget-licenses.js` reads `obj/project.assets.json` for `Bwc.Hub` and `Bwc.Update`, and the
+available flavor-specific `obj/<flavor>/project.assets.json` for `Bwc.Regedit.App` and `Bwc.Gpedit.App`. It keeps
+the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
 cache. Two shipped components are not library entries in the assets, so they are added explicitly:
 the .NET runtime pack (version from `publish/<rid>/BetterWindowsConfig.runtimeconfig.json`) and

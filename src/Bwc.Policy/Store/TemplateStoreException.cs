@@ -32,6 +32,12 @@ public enum TemplateStoreFailure
 
     /// <summary>A file system error that fits no other reason.</summary>
     Io,
+
+    /// <summary>The store transaction lock was not available before its bounded wait expired.</summary>
+    LockTimeout,
+
+    /// <summary>The caller cancelled while waiting for the store transaction lock.</summary>
+    LockCancelled,
 }
 
 /// <summary>
@@ -57,6 +63,21 @@ public sealed class TemplateStoreException : Exception
         Win32Error = win32Error;
     }
 
+    private TemplateStoreException(
+        TemplateStoreFailure reason,
+        string operation,
+        string path,
+        int win32Error,
+        string message,
+        Exception? inner,
+        IReadOnlyList<string> partialPaths,
+        IReadOnlyList<TemplateStoreException> recoveryFailures)
+        : this(reason, operation, path, win32Error, message, inner)
+    {
+        PartialPaths = partialPaths;
+        RecoveryFailures = recoveryFailures;
+    }
+
     /// <summary>The reason code.</summary>
     public TemplateStoreFailure Reason { get; }
 
@@ -68,6 +89,18 @@ public sealed class TemplateStoreException : Exception
 
     /// <summary>The Win32 error code, 0 when none applies.</summary>
     public int Win32Error { get; }
+
+    /// <summary>The files already deleted before this operation failed.</summary>
+    public IReadOnlyList<string> PartialPaths { get; private set; } = [];
+
+    /// <summary>The file-specific rollback errors, if recovery after the primary failure also failed.</summary>
+    public IReadOnlyList<TemplateStoreException> RecoveryFailures { get; private set; } = [];
+
+    internal TemplateStoreException WithPartialPaths(IEnumerable<string> paths) =>
+        new(Reason, Operation, Path, Win32Error, Message, this, Array.AsReadOnly(paths.ToArray()), RecoveryFailures);
+
+    internal TemplateStoreException WithRecoveryFailures(IEnumerable<TemplateStoreException> failures) =>
+        new(Reason, Operation, Path, Win32Error, Message, this, PartialPaths, Array.AsReadOnly(failures.ToArray()));
 
     internal static TemplateStoreException Refused(TemplateStoreFailure reason, string operation, string path, string why) =>
         new(reason, operation, path, 0, $"{operation} of '{path}' refused: {why}.");

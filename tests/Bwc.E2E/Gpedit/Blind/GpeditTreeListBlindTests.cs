@@ -155,6 +155,370 @@ public sealed class GpeditTreeListBlindTests
     }
 
     /// <summary>
+    /// Repeated mouse, keyboard, and UIA expand/collapse cycles keep the selected subtree's rows separate from its neighbors.
+    /// Configuration nodes and their Windows Settings children are built before their parents are attached to the tree.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Gpedit")]
+    [TestCategory("E2EOnly")]
+    public void Gpedit_TreeBlind_RepeatedSubtreeExpansionKeepsNeighborsAndFocus()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var c = new GpeditChecks("blind", "tree-depth-cycles");
+        string[] initial =
+        [
+            BlindKit.Root,
+            BlindKit.Computer,
+            "Software Settings",
+            "Windows Settings",
+            BlindKit.Templates,
+            BlindKit.User,
+            "Software Settings",
+            "Windows Settings",
+            BlindKit.Templates,
+        ];
+
+        string[] computerCollapsed = [BlindKit.Root, BlindKit.Computer, BlindKit.User, "Software Settings", "Windows Settings", BlindKit.Templates];
+        string[] userCollapsed = [BlindKit.Root, BlindKit.Computer, "Software Settings", "Windows Settings", BlindKit.Templates, BlindKit.User];
+        string cycleDetail = string.Empty;
+
+        string[] computerWindowsExpanded =
+        [
+            .. initial[..4],
+            "Name Resolution Policy",
+            "Scripts (Startup/Shutdown)",
+            "Deployed Printers",
+            "Security Settings",
+            "Policy-based QoS",
+            .. initial[4..],
+        ];
+        string[] userWindowsExpanded =
+        [
+            .. initial[..8],
+            "Scripts (Logon/Logoff)",
+            "Deployed Printers",
+            "Security Settings",
+            "Policy-based QoS",
+            .. initial[8..],
+        ];
+        bool machineWindows;
+        bool userWindows;
+        string machineWindowsDetail;
+        string userWindowsDetail;
+        using (GpeditRun windowsRun = BlindKit.Open("blind-tree-depth-windows-cycles"))
+        {
+            machineWindows = Cycle(windowsRun, 3, false, initial, computerWindowsExpanded);
+            machineWindowsDetail = cycleDetail;
+            userWindows = machineWindows && Cycle(windowsRun, 7, false, initial, userWindowsExpanded);
+            userWindowsDetail = machineWindows ? cycleDetail : "not run because Computer Windows Settings failed first.";
+            c.Record("machine-windows-settings-cycles", machineWindows, $"25 cycles keep the five Computer Windows Settings children in order without changing either configuration neighbor. {machineWindowsDetail}");
+            c.Record("user-windows-settings-cycles", userWindows, $"25 cycles keep the four User Windows Settings children in order without changing either configuration neighbor. {userWindowsDetail}");
+            c.Record("windows-focus-and-selection", windowsRun.Shell.FocusedPane() == "tree" && windowsRun.NodePath().SequenceEqual([BlindKit.Root, BlindKit.User, "Windows Settings"]), $"focused pane '{windowsRun.Shell.FocusedPane()}', selected node '{windowsRun.Str("Node")}' after cycling User Configuration Windows Settings.");
+            windowsRun.Measure("cyclesPerWindowsSettingsNode", 25);
+            windowsRun.WriteArtifacts($"gpedit-{windowsRun.Name}.png");
+        }
+
+        bool machine;
+        string machineDetail;
+        using (GpeditRun machineRun = BlindKit.Open("blind-tree-depth-machine-cycles"))
+        {
+            machine = Cycle(machineRun, 1, true, computerCollapsed, initial);
+            machineDetail = cycleDetail;
+            c.Record("machine-configuration-cycles", machine, $"25 cycles keep Computer Configuration's rows, its selection, and the User Configuration neighbor in order. {machineDetail}");
+            c.Record("machine-focus-and-selection", machineRun.Shell.FocusedPane() == "tree" && machineRun.NodePath().SequenceEqual([BlindKit.Root, BlindKit.Computer]), $"focused pane '{machineRun.Shell.FocusedPane()}', selected node '{machineRun.Str("Node")}' after cycling Computer Configuration.");
+            machineRun.WriteArtifacts($"gpedit-{machineRun.Name}.png");
+        }
+
+        bool user;
+        string userDetail;
+        using (GpeditRun userRun = BlindKit.Open("blind-tree-depth-user-cycles"))
+        {
+            user = Cycle(userRun, 5, true, userCollapsed, initial);
+            userDetail = cycleDetail;
+            c.Record("user-configuration-cycles", user, $"25 cycles keep User Configuration's rows and the preceding Computer Configuration subtree in order. {userDetail}");
+            c.Record("user-focus-and-selection", userRun.Shell.FocusedPane() == "tree" && userRun.NodePath().SequenceEqual([BlindKit.Root, BlindKit.User]), $"focused pane '{userRun.Shell.FocusedPane()}', selected node '{userRun.Str("Node")}' after cycling User Configuration.");
+            userRun.WriteArtifacts($"gpedit-{userRun.Name}.png");
+        }
+
+        c.AssertAllPassed();
+
+        bool Cycle(GpeditRun targetRun, int rowIndex, bool initiallyExpanded, string[] collapsedRows, string[] expandedRows)
+        {
+            cycleDetail = string.Empty;
+            BlindKit.ClickTreeRow(targetRun, rowIndex);
+            AutomationElement? selected = targetRun.Shell.Find("TreeRow_" + rowIndex.ToString(CultureInfo.InvariantCulture));
+            try
+            {
+                selected?.Patterns.SelectionItem.Pattern.Select();
+                selected?.Focus();
+            }
+            catch (Exception)
+            {
+                cycleDetail = $"Initial row selection failed at index {rowIndex}.";
+                return false;
+            }
+
+            bool passed = true;
+            for (int iteration = 0; iteration < 25; iteration++)
+            {
+                int firstMethod = iteration % 3;
+                int secondMethod = (iteration + 1) % 3;
+                bool openFirst = !initiallyExpanded;
+                string[] openRows = openFirst ? expandedRows : collapsedRows;
+                string[] closeRows = openFirst ? collapsedRows : expandedRows;
+                int openMethod = openFirst ? firstMethod : secondMethod;
+                int closeMethod = openFirst ? secondMethod : firstMethod;
+
+                if (!Act(openFirst, openMethod, openRows) || !Act(!openFirst, closeMethod, closeRows))
+                {
+                    passed = false;
+                    cycleDetail = $"Failed on iteration {iteration + 1} of 25; {cycleDetail}";
+                    break;
+                }
+            }
+
+            if (passed)
+            {
+                cycleDetail = "All 25 cycles passed.";
+            }
+
+            return passed;
+
+            bool Act(bool expand, int method, string[] expectedRows)
+            {
+                AutomationElement? row = targetRun.Shell.Find("TreeRow_" + rowIndex.ToString(CultureInfo.InvariantCulture));
+                if (row is null)
+                {
+                    cycleDetail = $"TreeRow_{rowIndex} was not realized.";
+                    return false;
+                }
+
+                try
+                {
+                    if (method == 0)
+                    {
+                        if (expand)
+                        {
+                            row.Patterns.ExpandCollapse.Pattern.Expand();
+                        }
+                        else
+                        {
+                            row.Patterns.ExpandCollapse.Pattern.Collapse();
+                        }
+                    }
+                    else if (method == 1)
+                    {
+                        targetRun.Shell.Tap(expand ? ShellRun.VkRight : ShellRun.VkLeft);
+                    }
+                    else
+                    {
+                        row.DoubleClick();
+                    }
+                }
+                catch (Exception)
+                {
+                    cycleDetail = $"Input method {method} threw while {(expand ? "expanding" : "collapsing")} at row {rowIndex}.";
+                    return false;
+                }
+
+                int expectedCount = expectedRows.Length;
+                if (!ShellRun.WaitUntil(() => BlindKit.TreeRows(targetRun).SequenceEqual(expectedRows) && BlindKit.TreeRowCount(targetRun) == expectedCount, TimeSpan.FromSeconds(4)))
+                {
+                    cycleDetail = $"After {(expand ? "expanding" : "collapsing")} via method {method}: count={BlindKit.TreeRowCount(targetRun)} expected={expectedCount}; rows={string.Join("|", BlindKit.TreeRows(targetRun))}; selected='{targetRun.Str("Node")}'.";
+                    return false;
+                }
+
+                AutomationElement? current = targetRun.Shell.Find("TreeRow_" + rowIndex.ToString(CultureInfo.InvariantCulture));
+                string expectedState = expand ? ExpandCollapseState.Expanded.ToString() : ExpandCollapseState.Collapsed.ToString();
+                string currentState = current?.Patterns.ExpandCollapse.PatternOrDefault?.ExpandCollapseState.ValueOrDefault.ToString() ?? string.Empty;
+                bool selectedCurrent = BlindKit.IsSelected(current);
+                string focusedPane = targetRun.Shell.FocusedPane();
+                if (currentState != expectedState || !selectedCurrent || focusedPane != "tree")
+                {
+                    cycleDetail = $"After {(expand ? "expanding" : "collapsing")}: UIA state='{currentState}' expected='{expectedState}', selected={selectedCurrent}, focus='{focusedPane}', node='{targetRun.Str("Node")}'.";
+                    return false;
+                }
+
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A large lazy subtree is expanded in chunks while a visible child is expanded. Its rows stay in tree order, the
+    /// cached child remains expanded on collapse/reopen, and collapsing its configuration removes the whole subtree.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Gpedit")]
+    [TestCategory("E2EOnly")]
+    public void Gpedit_TreeBlind_OverlappingLargeExpansionKeepsRowsOrdered()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        const int largeCategoryCount = 1600;
+        var c = new GpeditChecks("blind", "tree-large-overlap");
+        var sandbox = GpeditSandbox.Create("blind-tree-large-overlap");
+        sandbox.SeedStandard();
+        sandbox.UseTemplatesWithBadCases();
+
+        string admxPath = Path.Combine(sandbox.TemplateRoot, "BwcOracle.admx");
+        XDocument admx = XDocument.Load(admxPath);
+        XElement root = admx.Root ?? throw new InvalidDataException($"The BWC Oracle template has no root element: {admxPath}.");
+        XNamespace ns = root.Name.Namespace;
+        XElement categories = root.Element(ns + "categories") ?? throw new InvalidDataException("The BWC Oracle template has no categories element.");
+        XElement policies = root.Element(ns + "policies") ?? throw new InvalidDataException("The BWC Oracle template has no policies element.");
+
+        categories.Add(
+            new XElement(ns + "category",
+                new XAttribute("name", "SyntheticOverlapParent"),
+                new XAttribute("displayName", "Aaa Overlap Parent"),
+                new XElement(ns + "parentCategory", new XAttribute("ref", "bwcbase:BwcOracle"))),
+            new XElement(ns + "category",
+                new XAttribute("name", "SyntheticOverlapChild"),
+                new XAttribute("displayName", "Overlap Child"),
+                new XElement(ns + "parentCategory", new XAttribute("ref", "SyntheticOverlapParent"))));
+        AddPolicy("SyntheticOverlapParentPolicy", "SyntheticOverlapParent");
+        AddPolicy("SyntheticOverlapChildPolicy", "SyntheticOverlapChild");
+        for (int index = 0; index < largeCategoryCount; index++)
+        {
+            string suffix = index.ToString("D4", CultureInfo.InvariantCulture);
+            string categoryName = "SyntheticChunk" + suffix;
+            categories.Add(new XElement(ns + "category",
+                new XAttribute("name", categoryName),
+                new XAttribute("displayName", "Chunk " + suffix),
+                new XElement(ns + "parentCategory", new XAttribute("ref", "bwcbase:BwcOracle"))));
+            AddPolicy("SyntheticChunkPolicy" + suffix, categoryName);
+        }
+
+        admx.Save(admxPath, SaveOptions.DisableFormatting);
+
+        using GpeditRun run = BlindKit.OpenWithEnvironment(
+            "blind-tree-large-overlap",
+            sandbox,
+            env => env["BWC_E2E_TREE_EXPAND_CHUNK_DELAY_MS"] = "100");
+
+        AutomationElement? admin = run.Shell.Find("TreeRow_4");
+        admin?.Patterns.ExpandCollapse.Pattern.Expand();
+        bool adminExpanded = ShellRun.WaitUntil(() => BlindKit.TreeRows(run).Contains(BlindKit.Oracle, StringComparer.Ordinal), TimeSpan.FromSeconds(8));
+        AutomationElement? oracle = adminExpanded ? BlindKit.FindTreeRow(run, BlindKit.Oracle) : null;
+        oracle?.Patterns.SelectionItem.Pattern.Select();
+        int baselineRows = BlindKit.TreeRowCount(run);
+        int expectedDirectChildren = BlindKit.OracleComputerFolders.Length + largeCategoryCount + 1;
+        int expectedAfterNestedExpansion = baselineRows + expectedDirectChildren + 1;
+        oracle?.Patterns.ExpandCollapse.Pattern.Expand();
+
+        int afterFirstChunk = BlindKit.TreeRowCount(run);
+        bool firstChunkVisible = afterFirstChunk == baselineRows + Math.Min(500, expectedDirectChildren);
+        bool expansionPending = afterFirstChunk < baselineRows + expectedDirectChildren;
+        AutomationElement? overlap = ShellRun.WaitUntil(() => BlindKit.FindTreeRow(run, "Aaa Overlap Parent") is not null, TimeSpan.FromSeconds(3))
+            ? BlindKit.FindTreeRow(run, "Aaa Overlap Parent")
+            : null;
+        bool overlapExpanded = overlap is not null;
+        try
+        {
+            overlap?.Patterns.ExpandCollapse.Pattern.Expand();
+        }
+        catch (Exception)
+        {
+            overlapExpanded = false;
+        }
+
+        bool completed = ShellRun.WaitUntil(() => BlindKit.TreeRowCount(run) == expectedAfterNestedExpansion, TimeSpan.FromSeconds(20));
+        int completedRows = BlindKit.TreeRowCount(run);
+        List<string> visible = BlindKit.TreeRows(run);
+        int overlapIndex = visible.IndexOf("Aaa Overlap Parent");
+        bool order = overlapIndex >= 0 && overlapIndex + 2 < visible.Count &&
+            visible[overlapIndex + 1] == "Overlap Child" && visible[overlapIndex + 2] == "Basics";
+
+        AutomationElement? currentOracle = BlindKit.FindTreeRow(run, BlindKit.Oracle);
+        currentOracle?.Patterns.ExpandCollapse.Pattern.Collapse();
+        bool collapsed = ShellRun.WaitUntil(() => BlindKit.TreeRowCount(run) == baselineRows, TimeSpan.FromSeconds(8));
+        int afterCollapseRows = BlindKit.TreeRowCount(run);
+        currentOracle = BlindKit.FindTreeRow(run, BlindKit.Oracle);
+        currentOracle?.Patterns.ExpandCollapse.Pattern.Expand();
+        bool cachedReopen = ShellRun.WaitUntil(() => BlindKit.TreeRowCount(run) == expectedAfterNestedExpansion, TimeSpan.FromSeconds(20));
+        int cachedReopenRows = BlindKit.TreeRowCount(run);
+
+        currentOracle = BlindKit.FindTreeRow(run, BlindKit.Oracle);
+        currentOracle?.Patterns.SelectionItem.Pattern.Select();
+        int boundaryIndex = -1;
+        string boundaryName = string.Empty;
+        for (int page = 0; page < 24; page++)
+        {
+            boundaryName = run.NodePath().LastOrDefault() ?? string.Empty;
+            if (boundaryName.StartsWith("Chunk ", StringComparison.Ordinal) &&
+                int.TryParse(boundaryName["Chunk ".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int chunkNumber) &&
+                chunkNumber is >= 480 and <= 520)
+            {
+                boundaryIndex = chunkNumber;
+                break;
+            }
+
+            run.Shell.Tap(0x22); // Page Down advances by one viewport of tree rows.
+        }
+
+        if (boundaryIndex >= 0)
+        {
+            boundaryName = "Chunk " + boundaryIndex.ToString("D4", CultureInfo.InvariantCulture);
+        }
+
+        List<string> boundaryRows = BlindKit.TreeRows(run);
+        int boundaryPosition = boundaryRows.IndexOf(boundaryName);
+        bool boundaryOrder = boundaryIndex >= 1 && boundaryPosition > 0 && boundaryPosition + 1 < boundaryRows.Count &&
+            boundaryRows[boundaryPosition - 1] == "Chunk " + (boundaryIndex - 1).ToString("D4", CultureInfo.InvariantCulture) &&
+            boundaryRows[boundaryPosition + 1] == "Chunk " + (boundaryIndex + 1).ToString("D4", CultureInfo.InvariantCulture);
+
+        run.Shell.Tap(0x24); // Home, then Down to bring Computer Configuration back into view.
+        run.Shell.Tap(ShellRun.VkDown);
+
+        AutomationElement? computer = run.Shell.Find("TreeRow_1");
+        try
+        {
+            computer?.Patterns.ExpandCollapse.Pattern.Collapse();
+        }
+        catch (Exception)
+        {
+            collapsed = false;
+        }
+
+        string[] collapsedNeighbors = [BlindKit.Root, BlindKit.Computer, BlindKit.User, "Software Settings", "Windows Settings", BlindKit.Templates];
+        bool configurationCollapsed = ShellRun.WaitUntil(
+            () => BlindKit.TreeRowCount(run) == collapsedNeighbors.Length && BlindKit.TreeRows(run).SequenceEqual(collapsedNeighbors),
+            TimeSpan.FromSeconds(8));
+        int configurationCollapsedRows = BlindKit.TreeRowCount(run);
+        AutomationElement? computerCollapsed = run.Shell.Find("TreeRow_1");
+        computerCollapsed?.Patterns.ExpandCollapse.Pattern.Expand();
+        bool configurationRestored = ShellRun.WaitUntil(() => BlindKit.TreeRowCount(run) == expectedAfterNestedExpansion, TimeSpan.FromSeconds(20));
+        int configurationRestoredRows = BlindKit.TreeRowCount(run);
+
+        c.Record("large-templates-loaded", run.Str("Loaded") == "1" && run.Int("Problems") == 0, $"Loaded={run.Str("Loaded")}; Problems={run.Int("Problems")}; generated {largeCategoryCount} direct categories.");
+        c.Record("large-first-chunk-visible", firstChunkVisible, $"rows before expansion={baselineRows}, rows after the first chunk request={afterFirstChunk}.");
+        c.Record("expansion-remained-pending", expansionPending, $"rows after the initial chunk={afterFirstChunk}, expected complete direct expansion rows={baselineRows + expectedDirectChildren}.");
+        c.Record("overlapping-child-expanded", overlapExpanded, "the visible nested category expanded while the outer chunk insertion was pending.");
+        c.Record("large-expansion-completed", completed, $"tree rows={completedRows}, expected={expectedAfterNestedExpansion}.");
+        c.Record("overlap-order", order, $"visible rows around the nested insertion: {string.Join("|", visible.Skip(Math.Max(0, overlapIndex)).Take(5))}.");
+        c.Record("chunk-boundary-order", boundaryOrder, $"selected '{boundaryName}', visible neighborhood: {string.Join("|", boundaryRows.Skip(Math.Max(0, boundaryPosition - 2)).Take(5))}.");
+        c.Record("cached-lazy-reopen", collapsed && cachedReopen && afterCollapseRows == baselineRows && cachedReopenRows == expectedAfterNestedExpansion, $"after collapse rows={afterCollapseRows}; after cached re-expand rows={cachedReopenRows}, expected={expectedAfterNestedExpansion}.");
+        c.Record("configuration-collapse-removes-subtree", configurationCollapsed, $"rows after collapsing Computer Configuration={configurationCollapsedRows}; expected neighbors={string.Join("|", collapsedNeighbors)}.");
+        c.Record("configuration-reexpand-restores-subtree", configurationRestored, $"rows after re-expanding Computer Configuration={configurationRestoredRows}, expected={expectedAfterNestedExpansion}.");
+        run.Measure("largeDirectCategories", largeCategoryCount);
+        run.Measure("chunkDelayMs", 100);
+
+        run.WriteArtifacts($"gpedit-{run.Name}.png");
+        c.AssertAllPassed();
+
+        void AddPolicy(string name, string categoryName)
+        {
+            policies.Add(new XElement(ns + "policy",
+                new XAttribute("name", name),
+                new XAttribute("class", "Machine"),
+                new XAttribute("displayName", name),
+                new XAttribute("key", @"Software\Policies\BWC-Oracle"),
+                new XAttribute("valueName", name),
+                new XElement(ns + "parentCategory", new XAttribute("ref", categoryName))));
+        }
+    }
+
+    /// <summary>
     /// Section 5 (placeholder nodes) and its addition in section 15: which of page and list exists after each selection, the
     /// page names the node, Windows Settings lists its children, Enter opens a child, the focus rules and the list comes
     /// back with the right headers.
@@ -1349,6 +1713,23 @@ internal static class BlindKit
     {
         int index = Array.FindIndex(lines, l => l == "  User Configuration");
         return index < 0 ? [] : lines.Skip(index);
+    }
+
+    /// <summary>The row-count trace published by the E2E-only tree control.</summary>
+    internal static int TreeRowCount(GpeditRun run)
+    {
+        Match match = Regex.Match(run.Shell.HelpTextOf("TreeControl"), @"(?:^|;)Rows=(\d+)(?:;|$)");
+        return match.Success && int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int count)
+            ? count
+            : -1;
+    }
+
+    /// <summary>Finds one currently realized row by its visible name.</summary>
+    internal static AutomationElement? FindTreeRow(GpeditRun run, string name)
+    {
+        AutomationElement? tree = run.Shell.Find("TreeControl");
+        return tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem))
+            .FirstOrDefault(row => string.Equals(ShellRun.SafeName(row), name, StringComparison.Ordinal));
     }
 
     /// <summary>The names of the tree rows in display order.</summary>

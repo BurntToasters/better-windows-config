@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -47,6 +48,8 @@ public sealed class GpeditOptionsTests
     private const string AmpCheck = "checkBoxSave & close";
     private const string AmpSpin = "numericUpDownRock & roll count:";
     private const string AmpDrop = "dropDownListPick & choose:";
+
+    private const int LargePrefixRows = 4_000;
 
     private const double Tolerance = 2.5;
 
@@ -673,6 +676,7 @@ public sealed class GpeditOptionsTests
         sandbox.DialogEnabled = true;
         sandbox.SeedStandard();
         sandbox.SeedLists();
+        GpeditLargeListFixture.SeedPrefixList(sandbox, LargePrefixRows);
         using GpeditRun run = GpeditRun.Open("gpedit-options-list", sandbox);
         run.GoTo(Root, Computer, Admin, Oracle, "Elements", "Lists");
 
@@ -875,15 +879,32 @@ public sealed class GpeditOptionsTests
                 if (contents is not null)
                 {
                     checks.Record("additive.rows", contents.Rows(1).Select(r => r[0]).SequenceEqual(["alpha", "bravo", "charlie"]), $"rows={string.Join("|", contents.Rows(1).Select(r => r[0]))}.");
-                    contents.DeleteRow(1);
-                    _ = contents.Ok();
-                    _ = contents.WaitClosed();
+                    RebuildRows(contents, "charlie", "bravo", "alpha");
+                    checks.Record("additive.reordered", contents.Rows(1).Select(r => r[0]).SequenceEqual(["charlie", "bravo", "alpha"]), $"rows={string.Join("|", contents.Rows(1).Select(r => r[0]))}.");
+                    _ = contents.Cancel();
+                    checks.Record("additive.cancelCloses", contents.WaitClosed(), "Cancel closes Show Contents after a reorder.");
+                    checks.Record(
+                        "additive.cancelKeeps",
+                        ListData(dialog, "AdditiveList").SequenceEqual(["alpha", "bravo", "charlie"]) && RemovedOf(dialog.ValueOf("AdditiveList")).Length == 0,
+                        $"entries after Cancel={string.Join("|", ListData(dialog, "AdditiveList"))}; removed={string.Join("|", RemovedOf(dialog.ValueOf("AdditiveList")))}.");
+
+                    _ = dialog.Invoke(AdditiveButton);
+                    contents = GpeditContents.Wait(dialog);
+                    checks.Record("additive.reopensAfterCancel", contents is not null && contents.Rows(1).Select(r => r[0]).SequenceEqual(["alpha", "bravo", "charlie"]), $"rows after reopen={string.Join("|", contents?.Rows(1).Select(r => r[0]) ?? [])}.");
+                    if (contents is not null)
+                    {
+                        RebuildRows(contents, "charlie", "bravo", "alpha");
+                        contents.DeleteRow(1);
+                        checks.Record("additive.reorderedAndRemoved", contents.Rows(1).Select(r => r[0]).SequenceEqual(["charlie", "alpha"]), $"rows={string.Join("|", contents.Rows(1).Select(r => r[0]))}.");
+                        _ = contents.Ok();
+                        _ = contents.WaitClosed();
+                    }
                 }
 
                 JsonElement? value = dialog.ValueOf("AdditiveList");
                 string[] entries = ListData(dialog, "AdditiveList");
                 string[] removed = RemovedOf(value);
-                checks.Record("additive.entries", entries.SequenceEqual(["alpha", "charlie"]), $"entries={string.Join("|", entries)}.");
+                checks.Record("additive.entries", entries.SequenceEqual(["charlie", "alpha"]), $"the edited dialog order is {string.Join("|", entries)}.");
                 checks.Record("additive.removed", removed.SequenceEqual(["bravo=bravo"]), $"removed={string.Join("|", removed)}, expected the deleted entry with its stored name (bravo=bravo).");
                 _ = dialog.Invoke(GpeditDialog.Apply);
                 checks.Record("additive.applied", ShellRun.WaitUntil(() => !dialog.IsEnabled(GpeditDialog.Apply), TimeSpan.FromSeconds(3)), "Apply with the removed entry succeeds.");
@@ -897,13 +918,102 @@ public sealed class GpeditOptionsTests
             checks.Record("additive.reopens", again is not null, "the additive list policy opens again.");
             if (again is not null)
             {
-                checks.Record("additive.fileHasNoDeleted", ListData(again, "AdditiveList").SequenceEqual(["alpha", "charlie"]), $"entries after the reopen={string.Join("|", ListData(again, "AdditiveList"))}: the removed entry left the policy.");
+                checks.Record("additive.fileHasNoDeleted", ListData(again, "AdditiveList").SequenceEqual(["alpha", "charlie"]), $"the persisted record order remains {string.Join("|", ListData(again, "AdditiveList"))} after removing bravo.");
+                Close(again);
+            }
+        }
+
+        run.GoTo(Root, User, Admin, Oracle, "Elements", "Lists");
+        const string PrefixButton = "buttonPrefixed entries:";
+        using (GpeditDialog? dialog = GpeditDialog.Open(run, "List with a value prefix setting"))
+        {
+            checks.Record("largePrefix.opens", dialog is not null, "the 4,000-row prefixed policy opens.");
+            if (dialog is not null)
+            {
+                JsonElement? initial = dialog.ValueOf("PrefixList");
+                string[] initialData = ListData(dialog, "PrefixList");
+                checks.Record(
+                    "largePrefix.seeded",
+                    ListEntryCount(initial) == LargePrefixRows
+                        && initialData.Length == LargePrefixRows
+                        && initialData[0] == "value-0000"
+                        && initialData[^1] == $"value-{LargePrefixRows - 1:D4}",
+                    $"count={ListEntryCount(initial)}, first={initialData.FirstOrDefault()}, last={initialData.LastOrDefault()}; implicit list display rows intentionally omit stored names.");
+
+                var contentsTimer = Stopwatch.StartNew();
+                _ = dialog.Invoke(PrefixButton);
+                GpeditContents? contents = GpeditContents.Wait(dialog, 3);
+                contentsTimer.Stop();
+                run.Measure("largePrefix.contentsOpenMilliseconds", contentsTimer.Elapsed.TotalMilliseconds);
+                checks.Record(
+                    "largePrefix.contentsOpens",
+                    contents is not null && contentsTimer.Elapsed < TimeSpan.FromSeconds(3),
+                    $"Show Contents opened in {contentsTimer.Elapsed.TotalMilliseconds:0.#} ms.");
+                if (contents is not null)
+                {
+                    int realizedCells = contents.RealizedCellCount();
+                    checks.Record("largePrefix.virtualizedCells", realizedCells > 0 && realizedCells < 200, $"UIA exposed {realizedCells} realized cells for {LargePrefixRows} rows.");
+                    string[] firstRows = contents.Rows(1).Select(row => row[0]).Take(3).ToArray();
+                    checks.Record("largePrefix.visibleRows", firstRows.SequenceEqual(["value-0000", "value-0001", "value-0002"]), $"visible rows={string.Join("|", firstRows)}.");
+                    contents.DeleteRow(1);
+                    string[] afterDelete = contents.Rows(1).Select(row => row[0]).Take(3).ToArray();
+                    checks.Record("largePrefix.deletedMiddleRow", afterDelete.SequenceEqual(["value-0000", "value-0002", "value-0003"]), $"visible rows after delete={string.Join("|", afterDelete)}.");
+                    _ = contents.Ok();
+                    _ = contents.WaitClosed();
+                }
+
+                JsonElement? edited = dialog.ValueOf("PrefixList");
+                string[] removedLarge = RemovedOf(edited);
+                checks.Record(
+                    "largePrefix.removalMap",
+                    ListEntryCount(edited) == LargePrefixRows - 1
+                        && removedLarge.Length == LargePrefixRows - 1
+                        && removedLarge[0] == "Item2=value-0001"
+                        && removedLarge[^1] == $"Item{LargePrefixRows}=value-{LargePrefixRows - 1:D4}",
+                    $"entries={ListEntryCount(edited)}, removed={removedLarge.Length}, first removed={removedLarge.FirstOrDefault()}, last removed={removedLarge.LastOrDefault()}.");
+
+                var applyTimer = Stopwatch.StartNew();
+                _ = dialog.Invoke(GpeditDialog.Apply);
+                bool largeApplied = ShellRun.WaitUntil(() => !dialog.IsEnabled(GpeditDialog.Apply), TimeSpan.FromSeconds(5));
+                applyTimer.Stop();
+                run.Measure("largePrefix.applyMilliseconds", applyTimer.Elapsed.TotalMilliseconds);
+                checks.Record("largePrefix.applied", largeApplied, $"Apply completed in {applyTimer.Elapsed.TotalMilliseconds:0.#} ms.");
+                _ = dialog.Invoke(GpeditDialog.Ok);
+                _ = dialog.WaitClosed();
+            }
+        }
+
+        using (GpeditDialog? again = GpeditDialog.Open(run, "List with a value prefix setting"))
+        {
+            checks.Record("largePrefix.reopens", again is not null, "the saved large list policy opens again.");
+            if (again is not null)
+            {
+                string[] persisted = ListData(again, "PrefixList");
+                checks.Record(
+                    "largePrefix.persisted",
+                    persisted.Length == LargePrefixRows - 1
+                        && persisted.Take(3).SequenceEqual(["value-0000", "value-0002", "value-0003"])
+                        && persisted[^1] == $"value-{LargePrefixRows - 1:D4}",
+                    $"count={persisted.Length}, first={string.Join("|", persisted.Take(3))}, last={persisted.LastOrDefault()}.");
                 Close(again);
             }
         }
 
         run.WriteArtifacts("gpedit-options-list.png");
         checks.AssertAllPassed();
+
+        static void RebuildRows(GpeditContents contents, params string[] values)
+        {
+            while (contents.Rows(1).Count > 0)
+            {
+                contents.DeleteRow(0);
+            }
+
+            for (int index = 0; index < values.Length; index++)
+            {
+                contents.Edit(index, 0, values[index]);
+            }
+        }
     }
 
     // ---- 11: an ampersand in a label ------------------------------------------------------------
@@ -1405,6 +1515,9 @@ public sealed class GpeditOptionsTests
         dialog.ValueOf(id) is { } v && v.GetProperty("k").GetString() == "list"
             ? v.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("d").GetString() ?? string.Empty).ToArray()
             : ["<none>"];
+
+    private static int ListEntryCount(JsonElement? value) =>
+        value is { } v && v.GetProperty("k").GetString() == "list" ? v.GetProperty("entries").GetArrayLength() : -1;
 
     private static string[] RemovedOf(JsonElement? value) =>
         value is { } v && v.GetProperty("k").GetString() == "list"

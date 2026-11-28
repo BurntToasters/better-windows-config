@@ -17,6 +17,10 @@ namespace Bwc.Gpedit.Tree;
 internal sealed class GpeditTreeSource
 {
     private const string NodeSeparator = " > ";
+    private const char IdentityPathSeparator = '\u001f';
+
+    /// <summary>Prefix that separates persisted typed node paths from older visible-caption sort paths.</summary>
+    internal const string IdentityKeyPrefix = "gpedit-node-v2:";
 
     // The probe settled the computer side. The user side is not in the probe; it is kept in this one table (see the
     // failure-mode document, "uncertain").
@@ -71,40 +75,76 @@ internal sealed class GpeditTreeSource
         return string.Join(NodeSeparator, names);
     }
 
-    /// <summary>The names from the root to the node. Empty for null.</summary>
-    internal static List<string> NamesOf(TreeNode? node)
+    /// <summary>The typed identities from the root to the node. Empty for null.</summary>
+    internal static List<GpeditNodeIdentity> IdentitiesOf(TreeNode? node)
     {
-        var names = new List<string>();
+        var identities = new List<GpeditNodeIdentity>();
         for (TreeNode? current = node; current is not null; current = current.Parent)
         {
-            names.Add(current.Name);
+            identities.Add(IdentityOf(current));
         }
 
-        names.Reverse();
-        return names;
+        identities.Reverse();
+        return identities;
     }
 
+    /// <summary>The typed identity of one node.</summary>
+    internal static GpeditNodeIdentity IdentityOf(TreeNode node)
+    {
+        GpeditNodeInfo info = InfoOf(node)
+            ?? throw new ArgumentException("The node is not part of the Gpedit tree.", nameof(node));
+        return info.Kind switch
+        {
+            GpeditNodeKind.WindowsSettingsChild => new GpeditNodeIdentity(info.Kind, info.Side, info.PlaceholderResourceKey),
+            GpeditNodeKind.Category when info.Category is { } category => new GpeditNodeIdentity(
+                info.Kind, info.Side, CategoryNamespace: category.Namespace, CategoryName: category.Name),
+            _ => new GpeditNodeIdentity(info.Kind, info.Side),
+        };
+    }
+
+    /// <summary>A stable key for a typed path, suitable for persisted per-node state.</summary>
+    internal static string IdentityKeyOf(IReadOnlyList<GpeditNodeIdentity> identities) =>
+        IdentityKeyPrefix + string.Join(IdentityPathSeparator, identities.Select(EncodeIdentity));
+
+    /// <summary>A stable key for the typed path to a node.</summary>
+    internal static string IdentityKeyOf(TreeNode node) => IdentityKeyOf(IdentitiesOf(node));
+
+    /// <summary>Adds one typed node identity to an already encoded path.</summary>
+    internal static string AppendIdentityKey(string path, TreeNode child) =>
+        path + IdentityPathSeparator + EncodeIdentity(IdentityOf(child));
+
+    private static string EncodeIdentity(GpeditNodeIdentity identity) => string.Join(
+        "|",
+        identity.Kind.ToString(),
+        identity.Side?.ToString() ?? "-",
+        EncodeField(identity.PlaceholderResourceKey),
+        EncodeField(identity.CategoryNamespace),
+        EncodeField(identity.CategoryName));
+
+    private static string EncodeField(string? value) =>
+        value is null ? "~" : Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
     /// <summary>
-    /// Finds the node with these names from the root, creating the category nodes on the way. When a name does not exist
-    /// the nearest ancestor that does is returned, and <paramref name="matched"/> is smaller than the number of names.
+    /// Finds the node with these typed identities from the root, creating the category nodes on the way. When an identity
+    /// does not exist the nearest ancestor that does is returned, and <paramref name="matched"/> is smaller than the path.
     /// Null when even the root does not match.
     /// </summary>
-    internal TreeNode? Resolve(IReadOnlyList<string> names, GpeditModel model, out int matched)
+    internal TreeNode? Resolve(IReadOnlyList<GpeditNodeIdentity> identities, GpeditModel model, out int matched)
     {
         matched = 0;
-        if (names.Count == 0 || !string.Equals(names[0], Root.Name, StringComparison.Ordinal))
+        if (identities.Count == 0 || identities[0] != IdentityOf(Root))
         {
             return null;
         }
 
         TreeNode node = Root;
         matched = 1;
-        while (matched < names.Count)
+        while (matched < identities.Count)
         {
             TreeNode? next = null;
             foreach (TreeNode child in EnsureChildren(node, model))
             {
-                if (string.Equals(child.Name, names[matched], StringComparison.Ordinal))
+                if (IdentityOf(child) == identities[matched])
                 {
                     next = child;
                     break;
@@ -121,6 +161,37 @@ internal sealed class GpeditTreeSource
         }
 
         return node;
+    }
+
+    /// <summary>
+    /// Returns every node whose old visible-caption path equals <paramref name="legacyPath"/>. It deliberately walks the
+    /// complete unfiltered tree so a persisted legacy sort is upgraded only when exactly one node owns that caption path.
+    /// </summary>
+    internal IReadOnlyDictionary<string, IReadOnlyList<TreeNode>> FindLegacyPaths(IEnumerable<string> legacyPaths, GpeditModel model)
+    {
+        var matches = legacyPaths
+            .Distinct(StringComparer.Ordinal)
+            .ToDictionary(path => path, _ => new List<TreeNode>(), StringComparer.Ordinal);
+
+        void Visit(TreeNode node)
+        {
+            string path = PathOf(node);
+            if (matches.TryGetValue(path, out List<TreeNode>? found))
+            {
+                found.Add(node);
+            }
+
+            foreach (TreeNode child in EnsureChildren(node, model))
+            {
+                Visit(child);
+            }
+        }
+
+        Visit(Root);
+        return matches.ToDictionary(
+            pair => pair.Key,
+            pair => (IReadOnlyList<TreeNode>)pair.Value,
+            StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -254,7 +325,10 @@ internal sealed class GpeditTreeSource
                 IconKind.ClosedFolder);
             foreach (string key in machine ? ComputerWindowsSettings : UserWindowsSettings)
             {
-                _ = windows.AddChild(CreateNode(key, new GpeditNodeInfo(GpeditNodeKind.WindowsSettingsChild, side), IconKind.ClosedFolder));
+                _ = windows.AddChild(CreateNode(
+                    key,
+                    new GpeditNodeInfo(GpeditNodeKind.WindowsSettingsChild, side) { PlaceholderResourceKey = key },
+                    IconKind.ClosedFolder));
             }
 
             _ = configuration.AddChild(windows);
