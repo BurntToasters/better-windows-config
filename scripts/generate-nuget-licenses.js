@@ -26,8 +26,8 @@ const DEFAULT_OUTPUT = path.join(REPO_ROOT, "artifacts", "notices", "THIRD-PARTY
 const RID_VALUES = ["win-x64", "win-arm64"];
 const PROJECTS = [
   { name: "Bwc.Hub", dir: "src/Bwc.Hub" },
-  { name: "Bwc.Regedit.App", dir: "src/Bwc.Regedit.App" },
-  { name: "Bwc.Gpedit.App", dir: "src/Bwc.Gpedit.App" },
+  { name: "Bwc.Regedit.App", dir: "src/Bwc.Regedit.App", flavorIsolated: true },
+  { name: "Bwc.Gpedit.App", dir: "src/Bwc.Gpedit.App", flavorIsolated: true },
   { name: "Bwc.Update", dir: "src/Bwc.Update" },
 ];
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice|third[-_ ]?party)/i;
@@ -37,7 +37,7 @@ function printHelp() {
   console.log(`Usage:
   node ${SCRIPT} [--rid win-x64|win-arm64] [--out <file>] [--help]
 
-Reads obj/project.assets.json of ${PROJECTS.map((p) => p.name).join(", ")} and writes the
+Reads project.assets.json of ${PROJECTS.map((p) => p.name).join(", ")} and writes the
 third-party notices for the packages that ship in the published app folder.
 
 Options:
@@ -298,7 +298,13 @@ export function generateNugetNotices({
     byKey.set(key, existing);
   };
   for (const project of PROJECTS) {
-    const assetsPath = path.join(root, project.dir, "obj", "project.assets.json");
+    const objDir = path.join(root, project.dir, "obj");
+    const assetCandidates = project.flavorIsolated
+      ? ["ship", "E2E", null].map((flavor) =>
+          path.join(objDir, ...(flavor ? [flavor] : []), "project.assets.json"),
+        )
+      : [path.join(objDir, "project.assets.json")];
+    const assetsPath = assetCandidates.find((candidate) => existsSync(candidate)) ?? assetCandidates[0];
     if (!existsSync(assetsPath)) {
       throw new Error(
         `${project.name}: ${path.relative(root, assetsPath)} is missing. Run node scripts/dotnet-build.js first, or dotnet restore.`,

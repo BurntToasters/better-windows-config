@@ -19,43 +19,83 @@ public static class PolicyListEntryRemoval
         ArgumentNullException.ThrowIfNull(oldEntries);
         ArgumentNullException.ThrowIfNull(finalEntries);
 
-        var removed = new List<ListEntry>();
+        if (list.ExplicitValue)
+        {
+            var keptNames = new HashSet<string?>(finalEntries.Count, StringComparer.OrdinalIgnoreCase);
+            for (var finalIndex = 0; finalIndex < finalEntries.Count; finalIndex++)
+            {
+                keptNames.Add(finalEntries[finalIndex].Name);
+            }
+
+            var removed = new List<ListEntry>();
+            for (var oldIndex = 0; oldIndex < oldEntries.Count; oldIndex++)
+            {
+                var old = oldEntries[oldIndex];
+                if (!keptNames.Contains(old.Name))
+                {
+                    removed.Add(old);
+                }
+            }
+
+            return removed;
+        }
+
+        if (list.ValuePrefix is not null)
+        {
+            var keptEntries = new HashSet<PrefixedEntry>(finalEntries.Count, PrefixedEntryComparer.Instance);
+            for (var finalIndex = 0; finalIndex < finalEntries.Count; finalIndex++)
+            {
+                var final = finalEntries[finalIndex];
+                var finalName = PolicyRules.ListEntryName(list, finalIndex, final);
+                keptEntries.Add(new PrefixedEntry(finalName, final.Data));
+            }
+
+            var removed = new List<ListEntry>();
+            for (var oldIndex = 0; oldIndex < oldEntries.Count; oldIndex++)
+            {
+                var old = oldEntries[oldIndex];
+                var oldName = old.Name ?? PolicyRules.ListEntryName(list, oldIndex, old);
+                if (!keptEntries.Contains(new PrefixedEntry(oldName, old.Data)))
+                {
+                    removed.Add(old);
+                }
+            }
+
+            return removed;
+        }
+
+        var keptData = new HashSet<string>(finalEntries.Count, StringComparer.Ordinal);
+        for (var finalIndex = 0; finalIndex < finalEntries.Count; finalIndex++)
+        {
+            keptData.Add(finalEntries[finalIndex].Data);
+        }
+
+        var plainRemoved = new List<ListEntry>();
         for (var oldIndex = 0; oldIndex < oldEntries.Count; oldIndex++)
         {
             var old = oldEntries[oldIndex];
-            var kept = list.ExplicitValue
-                ? finalEntries.Any(entry => string.Equals(entry.Name, old.Name, StringComparison.OrdinalIgnoreCase))
-                : list.ValuePrefix is not null
-                    ? IsPrefixedEntryKept(list, old, oldIndex, finalEntries)
-                    : finalEntries.Any(entry => string.Equals(entry.Data, old.Data, StringComparison.Ordinal));
-
-            if (!kept)
+            if (!keptData.Contains(old.Data))
             {
-                removed.Add(old);
+                plainRemoved.Add(old);
             }
         }
 
-        return removed;
+        return plainRemoved;
     }
 
-    private static bool IsPrefixedEntryKept(
-        ListElement list,
-        ListEntry old,
-        int oldIndex,
-        IReadOnlyList<ListEntry> finalEntries)
-    {
-        var oldName = old.Name ?? PolicyRules.ListEntryName(list, oldIndex, old);
-        for (var finalIndex = 0; finalIndex < finalEntries.Count; finalIndex++)
-        {
-            var final = finalEntries[finalIndex];
-            var finalName = PolicyRules.ListEntryName(list, finalIndex, final);
-            if (string.Equals(finalName, oldName, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(final.Data, old.Data, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
+    private readonly record struct PrefixedEntry(string Name, string Data);
 
-        return false;
+    private sealed class PrefixedEntryComparer : IEqualityComparer<PrefixedEntry>
+    {
+        public static PrefixedEntryComparer Instance { get; } = new();
+
+        public bool Equals(PrefixedEntry left, PrefixedEntry right) =>
+            StringComparer.OrdinalIgnoreCase.Equals(left.Name, right.Name)
+            && StringComparer.Ordinal.Equals(left.Data, right.Data);
+
+        public int GetHashCode(PrefixedEntry entry) =>
+            HashCode.Combine(
+                StringComparer.OrdinalIgnoreCase.GetHashCode(entry.Name),
+                StringComparer.Ordinal.GetHashCode(entry.Data));
     }
 }

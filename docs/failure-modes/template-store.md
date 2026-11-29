@@ -95,7 +95,7 @@ code, the path and a detail.
 | --- | --- | --- | --- |
 | D1 | Write order | A half imported template | The ADML is written first, then the ADMX. A template is loaded only through its ADMX, so a crash after the first write leaves an orphan ADML that nothing loads. |
 | D2 | Every file write | A torn file | A temp file in the same folder with `CreateNew` and no sharing, flushed to disk, then moved into place (`File.Move` for a new file, `File.Replace` for an existing one). A temp file is deleted when the write fails. |
-| D3 | The ADMX write fails after the ADML was written | A partial copy | The ADML that this call created is removed again. A remove that fails is reported in the exception detail, and the leftover ADML is harmless (D1). An ADML that existed before the call is never removed. |
+| D3 | The ADMX write fails after the ADML was written | A partial copy or a replaced orphan | A newly written ADML is removed, and an ADML that existed before the call is restored byte for byte. A rollback failure is reported with its path. |
 | D4 | The target is held open by another process (an MMC session, a virus scanner) | A failed replace | Reason `InUse` (Win32 32 or 33), the temp file is removed, the old file is untouched. |
 | D5 | The target is read-only | A refused replace | Reason `AccessDenied`. The attribute is never cleared. |
 | D6 | The target name is a folder | A move onto a folder | Reason `Io`, nothing changed, the ADML rolled back (D3). |
@@ -104,8 +104,8 @@ code, the path and a detail.
 | D9 | A culture name with a separator or `..` | A write outside the store | The culture must be a single safe name segment, else `UnsafeName`. |
 | D10 | The store is replaced by a junction between the check and the write | A write through a link | The reparse check runs again right before each write (A5). The window between that check and the write is a known gap that the protected ACL closes: only administrators can swap a folder inside the store. |
 | D11 | The write needs a language folder that does not exist | A failure | The folder is created with the same protected DACL. |
-| D12 | A second process imports at the same time | Two writers on one file | The second replace waits for no one: a move onto an existing file fails (`InUse` or `Io`) and the temp is removed. No lock is taken. |
-| D13 | Cancellation during the copy | A half write | The token is checked before the first write only. A write that started finishes or rolls back. |
+| D12 | Concurrent operations target one store | Interleaved ADML and ADMX, an import passing a stale duplicate check, or a reader seeing half a pair | Operations against the same normalized store root are serialized across writer, importer and source-loader instances with a protected global mutex. Its owner and access list follow the same protected ACL rules as the store, and the lock covers check, write, verification, rollback and removal across processes and Windows sessions. |
+| D13 | Cancellation before or after the pair is copied | A half import remains after cancellation | Cancellation before writing leaves the store untouched. Cancellation during verification rolls back this call's ADMX and restores or removes only this call's ADML; it is then rethrown as cancellation. |
 
 ## E. Remove
 
@@ -113,7 +113,7 @@ code, the path and a detail.
 | --- | --- | --- | --- |
 | E1 | The namespace is not in the store (system only, or unknown) | Deleting a system file | `NotImported`. The writer has no way to name a system path. |
 | E2 | Another imported template uses this namespace | A dependent that no longer links | `UsedByTemplate` with the dependent file, and nothing is deleted. |
-| E3 | The ADMX is removed, then an ADML delete fails | A half removal | The ADMX goes first, so the template is gone from the set. A failed ADML delete is reported and the orphan is harmless. |
+| E3 | The ADMX is removed, then an ADML delete fails | A half removal with inaccurate feedback | The ADMX goes first, so the template is gone from the set. The failure reports the locked ADML and the paths already removed. A later `RemoveFile` call retries matching orphan ADML cleanup. |
 | E4 | The template has ADMLs in several language folders | One left behind | Every direct language folder is searched for `<name>.adml`. A language folder that is a reparse point is skipped, never followed. |
 | E5 | The ADMX is open in another process | A failed delete | Reason `InUse`. |
 | E6 | The file name from the caller has a separator or `..` | A delete outside the store | `UnsafeName`, same checks as D8. |
@@ -195,3 +195,26 @@ parsed. A source that cannot be shown to be the parsed one is refused with `Sour
 | I8 | The F16 tests need to change a file between two reads that happen inside `Check` | A race test would be flaky | `TemplateImport` gets an internal constructor `TemplateImport(TemplateSources, Action<TemplateImportStage>)` (visible to `Bwc.Policy.Tests`). The observer is called with `AdmxRead` right after the chosen ADMX was read and before the load starts, and with `Loaded` right after the load returned and before any later read. Each is called once per `Check`, and `Import` calls `Check` once. The seam changes no behavior and is not public. Written here as the contract, because a test that cannot see its stages fails for a wrong reason: every test asserts the two stages first. |
 | I9 | `Check` has to refuse a folder over the cap while the source is also being replaced | Two refusals of one check | The cap is checked first. Only one problem, `SourceFolderTooLarge`, is returned. |
 | I10 | The cap is checked on a folder whose listing fails (access denied, vanished) | A crash instead of a typed refusal | `SourceUnreadable` with the HRESULT (C7), as today. The cap never throws. |
+
+## J. Recovery and concurrent store operations (0.2.1)
+
+The 0.2.0 published-store audit at `artifacts/published-020-audit/template-results.json` found that replacing an existing
+orphan ADML and then failing the ADMX write changes the old bytes, and that a partial removal can delete the ADMX while
+returning no removed paths. Recovery is scoped to the files this operation owns; protected folder checks and ACL rules
+remain in force.
+
+| ID | Case | Risk | Handling |
+| --- | --- | --- | --- |
+| J1 | The ADML exists before import and the later ADMX write fails | The existing ADML is overwritten by a failed import | Restore the pre-call ADML bytes. A new ADML is removed. Rollback errors retain their own file path and typed reason. |
+| J2 | Cancellation occurs after pair writes but while the store is verified | Cancellation leaves an imported or half-imported pair behind | Roll back the ADMX and restore or remove only the ADML this call changed, then rethrow `OperationCanceledException`. Cancellation before writes makes no changes. |
+| J3 | The ADMX delete succeeds and one ADML is held open | The result says no files were removed even though the ADMX is gone | Return all successfully removed paths alongside the `WriteFailed` for the locked ADML. |
+| J4 | A retry follows a partial remove, after the ADMX is gone | The matching orphan ADML cannot be removed because `RemoveFile` says `NotImported` | `RemoveFile` retries matching ADML files in safe direct language folders. A retry reports paths actually deleted; unrelated template files remain. |
+| J5 | A template has matching ADMLs in several languages and unrelated files beside them | Cleanup deletes another template's files or leaves owned language files | Remove matching ADMLs only, skip reparse folders, preserve unrelated languages and file names, and report each deleted path. |
+| J6 | Two or more importer, writer, remove or load calls target the same store concurrently, including from separate processes or Windows sessions | Duplicate checks race, pairs interleave, or a read observes a partial pair | Serialize operations by normalized store root with a protected global mutex and an in-process gate. Keep the store ACL checks inside the serialized operation; reject a pre-existing mutex whose owner or access list is outside those rules. |
+| J7 | An existing ADMX or ADML is oversized when a writer needs a rollback snapshot | Recovery reads an unbounded file into memory | Check the file length before allocating a snapshot and refuse files above `AdmxLimits.MaxFileBytes` (16 MiB). |
+| J8 | A standard-token process reads a missing store with the ship ACL | Passive inspection fails while trying to create a mutex owned by Administrators (Win32 1307) | `Load`, `InspectStore` and `Check` remain passive reads and do not acquire the writer mutex. `Import` repeats the check after acquiring the mutex before writing. |
+| J9 | A writer waits behind a hung or long-running store transaction | The caller waits indefinitely or ignores cancellation | Bound both in-process and interprocess lock waits to 10 seconds. Return typed `LockTimeout` on expiry and `LockCancelled` when cancellation arrives while waiting; no store files change. |
+
+Regression coverage uses real private temporary stores and current-user ACL rules. The repeatable result artifact is
+`artifacts/template-store-recovery/template-results.json`; it records operation results and relative file paths without
+using the machine's system template folder.

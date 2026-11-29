@@ -1,6 +1,6 @@
 # Local Group Policy Editor templates failure modes
 
-Scope: piece G6 of release 0.2.0. In `src/Bwc.Gpedit`: the Add/Remove Templates dialog (Action > Add/Remove Templates, present
+Scope: piece G6 of release 0.2.0 and the actionable template notice in 0.2.1. In `src/Bwc.Gpedit`: the Add/Remove Templates dialog (Action > Add/Remove Templates, present
 only at the Administrative Templates node), the template import over `Bwc.Policy.Store.TemplateImport`, the removal of an imported
 template, the reload of the tree and lists after the dialog closes, the shadowed state of an import, and the load-error list
 (finding G6-1: `GpeditModel.Problems` is recorded and never shown). The engine rules (the import checks C1 to C22, the copy D, the
@@ -36,15 +36,17 @@ Everything here is a decision of this file where the captures are silent. Each o
   box at start when any template fails, once, with an OK button. BWC shows no box at start. A modal box at start would block the
   window for every reader of the editor (the tests, a screen reader user who only wants the templates that loaded) and the
   failure is better kept than dismissed. Two places instead: a status bar notice (a pane, `StatusBar.Pane2`, with the number of
-  problems, present only while there is at least one) and the Problems list in the Add/Remove Templates dialog (section 10). The
-  notice appears when the load that found problems finishes and again after every reload that still finds them; it does not
-  re-appear when a node is selected, because it is a pane and not an event (the point of DLG-122 is kept: the user is not
-  interrupted again).
+  actionable problems, present only while there is at least one) and the complete Problems list in the Add/Remove Templates
+  dialog (section 10). Every recorded problem remains in that list. The notice appears when the load that found actionable
+  problems finishes and again after every reload that still finds them; it does not re-appear when a node is selected, because
+  it is a pane and not an event (the point of DLG-122 is kept: the user is not interrupted again).
 - **One bad template does not hide the rest (declared difference).** Classic refuses the file it cannot load and shows none of its
   content, and the others show. BWC does the same, and records every problem, so the list can show all of them.
-- **A template with an undefined using loads and is listed (declared difference from VIEW-039).** Classic loads it with no box.
-  The engine records `UndefinedUsing` and keeps the file (`BadTemplateTests`), so BWC lists the problem and shows the category and
-  the policy. The notice counts it. The user can decide to keep this or to hide it (open for the audit).
+- **Tolerated link diagnostics in loaded system templates do not make the default notice actionable.** The Problems list always
+  retains every diagnostic. For loaded system-source ADMX files only, `UndefinedUsing`, `UndefinedCategory` and
+  `UndefinedSupportedOn` do not contribute to the status count. Imported templates with these same failures remain actionable
+  because the imported files are user managed. `UndefinedPrefix`, `MissingCategory`, other file failures and store failures
+  remain actionable for both sources.
 - **The reason column is the engine code (open).** A problem row shows the engine's failure code name verbatim (`MalformedXml`,
   `MissingAdml`, `DtdProhibited`, `MissingAttribute`, `UndefinedString`, `DuplicatePolicy`, `InvalidAttributeValue`,
   `UndefinedUsing`) and the engine's detail. User wording per code is a later string pass; the tests read the code names, so a
@@ -91,13 +93,13 @@ New automation ids (in the style of the existing ones):
 | --- | --- |
 | `MenuCommand_2007` | Add/Remove Templates in the Action popup (command id 2007, continuing the G5 ids 2004 to 2006); label starts `Add/Remove Templates` |
 | `TasksCommand_2007` | the same command inside the tasks submenu at the Administrative Templates node |
-| `StatusBar.Pane2` | the template problem notice; it exists and has a name only while there is at least one template problem; its name contains the number of problems as digits |
+| `StatusBar.Pane2` | the actionable template problem notice; it exists only while there is at least one actionable problem and its name contains that count |
 | `GpeditTemplates` | the root of the Add/Remove Templates dialog (its own top level window of the editor process, modal over the editor) |
-| `GpeditTemplates.List` | the list of imported templates; one `ListItem` per file of the store, named by the file name (`Imp.admx`); the item help text is `Namespace=<namespace>;Status=<Loaded, Shadowed or NotLoaded>;` (the namespace is empty for a file that does not load) |
+| `GpeditTemplates.List` | the list of imported templates; one `ListItem` per ADMX and one recovery row per safe orphan ADML without an ADMX, named by the ADMX file name (`Imp.admx`); the item help text is `Namespace=<namespace>;Status=<Loaded, Shadowed or NotLoaded>;` (the namespace is empty for a file that does not load) |
 | `GpeditTemplates.Add`, `.Remove`, `.Close` | the three buttons; Remove is enabled only while a list row is selected |
 | `GpeditTemplates.Problems` | the load-error list in the dialog; one `ListItem` per recorded template problem, named by the file name (or the folder name, or empty when no path is known); the item help text is `Code=<engine code>;Detail=<engine detail>;Kind=<TemplateFailure, TemplateStore or LoadException>;` |
 | `GpeditTemplateDetails` | the details box (DLG-034, DLG-116): its own top level window over the dialog |
-| `GpeditTemplateDetails.Text` | its text; one line per problem of a refused Add or Remove: `<ProblemCode>[/<load code>] <file name> <detail>`, for example `LoadFailed/MalformedXml BwcMalformedXml.admx` |
+| `GpeditTemplateDetails.Text` | its text; one line per problem of a refused Add or Remove: `<ProblemCode>[/<load code>] <file name> <detail>`, for example `LoadFailed/MalformedXml BwcMalformedXml.admx`; after a partial removal it also lists the relative paths already removed |
 | `GpeditTemplateDetails.Close` | its Close button; Enter and Escape also close it |
 
 The file picker of Add is the COM common item dialog that the Registry Editor uses (`file-dialogs.md`): the tests drive it with
@@ -215,6 +217,7 @@ The details box text is one line per problem: `<ProblemCode>[/<load code>] <file
 - A removed template cannot be imported again.
 
 Handling: Remove calls `Remove` (by namespace) for a file that loaded and `RemoveFile` (by name) for a file that did not.
+If an ADML delete fails after the ADMX is gone, the dialog reports the failed file and lists the relative paths already removed. Retrying Remove on the remaining row cleans matching orphan ADML files while preserving other templates.
 Check: `Gpedit_Import_Remove_Template` (`addOne`, `addTwo`, `listOrdered`, `remove`, `removed.row`, `removed.storeOnlyTwo`, `removed.noDetails`,
 `removed.removeDisabled`, `removed.otherKept`, `removed.reload`, `removed.templates`, `removed.treeLost`, `removed.treeKept`,
 `removed.importAgain`, `again.reload`), `Gpedit_Import_Remove_BrokenFile` (`import`, `imported.reload`, `broken.row`,
@@ -299,16 +302,19 @@ template). What loads and what is reported, for the engine and therefore for BWC
   of a refused import adds the sentence of the loader code after the code line. BWC wording: classic's own texts are about
   parse errors in .adm and .admx files and are not the same set of causes.
 
-Handling: `GpeditModel.Problems` of kinds `TemplateFailure`, `TemplateStore` and `LoadException` feed the notice (count) and the
-Problems list (one row each); the sandbox and policy-file problems (kinds `StorePolicy`, `PolicyFile`, `CommentFile`,
+Handling: `GpeditModel.Problems` of kinds `TemplateFailure`, `TemplateStore` and `LoadException` feed the complete Problems list
+(one row each). The notice counts each of these except `UndefinedUsing`, `UndefinedCategory` and `UndefinedSupportedOn` from a
+loaded system-source template; the same errors from imports still count. The sandbox and policy-file problems (kinds `StorePolicy`, `PolicyFile`, `CommentFile`,
 `VersionFile`) are not template problems and are not in the list. Check: `Gpedit_Templates_LoadErrors_BoxCases`
 (`notice`, `noticeCount`, `noModalBox`, `tree.good`, `tree.noBadCategory`, `policyCount`, `goodPolicies`, `opens`, `list.count`,
 `list.noDuplicates`, `list.kind`, `list.<case>`, `sentence.<case>`, `list.storeEmpty`, `noReload`),
-`Gpedit_Templates_LoadErrors_UndefinedUsing` (`notice`, `tree.category`, `policy.row`, `policy.opens`, `list.count`, `list.code`,
+`Gpedit_Templates_LoadErrors_UndefinedUsing` (`notice.suppressed`, `problem.count`, `tree.category`, `policy.row`, `policy.opens`, `list.count`, `list.code`,
 `list.sentence`, `list.detail`), `Gpedit_Templates_LoadErrors_AttributeCases` (`notice`, `tree.noCategory`, `list.count`, `list.<case>`, `sentence.<case>`),
 `Gpedit_Templates_Notice_ClearsAndReturns` (`clean.noNotice`, `added.refreshed`, `added.notice`, `added.list`, `removed.refreshed`,
 `removed.noNotice`, `removed.list`, `again.refreshed`, `again.notice`, `afterReload.list`), `Gpedit_Templates_Notice_NotAnEvent`
-(`shown`, `<node>.same`, `goodRows`, `noReloadStarted`).
+(`shown`, `<node>.same`, `goodRows`, `noReloadStarted`), and `Gpedit_Templates_Notice_ActionableProblems` (`system.notice`,
+`system.problemCount`, `system.list`, `import.added`, `import.reload`, `refresh`, `mixed.notice`, `mixed.problemCount`, `mixed.list`;
+its fixture writes `gpedit-templates-notice-actionable.json` and a screenshot).
 
 ## 11. A failed reload loses the last good model
 

@@ -199,6 +199,22 @@ changed after OK.
   a plain empty value and an explicit empty name are refused; an explicit name-only row is accepted and shown again when Show
   Contents reopens. Enter on the untouched trailing row accepts a valid list and Escape cancels.
 
+Large Show Contents grids have additional failure modes: a 4,000-row list eagerly creates every Grid and TextBox before the
+modal is shown, blocking the editor; recycling a visible row can leave another row's text, read-only state, focus color, or UIA
+id/name on the control; a cell edit can be lost if its row is recycled; row insertion/deletion can leave realized cell indexes
+stale; `Rows` can accidentally return only visible rows and drop offscreen data on OK; the trailing new row can be duplicated or
+lost; keyboard movement can stop at the viewport edge; and validation of a duplicate offscreen row can fail to scroll its cell
+into view and focus it. Keep the full row data in the grid model, virtualize only the cell controls, refresh every recycled cell
+from its row model and current index, and route keyboard moves and validation focus through the logical row indexes. The E2E
+large-list case confirms the 4,000-row data, a bounded number of realized UIA cells, successful Show Contents opening,
+editing/deletion, Apply, and a full 3,999-row reopen within measured time bounds.
+
+The 4,000-row GUI subsection passed at 144 DPI (scale 1.5): Show Contents opened in 305 ms with 20 realized edit
+controls; deleting the middle row produced 3,999 entries and Apply completed in 295 ms; reopening retained the expected
+first, shifted, and final values. The measurements are recorded in `artifacts/e2e/visual/gpedit/gpedit-gpedit-options-list.json`.
+All checks for `Gpedit_Options_List` passed in filtered run `20261128T100733Z-2abd448d`, recorded in
+`artifacts/e2e/result-win-x64-e2e-20261128T100733Z-2abd448d.json`.
+
 ## 10. Removed entries of an additive list
 
 Failure mode: `ListValue.Removed` is empty, so the engine cannot remove the entry the user deleted from an additive list and the
@@ -215,10 +231,25 @@ Treating an empty `valuePrefix` as absent also picks the wrong duplicate compare
   `ShowContentsDialog` uses the prefix-presence check when choosing its duplicate comparer. The writer still removes an old value
   only if its current data matches the old row, so a concurrent edit is retained. After a successful Apply the base is the new
   snapshot, so a second Apply is stable.
-- E2E: `Gpedit_Options_List` seeds `Pol_List_Additive` Enabled with three entries, deletes the middle one in Show Contents,
-  presses Apply and reads `V.AdditiveList` (two entries, one removed, the removed one is the deleted one), and the reopened
-  dialog shows two entries. `PolicyListInstructionTests` additionally checks first and middle deletion, reorder, duplicate data,
-  empty prefix, explicit and unprefixed compatibility, concurrent modification, repeated Apply, and a Registry.pol roundtrip.
+- E2E: `Gpedit_Options_List` seeds `Pol_List_Additive` Enabled with three entries, reorders and cancels, then deletes the
+  middle row, presses Apply, and reopens with the removed value gone. It also seeds 4,000 User-side `Pol_List_ValuePrefix`
+  rows, opens Show Contents, deletes a row, applies, and reopens with the remaining 3,999 rows. `PolicyListInstructionTests`
+  additionally checks first and middle deletion, reorder, duplicate data, empty prefix, explicit and unprefixed compatibility,
+  concurrent modification, repeated Apply, and a Registry.pol roundtrip.
+
+Large-list removal has additional failure modes: keeping the old nested scan leaves removal quadratic, so 4,000 rows allocate
+hundreds of megabytes and stall the dialog; indexing only one side can still make membership quadratic; using a single
+case-sensitive comparer changes explicit names and prefixed stored names; folding data case changes the exact data check;
+including data in explicit identity removes entries whose names still exist but whose values were edited; omitting data from
+prefixed identity retains an old row after its value changed; deriving a prefixed old name for a non-null stored name changes
+the identity of a row; failing to derive the old name only when it is null changes fallback behavior; treating null and empty
+explicit names as equal changes the existing `string.Equals` result; and returning indexed rows instead of old snapshot rows
+changes removal order and can lose the original name casing. The regression covers those identities and measures the actual
+current `Bwc.Policy.dll` from the test host's output for the selected platform (x64 or ARM64), loading the
+`Pol_List_ValuePrefix` fixture and measuring identical `ItemN=value-N` snapshot and final rows at 100, 1,000, 2,000 and 4,000
+entries. The current assembly's semantic and allocation checks always run. Setting `BWC_POLICY_BASELINE_DLL` to a prior policy
+assembly adds the optional old-versus-current allocation comparison. `artifacts/policy-list-0.2.1/list-benchmark.json` records
+the measured row inputs, their hashes, assembly hashes and results.
 
 ## 11. An ampersand becomes a mnemonic
 

@@ -1,8 +1,8 @@
 <Project>
 
   <PropertyGroup>
-    <Version>0.2.0</Version>
-    <FileVersion>0.2.0.0</FileVersion>
+    <Version>0.2.1</Version>
+    <FileVersion>0.2.1.0</FileVersion>
     <Company>Better Windows Config</Company>
     <Product>Better Windows Config</Product>
     <Copyright>Copyright (c) Better Windows Config contributors</Copyright>
@@ -18,6 +18,16 @@
 
   <PropertyGroup>
     <BwcFlavor Condition="'$(BwcFlavor)' == ''">ship</BwcFlavor>
+  </PropertyGroup>
+
+  <!--
+    These apphosts embed different manifests per flavor. Split both intermediate and output roots before SDK path
+    resolution so concurrent or incremental ship/E2E builds cannot reuse or copy the other flavor's apphost.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bwc.Gpedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Regedit.App'">
+    <BaseIntermediateOutputPath>obj\$(BwcFlavor)\</BaseIntermediateOutputPath>
+    <BaseOutputPath>bin\$(BwcFlavor)\</BaseOutputPath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <!-- E2E build flavor: never signed or released. Enables the registry sandbox switch. -->

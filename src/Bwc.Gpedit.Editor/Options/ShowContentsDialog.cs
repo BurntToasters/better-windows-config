@@ -235,7 +235,14 @@ internal sealed class ShowContentsDialog : ClassicDialog
         finally
         {
             _messageOpen = false;
-            _ = (row < 0 ? (Control)_grid : _grid.CellAt(row, column)).Focus(FocusState.Programmatic);
+            if (row < 0)
+            {
+                _ = _grid.Focus(FocusState.Programmatic);
+            }
+            else
+            {
+                await _grid.FocusCellAsync(row, column, FocusState.Programmatic);
+            }
         }
     }
 

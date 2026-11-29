@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.0/BetterWindowsConfig-0.2.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.0/BetterWindowsConfig-0.2.0-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.1/BetterWindowsConfig-0.2.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.1/BetterWindowsConfig-0.2.1-win-arm64-setup.exe) | | |
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -16,6 +16,16 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.2.1:`
+
+- **Local Group Policy Editor:** The status-bar template notice counts actionable failures. Tolerated unresolved references in loaded system templates remain in the complete Problems list without raising the default notice; the same problems in imported templates, and file or store errors, still raise it.
+- **Local Group Policy Editor:** Tree expansion keeps row order, focus, selection, and neighboring subtrees stable during repeated and overlapping large expansions.
+- **Local Group Policy Editor:** A 4,000-row value-prefix list opens in Show Contents with virtualized cells, supports edit/delete and Apply, and reopens with all 3,999 remaining rows; list removal stays within the measured allocation bound.
+- **Local Group Policy Editor:** Categories with the same caption keep distinct navigation and per-category sort state across refresh, filtering, history, and restart. Ambiguous legacy caption sorts are ignored.
+- **Local Group Policy Editor:** Failed or canceled template imports roll back files written by the current import, remove new language files, and restore any pre-existing orphan language file.
+- **Local Group Policy Editor:** Template removal reports paths deleted before a partial failure and can retry cleanup of matching orphan ADML files without touching other templates.
+- **Build:** Ship and E2E apphosts keep their expected embedded manifests through four alternating x64 publishes (E2E, ship, E2E, ship).
 
 ## Changes in `v0.2.0:`
 
@@ -43,7 +53,7 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
   - Ctrl+P, Ctrl+F10, Ctrl+F5, and Ctrl+Alt+Shift+F7 are not bound.
 - Writing policies on Windows Home and on non-English Windows was simulated only. It has not been verified on real machines.
 
-### Unreleased
+### Fixes included in 0.2.0
 
 - **Updater:** Refusals relaunch the Hub from the helper's own folder at the shell's integrity level; an elevated helper never starts an elevated Hub.
 - **Core:** Elevated file access, enumeration, and child creation use the held resolved path even if an ancestor junction is retargeted.

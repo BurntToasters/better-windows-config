@@ -19,22 +19,7 @@
     <ApplicationManifest>app.e2e.manifest</ApplicationManifest>
   </PropertyGroup>
 
-  <!--
-    The apphost and merged manifest in obj are shared by both flavors. The SDK does not rebuild them
-    when only the manifest selection changes, so an E2E build could leave asInvoker in ship. Drop them
-    when the flavor changes.
-  -->
-  <Target Name="BwcDropFlavorManifestOutputs" BeforeTargets="PrepareForBuild">
-    <PropertyGroup>
-      <BwcFlavorStampFile>$(IntermediateOutputPath)bwc-flavor.txt</BwcFlavorStampFile>
-    </PropertyGroup>
-    <ReadLinesFromFile File="$(BwcFlavorStampFile)" Condition="Exists('$(BwcFlavorStampFile)')">
-      <Output TaskParameter="Lines" PropertyName="BwcPreviousFlavor" />
-    </ReadLinesFromFile>
-    <RemoveDir Directories="$(IntermediateOutputPath)Manifests" Condition="'$(BwcPreviousFlavor)' != '$(BwcFlavor)'" />
-    <Delete Files="$(IntermediateOutputPath)apphost.exe" Condition="'$(BwcPreviousFlavor)' != '$(BwcFlavor)'" />
-    <WriteLinesToFile File="$(BwcFlavorStampFile)" Lines="$(BwcFlavor)" Overwrite="true" WriteOnlyWhenDifferent="true" />
-  </Target>
+  <!-- Directory.Build.props gives each flavor its own obj and bin roots, including apphost and merged manifests. -->
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" />

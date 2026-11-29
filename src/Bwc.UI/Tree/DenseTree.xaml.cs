@@ -82,6 +82,9 @@ public sealed class TreeNodeContextRequestedEventArgs : EventArgs
 public sealed partial class DenseTree : UserControl
 {
     private const int ExpandChunkSize = 500;
+#if BWC_E2E
+    private const string E2ETreeExpandChunkDelayVariable = "BWC_E2E_TREE_EXPAND_CHUNK_DELAY_MS";
+#endif
     private const long TypeAheadWindowMs = 1000;
     private const int MaxTypeAheadLength = 32;
     private const double MinimumLabelVisibleDip = 40;
@@ -182,7 +185,7 @@ public sealed partial class DenseTree : UserControl
         var visible = new List<TreeNode>();
         foreach (var root in _roots)
         {
-            root.Depth = 0;
+            root.RebaseDepth(0, parent: null);
             visible.Add(root);
             if (root.IsExpanded)
             {
@@ -649,15 +652,27 @@ public sealed partial class DenseTree : UserControl
                 }
 
                 var count = Math.Min(ExpandChunkSize, visible.Count - offset);
-                var chunk = visible.GetRange(offset, count);
-                var index = _rows.IndexOfNode(node);
-                if (index < 0)
+                var chunk = new List<TreeNode>(count);
+                for (var i = offset; i < offset + count; i++)
                 {
-                    return;
+                    TreeNode candidate = visible[i];
+                    if (_rows.IndexOfNode(candidate) < 0 && IsVisibleInExpandedSubtree(node, candidate))
+                    {
+                        chunk.Add(candidate);
+                    }
                 }
 
-                _rows.InsertRangeNotify(index + 1 + offset, chunk);
-                UpdateHelpText();
+                if (chunk.Count > 0)
+                {
+                    var insertIndex = FindChunkInsertionIndex(node, visible, offset + count);
+                    if (insertIndex < 0)
+                    {
+                        return;
+                    }
+
+                    _rows.InsertRangeNotify(insertIndex, chunk);
+                    UpdateHelpText();
+                }
 
                 if (offset + count < visible.Count)
                 {
@@ -708,15 +723,90 @@ public sealed partial class DenseTree : UserControl
         ExpandFailed?.Invoke(this, new TreeNodeErrorEventArgs(node, exception));
     }
 
-    private Task YieldToDispatcherAsync()
+    private async Task YieldToDispatcherAsync()
     {
+#if BWC_E2E
+        int delayMilliseconds = E2ETreeExpandChunkDelayMilliseconds();
+        if (delayMilliseconds > 0)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(delayMilliseconds)).ConfigureAwait(true);
+            return;
+        }
+#endif
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!DispatcherQueue.TryEnqueue(() => completion.TrySetResult(true)))
         {
             completion.TrySetResult(true);
         }
 
-        return completion.Task;
+        await completion.Task.ConfigureAwait(true);
+    }
+
+#if BWC_E2E
+    private static int E2ETreeExpandChunkDelayMilliseconds()
+    {
+        return int.TryParse(
+            Environment.GetEnvironmentVariable(E2ETreeExpandChunkDelayVariable),
+            NumberStyles.None,
+            CultureInfo.InvariantCulture,
+            out int delayMilliseconds)
+            ? Math.Clamp(delayMilliseconds, 0, 2000)
+            : 0;
+    }
+#endif
+
+    private int FindChunkInsertionIndex(TreeNode node, IReadOnlyList<TreeNode> visible, int nextOffset)
+    {
+        for (var i = nextOffset; i < visible.Count; i++)
+        {
+            TreeNode candidate = visible[i];
+            if (!IsVisibleInExpandedSubtree(node, candidate))
+            {
+                continue;
+            }
+
+            int candidateIndex = _rows.IndexOfNode(candidate);
+            if (candidateIndex >= 0)
+            {
+                return candidateIndex;
+            }
+        }
+
+        int nodeIndex = _rows.IndexOfNode(node);
+        if (nodeIndex < 0)
+        {
+            return -1;
+        }
+
+        int end = nodeIndex + 1;
+        while (end < _rows.Count && _rows[end].Depth > node.Depth)
+        {
+            end++;
+        }
+
+        return end;
+    }
+
+    private static bool IsVisibleInExpandedSubtree(TreeNode ancestor, TreeNode candidate)
+    {
+        if (!ancestor.IsExpanded)
+        {
+            return false;
+        }
+
+        TreeNode? current = candidate;
+        while (!ReferenceEquals(current, ancestor))
+        {
+            TreeNode? parent = current?.Parent;
+            if (parent is null || !parent.IsExpanded)
+            {
+                return false;
+            }
+
+            current = parent;
+        }
+
+        return true;
     }
 
     private static void CollectVisible(TreeNode node, List<TreeNode> destination)

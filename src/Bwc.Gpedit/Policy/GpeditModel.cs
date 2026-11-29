@@ -37,14 +37,20 @@ internal enum GpeditProblemKind
 }
 
 /// <summary>
-/// One recorded read problem. The template ones are counted in the status bar and listed in the Add/Remove Templates
-/// dialog.
+/// One recorded read problem. Template problems stay in the Add/Remove Templates dialog; only actionable ones are counted
+/// in the status bar.
 /// </summary>
 /// <param name="Kind">The kind.</param>
 /// <param name="Path">The file or folder, or an empty string.</param>
 /// <param name="Detail">The reason code or message, without user-facing wording.</param>
 /// <param name="Message">The engine's own detail of a template failure (a namespace, a name, an HRESULT), or empty.</param>
-internal sealed record GpeditProblem(GpeditProblemKind Kind, string Path, string Detail, string Message = "");
+/// <param name="SuppressFromNotice">True only for a tolerated unresolved reference in a loaded system template.</param>
+internal sealed record GpeditProblem(
+    GpeditProblemKind Kind,
+    string Path,
+    string Detail,
+    string Message = "",
+    bool SuppressFromNotice = false);
 
 /// <summary>
 /// Everything the tree and the list read: the linked templates, one snapshot of the policy object and the problems found
@@ -294,7 +300,13 @@ internal sealed class GpeditModel
 
             foreach (TemplateFailure failure in result.Set.Failures)
             {
-                problems.Add(new GpeditProblem(GpeditProblemKind.TemplateFailure, failure.FilePath, failure.Code.ToString(), failure.Detail));
+                bool suppressFromNotice = IsToleratedSystemReference(result.Set, failure);
+                problems.Add(new GpeditProblem(
+                    GpeditProblemKind.TemplateFailure,
+                    failure.FilePath,
+                    failure.Code.ToString(),
+                    failure.Detail,
+                    suppressFromNotice));
             }
 
             return result.Set;
@@ -310,6 +322,19 @@ internal sealed class GpeditModel
             return TemplateSet.Empty;
         }
     }
+
+    /// <summary>
+    /// System-source ADMX files can contain tolerated unresolved namespace, category and supported-on references. Keep
+    /// those diagnostics in Problems for inspection, but do not make a loaded system template look broken in the default
+    /// status notice. The import store is user managed, so the same failures remain actionable there.
+    /// </summary>
+    private static bool IsToleratedSystemReference(TemplateSet templates, TemplateFailure failure) =>
+        (failure.Code is TemplateFailureCode.UndefinedUsing
+            or TemplateFailureCode.UndefinedCategory
+            or TemplateFailureCode.UndefinedSupportedOn)
+        && templates.Files.Any(file =>
+            file.SourceIndex == TemplateSources.SystemSourceIndex
+            && string.Equals(file.AdmxPath, failure.FilePath, StringComparison.OrdinalIgnoreCase));
 
     private static GpoSnapshot? OpenStore(GpeditStoreChoice choice, List<GpeditProblem> problems, CancellationToken cancellationToken)
     {

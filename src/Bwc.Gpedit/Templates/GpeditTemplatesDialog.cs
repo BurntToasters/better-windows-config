@@ -235,7 +235,13 @@ internal sealed class GpeditTemplatesDialog : ClassicDialog
         UpdateButtons();
         if (result.Problems.Count > 0)
         {
-            await ShowDetailsAsync(GpeditTemplateStore.FormatProblems(result.Problems));
+            string details = GpeditTemplateStore.FormatProblems(result.Problems);
+            if (result.RemovedPaths.Count > 0)
+            {
+                details += "\r\n" + _store.FormatRemovedFiles(result.RemovedPaths);
+            }
+
+            await ShowDetailsAsync(details);
         }
     }
 

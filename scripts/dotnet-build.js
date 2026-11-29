@@ -26,8 +26,8 @@ const FLAVORS = new Set(["ship", "e2e"]);
 
 const PROJECTS = [
   { name: "Bwc.Hub", project: "src/Bwc.Hub/Bwc.Hub.csproj" },
-  { name: "Bwc.Regedit.App", project: "src/Bwc.Regedit.App/Bwc.Regedit.App.csproj" },
-  { name: "Bwc.Gpedit.App", project: "src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj" },
+  { name: "Bwc.Regedit.App", project: "src/Bwc.Regedit.App/Bwc.Regedit.App.csproj", flavorIsolated: true },
+  { name: "Bwc.Gpedit.App", project: "src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj", flavorIsolated: true },
   // NativeAOT: published into its own folder, never the shared one (update-elevation.md HN25).
   { name: "Bwc.Update", project: "src/Bwc.Update/Bwc.Update.csproj", staged: true },
 ];
@@ -48,9 +48,10 @@ folder (a publish with -o set to the shared folder deleted the Hub's runtime fil
 After every project the folder must still hold hostfxr.dll, hostpolicy.dll, coreclr.dll,
 System.Private.CoreLib.dll and BetterWindowsConfig.runtimeconfig.json, or the build fails.
 
-Before each project publishes, its stale ReadyToRun intermediates
-(obj/<platform>/Release/<tfm>/<rid>/R2R) and its rid-specific copy-local output
-(bin/<platform>/Release/<tfm>/<rid>) are deleted and logged.
+Before each project publishes, its stale ReadyToRun intermediates and rid-specific copy-local output are deleted
+and logged. The two app projects use flavor-specific roots (obj/<flavor>/<platform>/Release and
+bin/<flavor>/<platform>/Release); other projects keep the standard obj/<platform>/Release and bin/<platform>/Release
+roots. The untouched legacy app output is not read or cleaned.
 
 After the publish, every managed Bwc* and BetterWindowsConfig* assembly in the
 folder root must carry BwcFlavor=ship (ship) or BwcFlavor=E2E (e2e). A missing or
@@ -236,11 +237,17 @@ function invokeDotnet(args) {
 /**
  * Deletes ReadyToRun intermediates left by an earlier publish, for example output from an older
  * SDK. Stale R2R files made the shared-folder collision check fail on
- * Microsoft.Graphics.Imaging.Projection.dll. Returns the repo-relative folders it removed.
+ * Microsoft.Graphics.Imaging.Projection.dll. App projects are cleaned only under the requested flavor root
+ * so an overlapping publish of the other flavor cannot lose its inputs. Returns the repo-relative folders removed.
  */
-function removeStaleReadyToRun({ project, rid, platform }) {
-  const projectDir = path.dirname(path.join(REPO_ROOT, project));
-  const releaseDir = path.join(projectDir, "obj", platform, "Release");
+function projectReleaseDir(project, rootName, platform, flavor) {
+  const projectDir = path.dirname(path.join(REPO_ROOT, project.project));
+  const flavorPath = project.flavorIsolated ? [flavor === "e2e" ? "E2E" : "ship"] : [];
+  return path.join(projectDir, rootName, ...flavorPath, platform, "Release");
+}
+
+function removeStaleReadyToRun({ project, rid, platform, flavor }) {
+  const releaseDir = projectReleaseDir(project, "obj", platform, flavor);
   if (!fs.existsSync(releaseDir)) return [];
   const removed = [];
   for (const entry of fs.readdirSync(releaseDir, { withFileTypes: true })) {
@@ -254,14 +261,12 @@ function removeStaleReadyToRun({ project, rid, platform }) {
 }
 
 /**
- * Deletes the rid-specific copy-local output in bin/<platform>/Release/<tfm>/<rid>. Copy-local skips a file
- * whose size and timestamp match, so a Bwc.UI.dll left by a ship build (BwcFlavor=ship) could survive in
- * Bwc.Hub's bin and differ from the E2E copy in Bwc.Regedit.App or Bwc.Gpedit.App, which the shared-folder check then refuses.
- * The publish copies every referenced assembly again. Returns the repo-relative folders it removed.
+ * Deletes the rid-specific copy-local output in the requested project's output root. Copy-local skips a file whose
+ * size and timestamp match, so a Bwc.UI.dll left by a ship build could survive in Bwc.Hub's shared bin and differ
+ * from the E2E copy in either app. The app heads themselves use flavor-specific bin roots. Returns removed folders.
  */
-function removeStaleCopyLocalOutput({ project, rid, platform }) {
-  const projectDir = path.dirname(path.join(REPO_ROOT, project));
-  const releaseDir = path.join(projectDir, "bin", platform, "Release");
+function removeStaleCopyLocalOutput({ project, rid, platform, flavor }) {
+  const releaseDir = projectReleaseDir(project, "bin", platform, flavor);
   if (!fs.existsSync(releaseDir)) return [];
   const removed = [];
   for (const entry of fs.readdirSync(releaseDir, { withFileTypes: true })) {
@@ -397,14 +402,16 @@ function main(argv = process.argv) {
       let copyLocalRemoved = [];
       try {
         r2rRemoved = removeStaleReadyToRun({
-          project: project.project,
+          project,
           rid,
           platform,
+          flavor,
         });
         copyLocalRemoved = removeStaleCopyLocalOutput({
-          project: project.project,
+          project,
           rid,
           platform,
+          flavor,
         });
       } catch (error) {
         errorMessage = `${project.name}: could not remove stale build output: ${error instanceof Error ? error.message : String(error)}`;

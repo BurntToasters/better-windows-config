@@ -28,8 +28,8 @@ public sealed partial class GpeditRootView
     private bool _closed;
     private int _refreshes;
 
-    /// <summary>The selected row, found again after a reload: the policy name and side, or the folder name.</summary>
-    private readonly record struct RowKey(string Name, GpoSide? Side);
+    /// <summary>The selected row, found again after a reload by policy id or target folder identity.</summary>
+    private readonly record struct RowKey(GpeditRowKind Kind, string Identity, GpoSide? Side);
 
     // ---- starting a load ----------------------------------------------------------------------------
 
@@ -209,11 +209,16 @@ public sealed partial class GpeditRootView
         }
     }
 
-    private void ApplyReloadedModel(GpeditModel model) => ReplaceTree(model, reloaded: true);
+    private void ApplyReloadedModel(GpeditModel model)
+    {
+        UpgradeLegacySortKeys(model);
+        ReplaceTree(model, reloaded: true);
+    }
 
     private void ApplyInitialModel(GpeditModel model)
     {
         _model = model;
+        UpgradeLegacySortKeys(model);
         UpdateReadOnlyNotice(model);
         UpdateTemplateNotice(model);
         Log.Info(
@@ -230,26 +235,25 @@ public sealed partial class GpeditRootView
 
     /// <summary>
     /// Replaces the model, the tree and the list in one step. The expanded nodes, the selected node (or its nearest ancestor
-    /// that the new templates still have) and the selected row are found again by name; the history keeps the entries that
-    /// still exist. A change of the filter (Filter On, the options, Re-Apply Filter) uses it with the model it has, since the
-    /// tree is made once: folders the filter hides are not in it, and a hidden selected node gives way to its nearest visible
-    /// ancestor. A reload applies the filter again to the files it read.
+    /// that the new templates still have) and the selected row are found again by typed identity; the history keeps
+    /// entries that still exist. Filter changes use the current model because the tree is made once: hidden folders are absent,
+    /// and a hidden selection moves to its nearest visible ancestor. A reload filters the files it has just read.
     /// </summary>
     private void ReplaceTree(GpeditModel model, bool reloaded)
     {
         TreeNode? selected = Shell.TreeContent.SelectedNode;
-        List<string> selectedNames = GpeditTreeSource.NamesOf(selected);
+        List<GpeditNodeIdentity> selectedIdentities = GpeditTreeSource.IdentitiesOf(selected);
         HashSet<string> expanded = [];
         CollectExpanded(Shell.TreeContent.Roots, expanded);
         if (!reloaded && selected is not null)
         {
             // A new filter rebuilds the tree and opens the node that is current, so its matching children show.
-            _ = expanded.Add(KeyOf(selectedNames));
+            _ = expanded.Add(KeyOf(selectedIdentities));
         }
 
         RowKey? row = CaptureSelectedRow();
         bool listFocused = Shell.FocusedPane == ConsolePane.Result;
-        List<List<string>> historyNames = _history.Select(GpeditTreeSource.NamesOf).ToList();
+        List<List<GpeditNodeIdentity>> historyIdentities = _history.Select(GpeditTreeSource.IdentitiesOf).ToList();
         int oldIndex = _historyIndex;
 
         if (reloaded)
@@ -283,8 +287,8 @@ public sealed partial class GpeditRootView
         try
         {
             Shell.TreeContent.SetRoots([source.Root]);
-            TreeNode? found = source.Resolve(selectedNames, model, out int matched);
-            exact = found is not null && matched == selectedNames.Count;
+            TreeNode? found = source.Resolve(selectedIdentities, model, out int matched);
+            exact = found is not null && matched == selectedIdentities.Count;
             current = SelectNearest(found, source.Root);
         }
         finally
@@ -292,7 +296,7 @@ public sealed partial class GpeditRootView
             _navigating = false;
         }
 
-        RemapHistory(source, model, historyNames, oldIndex, current);
+        RemapHistory(source, model, historyIdentities, oldIndex, current);
         if (exact && row is { } key)
         {
             SelectRow(key, listFocused);
@@ -349,7 +353,8 @@ public sealed partial class GpeditRootView
 
     // ---- what a reload keeps ------------------------------------------------------------------------
 
-    private static string KeyOf(IEnumerable<string> names) => string.Join(PathSeparator, names);
+    private static string KeyOf(IEnumerable<GpeditNodeIdentity> identities) =>
+        GpeditTreeSource.IdentityKeyOf(identities.ToList());
 
     private static void CollectExpanded(IEnumerable<TreeNode> nodes, HashSet<string> expanded)
     {
@@ -357,7 +362,7 @@ public sealed partial class GpeditRootView
         {
             if (node.IsExpanded)
             {
-                _ = expanded.Add(KeyOf(GpeditTreeSource.NamesOf(node)));
+                _ = expanded.Add(GpeditTreeSource.IdentityKeyOf(GpeditTreeSource.IdentitiesOf(node)));
             }
 
             CollectExpanded(node.Children, expanded);
@@ -389,14 +394,14 @@ public sealed partial class GpeditRootView
             {
                 foreach (TreeNode child in source.EnsureChildren(node, model))
                 {
-                    Apply(child, path + PathSeparator + child.Name);
+                    Apply(child, GpeditTreeSource.AppendIdentityKey(path, child));
                 }
             }
 
             node.IsExpanded = open && node.Children.Count > 0;
         }
 
-        Apply(source.Root, source.Root.Name);
+        Apply(source.Root, GpeditTreeSource.IdentityKeyOf(source.Root));
     }
 
     private RowKey? CaptureSelectedRow()
@@ -407,9 +412,13 @@ public sealed partial class GpeditRootView
             return null;
         }
 
-        return tag is { Kind: GpeditRowKind.Policy, Policy: { } policy }
-            ? new RowKey(policy.FullName, tag.Side)
-            : new RowKey(selected[0].Text, null);
+        return tag switch
+        {
+            { Kind: GpeditRowKind.Policy, Policy: { } policy } => new RowKey(GpeditRowKind.Policy, policy.FullName, tag.Side),
+            { Kind: GpeditRowKind.Folder, Target: { } target } => new RowKey(
+                GpeditRowKind.Folder, GpeditTreeSource.IdentityKeyOf(target), tag.Side),
+            _ => null,
+        };
     }
 
     private void SelectRow(RowKey key, bool focus)
@@ -417,9 +426,14 @@ public sealed partial class GpeditRootView
         IReadOnlyList<ConsoleListRow> rows = _list.Rows;
         for (int i = 0; i < rows.Count; i++)
         {
-            bool match = rows[i].Tag is GpeditRowTag tag && (key.Side is { } side
-                ? tag is { Kind: GpeditRowKind.Policy, Policy: { } policy } && policy.FullName == key.Name && tag.Side == side
-                : tag.Kind == GpeditRowKind.Folder && rows[i].Text == key.Name);
+            bool match = rows[i].Tag is GpeditRowTag tag && key.Kind switch
+            {
+                GpeditRowKind.Policy => tag is { Kind: GpeditRowKind.Policy, Policy: { } policy }
+                    && policy.FullName == key.Identity && tag.Side == key.Side,
+                GpeditRowKind.Folder => tag is { Kind: GpeditRowKind.Folder, Target: { } target }
+                    && GpeditTreeSource.IdentityKeyOf(target) == key.Identity && tag.Side == key.Side,
+                _ => false,
+            };
             if (match)
             {
                 _list.SelectIndex(i, focus);
@@ -432,17 +446,22 @@ public sealed partial class GpeditRootView
     /// Keeps the history entries whose node exists in the new tree, in order and without neighbours that repeat, and drops
     /// the others. The current entry is the node now selected.
     /// </summary>
-    private void RemapHistory(GpeditTreeSource source, GpeditModel model, List<List<string>> names, int oldIndex, TreeNode current)
+    private void RemapHistory(
+        GpeditTreeSource source,
+        GpeditModel model,
+        List<List<GpeditNodeIdentity>> identities,
+        int oldIndex,
+        TreeNode current)
     {
         var mapped = new List<TreeNode>();
         int newIndex = -1;
-        for (int i = 0; i < names.Count; i++)
+        for (int i = 0; i < identities.Count; i++)
         {
             TreeNode? node = current;
             if (i != oldIndex)
             {
-                node = source.Resolve(names[i], model, out int matched);
-                if (matched != names[i].Count)
+                node = source.Resolve(identities[i], model, out int matched);
+                if (matched != identities[i].Count)
                 {
                     node = null;
                 }

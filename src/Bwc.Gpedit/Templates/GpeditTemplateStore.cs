@@ -22,8 +22,11 @@ internal enum TemplateRowStatus
 /// <summary>One row of the imported templates list: file name, namespace (empty when it did not load), status.</summary>
 internal sealed record TemplateRowInfo(string FileName, string Namespace, TemplateRowStatus Status);
 
-/// <summary>What one Add or Remove did: the problems to show (empty on success) and whether the store changed.</summary>
-internal sealed record TemplateOperationResult(IReadOnlyList<TemplateImportProblem> Problems, bool Changed);
+/// <summary>One Add or Remove result: problems, store change state, and paths removed before a partial failure.</summary>
+internal sealed record TemplateOperationResult(
+    IReadOnlyList<TemplateImportProblem> Problems,
+    bool Changed,
+    IReadOnlyList<string> RemovedPaths);
 
 /// <summary>
 /// The Add/Remove Templates dialog's view of the import store, over the engine (<see cref="TemplateSources"/> and
@@ -83,6 +86,42 @@ internal sealed class GpeditTemplateStore
             }
         }
 
+        foreach (string folder in Directory.EnumerateDirectories(_sources.StoreFolder))
+        {
+            try
+            {
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                foreach (string path in Directory.EnumerateFiles(folder, "*" + TemplateFileNames.AdmlExtension))
+                {
+                    if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        continue;
+                    }
+
+                    string name = Path.GetFileNameWithoutExtension(path) + TemplateFileNames.AdmxExtension;
+                    if (TemplateFileNames.IsSafeAdmxFileName(name)
+                        && !File.Exists(Path.Combine(_sources.StoreFolder, name))
+                        && !byName.ContainsKey(name))
+                    {
+                        // A partial removal can leave only this ADML. Keep a removable row so the user can retry cleanup.
+                        byName[name] = new TemplateRowInfo(name, string.Empty, TemplateRowStatus.NotLoaded);
+                    }
+                }
+            }
+            catch (IOException)
+            {
+                // A language folder that cannot be read should not hide the rest of the store's rows.
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // A language folder that cannot be read should not hide the rest of the store's rows.
+            }
+        }
+
         return byName.Values.OrderBy(r => r.FileName, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
@@ -92,7 +131,7 @@ internal sealed class GpeditTemplateStore
         try
         {
             TemplateImportResult result = new TemplateImport(_sources).Import(path, _culture);
-            return new TemplateOperationResult(result.Problems, result.Imported);
+            return new TemplateOperationResult(result.Problems, result.Imported, []);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
@@ -109,7 +148,7 @@ internal sealed class GpeditTemplateStore
             TemplateRemoveResult result = row.Status == TemplateRowStatus.Loaded
                 ? importer.Remove(row.Namespace, _culture)
                 : importer.RemoveFile(row.FileName, _culture);
-            return new TemplateOperationResult(result.Problems, result.Removed);
+            return new TemplateOperationResult(result.Problems, result.Removed, result.RemovedPaths);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
@@ -163,10 +202,17 @@ internal sealed class GpeditTemplateStore
         return text.ToString();
     }
 
+    /// <summary>Formats the paths already removed when a remove also reports a failure.</summary>
+    internal string FormatRemovedFiles(IEnumerable<string> paths) =>
+        string.Format(
+            CultureInfo.CurrentCulture,
+            GpeditStrings.Templates("TemplatesRemovedFiles"),
+            string.Join(", ", paths.Select(path => Path.GetRelativePath(_sources.StoreFolder, path))));
+
     /// <summary>The last segment of a path, also for a folder with a trailing separator. Empty for no path.</summary>
     internal static string FileNameOf(string path) =>
         string.IsNullOrEmpty(path) ? string.Empty : Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
     private static TemplateOperationResult Unexpected(string path, Exception ex) =>
-        new([new TemplateImportProblem(TemplateImportProblemCode.WriteFailed, path, ex.GetType().Name)], false);
+        new([new TemplateImportProblem(TemplateImportProblemCode.WriteFailed, path, ex.GetType().Name)], false, []);
 }

@@ -17,29 +17,40 @@ public sealed class TemplateImport
 
     private readonly TemplateSources sources;
     private readonly Action<TemplateImportStage>? observer;
+    private readonly Action? afterWrite;
 
     /// <summary>Creates an importer over the two sources.</summary>
     public TemplateImport(TemplateSources sources)
-        : this(sources, null)
+        : this(sources, null, null)
+    {
+    }
+
+    internal TemplateImport(TemplateSources sources, Action<TemplateImportStage>? observer)
+        : this(sources, observer, null)
     {
     }
 
     /// <summary>
-    /// Test seam (docs/failure-modes/template-store.md, I8). The observer gets AdmxRead right after the chosen
-    /// ADMX was read and Loaded right after the templates loaded, once each per check. It changes no behavior.
+    /// Test seams (docs/failure-modes/template-store.md, I8 and J2). The observer gets AdmxRead right after the chosen
+    /// ADMX was read and Loaded right after the templates loaded, once each per check. The callback runs after the pair
+    /// was written and before verification. They change no behavior when omitted.
     /// </summary>
-    internal TemplateImport(TemplateSources sources, Action<TemplateImportStage>? observer)
+    internal TemplateImport(TemplateSources sources, Action<TemplateImportStage>? observer, Action? afterWrite)
     {
         ArgumentNullException.ThrowIfNull(sources);
         this.sources = sources;
         this.observer = observer;
+        this.afterWrite = afterWrite;
     }
 
     /// <summary>Checks a template without writing anything.</summary>
     /// <param name="admxPath">The chosen ADMX file.</param>
     /// <param name="uiCulture">The UI culture name, or null for en-US.</param>
     /// <param name="cancellationToken">Checked while the templates load.</param>
-    public TemplateImportCheck Check(string admxPath, string? uiCulture = null, CancellationToken cancellationToken = default)
+    public TemplateImportCheck Check(string admxPath, string? uiCulture = null, CancellationToken cancellationToken = default) =>
+        CheckCore(admxPath, uiCulture, cancellationToken);
+
+    private TemplateImportCheck CheckCore(string admxPath, string? uiCulture, CancellationToken cancellationToken)
     {
         var problems = new List<TemplateImportProblem>();
         var full = ReadName(admxPath, problems);
@@ -73,13 +84,28 @@ public sealed class TemplateImport
         return CheckLoaded(full, admxName, admx, uiCulture, status == TemplateStoreStatus.Ready, problems, cancellationToken);
     }
 
-    /// <summary>Checks the template, copies it into the store when it passes, and proves that it loads from there.</summary>
+    /// <summary>Checks a template, copies it into the store, and proves the copy loads.</summary>
     /// <param name="admxPath">The chosen ADMX file.</param>
     /// <param name="uiCulture">The UI culture name, or null for en-US.</param>
-    /// <param name="cancellationToken">Checked while the templates load and before the first write.</param>
+    /// <param name="cancellationToken">Checked before writing and during verification; cancellation rolls back.</param>
     public TemplateImportResult Import(string admxPath, string? uiCulture = null, CancellationToken cancellationToken = default)
     {
-        var check = Check(admxPath, uiCulture, cancellationToken);
+        try
+        {
+            using (TemplateStoreSynchronization.Acquire(sources.StoreFolder, sources.Acl, cancellationToken))
+            {
+                return ImportCore(admxPath, uiCulture, cancellationToken);
+            }
+        }
+        catch (TemplateStoreException e)
+        {
+            return new TemplateImportResult(false, FromStoreExceptions(e));
+        }
+    }
+
+    private TemplateImportResult ImportCore(string admxPath, string? uiCulture, CancellationToken cancellationToken)
+    {
+        var check = CheckCore(admxPath, uiCulture, cancellationToken);
         if (!check.CanImport)
         {
             return new TemplateImportResult(false, check.Problems, check.Namespace);
@@ -89,35 +115,67 @@ public sealed class TemplateImport
         var admxFile = check.AdmxFileName!;
         var culture = check.Culture!;
         TemplateStoreWriter writer;
+        TemplateStoreWriteReceipt receipt;
         try
         {
             writer = new TemplateStoreWriter(sources.StoreFolder, sources.SystemFolder, sources.Acl);
-            writer.WriteTemplate(admxFile, check.Admx!, culture, check.Adml!);
+            receipt = writer.WriteTemplateForImport(admxFile, check.Admx!, culture, check.Adml!);
         }
         catch (TemplateStoreException e)
         {
-            return new TemplateImportResult(false, [FromStoreException(e)], check.Namespace);
+            return new TemplateImportResult(false, FromStoreExceptions(e), check.Namespace);
         }
 
-        var admxPathInStore = Path.Combine(writer.StoreRoot, admxFile);
-        var admlPathInStore = Path.Combine(writer.StoreRoot, culture, TemplateFileNames.AdmlNameOf(admxFile));
-        var verify = Verify(check.Namespace!, admxPathInStore, admlPathInStore, uiCulture, cancellationToken);
+        TemplateImportProblem? verify;
+        try
+        {
+            afterWrite?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            verify = Verify(check.Namespace!, receipt.AdmxPath, receipt.AdmlPath, uiCulture, cancellationToken);
+        }
+        catch (OperationCanceledException e)
+        {
+            try
+            {
+                writer.RollbackTemplate(receipt);
+            }
+            catch (TemplateStoreException rollback)
+            {
+                e.Data["TemplateStoreRollbackFailure"] = rollback;
+            }
+
+            throw;
+        }
+        catch (Exception error)
+        {
+            try
+            {
+                writer.RollbackTemplate(receipt);
+            }
+            catch (TemplateStoreException rollback)
+            {
+                error.Data["TemplateStoreRollbackFailure"] = rollback;
+            }
+
+            throw;
+        }
+
         if (verify is not null)
         {
             var rollback = new List<TemplateImportProblem> { verify };
             try
             {
-                writer.RemoveTemplate(admxFile);
+                writer.RollbackTemplate(receipt);
             }
             catch (TemplateStoreException e)
             {
-                rollback.Add(FromStoreException(e));
+                rollback.AddRange(FromStoreExceptions(e));
             }
 
             return new TemplateImportResult(false, rollback, check.Namespace);
         }
 
-        return new TemplateImportResult(true, [], check.Namespace, admxPathInStore, admlPathInStore);
+        return new TemplateImportResult(true, [], check.Namespace, receipt.AdmxPath, receipt.AdmlPath);
     }
 
     /// <summary>Removes an imported template by its namespace.</summary>
@@ -128,6 +186,24 @@ public sealed class TemplateImport
         string templateNamespace,
         string? uiCulture = null,
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using (TemplateStoreSynchronization.Acquire(sources.StoreFolder, sources.Acl, cancellationToken))
+            {
+                return RemoveCore(templateNamespace, uiCulture, cancellationToken);
+            }
+        }
+        catch (TemplateStoreException e)
+        {
+            return new TemplateRemoveResult(false, FromStoreExceptions(e), []);
+        }
+    }
+
+    private TemplateRemoveResult RemoveCore(
+        string templateNamespace,
+        string? uiCulture,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(templateNamespace);
         var (status, detail) = sources.InspectStore();
@@ -141,10 +217,10 @@ public sealed class TemplateImport
         var file = set.FindFile(templateNamespace);
         return file is null
             ? new TemplateRemoveResult(false, [new TemplateImportProblem(TemplateImportProblemCode.NotImported, sources.StoreFolder, templateNamespace)], [])
-            : RemoveFile(Path.GetFileName(file.AdmxPath), uiCulture, cancellationToken);
+            : RemoveFileCore(Path.GetFileName(file.AdmxPath), uiCulture, cancellationToken);
     }
 
-    /// <summary>Removes an imported template by its ADMX file name. It works for a file that does not load.</summary>
+    /// <summary>Removes a template by its ADMX file name, even if it does not load, and retries orphan ADML cleanup.</summary>
     /// <param name="admxFileName">The file name in the store.</param>
     /// <param name="uiCulture">The UI culture name, or null for en-US.</param>
     /// <param name="cancellationToken">Checked while the store loads.</param>
@@ -152,6 +228,24 @@ public sealed class TemplateImport
         string admxFileName,
         string? uiCulture = null,
         CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using (TemplateStoreSynchronization.Acquire(sources.StoreFolder, sources.Acl, cancellationToken))
+            {
+                return RemoveFileCore(admxFileName, uiCulture, cancellationToken);
+            }
+        }
+        catch (TemplateStoreException e)
+        {
+            return new TemplateRemoveResult(false, FromStoreExceptions(e), []);
+        }
+    }
+
+    private TemplateRemoveResult RemoveFileCore(
+        string admxFileName,
+        string? uiCulture,
+        CancellationToken cancellationToken)
     {
         if (!TemplateFileNames.IsSafeAdmxFileName(admxFileName))
         {
@@ -166,28 +260,32 @@ public sealed class TemplateImport
         }
 
         var path = Path.Combine(sources.StoreFolder, admxFileName);
-        if (!File.Exists(path))
+        var admxExists = File.Exists(path);
+        if (admxExists)
         {
-            return new TemplateRemoveResult(false, [new TemplateImportProblem(TemplateImportProblemCode.NotImported, path, admxFileName)], []);
+            var dependents = Dependents(path, uiCulture, cancellationToken);
+            if (dependents.Count > 0)
+            {
+                return new TemplateRemoveResult(false, dependents, []);
+            }
         }
 
-        var dependents = Dependents(path, uiCulture, cancellationToken);
-        if (dependents.Count > 0)
-        {
-            return new TemplateRemoveResult(false, dependents, []);
-        }
-
-        var removed = new List<string>();
         try
         {
-            removed.AddRange(new TemplateStoreWriter(sources.StoreFolder, sources.SystemFolder, sources.Acl).RemoveTemplate(admxFileName));
+            var removed = new TemplateStoreWriter(sources.StoreFolder, sources.SystemFolder, sources.Acl).RemoveTemplate(admxFileName);
+            if (!admxExists && removed.Count == 0)
+            {
+                return new TemplateRemoveResult(false, [new TemplateImportProblem(TemplateImportProblemCode.NotImported, path, admxFileName)], []);
+            }
+
+            return new TemplateRemoveResult(removed.Count > 0 || (admxExists && !File.Exists(path)), [], removed);
         }
         catch (TemplateStoreException e)
         {
-            return new TemplateRemoveResult(!File.Exists(path), [FromStoreException(e)], removed);
+            var problems = FromStoreExceptions(e);
+            var changed = e.PartialPaths.Count > 0 || (admxExists && !File.Exists(path));
+            return new TemplateRemoveResult(changed, problems, e.PartialPaths);
         }
-
-        return new TemplateRemoveResult(true, [], removed);
     }
 
     private TemplateImportCheck CheckLoaded(
@@ -498,6 +596,13 @@ public sealed class TemplateImport
             _ => TemplateImportProblemCode.LoadFailed,
         };
         return new TemplateImportProblem(code, failure.FilePath, failure.Detail, failure.Code);
+    }
+
+    private static IReadOnlyList<TemplateImportProblem> FromStoreExceptions(TemplateStoreException e)
+    {
+        var problems = new List<TemplateImportProblem> { FromStoreException(e) };
+        problems.AddRange(e.RecoveryFailures.Select(FromStoreException));
+        return problems;
     }
 
     private static TemplateImportProblem FromStoreException(TemplateStoreException e)

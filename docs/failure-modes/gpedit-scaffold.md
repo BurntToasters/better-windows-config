@@ -27,11 +27,11 @@ head adds a third copy that must match the first two byte for byte.
 ### Stale copy-local output from the new projects
 
 Copy-local skips a file whose size and timestamp match. A `Bwc.Gpo.dll` or `Bwc.Policy.dll` left in
-`src/Bwc.Gpedit.App/bin/<platform>/Release/<tfm>/<rid>` by a ship build could survive into an e2e publish and differ
-from the copy in the other head (section 43 of `e2e-harness.md`). `dotnet-build.js` already deletes the rid-specific
-copy-local folder and the R2R intermediates of every project in `PROJECTS`; adding the project to the list is the whole
-mitigation. A project missing from the list would keep a stale folder and fail the collision check in some later run
-only, so the list is the single place to add it.
+`src/Bwc.Gpedit.App/bin/<flavor>/<platform>/Release/<tfm>/<rid>` can be stale after an incremental build. Ship and E2E
+now use different output roots, so one flavor's copy-local files cannot survive into the other flavor. Before each
+publish, `dotnet-build.js` still deletes the selected flavor's rid-specific copy-local folder and R2R intermediates;
+adding a project to the publish list keeps both cleanup steps in effect. The shared-folder collision check remains the
+detector for files that differ between app heads (section 43 of `e2e-harness.md`).
 
 ### Root namespace and assembly name collide with an existing file
 

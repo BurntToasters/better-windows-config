@@ -419,20 +419,59 @@ public sealed class ClassicDialogTests
 
     internal static AutomationElement? OpenValueRow(AppSession session, SandboxRegistry sandbox, string name, string checkId)
     {
-        // The list fills after the key is selected, so the row is awaited before it is looked up.
-        _ = ControlTestSupport.WaitUntil(() => RowExists(session, name), UiTimeout);
-        AutomationElement? row = ControlTestSupport.FindRowByName(
-            session,
-            ListControl,
-            FlaUI.Core.Definitions.ControlType.DataItem,
-            name);
-        if (row is null)
+        // Capture the DataItem that satisfied the wait so a later enumeration cannot hand back a recycled row.
+        AutomationElement? row = null;
+        bool found = ControlTestSupport.WaitUntil(
+            () => (row = ControlTestSupport.FindRowByName(
+                session,
+                ListControl,
+                FlaUI.Core.Definitions.ControlType.DataItem,
+                name)) is not null,
+            UiTimeout);
+        if (!found || row is null)
         {
             E2EResults.Record($"{checkId}.row", false, $"list row '{name}' was not found.");
             return null;
         }
 
-        row.Click();
+        const int maxStaleRetries = 2;
+        int staleRetries = 0;
+        while (true)
+        {
+            try
+            {
+                row.Click();
+                break;
+            }
+            catch (FlaUI.Core.Exceptions.ElementNotAvailableException) when (staleRetries < maxStaleRetries)
+            {
+                staleRetries++;
+                found = ControlTestSupport.WaitUntil(
+                    () => (row = ControlTestSupport.FindRowByName(
+                        session,
+                        ListControl,
+                        FlaUI.Core.Definitions.ControlType.DataItem,
+                        name)) is not null,
+                    UiTimeout);
+                if (!found || row is null)
+                {
+                    E2EResults.Record(
+                        $"{checkId}.row",
+                        false,
+                        $"list row '{name}' became stale and was not found again after {staleRetries} retries.");
+                    return null;
+                }
+            }
+            catch (FlaUI.Core.Exceptions.ElementNotAvailableException)
+            {
+                E2EResults.Record(
+                    $"{checkId}.row",
+                    false,
+                    $"list row '{name}' remained stale after {staleRetries} retries.");
+                return null;
+            }
+        }
+
         E2EGuards.RequireListRowSelected(session, name, $"{checkId}.row-selected");
         E2EGuards.RequireSandboxSelection(session, sandbox, $"{checkId}.sandbox");
         return row;

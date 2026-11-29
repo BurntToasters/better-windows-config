@@ -1,0 +1,210 @@
+#!/usr/bin/env node
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkPublishFlavor, readRequestedLevels } from "./flavor-metadata.js";
+
+const SCRIPT = "scripts/check-publish-flavor-isolation.js";
+const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const TFM = "net10.0-windows10.0.26100.0";
+const MANIFEST_EXPECTATIONS = {
+  e2e: {
+    BetterWindowsConfig: "asInvoker",
+    BwcGpedit: "asInvoker",
+    BwcRegedit: "asInvoker",
+    BwcUpdate: "asInvoker",
+  },
+  ship: {
+    BetterWindowsConfig: "asInvoker",
+    BwcGpedit: "highestAvailable",
+    BwcRegedit: "highestAvailable",
+    BwcUpdate: "asInvoker",
+  },
+};
+const EXECUTABLES = [
+  "BetterWindowsConfig.exe",
+  "BwcGpedit.exe",
+  "BwcRegedit.exe",
+  "BwcUpdate.exe",
+];
+
+function parseArgs(argv) {
+  const options = { rid: "win-x64", help: false };
+  for (let index = 2; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--help" || arg === "-h") {
+      options.help = true;
+    } else if (arg === "--rid" && index + 1 < argv.length) {
+      options.rid = argv[++index];
+    } else if (arg.startsWith("--rid=")) {
+      options.rid = arg.slice("--rid=".length);
+    } else {
+      throw new Error(`unrecognized argument: ${arg}`);
+    }
+  }
+  if (!options.help && !["win-x64", "win-arm64"].includes(options.rid)) {
+    throw new Error(`--rid must be win-x64 or win-arm64; received ${options.rid}`);
+  }
+  return options;
+}
+
+function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function inspectExecutable(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  const bytes = fs.readFileSync(filePath);
+  return { sha256: sha256(bytes), requestedExecutionLevels: readRequestedLevels(bytes) };
+}
+
+function legacyState(rid) {
+  const platform = rid === "win-x64" ? "x64" : "ARM64";
+  const projects = ["Bwc.Gpedit.App", "Bwc.Regedit.App"];
+  return Object.fromEntries(
+    projects.map((project) => {
+      const projectDir = path.join(REPO_ROOT, "src", project);
+      const intermediateDir = path.join(projectDir, "obj", platform, "Release", TFM, rid);
+      const apphostPath = path.join(intermediateDir, "apphost.exe");
+      const stampPath = path.join(intermediateDir, "bwc-flavor.txt");
+      return [
+        project,
+        {
+          apphost: inspectExecutable(apphostPath),
+          stamp: fs.existsSync(stampPath) ? fs.readFileSync(stampPath, "utf8").trim() : null,
+        },
+      ];
+    }),
+  );
+}
+
+function flavorFolder(rid, flavor) {
+  return path.join(REPO_ROOT, "publish", flavor === "e2e" ? `${rid}-e2e` : rid);
+}
+
+function checkPublishedFolder(rid, flavor) {
+  const folder = flavorFolder(rid, flavor);
+  const report = checkPublishFlavor(folder, flavor);
+  const manifestLevels = Object.fromEntries(
+    report.manifests.map(({ name, levels }) => [name.replace(/\.exe$/i, ""), levels]),
+  );
+  const executableHashes = Object.fromEntries(
+    EXECUTABLES.map((name) => {
+      const executable = inspectExecutable(path.join(folder, name));
+      return [name, executable?.sha256 ?? null];
+    }),
+  );
+  const problems = [...report.problems];
+  for (const [name, expected] of Object.entries(MANIFEST_EXPECTATIONS[flavor])) {
+    const actual = manifestLevels[name] ?? [];
+    if (actual.length !== 1 || actual[0] !== expected) {
+      problems.push(`${name}.exe: requestedExecutionLevel=${actual.join(", ") || "none"}, expected ${expected}`);
+    }
+  }
+  for (const [name, hash] of Object.entries(executableHashes)) {
+    if (hash === null) problems.push(`${name}: missing from ${path.relative(REPO_ROOT, folder)}`);
+  }
+  return { folder: path.relative(REPO_ROOT, folder).split(path.sep).join("/"), ok: problems.length === 0, problems, manifestLevels, executableHashes, report };
+}
+
+function printHelp() {
+  console.log(`Usage:
+  node ${SCRIPT} [--rid win-x64|win-arm64] [--help]
+
+Runs E2E, ship, E2E, then ship publishes without cleaning the project tree. It checks every
+published executable's embedded manifest and flavor metadata after each run, and writes
+artifacts/build/flavor-isolation-<rid>.json plus the four complete publish logs.
+
+The check also fingerprints any legacy shared apphost in obj before and after the sequence.
+That output is left in place so a dirty pre-fix cache cannot be mistaken for a clean-tree pass.`);
+}
+
+function main(argv = process.argv) {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (error) {
+    console.error(`publish-flavor-isolation: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+  if (options.help) {
+    printHelp();
+    return 0;
+  }
+
+  const { rid } = options;
+  const startedUtc = new Date().toISOString();
+  const sequence = ["e2e", "ship", "e2e", "ship"];
+  const artifactPath = path.join(REPO_ROOT, "artifacts", "build", `flavor-isolation-${rid}.json`);
+  const logDir = path.join(REPO_ROOT, "artifacts", "build", `flavor-isolation-${rid}`);
+  fs.rmSync(logDir, { recursive: true, force: true });
+  fs.mkdirSync(logDir, { recursive: true });
+
+  const legacyBefore = legacyState(rid);
+  const runs = [];
+  let error = null;
+  for (const [index, flavor] of sequence.entries()) {
+    const label = `${String(index + 1).padStart(2, "0")}-publish-${flavor}`;
+    console.log(`publish-flavor-isolation: ${label}`);
+    const result = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, "scripts", "dotnet-build.js"), "--rid", rid, "--flavor", flavor],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 128 * 1024 * 1024,
+      },
+    );
+    const output = [String(result.stdout || ""), String(result.stderr || "")].filter(Boolean).join("\n");
+    const logPath = path.join(logDir, `${label}.log`);
+    fs.writeFileSync(logPath, output, "utf8");
+    const check = result.status === 0 && !result.error ? checkPublishedFolder(rid, flavor) : null;
+    const run = {
+      label,
+      flavor,
+      exitCode: result.status ?? null,
+      error: result.error ? result.error.message : null,
+      log: path.relative(REPO_ROOT, logPath).split(path.sep).join("/"),
+      logSha256: sha256(Buffer.from(output, "utf8")),
+      check,
+      pass: result.status === 0 && !result.error && check?.ok === true,
+    };
+    runs.push(run);
+    if (!run.pass) {
+      error = check?.problems?.[0] ?? run.error ?? `${label} exited ${run.exitCode}`;
+      console.error(`publish-flavor-isolation: FAIL ${label}: ${error}`);
+      break;
+    }
+    console.log(`publish-flavor-isolation: PASS ${label} (${check.folder})`);
+  }
+
+  const legacyAfter = legacyState(rid);
+  const legacyUntouched = JSON.stringify(legacyBefore) === JSON.stringify(legacyAfter);
+  if (!legacyUntouched && error === null) {
+    error = "legacy shared apphost or flavor stamp changed during the isolated build sequence";
+  }
+
+  const artifact = {
+    schema: 1,
+    rid,
+    sequence,
+    startedUtc,
+    completedUtc: new Date().toISOString(),
+    legacyBefore,
+    legacyAfter,
+    legacyUntouched,
+    runs,
+    pass: error === null && runs.length === sequence.length,
+    error,
+  };
+  fs.mkdirSync(path.dirname(artifactPath), { recursive: true });
+  fs.writeFileSync(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+  console.log(`publish-flavor-isolation: ${artifact.pass ? "PASS" : "FAIL"} -> ${path.relative(REPO_ROOT, artifactPath)}`);
+  return artifact.pass ? 0 : 1;
+}
+
+process.exit(main());

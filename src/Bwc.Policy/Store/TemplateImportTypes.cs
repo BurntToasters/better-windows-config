@@ -133,7 +133,7 @@ public sealed record TemplateImportResult(
     string? AdmlPath = null);
 
 /// <summary>The outcome of removing an imported template.</summary>
-/// <param name="Removed">True when the ADMX was deleted.</param>
+/// <param name="Removed">True when the ADMX or one or more matching orphan ADML files were removed.</param>
 /// <param name="Problems">Why it was not, or what failed after the ADMX was gone.</param>
 /// <param name="RemovedPaths">The files that were deleted.</param>
 public sealed record TemplateRemoveResult(bool Removed, IReadOnlyList<TemplateImportProblem> Problems, IReadOnlyList<string> RemovedPaths);

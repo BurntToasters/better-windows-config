@@ -130,13 +130,14 @@ public sealed partial class GpeditRootView
     }
 
     /// <summary>
-    /// The status bar notice: the number of template problems of the model (a template that did not load, an import store that
-    /// cannot be used), present only while there is at least one. The pane is set when a load finishes and is not an event, so
-    /// a node selection does not change it.
+    /// The status bar notice: the number of actionable template problems of the model (a template that did not load, an import
+    /// store that cannot be used), present only while there is at least one. Tolerated unresolved references in loaded system
+    /// templates remain in the dialog's complete Problems list but do not contribute to this count. The pane is set when a
+    /// load finishes and is not an event, so a node selection does not change it.
     /// </summary>
     private void UpdateTemplateNotice(GpeditModel model)
     {
-        int count = model.Problems.Count(IsTemplateProblem);
+        int count = model.Problems.Count(problem => IsTemplateProblem(problem) && !problem.SuppressFromNotice);
         Shell.StatusBar.NoticeText = count == 0
             ? string.Empty
             : string.Format(CultureInfo.CurrentCulture, GpeditStrings.Templates("TemplatesNotice"), count);
