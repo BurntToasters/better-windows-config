@@ -431,7 +431,8 @@ reports is shown as the generic 7072 text.
 - `RegistrySecurityWalkException` carries the list of failed subkeys after the walk ends.
 
 The texts are generated from the oracle table, and the choice is `RegistryPermissionsDialog.SaveMessageKey`.
-Tests: partial DACL propagation has no test that observes a failed subkey (gap, section 39). The elevated
+Tests: partial DACL propagation is `PropagationContinuesPastAChildThatRefusesWriteDac` (unelevated, section 39). Its
+child refuses `WRITE_DAC` to its owner, so the walk records that one subkey and still changes the sibling. The elevated
 `PropagationOverAnAdministratorsOwnedChild` proves the guarded refusal and the owner override instead.
 Partial owner recursion is `OwnerRecursionContinuesPastADeniedChild` (unelevated). The message choice itself is not
 under an automated test: the dialog's message path needs an aclui failure that the E2E cannot force from outside aclui.
@@ -570,10 +571,30 @@ premise. The child is owned by Administrators, the elevated token holds Administ
 elevation that the test needs to set that owner. Required: the test asserts what happens. The guarded sandbox writer
 refuses with error 5 and leaves the sibling's DACL unchanged. The writer that follows links changes the child and the
 sibling, each to the one inherited entry. The test is renamed `PropagationOverAnAdministratorsOwnedChild`. A failed
-subkey in a DACL propagation is now a gap: an unelevated test needs a child that refuses `WRITE_DAC` to its owner (an
-OWNER RIGHTS entry) and a cleanup that can still remove it. Owner recursion keeps its unelevated proof,
-`OwnerRecursionContinuesPastADeniedChild`. The run tree is made by the test and holds no links. Proof: the elevated
-registry run reports the test as passed, and no `propagation-*` key is left under `HKCU\Software\BWC-E2E`.
+subkey in a DACL propagation has an unelevated proof, `PropagationContinuesPastAChildThatRefusesWriteDac`, described
+below. Owner recursion keeps its unelevated proof, `OwnerRecursionContinuesPastADeniedChild`. The run tree is made by the
+test and holds no links. Proof: the elevated registry run reports the test as passed, and no `propagation-*` key is left
+under `HKCU\Software\BWC-E2E`.
+
+`PropagationContinuesPastAChildThatRefusesWriteDac` (unelevated; it reports Inconclusive when elevated, because an
+elevated token holds the owner's override). The run tree `Tree` has two children, `A` (no children) and `C`. `Tree\A` is
+owned by the current user and has the protected DACL `D:P(D;;WD;;;<user>)(A;;KR;;;OW)(A;;KA;;;<user>)`. The explicit
+deny removes `WRITE_DAC` from the user, and the OWNER RIGHTS allow removes the owner's implicit `WRITE_DAC`. Read and
+full control remain, so the walk can list and open `A`. Propagating an unprotected parent DACL from `Tree` must record
+exactly one failure, `Tree\A` with error 5, must give `Tree\C` its one inherited entry, and must leave `A`'s DACL as it
+was. The cleanup deletes `A` first, because `SandboxRunCleanup.RemoveRunTree` opens each child with `WRITE_DAC` and the
+deny refuses that open. The deletion needs only `DELETE`, which the full-control allow grants. Ways this test can fail:
+
+- The owner still gets `WRITE_DAC` on `A`: the walk changes `A`, records no failure, and the walk-exception assertion fails.
+- The link pre-check refuses the walk before any key changes: the test sees a `RegistryOperationException` instead of
+  `RegistrySecurityWalkException`, and `C` is unchanged.
+- The walk stops at `A` instead of continuing: `C` keeps its explicit entry and the count assertion on `C` fails.
+- The failure is recorded on the wrong key (`Tree` or `C`) or with the wrong code: the path or error assertion fails.
+- `A` changes despite the refusal: the SDDL before and after the propagation differs.
+- The cleanup does not remove `A`, or the run cleanup throws on `A`: the run tree stays under `HKCU\Software\BWC-E2E`
+  (the grep check finds it), or the cleanup error is reported.
+- A cleanup exception replaces the test's own failure: the test records cleanup errors only when its body has already
+  failed, and then it keeps the body's exception. A cleanup error after a passing body is reported as the test's failure.
 
 ## 40. Apply drops the inherited entries of a key (defect, fixed in 0.1.2)
 

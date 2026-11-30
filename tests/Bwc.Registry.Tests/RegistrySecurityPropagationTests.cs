@@ -19,6 +19,7 @@ public sealed class RegistrySecurityPropagationTests
 {
     private const string SandboxBase = @"Software\BWC-E2E";
     private const int ErrorAccessDenied = 5;
+    private const int ErrorFileNotFound = 2;
 
     private static readonly RegistryReader Reader = new();
 
@@ -414,6 +415,87 @@ public sealed class RegistrySecurityPropagationTests
         finally
         {
             CleanupRun(runId);
+        }
+    }
+
+    /// <summary>
+    /// Unelevated proof of a failed subkey in a DACL propagation (docs/failure-modes/permissions.md section 39). The child
+    /// refuses WRITE_DAC to its owner, so the walk records that one subkey and still gives the sibling its inherited
+    /// entry. An elevated token holds the owner's override, which puts WRITE_DAC back, so the refusal is seen only
+    /// unelevated.
+    /// </summary>
+    [TestMethod]
+    public void PropagationContinuesPastAChildThatRefusesWriteDac()
+    {
+        if (IsElevated())
+        {
+            Assert.Inconclusive(
+                "Elevated: the owner's override restores WRITE_DAC on the child, so the refusal cannot be observed.");
+        }
+
+        string runId = NewRunId();
+        string top = TopOf(runId);
+        string tree = top + @"\Tree";
+        string refusing = tree + @"\A";
+        bool bodyPassed = false;
+
+        try
+        {
+            RegistryWriter setup = WriterFor(top);
+            setup.CreateKey(Hkcu(top));
+            setup.CreateKey(Hkcu(tree));
+            setup.CreateKey(Hkcu(refusing));
+            setup.CreateKey(Hkcu(tree + @"\C"));
+
+            // The user keeps read and full control, so the walk can list and open the child. The explicit deny removes
+            // WRITE_DAC from the user, and OWNER RIGHTS removes the owner's implicit WRITE_DAC, so the owner cannot write
+            // the DACL back.
+            setup.SetKeySecurity(
+                Hkcu(refusing),
+                RegistrySecurityInformation.Dacl | RegistrySecurityInformation.ProtectedDacl,
+                UserDescriptor("D:P(D;;WD;;;{0})(A;;KR;;;OW)(A;;KA;;;{0})"));
+            string refusingBefore = Read(refusing).GetSddlForm(AccessControlSections.Access);
+
+            RegistryWriter writer = WriterFor(top);
+            byte[] parent = UserDescriptor("D:(A;CI;KA;;;{0})");
+            writer.SetKeySecurity(Hkcu(tree), RegistrySecurityInformation.Dacl | RegistrySecurityInformation.UnprotectedDacl, parent);
+
+            RegistrySecurityWalkException walk = Assert.ThrowsExactly<RegistrySecurityWalkException>(
+                () => writer.SetKeySecurity(Hkcu(tree), parent, RegistrySecurityInformation.Dacl, propagateToSubkeys: true));
+
+            Assert.AreEqual(1, walk.Failures.Count, "Only the child that refuses WRITE_DAC fails.");
+            Assert.AreEqual(
+                Hkcu(refusing).ToAbbreviatedString(),
+                walk.Failures[0].Path.ToAbbreviatedString());
+            Assert.AreEqual(ErrorAccessDenied, walk.Failures[0].Win32Error);
+
+            // The walk continues past the refused child, so the sibling still receives its one inherited entry.
+            Assert.AreEqual(1, Dacl(Read(tree + @"\C")).Count, "The sibling receives its inherited entry.");
+            Assert.AreEqual(
+                refusingBefore,
+                Read(refusing).GetSddlForm(AccessControlSections.Access),
+                "A child that refuses WRITE_DAC keeps its DACL.");
+
+            bodyPassed = true;
+        }
+        finally
+        {
+            if (bodyPassed)
+            {
+                RemoveRefusingChildAndRun(top, refusing, runId);
+            }
+            else
+            {
+                // The test's own failure is the result, so a cleanup error must not replace it.
+                try
+                {
+                    RemoveRefusingChildAndRun(top, refusing, runId);
+                }
+                catch (Exception)
+                {
+                    // The body's own failure is the reported result, so the cleanup error is dropped here.
+                }
+            }
         }
     }
 
@@ -1000,5 +1082,29 @@ public sealed class RegistrySecurityPropagationTests
     /// its subkeys are listed. See docs/failure-modes/permissions.md section 26.
     /// </summary>
     private static void CleanupRun(string runId) => SandboxRunCleanup.RemoveRunTree(runId);
+
+    /// <summary>
+    /// Deletes the child that refuses WRITE_DAC, then removes the run tree. The run cleanup opens each child with
+    /// WRITE_DAC, which the refusal stops, so the child must go first. A child with no subkeys needs only DELETE,
+    /// which the full-control entry grants. The run tree is removed even when that delete fails.
+    /// </summary>
+    private static void RemoveRefusingChildAndRun(string top, string refusingChild, string runId)
+    {
+        try
+        {
+            try
+            {
+                WriterFor(top).DeleteKey(Hkcu(refusingChild), recursive: false);
+            }
+            catch (RegistryOperationException error) when (error.Win32Error == ErrorFileNotFound)
+            {
+                // The child was never created, so there is nothing to delete.
+            }
+        }
+        finally
+        {
+            CleanupRun(runId);
+        }
+    }
 }
 #endif
