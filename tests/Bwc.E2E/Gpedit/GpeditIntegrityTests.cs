@@ -234,14 +234,11 @@ public sealed class GpeditIntegrityTests
     {
         const int probeLength = 1000;
         string cmtx = GpoFileNames.CmtxPath(sandbox.GpoRoot, GpoSide.Machine);
-        SaveLongComment(sandbox, new string('a', probeLength));
+        sandbox.SeedComment(GpoSide.Machine, CommentPolicy, new string('a', probeLength));
         long probeSize = new FileInfo(cmtx).Length;
         int length = probeLength + (int)(CmtxDocument.MaxBytes - MarginBytes - probeSize);
-        SaveLongComment(sandbox, new string('a', length));
+        sandbox.SeedComment(GpoSide.Machine, CommentPolicy, new string('a', length));
     }
-
-    private static void SaveLongComment(GpeditSandbox sandbox, string text) =>
-        _ = sandbox.Store.Save(GpoSide.Machine, session => session.Comments.SetComment(GpeditSandbox.Namespace, CommentPolicy, text));
 
     private static void DismissMessage(GpeditDialog dialog, AutomationElement? message)
     {

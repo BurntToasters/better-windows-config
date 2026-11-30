@@ -125,6 +125,10 @@ internal sealed class GpeditSandbox
         });
     }
 
+    /// <summary>Sets the comment of one policy on a side through the store, which knows the shape of a comment file.</summary>
+    internal void SeedComment(GpoSide side, string policyId, string text) =>
+        _ = Store.Save(side, session => session.Comments.SetComment(Namespace, policyId, text));
+
     /// <summary>
     /// Writes a policy file of a side with one DWORD value per entry under the Basics key: the signature, the version, then
     /// the records <c>[key;name;type;size;data]</c> (strings are UTF-16LE with a terminator, the numbers are little endian).
