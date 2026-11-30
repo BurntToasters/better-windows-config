@@ -49,6 +49,15 @@ internal static class GpeditRestorer
                 return result;
             }
 
+            // A single damaged backup must refuse the entire restore before either live tree or recorded process changes.
+            result.Errors.AddRange(manifest.GroupPolicy.ValidateBackup(Manifest.BackupLocation(paths, "GroupPolicy")));
+            result.Errors.AddRange(manifest.MmcState.ValidateBackup(Manifest.BackupLocation(paths, "MmcState")));
+            if (result.Errors.Count > 0)
+            {
+                foreach (string error in result.Errors) log($"restore: preflight failed: {error}");
+                return result;
+            }
+
             RunSteps(paths, manifest, log, result);
             if (result.Ok)
             {

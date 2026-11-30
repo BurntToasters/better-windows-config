@@ -1,14 +1,16 @@
 namespace Bwc.E2E.Installer;
 
 /// <summary>
-/// What scripts/test-installer-e2e.js passes to the installer tests through the environment. Without
-/// <see cref="GateVariable"/> set to "1" the tests are Inconclusive, so the normal E2E run never installs.
+/// What scripts/test-installer-e2e.js passes to the installer tests through the environment, including B's publish folder
+/// for a byte-for-byte inventory check of overlapping setups. Without <see cref="GateVariable"/> set to "1" the tests are
+/// Inconclusive, so the normal E2E run never installs.
 /// </summary>
 internal sealed record InstallerInputs(
     string InstallerA,
     string InstallerB,
     string VersionA,
     string VersionB,
+    string PublishB,
     string ResultPath,
     string? OldInstaller = null,
     string? OldVersion = null)
@@ -18,6 +20,7 @@ internal sealed record InstallerInputs(
     public const string InstallerBVariable = "BWC_INSTALLER_B";
     public const string VersionAVariable = "BWC_INSTALLER_VERSION_A";
     public const string VersionBVariable = "BWC_INSTALLER_VERSION_B";
+    public const string PublishBVariable = "BWC_INSTALLER_PUBLISH_B";
     public const string ResultPathVariable = "BWC_INSTALLER_RESULT";
 
     /// <summary>The 0.1.x layout setup (no BwcGpedit.exe, two shortcuts), built by the driver.</summary>
@@ -44,6 +47,7 @@ internal sealed record InstallerInputs(
             Required(InstallerBVariable),
             Required(VersionAVariable),
             Required(VersionBVariable),
+            Required(PublishBVariable),
             Required(ResultPathVariable),
             string.IsNullOrWhiteSpace(oldInstaller) ? null : oldInstaller,
             string.IsNullOrWhiteSpace(oldVersion) ? null : oldVersion);

@@ -128,7 +128,7 @@ internal sealed class InstallerRun : IDisposable
     /// Creates the folders for one per-user run in %TEMP% (the unelevated installer E2E). The path must have no space because
     /// /SHORTCUTS= is passed unquoted.
     /// </summary>
-    public static InstallerRun Create(E2EConfig config, string caseId)
+    public static InstallerRun Create(E2EConfig config, string caseId, bool createShortcutDirectory = true)
     {
         string runId = "inst-" + Guid.NewGuid().ToString("N")[..10] + "-" + caseId;
         string root = Path.Combine(Path.GetTempPath(), "bwc-installer-e2e-" + runId);
@@ -138,7 +138,12 @@ internal sealed class InstallerRun : IDisposable
         }
 
         var run = new InstallerRun(config, runId, root, machine: false, work: null);
-        Directory.CreateDirectory(run.ShortcutDir);
+        Directory.CreateDirectory(root);
+        if (createShortcutDirectory)
+        {
+            Directory.CreateDirectory(run.ShortcutDir);
+        }
+
         return run;
     }
 
@@ -166,12 +171,13 @@ internal sealed class InstallerRun : IDisposable
     /// passes /MACHINE and no folder: the setup picks the Program Files folder itself. <paramref name="rawDir"/> is a folder
     /// passed as /D= (last, unquoted) the way the updater does; the setup ignores it and never changes that folder.
     /// </summary>
-    public int RunSetup(string setupPath, TimeSpan timeout, string? rawDir = null)
+    public int RunSetup(
+        string setupPath,
+        TimeSpan timeout,
+        string? rawDir = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
-        string arguments = Machine
-            ? "/S /MACHINE /RUNID=" + RunId + (rawDir is null ? string.Empty : " /D=" + rawDir)
-            : "/S /RUNID=" + RunId + " /SHORTCUTS=" + ShortcutDir + " /D=" + InstallDir;
-        using Process process = Start(setupPath, arguments, environment: null);
+        using Process process = Start(setupPath, SetupArguments(rawDir), environment);
         if (!process.WaitForExit(timeout))
         {
             process.Kill(entireProcessTree: true);
@@ -181,6 +187,18 @@ internal sealed class InstallerRun : IDisposable
 
         return process.ExitCode;
     }
+
+    /// <summary>Starts this run's setup with the same sandbox switches as <see cref="RunSetup"/>.</summary>
+    public Process StartSetup(string setupPath, IReadOnlyDictionary<string, string>? environment = null, string? rawDir = null)
+    {
+        Process process = Start(setupPath, SetupArguments(rawDir), environment);
+        Track(process);
+        return process;
+    }
+
+    private string SetupArguments(string? rawDir) => Machine
+        ? "/S /MACHINE /RUNID=" + RunId + (rawDir is null ? string.Empty : " /D=" + rawDir)
+        : "/S /RUNID=" + RunId + " /SHORTCUTS=" + ShortcutDir + " /D=" + InstallDir;
 
     /// <summary>
     /// Runs the uninstaller silently. NSIS uninstallers may copy themselves out and return early, so the test waits
@@ -271,6 +289,20 @@ internal sealed class InstallerRun : IDisposable
     {
         using RegistryKey? key = OpenUninstallKey();
         return key?.GetValue(name) as string;
+    }
+
+    /// <summary>Seeds only the fixed late-rollback marker in this per-user run's existing uninstall registration.</summary>
+    public void SetRollbackMarker(string value)
+    {
+        if (Machine)
+        {
+            throw new InvalidOperationException("The rollback marker is limited to the per-user installer sandbox.");
+        }
+
+        using RegistryKey currentUser = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        using RegistryKey key = currentUser.OpenSubKey(RunKey + @"\" + UninstallSubkey, writable: true)
+            ?? throw new InvalidOperationException("The per-user uninstall registration is missing.");
+        key.SetValue("RollbackMarker", value, RegistryValueKind.String);
     }
 
     public bool UninstallKeyExists()

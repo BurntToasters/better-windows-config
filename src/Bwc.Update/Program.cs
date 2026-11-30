@@ -157,7 +157,8 @@ internal static class Program
             channel,
             parsed.Single("--current-version")!,
             architecture,
-            UpdatePaths.DefaultStagingRoot);
+            UpdatePaths.DefaultStagingRoot,
+            parsed.Single("--staging-id"));
 
         var outcome = await new UpdateChecker(options).DownloadAsync(request, CancellationToken.None, new ConsoleProgress());
         return WriteDownload(

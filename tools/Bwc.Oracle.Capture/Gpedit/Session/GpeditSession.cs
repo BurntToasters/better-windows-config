@@ -196,6 +196,13 @@ internal static class GpeditSession
             groupPolicy.CopyToBackup(Manifest.BackupLocation(paths, "GroupPolicy"));
             mmcState.CopyToBackup(Manifest.BackupLocation(paths, "MmcState"));
 
+            var backupErrors = groupPolicy.ValidateBackup(Manifest.BackupLocation(paths, "GroupPolicy"));
+            backupErrors.AddRange(mmcState.ValidateBackup(Manifest.BackupLocation(paths, "MmcState")));
+            if (backupErrors.Count > 0)
+            {
+                throw new InvalidOperationException("the complete backup did not pass preflight: " + string.Join("; ", backupErrors));
+            }
+
             var changed = TreeSnapshot.Compare(groupPolicy, TreeSnapshot.Scan("GroupPolicy", paths.GroupPolicyDir));
             changed.AddRange(TreeSnapshot.Compare(mmcState, TreeSnapshot.Scan("MmcState", paths.MmcStatePath)));
             if (changed.Count > 0)

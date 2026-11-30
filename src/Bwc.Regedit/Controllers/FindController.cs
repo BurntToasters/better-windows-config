@@ -30,6 +30,7 @@ internal sealed class FindController
     private readonly RegeditContext _context;
     private RegistryFindQuery? _lastFindQuery;
     private RegistryFindHit? _lastFindHit;
+    private bool _restoredFindHit;
     private bool _findExhausted;
     private (string Key, string? Value)? _exhaustedFrom;
 
@@ -154,6 +155,7 @@ internal sealed class FindController
     {
         _lastFindQuery = TryRestoreFindQuery();
         _lastFindHit = _lastFindQuery is null ? null : TryRestoreFindHit();
+        _restoredFindHit = _lastFindHit is not null;
         _findExhausted = false;
         _exhaustedFrom = null;
     }
@@ -254,7 +256,8 @@ internal sealed class FindController
 
         // Find Next resumes after the last hit only while the selection is still on that hit. Once the
         // user has moved the selection, the search starts from the selection (classic behavior).
-        bool hitSelectionKept = repeatsLastQuery && _lastFindHit is not null && !SelectionMovedSinceHit(_lastFindHit);
+        bool hitSelectionKept = repeatsLastQuery && _lastFindHit is not null &&
+            (!SelectionMovedSinceHit(_lastFindHit) || RestoredValueCursorIsStillOnItsKey(_lastFindHit));
         bool finishedHere = repeatsLastQuery && _findExhausted && _exhaustedFrom is { } from &&
             CurrentPosition() == from;
         if (hitSelectionKept)
@@ -270,6 +273,8 @@ internal sealed class FindController
         {
             cursor = CreateSelectionCursor();
         }
+
+        _restoredFindHit = false;
 
         FindProgressResult result = await FindWithProgressAsync(query, cursor);
 
@@ -309,7 +314,7 @@ internal sealed class FindController
         }
 
         _findExhausted = hit is null;
-        _lastFindHit = hit;
+        _lastFindHit = hit is null ? null : CursorIdentityOf(hit);
         PersistFindHit(query, hit);
 
         if (hit is null)
@@ -459,6 +464,22 @@ internal sealed class FindController
 
         _ = _context.TryGetRawValueName(rows[0], out string rawName);
         return !string.Equals(rawName, hit.ValueName, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A restored Find value cursor resumes from its saved identity when startup restored the same key but the list
+    /// has not reselected a row. A user-selected row or another key still takes precedence.
+    /// </summary>
+    private bool RestoredValueCursorIsStillOnItsKey(RegistryFindHit hit)
+    {
+        if (!_restoredFindHit || hit.ValueName is null ||
+            !_context.TryGetSelectedLocation(out KeyLocation location) ||
+            !string.Equals(location.DisplayPath, DisplayOfHit(hit), StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return _context.Shell.ListContent.SelectedRows.Count == 0;
     }
 
     private RegistryFindCursor? CreateSelectionCursor()
@@ -645,11 +666,10 @@ internal sealed class FindController
         string? valueName = kind == RegistryFindHitKind.KeyName
             ? null
             : settings.FindLastHitValue ?? string.Empty;
-        string matchedText = settings.FindLastHitText ?? valueName ?? path.ToDisplayString();
 
         try
         {
-            return new RegistryFindHit(path, valueName, kind, matchedText);
+            return new RegistryFindHit(path, valueName, kind, string.Empty);
         }
         catch (ArgumentException)
         {
@@ -668,7 +688,6 @@ internal sealed class FindController
             settings.FindLastHitKey = null;
             settings.FindLastHitValue = null;
             settings.FindLastHitKind = -1;
-            settings.FindLastHitText = null;
             return;
         }
 
@@ -676,8 +695,11 @@ internal sealed class FindController
         settings.FindLastHitKey = _findConnection is null ? hit.KeyPath.ToDisplayString() : null;
         settings.FindLastHitValue = hit.ValueName;
         settings.FindLastHitKind = (int)hit.Kind;
-        settings.FindLastHitText = hit.MatchedText;
     }
+
+    /// <summary>Retains only the path and value identity needed for Find Next, not the matched registry data.</summary>
+    private static RegistryFindHit CursorIdentityOf(RegistryFindHit hit) =>
+        new(hit.KeyPath, hit.ValueName, hit.Kind, string.Empty);
 
     private Task ShowFinishedMessageAsync() =>
         _context.ShowDialogAsync(new ClassicMessageBox(

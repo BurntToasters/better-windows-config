@@ -14,7 +14,10 @@ namespace Bwc.Gpedit.Editor.Dialog;
 public sealed record PolicyApplyOutcome(IReadOnlyList<PolicyEditProblem> Problems, bool Changed, GpoStoreException? RefreshFailure = null)
 {
     /// <summary>True when the edit was valid and applied.</summary>
-    public bool IsApplied => Problems.Count == 0;
+    public bool IsApplied => Problems.Count == 0 && Conflicts.Count == 0;
+
+    /// <summary>The fields that changed since the dialog opened the policy.</summary>
+    public IReadOnlyList<PolicySaveConflictField> Conflicts { get; init; } = [];
 }
 
 /// <summary>The dialog's dirty comparison against the disk snapshot it last read.</summary>
@@ -57,4 +60,13 @@ public interface IPolicyEditStore
     /// <returns>The problems, or whether anything changed.</returns>
     /// <exception cref="GpoStoreException">The store refused or failed (read-only file, lock, malformed, write).</exception>
     PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment);
+
+    /// <summary>
+    /// Applies only the fields selected in <paramref name="intent"/>. Implementations that predate field-level intent keep
+    /// their existing behavior; the Gpedit store implementation honors it under the GPO write lock.
+    /// </summary>
+    PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment, PolicySaveIntent intent) => Apply(target, edit, comment);
+
+    /// <summary>Applies selected fields against the state and comment the dialog originally displayed.</summary>
+    PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment, PolicySaveIntent intent, PolicySaveBaseline baseline) => Apply(target, edit, comment, intent);
 }

@@ -483,3 +483,19 @@ Written before the tests and the fix, per AGENTS.md. Both run unelevated in the 
      to B. Required: the stale file is gone (`upstale.staleFileGone`), its empty parent directories are gone (`upstale.staleDirsGone`),
      the unlisted file remains byte for byte (`upstale.unlistedKept`), and no `.new` or `.old` stays (`upstale.noLeftovers`).
      Proof id `upstale.staleFileGone` is required in `scripts/test-installer-e2e.js`.
+
+## Audit fixes (0.2.1): serialized setups and late shell-state rollback (installer.md M70, M71)
+
+These scenarios run in the unelevated per-user sandbox. UAC, machine writes and reboot behavior are deferred to the elevated run.
+
+127. **A late registration write fails during upgrade (M71).** `latefail` installs A, adds an unrecognized registration marker, and hashes
+     the full uninstall values and shortcut files. Setup B is injected to fail immediately after replacing DisplayVersion. Required:
+     non-zero exit, every registration value and type restored (`latefail.registrationRestored`), all shortcut bytes restored
+     (`latefail.shortcutsRestored`), A files restored byte for byte (`latefail.filesRestored`), and no `.new` or `.old` folders.
+     A normal retry of B must then succeed. The installer E2E runner requires the three restoration proof ids.
+128. **Two setups overlap on the same target (M70).** `serialize` holds setup A after it acquires the path mutex and starts setup B
+     for the same run folder. B must report that it reached the lock wait while the target, registration and staging folders remain
+     untouched. Releasing A lets A and then B finish. Required: both exit 0, B is the final Hub and registration version, every
+     installed payload file has the same SHA-256 as B's publish directory, the inventory has no missing or extra files, and the
+     three shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
+     proof ids.

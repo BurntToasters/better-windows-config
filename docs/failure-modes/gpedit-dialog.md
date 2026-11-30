@@ -240,9 +240,10 @@ control labels.
 ## 15. Saving from the dialog (piece G4)
 
 This section was written before the code (dispatch T). It replaces what sections 7, 8 and 10 say about writing: from G4 on, OK
-and Apply save the local policy object byte for byte as classic `gpedit.msc` does, through `PolicySave.Save(store, side, policy,
-edit, comment)` (`docs/failure-modes/policy-save.md`) and one `GpoStore.Save`. The tests are in `tests/Bwc.E2E/Gpedit/Replay`
-(`Gpedit_Replay_*`, `Gpedit_Save_*`, `Gpedit_Dialog_Defaults`, `Gpedit_Options_List_EmptyRefused`, `Gpedit_ReadOnly_Notice`) and
+and Apply save the local policy object byte for byte as classic `gpedit.msc` does, through `PolicySave.SaveWithBaseline` and one
+`GpoStore.Save` (`docs/failure-modes/policy-save.md`). The tests are in `tests/Bwc.E2E/Gpedit/Replay`
+(`Gpedit_Replay_*`, `Gpedit_Save_*`, `Gpedit_Dialog_Defaults`, `Gpedit_Dialog_ConcurrentFieldConflicts`,
+`Gpedit_Options_List_EmptyRefused`, `Gpedit_ReadOnly_Notice`) and
 write their checks under the ids `gpedit.replay.*`, `gpedit.save.*`, `gpedit.dialog.defaults.*`, `gpedit.options.listemptyrefused.*`
 and `gpedit.readonly.notice.*`. The replay tests also write `artifacts/e2e/visual/gpedit/gpedit-replay-<name>.json`: the size and
 SHA-256 of every file of every step as classic captured it and as the editor saved it. It holds no time, so a second run with the
@@ -258,12 +259,15 @@ The contract the code must meet (the names are the ones the tests look for):
    dialog baseline (state, comment, option values) becomes what was saved.
 4. A failure of the store becomes a message box owned by the dialog whose text has the automation id `DialogSaveError.<Kind>`:
    `ReadOnlyFile` (`ReadOnlyTarget`), `Malformed`, `LockTimeout` (and `LockUnavailable`), `InUse`, `Partial` (a save that wrote some
-   files before it failed: `GpoStoreException.WrittenFiles` is not empty), `RefreshFailed`, and `Failed` for the rest (`Io`,
+   files before it failed: `GpoStoreException.WrittenFiles` is not empty), `OutputTooLarge`, `RefreshFailed`, and `Failed` for the rest (`Io`,
    `BackupFailed`, `PolicyDenied`). Each kind has its own text. The dialog stays open, keeps the pending change and stays dirty.
 5. A read-only store (`GpoAccess.Check`: not elevated, no write access, Home) shows the notice `GpeditReadOnlyNotice` in the
    window and `DialogReadOnlyNotice` in the setting dialog. In read-only mode OK and Apply are disabled or show the notice; OK
    never closes the dialog without saying why.
 6. The option controls load the values of `PolicyDefaults.For(policy)` when Enabled is chosen on a policy that was not Enabled.
+7. A same-field edit that diverged after the dialog opened shows `DialogSaveConflict`, keeps the pending controls dirty, and writes
+   nothing. The user can review the current policy, then retry the edit. The store reads the files again on a conflict and the host
+   replaces its model when the setting dialog closes, so the next dialog opens on the current values (W21).
 
 | Id | Way it fails | Expected | E2E check |
 |---|---|---|---|
@@ -285,6 +289,9 @@ The contract the code must meet (the names are the ones the tests look for):
 | W16 | A save differs from classic in any byte, a file that must be absent exists, or a file the capture does not know appears in the policy folder. | Every file of every step equals the capture byte for byte; an absent file is absent; the folder holds the five files only (and the refresh record of the sandbox). | `Gpedit_Replay_GroupA` (all 19 cases), `Gpedit_Replay_GroupB_ElementKinds` (one case per element kind: check box, text box, combo box, number box, long number box, drop-down list, multi-line text, list) |
 | W17 | A partial save writes a comment to disk, then the user restores the comment control to its value from before the save. The dialog compares against its pre-failure baseline and can become clean while disk still has the partial comment. | After a partial write, state, comment, and option comparisons use the snapshot actually read from disk. The controls keep their pending values. An explicit recovery-dirty flag keeps OK and Apply from silently skipping incomplete store work even when all controls happen to match the partial snapshot. A successful retry clears that flag. | tests/Bwc.Policy.Tests/Golden/PolicySaveStoreTests.cs; the dirty comparison is factored into a UI-free helper for the partial-baseline case. |
 | W18 | The window cached a read-only GpoStore, the folder ACL changes, and Refresh loads a writable model for the same root. | The cached store receives the latest access decision before a new dialog uses it. Reusing the store keeps its one-session backup guarantee. | tests/Bwc.Gpo.Tests/GpoSaveTests.cs (same store instance changes from read-only to writable and still makes one backup). |
+| W19 | `Registry.pol` cannot be read and the dialog or list presents that unknown state as Not Configured; an error is hidden in template diagnostics; the healthy side is blocked. | The list says `Unknown`; the dialog leaves the state radios unselected, says which side's `Registry.pol` is unreadable, and disables editing. The editor names the affected side/file while the other side stays browsable. | `Gpedit_List_UnreadablePolicyFile` |
+| W20 | A stale dialog overwrites another editor's change to the same comment or state/options field, or reports a conflict after clearing the user's pending controls. | Under the GPO lock, compare baseline, current and desired values for each touched field. Apply if current matches baseline or desired; otherwise name the conflict, leave all files unchanged, and keep the pending controls and original baseline. | `Gpedit_Dialog_ConcurrentFieldConflicts`: comments and state/options, both save orders. |
+| W21 | A conflict leaves the window on the snapshot from before the conflict. Closing and reopening the setting shows the stale values, the same conflict comes back, and the message tells the user to save again, which cannot work until F5. | `PolicySaveStore` reads the files again before it returns the conflict, and the host replaces its model and rebuilds the rows when the setting dialog closes. The reopened dialog shows the value the other editor saved. The message says that nothing was saved, the pending edits are still open, and the setting must be closed and opened again. Re-entering the pending value and pressing Apply then saves it. | `Gpedit_Dialog_ConcurrentFieldConflicts`: `gpedit.dialog.conflicts.<case>.reopenShowsCurrent` and `.retrySaved` for `comment-a-first`, `comment-b-first`, `options-a-first` and `options-b-first`. |
 
 Cases that are not replayed through the window, and why: no case is on `awaiting-recapture.txt` now, because the CAP-4 cases (classic did not notice a
 number box edit made without key presses) were recaptured; groups C, D, E and K stay engine
@@ -299,7 +306,7 @@ OK closing without a save is not silent, and a check that OK writes no file was 
 ### 15.1 What the code does (piece G4, dispatch C)
 
 - `PolicySaveStore` (`src/Bwc.Gpedit/Save/PolicySaveStore.cs`) implements `IPolicyEditStore`. `Apply` calls
-  `PolicySave.Save(store, target.Side, ...)`, so the side is the side of the node the policy was opened from. When files were
+  `PolicySave.SaveWithBaseline(store, target.Side, ...)`, so the side is the side of the node the policy was opened from. When files were
   written it opens the store again, so `PolFor` and `CommentsFor` give what is on disk. If the save throws after writing some
   files, it also reads a fresh snapshot, logs a failed reread, and rethrows the original failure with its `WrittenFiles`. The
   view keeps one `GpoStore` for the window (it makes the backup of the session once), updates its access decision from each

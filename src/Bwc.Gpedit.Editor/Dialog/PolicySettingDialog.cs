@@ -103,6 +103,7 @@ public sealed class PolicySettingDialog : ClassicDialog
     private int _applyCount;
     private PolicyStateSnapshot? _snapshot;
     private PolicyState _baseState;
+    private bool _stateKnown;
     private string _baseComment = string.Empty;
 
     /// <summary>Creates the dialog for the policy at <paramref name="index"/> of <paramref name="order"/>.</summary>
@@ -321,13 +322,14 @@ public sealed class PolicySettingDialog : ClassicDialog
 
             _snapshot = ReadSnapshot(current);
             _baseState = _snapshot?.State ?? PolicyState.NotConfigured;
+            _stateKnown = _snapshot is not null;
             _baseComment = ReadComment(current);
             _optionsDirty = false;
             _externalDirty = false;
             _recoveryDirty = false;
-            _notConfigured.IsChecked = _baseState == PolicyState.NotConfigured;
-            _enabled.IsChecked = _baseState == PolicyState.Enabled;
-            _disabled.IsChecked = _baseState == PolicyState.Disabled;
+            _notConfigured.IsChecked = _stateKnown && _baseState == PolicyState.NotConfigured;
+            _enabled.IsChecked = _stateKnown && _baseState == PolicyState.Enabled;
+            _disabled.IsChecked = _stateKnown && _baseState == PolicyState.Disabled;
             _comment.Text = _baseComment;
         }
         finally
@@ -336,7 +338,9 @@ public sealed class PolicySettingDialog : ClassicDialog
         }
 
         bool locked = IsReadOnly;
-        string notice = _store.IsReadOnly ? DialogStrings.Get("DialogReadOnlyNotice") : DialogStrings.Get("DialogUnreadableNotice");
+        string notice = _snapshot is null
+            ? string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(current.Side))
+            : _store.IsReadOnly ? DialogStrings.Get("DialogReadOnlyNotice") : string.Empty;
         _readOnlyNotice.Text = locked ? notice : string.Empty;
         AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
         _readOnlyNotice.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
@@ -414,6 +418,9 @@ public sealed class PolicySettingDialog : ClassicDialog
     /// <summary>The box returns a lone carriage return for a line break, the comment file holds the Windows form.</summary>
     private static string NormalizeLineBreaks(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\n", "\r\n", StringComparison.Ordinal);
+
+    private static string PolPathOf(GpoSide side) =>
+        (side == GpoSide.Machine ? "Machine" : "User") + "\\Registry.pol";
 
     // ---- state and buttons ---------------------------------------------------------------------
 
@@ -591,9 +598,11 @@ public sealed class PolicySettingDialog : ClassicDialog
         PolicyRef target = _order[_index];
         PolicyState state = SelectedState;
         string comment = NormalizeLineBreaks(_comment.Text);
+        bool stateIntent = state != _baseState || _optionsDirty;
+        bool commentIntent = !string.Equals(comment, _baseComment, StringComparison.Ordinal);
 
         // Only a comment changed: the state is not applied again, so its values and its order in the file stay as they are.
-        PolicyEdit? edit = state == _baseState && !_optionsDirty ? null : BuildEdit(state);
+        PolicyEdit? edit = stateIntent ? BuildEdit(state) : null;
         if (edit is { State: PolicyState.Enabled })
         {
             IReadOnlyList<PolicyEditProblem> problems = PolicyEditValidator.Validate(target.Policy, edit);
@@ -605,11 +614,12 @@ public sealed class PolicySettingDialog : ClassicDialog
         }
 
         PolicyApplyOutcome outcome;
+        var baseline = new PolicySaveBaseline(_snapshot, _baseComment);
         SetBusy(true);
         try
         {
             // The save can wait for the write lock for seconds, so it never runs on the thread of the window.
-            outcome = await Task.Run(() => _store.Apply(target, edit, comment));
+            outcome = await Task.Run(() => _store.Apply(target, edit, comment, new PolicySaveIntent(stateIntent, commentIntent), baseline));
         }
         catch (GpoStoreException ex)
         {
@@ -621,6 +631,7 @@ public sealed class PolicySettingDialog : ClassicDialog
                 {
                     // Keep the pending controls, but compare them with the files that reached disk.
                     _snapshot = ReadSnapshot(target) ?? _snapshot;
+                    _stateKnown = _snapshot is not null;
                     _baseState = _snapshot?.State ?? _baseState;
                     _baseComment = ReadComment(target);
                     _options?.Rebase(_snapshot);
@@ -660,18 +671,52 @@ public sealed class PolicySettingDialog : ClassicDialog
         SetBusy(false);
         if (!outcome.IsApplied)
         {
-            ShowProblem(target.Policy, outcome.Problems[0]);
+            if (outcome.Conflicts.Count > 0)
+            {
+                ShowConflict(outcome.Conflicts);
+            }
+            else
+            {
+                ShowProblem(target.Policy, outcome.Problems[0]);
+            }
+
             return false;
         }
 
-        _snapshot = ReadSnapshot(target) ?? _snapshot;
-        _baseState = state;
+        _snapshot = ReadSnapshot(target);
+        _stateKnown = _snapshot is not null;
+        // Keep the state the user just applied as the dialog baseline. The reader can classify an Enabled policy with every
+        // boolean unchecked as Disabled, but that must not disable the option controls before the user can change one.
+        _baseState = _stateKnown ? state : PolicyState.NotConfigured;
         _baseComment = comment;
         _options?.Rebase(_snapshot);
         _optionsBaseline = _options?.Fingerprint() ?? string.Empty;
         _optionsDirty = false;
         _externalDirty = false;
         _recoveryDirty = false;
+        if (!_stateKnown)
+        {
+            _loading = true;
+            try
+            {
+                _notConfigured.IsChecked = false;
+                _enabled.IsChecked = false;
+                _disabled.IsChecked = false;
+            }
+            finally
+            {
+                _loading = false;
+            }
+
+            _notConfigured.IsEnabled = false;
+            _enabled.IsEnabled = false;
+            _disabled.IsEnabled = false;
+            _comment.IsReadOnly = true;
+            _options?.SetEnabled(false);
+            _readOnlyNotice.Text = string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(target.Side));
+            AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
+            _readOnlyNotice.Visibility = Visibility.Visible;
+        }
         _applyCount++;
         UpdateButtons();
         Applied?.Invoke(this, target);
@@ -725,6 +770,21 @@ public sealed class PolicySettingDialog : ClassicDialog
         {
             ShowMessage(DialogStrings.Get("DialogMessageCaption"), DialogStrings.Get("DialogProblemText"));
         }
+    }
+
+    private void ShowConflict(IReadOnlyList<PolicySaveConflictField> conflicts)
+    {
+        string[] fields = conflicts.Select(field => DialogStrings.Get(field switch
+        {
+            PolicySaveConflictField.StateOptions => "DialogSaveConflictStateOptions",
+            PolicySaveConflictField.Comment => "DialogSaveConflictComment",
+            _ => "DialogSaveConflictStateOptions",
+        })).ToArray();
+        string text = string.Format(
+            CultureInfo.CurrentCulture,
+            DialogStrings.Get("DialogSaveConflict"),
+            string.Join(", ", fields));
+        ShowMessage(DialogStrings.Get("DialogMessageCaption"), text, textId: "DialogSaveConflict");
     }
 
     /// <summary>The label that the presentation gives an element, without its colon; the element id when it has none.</summary>
@@ -1016,7 +1076,7 @@ public sealed class PolicySettingDialog : ClassicDialog
         }
 
         PolicyRef current = _order[_index];
-        string state = SelectedState.ToString();
+        string state = _stateKnown ? SelectedState.ToString() : "Unknown";
         string text =
             $"Policy={current.Policy.FullName};Side={current.Side};State={state};Dirty={(IsDirty ? 1 : 0)};" +
             $"Index={_index};Count={_order.Count};ReadOnly={(IsReadOnly ? 1 : 0)};Applies={_applyCount};";

@@ -116,6 +116,12 @@
   <data name="GpeditStateNotConfigured" xml:space="preserve">
     <value>Not configured</value>
   </data>
+  <data name="GpeditStateUnknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="GpeditPolicyFileIssueNotice" xml:space="preserve">
+    <value>Policy state is unknown for {0} because {1} could not be read.</value>
+  </data>
   <!-- Oracle admtmpl.dll.mui:2001 -->
   <data name="GpeditCommentYes" xml:space="preserve">
     <value>Yes</value>

@@ -133,18 +133,19 @@ internal sealed class UpdateService
             return (Failed(HubStrings.Format("UpdateHelperMissing", helper)), null);
         }
 
+        string stagingId = Guid.NewGuid().ToString("N");
         HelperRun run;
         try
         {
             run = await RunHelperAsync(
-                HelperArguments("--download", manifestUrl, channel, currentVersion),
+                HelperArguments("--download", manifestUrl, channel, currentVersion, stagingId),
                 DownloadTimeout,
                 ct,
                 line => ReportProgress(line, progress));
         }
         catch (OperationCanceledException)
         {
-            DiscardIncompleteStaging();
+            DiscardOperationStaging(stagingId);
             return (new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty), null);
         }
         catch (Win32Exception ex)
@@ -156,7 +157,7 @@ internal sealed class UpdateService
         if (run.TimedOut)
         {
             Log.Warn("Update download timed out and the helper was stopped.");
-            DiscardIncompleteStaging();
+            DiscardOperationStaging(stagingId);
             return (Failed(HubStrings.Get("UpdateDownloadTimedOut"), "Timeout"), null);
         }
 
@@ -230,14 +231,13 @@ internal sealed class UpdateService
     }
 
     /// <summary>
-    /// Removes staging folders without a receipt. A helper that was killed mid-download never wrote its
-    /// receipt, so its partial installer is removed here.
+    /// Removes only the staging folder owned by the helper that was canceled or timed out.
     /// </summary>
-    public static void DiscardIncompleteStaging()
+    private static void DiscardOperationStaging(string stagingId)
     {
         try
         {
-            Bwc.Update.StagingCleanup.DiscardIncomplete(StagingRoot);
+            Bwc.Update.StagingCleanup.DiscardOperation(StagingRoot, stagingId);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -245,10 +245,15 @@ internal sealed class UpdateService
         }
     }
 
-    private static string[] HelperArguments(string mode, string manifestUrl, string channel, string currentVersion)
+    private static string[] HelperArguments(
+        string mode,
+        string manifestUrl,
+        string channel,
+        string currentVersion,
+        string? stagingId = null)
     {
         string manifest = manifestUrl.Trim();
-        return
+        List<string> arguments =
         [
             mode,
             "--manifest-url", manifest,
@@ -256,6 +261,13 @@ internal sealed class UpdateService
             "--channel", channel,
             "--current-version", currentVersion,
         ];
+        if (stagingId is not null)
+        {
+            arguments.Add("--staging-id");
+            arguments.Add(stagingId);
+        }
+
+        return [.. arguments];
     }
 
     private static void ReportProgress(string line, IProgress<DownloadProgressReport> progress)

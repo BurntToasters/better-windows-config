@@ -1,3 +1,4 @@
+using Bwc.Gpo.Pol;
 using Bwc.Gpo.Store;
 using Bwc.Policy.Admx;
 
@@ -12,7 +13,36 @@ namespace Bwc.Policy.Model;
 public sealed record PolicySaveOutcome(IReadOnlyList<PolicyEditProblem> Problems, bool Changed, GpoSaveResult? Result)
 {
     /// <summary>True when the edit was valid and the save ran.</summary>
-    public bool IsValid => Problems.Count == 0;
+    public bool IsValid => Problems.Count == 0 && Conflicts.Count == 0;
+
+    /// <summary>The fields whose current values diverged from both the baseline and the requested values.</summary>
+    public IReadOnlyList<PolicySaveConflictField> Conflicts { get; init; } = [];
+}
+
+/// <summary>The original state and comment shown when an editor opened a policy.</summary>
+/// <param name="State">The original state and options, or null when the policy could not be read.</param>
+/// <param name="Comment">The original comment.</param>
+public sealed record PolicySaveBaseline(PolicyStateSnapshot? State, string Comment);
+
+/// <summary>A policy field that changed since the editor opened it.</summary>
+public enum PolicySaveConflictField
+{
+    /// <summary>The policy state or one of its options changed.</summary>
+    StateOptions,
+
+    /// <summary>The policy comment changed.</summary>
+    Comment,
+}
+
+/// <summary>
+/// The policy fields the editor intends to replace. Each selected field uses the submitted value; each unselected field is
+/// read from the fresh models under the GPO lock and is left as it is. A baseline-aware save detects divergent edits to a
+/// selected field while still allowing an unchanged value or an already-applied value.
+/// </summary>
+public readonly record struct PolicySaveIntent(bool State, bool Comment)
+{
+    /// <summary>The editor selected both the policy state and comment fields.</summary>
+    public static PolicySaveIntent AllFields => new(true, true);
 }
 
 /// <summary>
@@ -28,6 +58,8 @@ public sealed record PolicySaveOutcome(IReadOnlyList<PolicyEditProblem> Problems
 /// nothing.</item>
 /// <item>An exception inside the edit (a template fault, a malformed file) leaves the files as they were,
 /// because the store writes only after the edit returns.</item>
+/// <item>A baseline-aware save compares each selected field with its opening value and requested value under the lock. A
+/// divergent value returns the conflicting fields before any models are changed.</item>
 /// <item>The files written, their order, the gpt.ini rules and the empty Registry.pol of a first save
 /// follow the store.</item>
 /// </list>
@@ -51,17 +83,73 @@ public static class PolicySave
         PolicyEdit? edit,
         string comment,
         CancellationToken cancellationToken = default) =>
-        SaveCore(store, side, policy, edit, comment, cancellationToken);
+        SaveCore(store, side, policy, edit, comment, new PolicySaveIntent(edit is not null, Comment: true), baseline: null, cancellationToken);
+
+    /// <summary>Validates and saves only the fields selected in <paramref name="intent"/>.</summary>
+    /// <param name="store">The store of the GPO folder.</param>
+    /// <param name="side">The side being saved; a class Both policy is saved once per side.</param>
+    /// <param name="policy">The policy definition.</param>
+    /// <param name="edit">The submitted state and element values, when <see cref="PolicySaveIntent.State"/> is true.</param>
+    /// <param name="comment">The submitted comment, when <see cref="PolicySaveIntent.Comment"/> is true.</param>
+    /// <param name="intent">The fields changed in the editor relative to its last snapshot.</param>
+    /// <param name="cancellationToken">Passed to the store; checked before its first write.</param>
+    /// <returns>The problems, or whether the save changed anything and what it wrote.</returns>
+    public static PolicySaveOutcome SaveWithIntent(
+        GpoStore store,
+        GpoSide side,
+        PolicyDefinition policy,
+        PolicyEdit? edit,
+        string comment,
+        PolicySaveIntent intent,
+        CancellationToken cancellationToken = default) =>
+        SaveCore(store, side, policy, edit, comment, intent, baseline: null, cancellationToken);
+
+    /// <summary>Validates and saves selected fields, refusing a same-field edit that diverged from its baseline.</summary>
+    /// <param name="store">The store of the GPO folder.</param>
+    /// <param name="side">The side being saved.</param>
+    /// <param name="policy">The policy definition.</param>
+    /// <param name="edit">The new state and element values, when selected by <paramref name="intent"/>.</param>
+    /// <param name="comment">The new comment, when selected by <paramref name="intent"/>.</param>
+    /// <param name="intent">The fields changed in the editor.</param>
+    /// <param name="baseline">The state and comment the editor showed when it opened this policy.</param>
+    /// <param name="cancellationToken">Passed to the store; checked before its first write.</param>
+    /// <returns>The validation problems, conflicting fields, or the save result.</returns>
+    public static PolicySaveOutcome SaveWithBaseline(
+        GpoStore store,
+        GpoSide side,
+        PolicyDefinition policy,
+        PolicyEdit? edit,
+        string comment,
+        PolicySaveIntent intent,
+        PolicySaveBaseline baseline,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(baseline.Comment);
+        return SaveCore(store, side, policy, edit, comment, intent, baseline, cancellationToken);
+    }
 
     private static PolicySaveOutcome SaveCore(
-        GpoStore store, GpoSide side, PolicyDefinition policy, PolicyEdit? edit, string comment, CancellationToken cancellationToken)
+        GpoStore store,
+        GpoSide side,
+        PolicyDefinition policy,
+        PolicyEdit? edit,
+        string comment,
+        PolicySaveIntent intent,
+        PolicySaveBaseline? baseline,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(comment);
-        if (edit is not null)
+        if (intent.State && edit is null)
         {
-            var problems = PolicyEditValidator.Validate(policy, edit);
+            throw new ArgumentException("A state edit is required when the state field is selected.", nameof(edit));
+        }
+
+        if (intent.State)
+        {
+            var problems = PolicyEditValidator.Validate(policy, edit!);
             if (problems.Count > 0)
             {
                 return new PolicySaveOutcome(problems, false, null);
@@ -72,7 +160,7 @@ public static class PolicySave
         {
             var result = store.Save(
                 side,
-                session => ApplyWithPolicyWriter(session, policy, edit, comment),
+                session => ApplyWithPolicyWriter(session, policy, edit, comment, intent, baseline),
                 cancellationToken);
             return new PolicySaveOutcome([], result.Wrote, result);
         }
@@ -82,35 +170,57 @@ public static class PolicySave
             // write, so no file changes (S17).
             return new PolicySaveOutcome(refused.Problems, false, null);
         }
+        catch (EditConflictException conflict)
+        {
+            return new PolicySaveOutcome([], false, null) { Conflicts = conflict.Fields };
+        }
     }
 
-    private static void ApplyWithPolicyWriter(GpoEditSession session, PolicyDefinition policy, PolicyEdit? edit, string comment)
+    private static void ApplyWithPolicyWriter(
+        GpoEditSession session,
+        PolicyDefinition policy,
+        PolicyEdit? edit,
+        string comment,
+        PolicySaveIntent intent,
+        PolicySaveBaseline? baseline)
     {
         // The policy file is always read, so a malformed one refuses a comment-only save too.
         var pol = session.Pol;
+        if (baseline is not null)
+        {
+            IReadOnlyList<PolicySaveConflictField> conflicts = FindConflicts(session, policy, edit, comment, intent, baseline);
+            if (conflicts.Count > 0)
+            {
+                throw new EditConflictException(conflicts);
+            }
+        }
+
         var dirty = false;
-        if (edit is not null)
+        if (intent.State)
         {
             // Classic saves when the state the dialog shows changes, even if no record is written: capture
             // K/KeyLeadingBackslash_Enable. The state it shows is read before the edit.
             var shown = PolicyStateReader.Read(policy, pol).State;
-            var storedComment = session.Comments.GetComment(policy.Namespace, policy.Name) ?? string.Empty;
-            var commentChanged = !SameComment(storedComment, comment);
-            var applied = PolicyStateWriter.Apply(policy, pol, edit, commentChanged);
+            var storedComment = intent.Comment ? session.Comments.GetComment(policy.Namespace, policy.Name) ?? string.Empty : string.Empty;
+            var commentChanged = intent.Comment && !SameComment(storedComment, comment);
+            var applied = PolicyStateWriter.Apply(policy, pol, edit!, commentChanged);
             if (!applied.IsValid)
             {
                 throw new EditRefusedException(applied.Problems);
             }
 
-            dirty = applied.Changed || shown != edit.State;
+            dirty = applied.Changed || shown != edit!.State;
         }
 
-        var comments = session.Comments;
-        var stored = comments.GetComment(policy.Namespace, policy.Name) ?? string.Empty;
-        if (!SameComment(stored, comment))
+        if (intent.Comment)
         {
-            comments.SetComment(policy.Namespace, policy.Name, comment.Length == 0 ? null : comment);
-            dirty = true;
+            var comments = session.Comments;
+            var stored = comments.GetComment(policy.Namespace, policy.Name) ?? string.Empty;
+            if (!SameComment(stored, comment))
+            {
+                comments.SetComment(policy.Namespace, policy.Name, comment.Length == 0 ? null : comment);
+                dirty = true;
+            }
         }
 
         // Classic rewrites the namespace list on a save that changes something (captures A/Machine_Enabled and
@@ -118,9 +228,81 @@ public static class PolicySave
         // (A/Machine_NotConfigured).
         if (dirty)
         {
-            comments.RestrictNamespacesTo(policy.Namespace);
+            session.Comments.RestrictNamespacesTo(policy.Namespace);
         }
     }
+
+    private static IReadOnlyList<PolicySaveConflictField> FindConflicts(
+        GpoEditSession session,
+        PolicyDefinition policy,
+        PolicyEdit? edit,
+        string comment,
+        PolicySaveIntent intent,
+        PolicySaveBaseline baseline)
+    {
+        var conflicts = new List<PolicySaveConflictField>(2);
+        if (intent.State)
+        {
+            PolicyStateSnapshot current = PolicyStateReader.Read(policy, session.Pol);
+            PolicyStateSnapshot desired = DesiredSnapshot(policy, edit!);
+            if (baseline.State is null || (!SameStateAndOptions(current, baseline.State) && !SameStateAndOptions(current, desired)))
+            {
+                conflicts.Add(PolicySaveConflictField.StateOptions);
+            }
+        }
+
+        if (intent.Comment)
+        {
+            string current = session.Comments.GetComment(policy.Namespace, policy.Name) ?? string.Empty;
+            if (!SameComment(current, baseline.Comment) && !SameComment(current, comment))
+            {
+                conflicts.Add(PolicySaveConflictField.Comment);
+            }
+        }
+
+        return conflicts;
+    }
+
+    private static PolicyStateSnapshot DesiredSnapshot(PolicyDefinition policy, PolicyEdit edit)
+    {
+        var document = PolDocument.Create();
+        var applied = PolicyStateWriter.Apply(policy, document, edit);
+        if (!applied.IsValid)
+        {
+            throw new EditRefusedException(applied.Problems);
+        }
+
+        return PolicyStateReader.Read(policy, document);
+    }
+
+    private static bool SameStateAndOptions(PolicyStateSnapshot left, PolicyStateSnapshot right)
+    {
+        if (left.State != right.State || left.Elements.Count != right.Elements.Count)
+        {
+            return false;
+        }
+
+        foreach ((string id, ElementValue value) in left.Elements)
+        {
+            if (!right.Elements.TryGetValue(id, out ElementValue? other) || !SameElement(value, other))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool SameElement(ElementValue left, ElementValue right) => (left, right) switch
+    {
+        (BooleanValue a, BooleanValue b) => a.Checked == b.Checked,
+        (NumberValue a, NumberValue b) => a.Number == b.Number,
+        (TextValue a, TextValue b) => string.Equals(a.Text, b.Text, StringComparison.Ordinal),
+        (MultiTextValue a, MultiTextValue b) => a.Lines.SequenceEqual(b.Lines, StringComparer.Ordinal),
+        (ChoiceValue a, ChoiceValue b) => a.ItemIndex == b.ItemIndex,
+        (ListValue a, ListValue b) => a.Entries.SequenceEqual(b.Entries),
+        _ => false,
+    };
 
     // The file holds a carriage return as it is (C/Comment_MultiLine) and an XML reader hands it back as a line feed, so a
     // comment typed with CR LF and the same comment read from the file are the same comment.
@@ -133,5 +315,10 @@ public static class PolicySave
     private sealed class EditRefusedException(IReadOnlyList<PolicyEditProblem> problems) : Exception("The policy writer refused the edit.")
     {
         public IReadOnlyList<PolicyEditProblem> Problems { get; } = problems;
+    }
+
+    private sealed class EditConflictException(IReadOnlyList<PolicySaveConflictField> fields) : Exception("The policy changed since the editor opened it.")
+    {
+        public IReadOnlyList<PolicySaveConflictField> Fields { get; } = fields;
     }
 }

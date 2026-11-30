@@ -10,11 +10,19 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <console:ConsoleShell x:Name="Shell" Grid.Row="0" />
         <TextBlock
-            x:Name="ReadOnlyNotice"
+            x:Name="PolicyFileIssueNotice"
             Grid.Row="1"
+            Visibility="Collapsed"
+            TextWrapping="Wrap"
+            Margin="6,3,6,3"
+            AutomationProperties.AutomationId="GpeditPolicyFileIssueNotice" />
+        <TextBlock
+            x:Name="ReadOnlyNotice"
+            Grid.Row="2"
             Visibility="Collapsed"
             TextWrapping="Wrap"
             Margin="6,3,6,3"

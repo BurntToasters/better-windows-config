@@ -32,6 +32,9 @@ public enum GpoStoreFailure
 
     /// <summary>The policy refresh after a save failed. The save itself is on disk.</summary>
     RefreshFailed,
+
+    /// <summary>The serialized output would exceed the corresponding reader's size limit, so nothing was replaced.</summary>
+    OutputTooLarge,
 }
 
 /// <summary>

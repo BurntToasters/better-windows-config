@@ -39,10 +39,10 @@ internal static class PolReader
         var records = 0;
         while (pos < bytes.Length)
         {
-            // Classic stops at a stray character after the last record and the next save leaves it out (D/File_TrailingBytes:
-            // one stray character, two bytes). Only that shape is accepted: whole characters, the first not NUL and not the
-            // bracket. A record that starts with the bracket and is cut short stays refused (D/File_TruncatedLastRecord,
-            // D/File_MissingCloseBracket); an odd or zero tail has no capture and stays refused (gap GAP-05).
+            // Classic stops at one stray character after the last record and the next save leaves it out
+            // (D/File_TrailingBytes: one UTF-16 code unit, two bytes). The exception is terminal and exactly one code unit;
+            // accepting a longer remainder could hide another record or silently drop damaged policy data. A record that
+            // starts with the bracket and is cut short stays refused; an odd or zero tail also stays refused.
             if (records > 0 && IsStrayTail(bytes, pos))
             {
                 break;
@@ -237,7 +237,7 @@ internal static class PolReader
 
     private static bool IsStrayTail(ReadOnlySpan<byte> bytes, int pos)
     {
-        if ((bytes.Length - pos) % 2 != 0)
+        if (bytes.Length - pos != 2)
         {
             return false;
         }

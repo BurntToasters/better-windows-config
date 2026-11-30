@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Bwc.Gpo.Pol;
 using Bwc.Policy.Admx;
 
@@ -9,6 +10,8 @@ namespace Bwc.Policy.Model;
 /// </summary>
 public static class PolicyStateReader
 {
+    private static readonly ConditionalWeakTable<PolDocument, ReadViewCache> ReadViews = new();
+
     /// <summary>Reads one policy from one document (one hive; call it once per hive for a class Both policy).</summary>
     /// <param name="policy">The policy definition.</param>
     /// <param name="document">The document of the hive.</param>
@@ -18,13 +21,15 @@ public static class PolicyStateReader
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(document);
 
+        PolDocument readDocument = ReadViews.GetValue(document, static source => new ReadViewCache(source)).Current;
+        return ReadCurrent(policy, readDocument);
+    }
+
+    private static PolicyStateSnapshot ReadCurrent(PolicyDefinition policy, PolDocument document)
+    {
+
         // Classic matches a key whose file spelling ends in a backslash as if it did not (capture
         // K/KeyTrailingBackslash_ReadAsWritten).
-        if (PolKeySpelling.HasTrailingBackslash(document))
-        {
-            document = PolKeySpelling.TrimmedCopy(document);
-        }
-
         var found = ReadElements(policy, document);
         var state = ReadState(policy, document, found);
         var elements = new Dictionary<string, ElementValue>(StringComparer.OrdinalIgnoreCase);
@@ -46,6 +51,34 @@ public static class PolicyStateReader
         }
 
         return new PolicyStateSnapshot(state, elements, OwnedRecords(policy, document));
+    }
+
+    /// <summary>A cached normalized document for one source document version.</summary>
+    private sealed class ReadViewCache(PolDocument source)
+    {
+        private readonly object _gate = new();
+        private long _version = long.MinValue;
+        private PolDocument? _document;
+
+        internal PolDocument Current
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    long version = source.Version;
+                    if (_document is null || _version != version)
+                    {
+                        _document = PolKeySpelling.HasTrailingBackslash(source)
+                            ? PolKeySpelling.TrimmedCopy(source)
+                            : source;
+                        _version = version;
+                    }
+
+                    return _document;
+                }
+            }
+        }
     }
 
     private static PolicyState ReadState(PolicyDefinition policy, PolDocument document, Dictionary<string, ElementValue> found)

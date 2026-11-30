@@ -133,7 +133,7 @@ public sealed class RegistryValueSource
             (uint)RegistryValueType.Qword when RegistryValueCodec.IsValidQword(value.Data) =>
                 NumberText(RegistryValueCodec.DecodeQword(value.Data)),
             (uint)RegistryValueType.Qword => RegistryValueDisplay.FormatData(value),
-            _ => value.DataLength == 0 ? RegistryValueDisplay.FormatData(value) : HexText(value.Data),
+            _ => value.DataLength == 0 ? RegistryValueDisplay.FormatData(value) : HexPreviewText(value.Data),
         };
 
         // The cut drops trailing spaces before the ellipsis: a hex cut ends in "3f ", shown as "3f...".
@@ -179,10 +179,13 @@ public sealed class RegistryValueSource
         return builder.ToString();
     }
 
-    private static string HexText(byte[] data)
+    private static string HexPreviewText(byte[] data)
     {
-        var builder = new StringBuilder(data.Length * 3);
-        for (var index = 0; index < data.Length; index += 1)
+        // The 65th byte is the bounded sentinel that pushes the joined text past the classic 192-character budget.
+        // The shared clipping path then trims its separator and appends the ellipsis, matching classic output.
+        int previewBytes = Math.Min(data.Length, ClassicDataCharacters / 3 + 1);
+        var builder = new StringBuilder(previewBytes * 3);
+        for (var index = 0; index < previewBytes; index += 1)
         {
             if (index > 0)
             {

@@ -197,6 +197,9 @@ new VM.
    `releases/download/v<version>/`. The beta URL stays empty until a beta channel is published.
 4. Install NSIS 3.10+ on the release VM. `build-installer.js` compiles `installer/bwc.nsi` with it. A
    dry-run artifact contains a stand-in, not an installer, and a release never uses one.
+   Publish reuse requires the complete output inventory (relative path, size, and SHA-256) to match the
+   successful build receipt. Before packaging, the installer copies that verified tree to its private work
+   folder, checks the copy, and signs only the copy; the reusable `publish/<rid>` files stay unchanged.
 5. Authenticode-sign the BWC binaries and the setup EXE with Azure Artifact Signing (see "Windows code
    signing" below). SmartScreen warns on an unsigned download.
 6. Releases are stable, with no beta. Build each one from `main` on the release VM (see the
@@ -325,9 +328,10 @@ folder also holds `publish-<rid>.json`:
 | `BetterWindowsConfig-<version>-<rid>-setup.exe` | Real setup EXE, when a matching installer record exists. |
 | `BetterWindowsConfig-<version>-<rid>-setup.dry-run.json` | Stand-in when NSIS has not produced a setup EXE. |
 | `<installer>.minisig`, `<installer>.sig` | Installer signature, raw and base64. Its trusted comment is `version:<semver> arch:<win-x64 or win-arm64> product:bwc channel:<stable or beta>`. |
-| `assembly.json` | Key id, fingerprint, expiry, arches, and whether the key was a test key. No secret material. |
+| `assembly.json` | Key id, fingerprint, expiry, arches, whether the key was a test key, and the frozen public asset names, sizes, and SHA-256 digests. No secret material. |
 | `ephemeral/minisign.pub` | Public key of an ephemeral test key (dry run only). The secret key is never written. |
 | `publish-<rid>.json` | Every file in `publish/<rid>` with its size and SHA-256, plus a tree hash. |
+| `<channel>-upload-inventory.json` (sibling to the channel folder) | Written once before draft create/edit. Lists every public asset and its detached `.asc` by name, size, and SHA-256, plus the assembly digest. Draft resume, draft verification, and promotion refuse if this snapshot or any local asset changed. |
 | `release-plan.json` | Version, channel, RIDs, build commands, and artifact sources. |
 | `validation-report.json` | D4 validator result, key fingerprint, sizes, hashes, and errors. |
 
@@ -613,6 +617,7 @@ A dry run that finds a refusal still prints the plan and exits 1.
 | `key-missing`, `key-unreadable`, `key-malformed` | No key source, a key given as text on the command line, or an environment value that is neither minisign key text, a key path, nor base64 of one. The value is never printed. |
 | `stable-override` | A stable release set a beta override (`SKIP_WIN_CODESIGN`, `FORCE_UPLOAD`, `SKIP_RELEASE_MIRROR`, `ALLOW_ASSET_REPLACE`, `SKIP_E2E`) or a non-canonical GitHub target. Exit 1. |
 | `asset-replace-stable` | `--replace-assets` was given for a stable release. Exit 1. |
+| `asset-inventory-changed` | A public file or the assembly record changed after `<channel>-upload-inventory.json` was written, so draft, verify, and publish refuse. A resume with `release:win:continue --from` (for example from `release:sign:gpg`) does this, because it re-signs the `.asc` files. The message names the inventory file. If the rebuild or re-sign was intended, delete that file to freeze the new bytes, then resume at the draft step. If a draft release already holds the old assets, also rerun the draft with `--replace-assets`, which is refused for a stable release (`asset-replace-stable`). Exit 1. |
 | `gate-missing`, `gate-failed`, `gate-commit-mismatch`, `gate-dirty-tree`, `gate-quick`, `gate-rid-missing`, `gate-e2e-not-run`, `gate-release-step-not-run` | `release-session.js create` found no passing quality gate for HEAD: none, a failed step, another commit, a dirty tree, missing `quick` boolean, a full run missing a rid or E2E step, or a missing/failed `test-policy-release-gate` step. The gate is required by default. Exit 1, no session written. |
 | `missing-quality-gate` | `release-session.js verify` (and the draft, verify, and publish checks) found a session with no recorded gate. Exit 1. |
 | `asset-incomplete` | A draft asset is not in the `uploaded` state. Pass `--replace-assets` to delete and re-upload it. Exit 1. |
@@ -663,9 +668,9 @@ refusal for an environment key, and the default repository. No network and no `g
 ## Windows code signing (Azure Artifact Signing)
 
 The installer's Windows files are Authenticode-signed with Azure Artifact Signing, the same way
-Zinnia signs them. The build signs these files, and nothing else:
+Zinnia signs them. The build signs these files in a verified staging copy, and nothing else:
 
-- The BWC binaries in the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`,
+- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`,
   `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, and `Bwc.*.dll`.
   Microsoft and third-party runtime files are not touched.
 - The setup EXE (NSIS `!finalize`) and the uninstaller (NSIS `!uninstfinalize`, signed before it is

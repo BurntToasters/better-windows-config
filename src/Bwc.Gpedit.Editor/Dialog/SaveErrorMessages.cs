@@ -37,6 +37,7 @@ internal static class SaveErrorMessages
             GpoStoreFailure.InUse => Make("InUse", "DialogSaveInUse", ShortName(failure.Path)),
             GpoStoreFailure.ReadOnlyMode => Make("ReadOnlyMode", "DialogSaveReadOnlyMode"),
             GpoStoreFailure.RefreshFailed => ForRefresh(),
+            GpoStoreFailure.OutputTooLarge => Make("OutputTooLarge", "DialogSaveOutputTooLarge", ShortName(failure.Path)),
             _ => Make("Failed", "DialogSaveFailed", ShortName(failure.Path)),
         };
     }

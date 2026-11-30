@@ -1,12 +1,14 @@
 # Release asset failure modes
 
-Scope: `scripts/gpg-sign.js`, `scripts/finalize-release-assets.js`,
-`scripts/validate-updater-live.js`, `scripts/release-assets-selftest.js`, and the helpers they
-share in `scripts/lib/**`. Written before the code, per AGENTS.md.
+Scope: `scripts/dotnet-build.js`, `scripts/build-installer.js`, `scripts/assemble-bundle.js`,
+`scripts/gpg-sign.js`, `scripts/release-draft.js`, `scripts/release-verify.js`,
+`scripts/release-publish.js`, `scripts/finalize-release-assets.js`,
+`scripts/validate-updater-live.js`, their self-tests, and the helpers they share in `scripts/lib/**`.
+The additional immutable-inventory cases below were listed before their implementation, per AGENTS.md.
 
-These scripts sit after `scripts/assemble-bundle.js` and before `scripts/release-draft.js`.
-They never upload, never call `gh`, and never open a socket except `validate-updater-live.js`,
-which reads the public GitHub release over HTTPS. The self-test uses only 127.0.0.1.
+The GPG signer and mirror never upload or call `gh`. The draft, verifier and publisher call `gh` only with
+`--apply`; the live validator reads the public GitHub release over HTTPS. The release self-tests use only
+temporary folders and 127.0.0.1.
 
 Signature file name: `<asset>.asc` (GnuPG ASCII-armored detached signature), the same name
 Zinnia uses. It does not collide with BWC's own sidecars: `<asset>.minisig` (minisign text) and
@@ -115,3 +117,29 @@ never imports one into a keyring, and never starts `gh`.
 | U3 | Replacing the placeholder in `TrustedKeys.cs` | Source change, made by the user. |
 | U4 | Running the live check after publish against the real repository | Needs the published release. |
 | U5 | Reading or changing the Windows release VM's environment | Out of scope for scripts. |
+
+## F. Immutable release inputs and uploaded assets
+
+The installer payload starts from `publish/<rid>` and the draft contains the public files from the assembled
+channel folder. The build receipt, Authenticode staging copy, assembly record, and upload inventory each cover a
+different stage; a later stage must not silently bless bytes that changed in an earlier one.
+
+| ID | Failure | Required result |
+|----|---------|-----------------|
+| R1 | A reusable build receipt predates file hashes, omits a nested file, or contains malformed inventory | Do not reuse the publish output; rebuild it. |
+| R2 | A published file is missing, has changed bytes, or an unrecorded stale file was added after the receipt | Do not reuse the output; rebuild it. The inventory compares every regular file by relative name, size and SHA-256. |
+| R3 | A symlink, duplicate/case-colliding name, or non-file entry appears in the publish tree | Refuse the payload before signing or packaging. |
+| R4 | Authenticode signing changes the cached publish tree | Not allowed: copy the verified inventory to a private staging tree, sign that copy, and package the staged files. The publish tree remains byte-for-byte unchanged. |
+| R5 | The stage copy is incomplete, has an added file, or differs from the receipt before signing | Refuse before invoking the signer. |
+| R6 | Signing fails, signs the wrong staged path, or changes a non-target file | Refuse the setup build; do not write a passing receipt. |
+| R7 | Assembly omits a public file, names a wrong sidecar, or captures a digest from bytes that differ from the validated bundle | Freeze the exact expected public asset names and the base file size/SHA-256 at assembly. |
+| R8 | A required `.minisig`, `.sig`, or detached `.asc` is missing, empty, or changed before draft creation | Refuse before creating or editing a draft. The complete intended public set includes each detached signature. |
+| R9 | A public file changes after the first draft upload, or the saved inventory is malformed or from another tag/version/channel | Refuse resume, draft verification and promotion. Keep the prior draft and report the mismatch. |
+| R10 | A remote asset is missing, extra, incomplete, the wrong size, or has different bytes (including any `.asc`) | Refuse draft verification and promotion. Download and compare every frozen asset by exact name, size and SHA-256 before the release changes state. |
+| R11 | A sidecar is omitted merely because a matching local file was not present when upload paths were enumerated | Not allowed: `.minisig`, `.sig`, and `.asc` names come from the frozen plan, and every planned file must exist before any `gh` create/edit/upload call. |
+| R12 | A resume (`release:win:continue -- --from <step>`, for example from `release:sign:gpg`) changes public bytes after `<channel>-upload-inventory.json` was written, so draft, verify and publish refuse `asset-inventory-changed` on every run and a continue never removes the inventory | Refuse, and name the remedy in the error: delete the inventory file named in the message (next to the channel folder) to freeze the new bytes, then rerun the draft. If a draft release already holds the old assets, also rerun the draft with `--replace-assets` (refused for a stable release, `asset-replace-stable`). Proof: `scripts/release-selftest.js` checks the refusal reason and that its detail names the inventory file and `--replace-assets`. |
+
+The release self-tests must exercise stale, missing, changed and added build files; a stage copy that cannot be
+proved; a missing and a modified detached signature; and a remote draft with a missing or altered sidecar. Their
+reports are `artifacts/release/selftest/result.json` and `artifacts/release/selftest/release-assets-result.json`;
+they do not contact GitHub.

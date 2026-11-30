@@ -9,7 +9,7 @@ namespace Bwc.Gpedit.Save;
 
 /// <summary>
 /// The store of the setting dialog that saves (piece G4): an edit goes through <see cref="PolicySave.Save"/> into the side
-/// of the policy it was opened from, and the files are read again afterwards, so <see cref="PolFor"/> and
+/// of the policy it was opened from, and the files are read again after every successful save, so <see cref="PolFor"/> and
 /// <see cref="CommentsFor"/> always give what is on disk. A class Both policy is saved into the side of the node it was
 /// opened from, because the side comes from the request and never from the class of the policy. The failure modes are in
 /// docs/failure-modes/gpedit-dialog.md, section 15.
@@ -31,7 +31,7 @@ internal sealed class PolicySaveStore : IPolicyEditStore
         _readOnly = readOnly || store is null;
     }
 
-    /// <summary>The files as last read: at the start, or after a save that wrote files, including a partial failure.</summary>
+    /// <summary>The files as last read: at the start, or after a successful save or partial failure.</summary>
     internal GpoSnapshot? Snapshot => Volatile.Read(ref _snapshot);
 
     /// <inheritdoc />
@@ -45,6 +45,20 @@ internal sealed class PolicySaveStore : IPolicyEditStore
 
     /// <inheritdoc />
     public PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment)
+        => Apply(target, edit, comment, new PolicySaveIntent(edit is not null, Comment: true));
+
+    /// <inheritdoc />
+    public PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment, PolicySaveIntent intent)
+        => ApplyCore(target, edit, comment, intent, baseline: null);
+
+    /// <inheritdoc />
+    public PolicyApplyOutcome Apply(PolicyRef target, PolicyEdit? edit, string comment, PolicySaveIntent intent, PolicySaveBaseline baseline)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        return ApplyCore(target, edit, comment, intent, baseline);
+    }
+
+    private PolicyApplyOutcome ApplyCore(PolicyRef target, PolicyEdit? edit, string comment, PolicySaveIntent intent, PolicySaveBaseline? baseline)
     {
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(comment);
@@ -56,7 +70,9 @@ internal sealed class PolicySaveStore : IPolicyEditStore
         PolicySaveOutcome outcome;
         try
         {
-            outcome = PolicySave.Save(_store, target.Side, target.Policy, edit, comment);
+            outcome = baseline is null
+                ? PolicySave.SaveWithIntent(_store, target.Side, target.Policy, edit, comment, intent)
+                : PolicySave.SaveWithBaseline(_store, target.Side, target.Policy, edit, comment, intent, baseline);
         }
         catch (GpoStoreException failure) when (failure.WrittenFiles.Count > 0)
         {
@@ -73,6 +89,22 @@ internal sealed class PolicySaveStore : IPolicyEditStore
             throw;
         }
 
+        if (outcome.Conflicts.Count > 0)
+        {
+            // Nothing was written, but another editor changed the field. Read the files again, so the next dialog opens on what is
+            // on disk and not on the snapshot from before the conflict. A failed reread is traced and does not hide the conflict.
+            try
+            {
+                Volatile.Write(ref _snapshot, _store.Open());
+            }
+            catch (Exception rereadFailure) when (rereadFailure is not OutOfMemoryException)
+            {
+                Trace.TraceWarning($"The GPO snapshot could not be reread after a conflict: {rereadFailure.Message}");
+            }
+
+            return new PolicyApplyOutcome([], false) { Conflicts = outcome.Conflicts };
+        }
+
         if (!outcome.IsValid)
         {
             return new PolicyApplyOutcome(outcome.Problems, false);
@@ -80,11 +112,8 @@ internal sealed class PolicySaveStore : IPolicyEditStore
 
         if (outcome.Result is { } result)
         {
-            if (result.Wrote)
-            {
-                // Files were written: the models of the dialog and of the list become what is on disk now.
-                Volatile.Write(ref _snapshot, _store.Open());
-            }
+            // Re-read even after a no-op: another editor may have committed a field that this dialog did not touch.
+            Volatile.Write(ref _snapshot, _store.Open());
 
             return new PolicyApplyOutcome([], result.Wrote, result.RefreshFailure);
         }

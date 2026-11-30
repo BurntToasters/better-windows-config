@@ -1476,7 +1476,7 @@ public sealed class GpeditTreeListBlindTests
     // ---- sections 6, 7: unreadable and absent policy files ---------------------------------------------------
 
     /// <summary>
-    /// Sections 6 and 7: an unreadable policy file of one side gives empty States for that side, the comments still work, the
+    /// Sections 6 and 7: an unreadable policy file of one side gives Unknown states for that side, comments still work, the
     /// other side is unaffected, a problem is recorded and the window keeps answering.
     /// </summary>
     [TestMethod]
@@ -1493,12 +1493,18 @@ public sealed class GpeditTreeListBlindTests
 
         run.GoTo(BlindKit.Path(BlindKit.Computer, "Basics"));
         Dictionary<string, (string State, string Comment)> computer = BlindKit.StateMap(run);
-        c.Record("computer.empty-states", computer.Count == 12 && computer.Values.All(v => v.State.Length == 0), $"states: {string.Join("|", computer.Select(kv => kv.Key + "=" + kv.Value.State))}.");
+        c.Record(
+            "computer.unknown-states",
+            computer.Count == 12 && computer.Values.All(v => v.State == "Unknown"),
+            $"states: {string.Join("|", computer.Select(kv => kv.Key + "=" + kv.Value.State))}.");
         c.Record("computer.comments-still-work", computer.GetValueOrDefault("Class machine flag").Comment == "Yes" && computer.GetValueOrDefault("Enabled value only").Comment == "No", $"comments: machine flag '{computer.GetValueOrDefault("Class machine flag").Comment}', enabled value only '{computer.GetValueOrDefault("Enabled value only").Comment}'.");
 
         run.GoTo(BlindKit.Path(BlindKit.User, "Basics"));
-        Dictionary<string, (string State, string Comment)> user = BlindKit.StateMap(run);
-        c.Record("user.unaffected", user.GetValueOrDefault("Class user flag").State == "Enabled" && user.GetValueOrDefault("Class both flag").State == "Disabled", $"user states: user flag '{user.GetValueOrDefault("Class user flag").State}', both flag '{user.GetValueOrDefault("Class both flag").State}'.");
+        string[] userStates = run.Rows().Select(r => r.Cells.ElementAtOrDefault(1) ?? "?").ToArray();
+        c.Record(
+            "user.unaffected",
+            userStates.SequenceEqual(["Not configured", "Disabled", "Enabled", "Not configured"]),
+            $"user-side states: {string.Join("|", userStates)}.");
         c.Record("alive", run.Shell.Find("TreeControl") is not null && run.Rows().Count == 4, "the window answers UIA and lists the user side.");
 
         run.WriteArtifacts($"gpedit-{run.Name}.png");

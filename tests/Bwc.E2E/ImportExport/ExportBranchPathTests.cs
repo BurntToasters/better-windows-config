@@ -4,6 +4,7 @@ using Bwc.E2E.Dialogs;
 using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
@@ -191,6 +192,97 @@ public sealed class ExportBranchPathTests
                 "branch.typed.exports-typed-key",
                 exportedChild && notRootTree,
                 $"file has the typed key={exportedChild}, file has no tree-selection value={notRootTree}, bytes={text.Length}.");
+
+            FailIfNeeded(checkStart);
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("ImportExport")]
+    [TestCategory("Mutating")]
+    public void ExportDialogs_SelectedBranchPreservesTrailingSpaceInSelectedKey()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string tempDir = Path.Combine(config.ArtifactsDir, "import-export", config.RunId, "branch-exact-name");
+        string exportFile = Path.Combine(tempDir, "selected-spaced-branch.reg");
+        string spacedPath = RunRootClassicPath(sandbox) + @"\Profile ";
+        try
+        {
+            sandbox.Cleanup();
+            Directory.CreateDirectory(tempDir);
+            Seed(sandbox);
+            sandbox.SetString("Profile", "Marker", "unspaced-sibling");
+            sandbox.SetString("Profile ", "Marker", "spaced-selected-key");
+
+            using var session = StartApp(config, sandbox, "export-branch-exact-name");
+            using var driver = new EditingDriver(session);
+            using var dialogs = new SystemFileDialogDriver(session);
+
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            if (navigated)
+            {
+                // Select the exact spaced tree row. Address-bar navigation trims the submitted path at its
+                // command boundary, which would make this setup exercise navigation normalization instead.
+                ControlTestSupport.SendKeys(session, "Right");
+            }
+
+            bool spacedRowVisible = navigated && ControlTestSupport.WaitForTreeRow(session, "Profile ", UiTimeout);
+            AutomationElement? spacedRow = spacedRowVisible
+                ? ControlTestSupport.FindRowByName(session, ControlTestSupport.TreeControl, ControlType.TreeItem, "Profile ")
+                : null;
+            if (spacedRow is not null)
+            {
+                ControlTestSupport.Select(spacedRow);
+            }
+
+            bool selected = spacedRow is not null && ControlTestSupport.WaitForTreeSelection(session, "Profile ", UiTimeout);
+            bool markerListed = ControlTestSupport.ListRowNames(session).Contains("Marker", StringComparer.OrdinalIgnoreCase);
+            E2EResults.Record(
+                "branch.exact-name.selected",
+                navigated && selected && markerListed,
+                $"navigated={navigated}, selected spaced key={selected}, marker listed={markerListed}, address='{session.WaitForText("AddressBar", spacedPath, TimeSpan.FromMilliseconds(500)) ?? "(unavailable)"}'.");
+            E2EGuards.RequireSandboxSelection(session, sandbox, "branch.exact-name.sandbox");
+
+            IntPtr dialog = OpenFileCommand(driver, dialogs, MenuFileExport, "branch.exact-name");
+            AutomationElement? edit = dialog == IntPtr.Zero ? null : WaitForBranchEdit(dialogs, dialog);
+            string prefilled = edit is null ? "(no edit)" : ReadEditValue(edit);
+            bool exactPrefill = string.Equals(prefilled, spacedPath, StringComparison.Ordinal);
+            E2EResults.Record(
+                "branch.exact-name.prefill",
+                exactPrefill,
+                $"branch edit='{prefilled}', expected exact selected path='{spacedPath}'.");
+
+            string nameNotes = "not attempted";
+            string acceptNotes = "not attempted";
+            bool named = dialog != IntPtr.Zero && exactPrefill && dialogs.TrySetFileName(dialog, exportFile, out nameNotes);
+            bool accepted = named && dialogs.TryAccept(dialog, "Save", out acceptNotes);
+            bool closed = accepted && dialogs.WaitGone(dialog, UiTimeout);
+            E2EResults.Record("branch.exact-name.save", closed, $"{nameNotes} {acceptNotes} closed={closed}.");
+            if (!closed && dialog != IntPtr.Zero)
+            {
+                _ = dialogs.TryCancel(dialog);
+            }
+
+            bool fileExists = ControlTestSupport.WaitUntil(
+                () => File.Exists(exportFile),
+                TimeSpan.FromSeconds(20));
+            string text = fileExists ? File.ReadAllText(exportFile) : string.Empty;
+            bool exactHeader = text.Contains("[" + spacedPath + "]", StringComparison.Ordinal);
+            bool spacedMarker = text.Contains("\"Marker\"=\"spaced-selected-key\"", StringComparison.Ordinal);
+            bool siblingAbsent = !text.Contains("\"Marker\"=\"unspaced-sibling\"", StringComparison.Ordinal);
+            E2EResults.Record(
+                "branch.exact-name.export",
+                closed && fileExists && exactHeader && spacedMarker && siblingAbsent,
+                $"closed={closed}, file exists={fileExists}, exact header={exactHeader}, selected marker={spacedMarker}, sibling marker absent={siblingAbsent}, bytes={text.Length}.");
 
             FailIfNeeded(checkStart);
         }

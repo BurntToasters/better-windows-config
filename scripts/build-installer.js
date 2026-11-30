@@ -7,9 +7,10 @@
  * installer/bwc.nsi, run makensis, and write artifacts/installer/<name>-setup.json with the size and
  * SHA-256 of the EXE.
  *
- * Authenticode signing (unless SKIP_WIN_CODESIGN=1, exactly): the BWC binaries in the publish folder are
- * signed in place before the payload is listed. NSIS signs the setup EXE and the uninstaller through
- * !finalize and !uninstfinalize. Then verify-windows-authenticode.ps1 checks every signed file.
+ * Authenticode signing (unless SKIP_WIN_CODESIGN=1, exactly): the complete verified publish tree is copied to
+ * artifacts/installer/work/<setup>/payload and the BWC binaries in that copy are signed. The reusable publish tree
+ * stays unchanged. NSIS signs the setup EXE and the uninstaller through !finalize and !uninstfinalize. Then
+ * verify-windows-authenticode.ps1 checks every signed file.
  *
  * The built setup EXE's embedded manifest is audited against the flavor: ship must request requireAdministrator
  * (per-machine install), e2e must request asInvoker (no test build can ever prompt). A mismatch fails the build and
@@ -34,6 +35,7 @@ import {
   signingPolicy,
 } from "./release-policy.js";
 import { captureSourceState, readPackageVersion, sameCleanSourceState } from "./lib/release-policy.js";
+import { inventoryPublishTree, samePublishInventory } from "./lib/publish-inventory.js";
 import { parsePackageVersion } from "./sync-version-helpers.js";
 
 const SCRIPT = "scripts/build-installer.js";
@@ -420,7 +422,7 @@ export function signingPreflight() {
   }
 }
 
-/** Signs BWC's own binaries in the publish folder, in place. Returns their absolute paths. */
+/** Signs BWC's own binaries in the staged payload folder, in place. Returns their absolute paths. */
 function signPublishBinaries(publishDir) {
   const targets = publishSigningTargets(publishDir);
   if (targets.length === 0) {
@@ -673,13 +675,88 @@ export function publishIsGood({
   }
   try {
     const record = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
-    if (record.pass !== true || record.flavor !== flavor || record.rid !== rid) return false;
+    if (record.schema !== 3 || record.pass !== true || record.flavor !== flavor || record.rid !== rid) return false;
     if (record.version !== packageVersion || record.reusable !== true || record.clean !== true) return false;
     const currentState = sourceState === undefined ? captureSourceState(REPO_ROOT) : sourceState;
-    return sameCleanSourceState({ commit: record.commit, clean: record.clean }, currentState);
+    if (!sameCleanSourceState({ commit: record.commit, clean: record.clean }, currentState)) return false;
+    return samePublishInventory(record.publishInventory, inventoryPublishTree(publishDir));
   } catch {
     return false;
   }
+}
+
+function pathContains(parent, child) {
+  const relative = path.relative(parent, child);
+  return relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`));
+}
+
+/** Copies the exact published inventory to a disposable installer stage and proves every copied byte. */
+export function copyPublishTreeToStage(sourceDir, stagingDir, { expectedInventory, copyFile = fs.copyFileSync } = {}) {
+  const source = path.resolve(sourceDir);
+  const stage = path.resolve(stagingDir);
+  if (pathContains(source, stage) || pathContains(stage, source)) {
+    throw new Error("the installer stage must not overlap the reusable publish folder");
+  }
+
+  const sourceInventory = inventoryPublishTree(source);
+  const expected = expectedInventory ?? sourceInventory;
+  if (!samePublishInventory(expected, sourceInventory)) {
+    throw new Error("the reusable publish folder no longer matches its build receipt");
+  }
+
+  if (fs.existsSync(stage)) {
+    const info = fs.lstatSync(stage);
+    if (info.isSymbolicLink()) throw new Error(`installer stage is a symbolic link: ${stage}`);
+    fs.rmSync(stage, { recursive: info.isDirectory(), force: true });
+  }
+  fs.mkdirSync(stage, { recursive: true });
+  try {
+    for (const entry of expected) {
+      const sourceFile = path.join(source, ...entry.path.split("/"));
+      const stagedFile = path.join(stage, ...entry.path.split("/"));
+      fs.mkdirSync(path.dirname(stagedFile), { recursive: true });
+      copyFile(sourceFile, stagedFile);
+    }
+    const stagedInventory = inventoryPublishTree(stage);
+    if (!samePublishInventory(expected, stagedInventory)) {
+      throw new Error("the installer stage copy does not match the build receipt by path, size, and SHA-256");
+    }
+    return stage;
+  } catch (error) {
+    const info = fs.existsSync(stage) ? fs.lstatSync(stage) : null;
+    if (info?.isSymbolicLink()) fs.unlinkSync(stage);
+    else if (info) fs.rmSync(stage, { recursive: info.isDirectory(), force: true });
+    throw error;
+  }
+}
+
+/** Verifies signing changed no staged file except the explicitly signed targets. */
+export function verifyPublishSigningDelta(before, after, signedTargets) {
+  const errors = [];
+  if (!Array.isArray(before) || !Array.isArray(after) || before.length === 0 || after.length === 0) {
+    return { ok: false, errors: ["before and after signing inventories must be nonempty"] };
+  }
+  const targetSet = new Set(signedTargets.map((value) => String(value).split(path.sep).join("/")));
+  const afterByPath = new Map(after.map((entry) => [entry.path, entry]));
+  const beforeByPath = new Map(before.map((entry) => [entry.path, entry]));
+  if (beforeByPath.size !== before.length || afterByPath.size !== after.length || before.length !== after.length) {
+    errors.push("the signer added, removed, or duplicated a staged file");
+  }
+  for (const entry of before) {
+    const current = afterByPath.get(entry.path);
+    if (!current) {
+      errors.push(`the signer removed staged file ${entry.path}`);
+    } else if (!targetSet.has(entry.path) && (entry.size !== current.size || entry.sha256 !== current.sha256)) {
+      errors.push(`the signer changed unsigned staged file ${entry.path}`);
+    }
+  }
+  for (const target of targetSet) {
+    if (!beforeByPath.has(target) || !afterByPath.has(target)) errors.push(`signed target ${target} is missing from the staged inventory`);
+  }
+  for (const entry of after) {
+    if (!beforeByPath.has(entry.path)) errors.push(`the signer added staged file ${entry.path}`);
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 function ensurePublish({ rid, flavor, publishDir }) {
@@ -893,18 +970,34 @@ function main(argv = process.argv) {
   try {
     fs.mkdirSync(names.work, { recursive: true });
     generateNugetNotices({ rid, outPath: noticesPath });
-    let files = listPublishFiles(publishDir);
+    const buildReceiptPath = path.join(BUILD_ARTIFACT_DIR, `${publishName}.json`);
+    const buildReceipt = JSON.parse(fs.readFileSync(buildReceiptPath, "utf8"));
+    const stagedPublishDir = copyPublishTreeToStage(publishDir, path.join(names.work, "payload"), {
+      expectedInventory: buildReceipt.publishInventory,
+    });
+    let files = listPublishFiles(stagedPublishDir);
     validatePayload(files);
     const missingFiles = REQUIRED_PUBLISH_FILES.filter((name) => !files.some((file) => file.rel === name));
     if (missingFiles.length > 0) {
       throw new Error(`the publish folder is missing ${missingFiles.join(", ")}; run scripts/dotnet-build.js again`);
     }
-    // Signing changes the file sizes, so the payload is listed again after it.
+    // Signing changes bytes in the stage only. Verify its scope, then build the payload from those staged bytes.
     let signedPublish = [];
     if (signing.enforced) {
-      signedPublish = signPublishBinaries(publishDir);
-      files = listPublishFiles(publishDir);
+      const beforeSigning = inventoryPublishTree(stagedPublishDir);
+      signedPublish = signPublishBinaries(stagedPublishDir);
+      files = listPublishFiles(stagedPublishDir);
+      const afterSigning = inventoryPublishTree(stagedPublishDir);
+      const signingDelta = verifyPublishSigningDelta(
+        beforeSigning,
+        afterSigning,
+        signedPublish.map((file) => path.relative(stagedPublishDir, file).split(path.sep).join("/")),
+      );
+      if (!signingDelta.ok) {
+        throw new Error(`Authenticode changed the staged payload outside its signing targets: ${signingDelta.errors.join("; ")}`);
+      }
     }
+    const packagedInventory = inventoryPublishTree(stagedPublishDir);
     const payloadBytes = files.reduce((sum, file) => sum + file.size, 0);
     const noticesBytes = fs.statSync(noticesPath).size;
     const licenseBytes = fs.statSync(LICENSE_FILE).size;
@@ -919,7 +1012,7 @@ function main(argv = process.argv) {
       payloadPath,
       noticesPath,
       estimatedKb,
-      updaterPath: path.join(publishDir, "BwcUpdate.exe"),
+      updaterPath: path.join(stagedPublishDir, "BwcUpdate.exe"),
       signing,
     });
     const problems = auditNsisSource({
@@ -990,7 +1083,7 @@ function main(argv = process.argv) {
       signed: signing.enforced,
       signedFiles: signedFiles.map((file) => path.basename(file)),
       publishDir: relativeToRepo(publishDir),
-      payload: { files: files.length, bytes: payloadBytes },
+      payload: { files: files.length, bytes: payloadBytes, inventory: packagedInventory },
       notices: {
         file: relativeToRepo(noticesPath),
         sha256: sha256File(noticesPath),

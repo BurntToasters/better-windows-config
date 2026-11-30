@@ -10,7 +10,8 @@ public sealed record UpdateRequest(
     UpdateChannel Channel,
     string CurrentVersion,
     string Architecture,
-    string StagingRoot);
+    string StagingRoot,
+    string? StagingFolderName = null);
 
 /// <summary>What the manifest step found: the verified manifest offers this version, with these notes.</summary>
 public sealed record CheckedUpdate(string Version, UpdateChannel Channel, Uri? NotesUrl);
@@ -140,6 +141,12 @@ public sealed class UpdateChecker
         if (!Path.IsPathFullyQualified(request.StagingRoot))
         {
             return Outcome<Prepared>.Fail(UpdateFailure.InvalidOptions, "staging root must be an absolute path");
+        }
+
+        if (request.StagingFolderName is { } stagingFolderName
+            && !StagingCleanup.IsStagingFolderName(stagingFolderName))
+        {
+            return Outcome<Prepared>.Fail(UpdateFailure.InvalidOptions, "staging folder name must be 32 lowercase hexadecimal characters");
         }
 
         var keyCheck = MinisignVerifier.ValidatePublicKeys(_options.TrustedPublicKeys);
@@ -330,9 +337,15 @@ public sealed class UpdateChecker
         CancellationToken ct)
     {
         var installer = verified.Installer;
-        var folder = Path.Combine(request.StagingRoot, Guid.NewGuid().ToString("N"));
+        var folderName = request.StagingFolderName ?? Guid.NewGuid().ToString("N");
+        var folder = Path.Combine(request.StagingRoot, folderName);
         try
         {
+            if (Directory.Exists(folder) || File.Exists(folder))
+            {
+                return Outcome<ReadyUpdate>.Fail(UpdateFailure.Io, "the operation's staging folder already exists");
+            }
+
             Directory.CreateDirectory(folder);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

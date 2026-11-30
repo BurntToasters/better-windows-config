@@ -112,4 +112,77 @@ public sealed class RefreshTests
             ControlTestSupport.CleanupRegistry(config);
         }
     }
+
+    [TestMethod]
+    [TestCategory("Navigation")]
+    [TestCategory("Mutating")]
+    public void Navigation_RefreshDoesNotRestoreASelectionThatMovedWhileReading()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string dataRoot = config.DataRootFor("navigation-refresh-stale-selection");
+        if (Directory.Exists(dataRoot))
+        {
+            Directory.Delete(dataRoot, recursive: true);
+        }
+
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            sandbox.Cleanup();
+            sandbox.SetString("RefreshA", "MarkerA", "A");
+            sandbox.SetString("RefreshB", "MarkerB", "B");
+
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+                ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+                ["BWC_E2E_DELAY_TREE_REFRESH_MS"] = "3500",
+            };
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: environment);
+            bool navigatedA = ControlTestSupport.NavigateToSandboxKey(session, config, "RefreshA");
+            bool selectedA = navigatedA && ControlTestSupport.WaitForTreeSelection(session, "RefreshA", TimeSpan.FromSeconds(10));
+            E2EResults.Record("refresh.stale.start", selectedA, $"initially selected RefreshA={selectedA}.");
+            E2EGuards.RequireSandboxSelection(session, sandbox, "refresh.stale.sandbox");
+
+            bool sent = false;
+            try
+            {
+                ControlTestSupport.SendKeys(session, "F5");
+                sent = true;
+            }
+            catch (Exception)
+            {
+                // A missing or unresponsive refresh command is recorded below.
+            }
+
+            // The E2E-only delay holds the refresh between capturing A and rebuilding the tree.
+            Thread.Sleep(500);
+            bool movedToB = ControlTestSupport.NavigateToSandboxKey(session, config, "RefreshB");
+            bool selectedB = movedToB && ControlTestSupport.WaitForTreeSelection(session, "RefreshB", TimeSpan.FromSeconds(10));
+            bool windowResponded = session.Find(ControlTestSupport.TreeControl) is not null;
+            Thread.Sleep(TimeSpan.FromSeconds(4));
+            bool stillB = ControlTestSupport.WaitForTreeSelection(session, "RefreshB", TimeSpan.FromSeconds(3));
+            bool markerB = ControlTestSupport.ListRowNames(session).Contains("MarkerB", StringComparer.Ordinal);
+            E2EResults.Record(
+                "refresh.stale.navigation-wins",
+                sent && selectedB && windowResponded && stillB && markerB,
+                $"F5 sent={sent}, moved to B={selectedB}, UIA window responsive={windowResponded}, still B after delayed refresh={stillB}, B marker listed={markerB}.");
+
+            var failures = E2EResults.FailedChecksSince(checkStart);
+            Assert.AreEqual(
+                0,
+                failures.Count,
+                $"Stale refresh checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
 }

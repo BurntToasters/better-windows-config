@@ -18,7 +18,6 @@ import {
   printRefusals,
   relativeTo,
   repoRootFrom,
-  sha256FileStream,
   writeJson,
 } from "./lib/cli.js";
 import {
@@ -35,6 +34,7 @@ import {
 } from "./lib/github-release.js";
 import { prepareReleaseContext } from "./lib/release-context.js";
 import { git } from "./lib/release-policy.js";
+import { readUploadInventory, verifyUploadInventory } from "./lib/release-bundle.js";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 
 const SCRIPT = "scripts/release-publish.js";
@@ -201,14 +201,9 @@ function runVerification(context, options, { allowPublished = false } = {}) {
 /** Asset ids, names, sizes, and digests of a release, as one comparable string. */
 function assetSnapshot(release) {
   const lines = (release?.assets ?? [])
-    .map((asset) => `${asset.id}|${asset.name}|${asset.size}|${asset.digest ?? ""}`)
+    .map((asset) => `${asset.id}|${asset.name}|${asset.size}|${asset.digest ?? ""}|${asset.state ?? ""}`)
     .sort();
   return { id: release?.id ?? null, text: lines.join("\n") };
-}
-
-function uniqueAssetPaths(bundle) {
-  const paths = [bundle.manifestPath, bundle.signaturePath, ...bundle.installers.map((installer) => installer.file)];
-  return [...new Set(paths.map((file) => path.resolve(file)))];
 }
 
 function writePublishResult(context, { releaseId, htmlUrl, noop }) {
@@ -253,6 +248,12 @@ async function rerunPublished(context, options, release) {
 }
 
 async function applyPublish(context, options, publishFile) {
+  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
+  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  if (!startingInventory.ok) {
+    for (const error of startingInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
+    return EXIT.REFUSED;
+  }
   const initial = selectRelease(listReleases(context.repo, { cwd: context.root }), context.tag);
   if (initial.ok && initial.kind === "published") {
     return rerunPublished(context, options, initial.release);
@@ -315,28 +316,36 @@ async function applyPublish(context, options, publishFile) {
     return EXIT.REFUSED;
   }
 
-  // Re-read immediately before the PATCH. The asset ids, names, sizes, and digests must equal the
-  // snapshot taken before verification, and every local asset with a digest must match it.
+  // Re-read immediately before the PATCH. The full asset set, including detached signatures, must
+  // match its verified snapshot and the immutable local inventory.
   const latestRelease = getRelease(context.repo, release.id, { cwd: context.root });
   const latest = assetSnapshot(latestRelease);
   if (baseline === null || baseline.id !== release.id || baseline.text !== latest.text) {
     console.error(`${SCRIPT}: REFUSED [asset-changed]: the draft's assets changed after verification; nothing was published`);
     return EXIT.REFUSED;
   }
-  for (const assetPath of uniqueAssetPaths(context.bundle)) {
-    const name = path.basename(assetPath);
-    const remote = (latestRelease?.assets ?? []).find((asset) => asset.name === name);
+  for (const expected of context.uploadInventory.inventory.assets) {
+    const remote = (latestRelease?.assets ?? []).find((asset) => asset.name === expected.name);
     if (!remote) {
-      console.error(`${SCRIPT}: REFUSED [asset-changed]: ${name} is no longer on the draft; nothing was published`);
+      console.error(`${SCRIPT}: REFUSED [asset-changed]: ${expected.name} is no longer on the draft; nothing was published`);
+      return EXIT.REFUSED;
+    }
+    if (remote.state !== "uploaded" || remote.size !== expected.size) {
+      console.error(`${SCRIPT}: REFUSED [asset-changed]: ${expected.name} size or upload state differs from the inventory`);
       return EXIT.REFUSED;
     }
     if (typeof remote.digest === "string" && remote.digest.startsWith("sha256:")) {
-      const local = await sha256FileStream(assetPath);
-      if (remote.digest.slice("sha256:".length) !== local) {
-        console.error(`${SCRIPT}: REFUSED [asset-hash-mismatch]: ${name} digest on the draft does not match the local file`);
+      if (remote.digest.slice("sha256:".length) !== expected.sha256) {
+        console.error(`${SCRIPT}: REFUSED [asset-hash-mismatch]: ${expected.name} digest on the draft does not match the inventory`);
         return EXIT.REFUSED;
       }
     }
+  }
+
+  const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+  if (!finalInventory.ok) {
+    for (const error of finalInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
+    return EXIT.REFUSED;
   }
 
   const args = ["api", "--method", "PATCH", `${context.repo.api}/releases/${release.id}`, "--input", publishFile];
@@ -363,6 +372,25 @@ async function run(options) {
   if (!context.repo) {
     printRefusals("release-publish", context.errors);
     return EXIT.USAGE;
+  }
+  if (options.apply && context.errors.length === 0) {
+    const saved = readUploadInventory(context.bundle);
+    if (!saved.exists) {
+      context.errors.push({ reason: "asset-inventory-missing", detail: "release:draft has not frozen the upload inventory", exitCode: EXIT.REFUSED });
+    } else if (saved.errors.length > 0) {
+      context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+    } else {
+      const verified = await verifyUploadInventory(context.bundle, saved.inventory, {
+        version: context.version,
+        channel: context.channel,
+        tag: context.tag,
+      });
+      if (!verified.ok) {
+        context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+      } else {
+        context.uploadInventory = { file: saved.file, inventory: saved.inventory };
+      }
+    }
   }
   fs.mkdirSync(context.dir, { recursive: true });
   const publishFile = writeGhBody(

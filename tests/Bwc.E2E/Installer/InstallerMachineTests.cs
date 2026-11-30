@@ -765,6 +765,22 @@ public sealed class InstallerMachineTests
 
     private static void RunUninstall(InstallerRun run, MachineInputs.SetupFile setup)
     {
+        string syntheticExpected = @"\??\C:\BWC-pending-pair\Uninstall.exe";
+        string[] syntheticPairs =
+        [
+            "*1" + syntheticExpected, "",
+            @"\??\C:\BWC-pending-pair\source.exe", @"\??\C:\BWC-pending-pair\target.exe",
+            @"\??\C:\BWC-pending-pair\Uninstall.exe", @"\??\C:\BWC-pending-pair\replacement.exe",
+        ];
+        bool prefixAndPairParser = PendingDeleteSources(syntheticPairs)
+            .SequenceEqual([syntheticExpected], StringComparer.OrdinalIgnoreCase);
+        MachineChecks.Record(
+            "unin.pendingParser",
+            prefixAndPairParser,
+            prefixAndPairParser
+                ? "The observed *1 source prefix is removed, only source/destination pairs are read, and only an empty destination is a deletion."
+                : "The synthetic *1 and pair cases were not parsed as expected.");
+
         // A copy folder in .upd, as a finished update leaves it: a 32-hex folder with the installer and its plain "tmp" child
         // (installer.md M50, installer-e2e.md 91).
         string copy = Path.Combine(run.ProtectedDir, Guid.NewGuid().ToString("N"));
@@ -814,7 +830,9 @@ public sealed class InstallerMachineTests
         string[] undocumented = added
             .Where(entry => entry.Length > 0 && !entry.Contains(run.InstallDir, StringComparison.OrdinalIgnoreCase) && !IsNsisPluginsEntry(entry))
             .ToArray();
-        bool queued = added.Any(entry => entry.Contains(InstallerRun.UninstallerName, StringComparison.OrdinalIgnoreCase));
+        string queuedName = @"\??\" + run.UninstallerExe;
+        bool queued = PendingDeleteSources(ReadPendingRenames())
+            .Any(entry => string.Equals(entry, queuedName, StringComparison.OrdinalIgnoreCase));
         bool uninstallerLeft = remaining.Any(name => string.Equals(name, InstallerRun.UninstallerName, StringComparison.OrdinalIgnoreCase));
         MachineChecks.AddEvidence("unin.pendingRenames", added.Length == 0 ? "(no new entries)" : string.Join("\n", added));
         MachineChecks.Record(
@@ -866,7 +884,8 @@ public sealed class InstallerMachineTests
     private static void CheckReinstallWhilePending(InstallerRun run, MachineInputs.SetupFile setup)
     {
         string queuedName = @"\??\" + run.UninstallerExe;
-        bool queued = ReadPendingRenames().Any(entry => string.Equals(entry, queuedName, StringComparison.OrdinalIgnoreCase));
+        bool queued = PendingDeleteSources(ReadPendingRenames())
+            .Any(entry => string.Equals(entry, queuedName, StringComparison.OrdinalIgnoreCase));
         if (!queued)
         {
             MachineChecks.Record("unin.reinstallPending", true, "Did not apply: the restart queue does not name " + run.UninstallerExe + " (the uninstaller removed itself).");
@@ -987,6 +1006,33 @@ public sealed class InstallerMachineTests
         using RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using RegistryKey? key = hklm.OpenSubKey(PendingRenamesKey);
         return key?.GetValue(PendingRenamesValue) is string[] values ? values : [];
+    }
+
+    /// <summary>
+    /// Reads only deletion pairs from PendingFileRenameOperations. Windows can prefix a source with <c>*1</c>; that
+    /// observed marker precedes the native <c>\??\</c> path and must be removed before comparing the file name.
+    /// </summary>
+    private static IEnumerable<string> PendingDeleteSources(string[] values)
+    {
+        for (int index = 0; index + 1 < values.Length; index += 2)
+        {
+            string source = values[index];
+            string destination = values[index + 1];
+            if (destination.Length != 0)
+            {
+                continue;
+            }
+
+            if (source.StartsWith("*1\\??\\", StringComparison.OrdinalIgnoreCase))
+            {
+                source = source[2..];
+            }
+
+            if (source.StartsWith(@"\??\", StringComparison.OrdinalIgnoreCase))
+            {
+                yield return source;
+            }
+        }
     }
 
     /// <summary>The entries of <paramref name="after"/> that are not in <paramref name="before"/>, counting repeats.</summary>

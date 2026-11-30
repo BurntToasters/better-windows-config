@@ -39,7 +39,15 @@ import {
   ghRequestDir,
   writeGhBody,
 } from "./lib/github-release.js";
-import { expectedAssetNames, unexpectedAssets } from "./lib/release-bundle.js";
+import {
+  captureUploadInventory,
+  expectedAssetNames,
+  readUploadInventory,
+  unexpectedAssets,
+  uploadAssetPaths,
+  verifyUploadInventory,
+  writeUploadInventory,
+} from "./lib/release-bundle.js";
 import { prepareReleaseContext } from "./lib/release-context.js";
 import { git } from "./lib/release-policy.js";
 
@@ -158,15 +166,7 @@ function resolveCommitish(root, value) {
  * the dry-run reports are never uploaded.
  */
 function uniqueAssetPaths(bundle) {
-  const primary = [bundle.manifestPath, ...bundle.installers.map((installer) => installer.file)];
-  const withSidecars = primary.flatMap((file) => [file, `${file}.minisig`, `${file}.sig`]);
-  const paths = [bundle.signaturePath, ...withSidecars].flatMap((file) => [file, `${file}.asc`]);
-  const required = new Set(
-    [bundle.manifestPath, bundle.signaturePath, ...primary].map((file) => path.resolve(file)),
-  );
-  return [...new Set(paths.map((file) => path.resolve(file)))].filter(
-    (file) => required.has(file) || fs.existsSync(file),
-  );
+  return uploadAssetPaths(bundle);
 }
 
 function commandsForPlan(context, options, bodyFiles) {
@@ -211,6 +211,12 @@ function printPlan(context, commands, options) {
 }
 
 async function applyDraft(context, options, bodyFiles) {
+  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
+  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  if (!startingInventory.ok) {
+    for (const error of startingInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
+    return EXIT.REFUSED;
+  }
   const attempts = 2;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const releases = listReleases(context.repo, { cwd: context.root });
@@ -272,12 +278,18 @@ async function applyDraft(context, options, bodyFiles) {
     }
 
     const assetPaths = uniqueAssetPaths(context.bundle);
+    const frozenByName = new Map(context.uploadInventory.inventory.assets.map((asset) => [asset.name, asset]));
     const localByName = new Map();
     for (const assetPath of assetPaths) {
+      const frozen = frozenByName.get(path.basename(assetPath));
+      if (!frozen) {
+        console.error(`${SCRIPT}: REFUSED [asset-inventory-invalid]: ${path.basename(assetPath)} is absent from the frozen inventory`);
+        return EXIT.REFUSED;
+      }
       localByName.set(path.basename(assetPath), {
         path: assetPath,
-        size: fs.statSync(assetPath).size,
-        sha256: await sha256FileStream(assetPath),
+        size: frozen.size,
+        sha256: frozen.sha256,
       });
     }
     const conflicts = [];
@@ -336,6 +348,12 @@ async function applyDraft(context, options, bodyFiles) {
       return EXIT.REFUSED;
     }
 
+    const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+    if (!finalInventory.ok) {
+      for (const error of finalInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
+      return EXIT.REFUSED;
+    }
+
     let uploaded = 0;
     for (const assetPath of assetPaths) {
       const name = path.basename(assetPath);
@@ -360,6 +378,7 @@ async function applyDraft(context, options, bodyFiles) {
       draft: true,
       uploaded,
       assets: assetPaths.map((file) => path.basename(file)),
+      inventory: context.uploadInventory.file,
       completedUtc: new Date().toISOString(),
     };
     writeJson(path.join(context.dir, "draft-result.json"), result);
@@ -392,6 +411,39 @@ async function run(options) {
   if (!context.repo) {
     printRefusals("release-draft", context.errors);
     return EXIT.USAGE;
+  }
+
+  if (options.apply && context.errors.length === 0) {
+    const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
+    const captured = await captureUploadInventory(context.bundle, inventoryOptions);
+    if (!captured.ok) {
+      context.errors.push(...captured.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+    } else {
+      const saved = readUploadInventory(context.bundle);
+      if (saved.exists) {
+        if (saved.errors.length > 0) {
+          context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+        } else {
+          const verified = await verifyUploadInventory(context.bundle, saved.inventory, inventoryOptions);
+          if (!verified.ok) {
+            context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+          } else {
+            context.uploadInventory = { file: saved.file, inventory: saved.inventory };
+          }
+        }
+      } else {
+        try {
+          const file = writeUploadInventory(context.bundle, captured.inventory);
+          context.uploadInventory = { file, inventory: captured.inventory };
+        } catch (error) {
+          context.errors.push({
+            reason: "asset-inventory-write-failed",
+            detail: `could not freeze the upload inventory: ${error instanceof Error ? error.message : String(error)}`,
+            exitCode: EXIT.REFUSED,
+          });
+        }
+      }
+    }
   }
 
   fs.mkdirSync(context.dir, { recursive: true });

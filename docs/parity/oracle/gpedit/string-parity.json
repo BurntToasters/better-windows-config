@@ -12,10 +12,10 @@
     "src/Bwc.UI/Console/**/*.cs (excluding bin and obj)"
   ],
   "counts": {
-    "equal": 269,
+    "equal": 273,
     "differs": 0,
     "template": 32,
-    "absent": 1925
+    "absent": 1921
   },
   "strings": [
     {
@@ -1736,7 +1736,7 @@
     },
     {
       "id": "gpedit.dll:177",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "gpedit.dll:178",
@@ -2780,7 +2780,7 @@
     },
     {
       "id": "gpedit.dll.mui:177",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "gpedit.dll.mui:178",
@@ -7204,7 +7204,7 @@
     },
     {
       "id": "mmcndmgr.dll:30116",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcndmgr.dll:30117",
@@ -8220,7 +8220,7 @@
     },
     {
       "id": "mmcndmgr.dll.mui:30116",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcndmgr.dll.mui:30117",

@@ -26,6 +26,9 @@ internal sealed partial class RegeditContext
     /// <summary>Number of registry writes running. Nested writes count, so the gate holds until the last one ends.</summary>
     private int _writeDepth;
 
+    /// <summary>Monotonic identity for tree refreshes; an older rebuild cannot replace a newer one.</summary>
+    private int _treeRefreshGeneration;
+
     /// <summary>Number of commands started through <see cref="StartCommand"/> that have not finished.</summary>
     private int _commandsRunning;
 
@@ -233,6 +236,9 @@ internal sealed partial class RegeditContext
         BeginWrite();
         try
         {
+#if BWC_E2E
+            await WaitForInjectedRegistryWriteDelayAsync();
+#endif
             return await RunRegistryAsync(operation);
         }
         finally
@@ -241,6 +247,20 @@ internal sealed partial class RegeditContext
             DialogOpen = wasOpen;
             NotifyIfIdle();
         }
+    }
+
+    private static Task WaitForInjectedRegistryWriteDelayAsync()
+    {
+#if BWC_E2E
+        string? configured = Environment.GetEnvironmentVariable("BWC_E2E_DELAY_REGISTRY_WRITE_MS");
+        if (int.TryParse(configured, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int delayMilliseconds) &&
+            delayMilliseconds is > 0 and <= 60000)
+        {
+            return Task.Delay(delayMilliseconds);
+        }
+#endif
+        return Task.CompletedTask;
     }
 
     private void BeginWrite()
@@ -682,6 +702,9 @@ internal sealed partial class RegeditContext
     /// </summary>
     public async Task RefreshTreeAsync(string? selectDisplayPath, bool keepView = false)
     {
+        int refreshGeneration = ++_treeRefreshGeneration;
+        int navigationGeneration = NavigationGeneration;
+        RemoteRegistryConnection[] connections = RemoteConnections.ToArray();
         IReadOnlyList<string> expanded = CollectExpandedPaths(TreeSource.Roots);
         double treeOffset = FindDescendant<ScrollViewer>(Shell.TreeContent)?.VerticalOffset ?? 0;
         double listOffset = FindDescendant<ScrollViewer>(Shell.ListContent)?.VerticalOffset ?? 0;
@@ -689,9 +712,16 @@ internal sealed partial class RegeditContext
             ? Shell.ListContent.SelectedRows.Select(row => row.RawName).ToArray()
             : Array.Empty<string>();
 
-        var source = new RegistryTreeSource(Store.Reader, RemoteConnections);
+        await WaitForInjectedRefreshDelayAsync();
+
+        var source = new RegistryTreeSource(Store.Reader, connections);
         foreach (string path in expanded)
         {
+            if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections))
+            {
+                return;
+            }
+
             // A key that cannot be read again stays collapsed; the rest of the tree still rebuilds.
             try
             {
@@ -721,6 +751,11 @@ internal sealed partial class RegeditContext
             }
         }
 
+        if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections))
+        {
+            return;
+        }
+
         TreeSource = source;
         if (keepView)
         {
@@ -736,6 +771,28 @@ internal sealed partial class RegeditContext
         }
 
         UpdateCommandStates();
+    }
+
+    private bool IsCurrentTreeRefresh(
+        int refreshGeneration,
+        int navigationGeneration,
+        IReadOnlyList<RemoteRegistryConnection> connections) =>
+        refreshGeneration == _treeRefreshGeneration &&
+        navigationGeneration == NavigationGeneration &&
+        RemoteConnections.SequenceEqual(connections);
+
+    private static Task WaitForInjectedRefreshDelayAsync()
+    {
+#if BWC_E2E
+        string? configured = Environment.GetEnvironmentVariable("BWC_E2E_DELAY_TREE_REFRESH_MS");
+        if (int.TryParse(configured, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int delayMilliseconds) &&
+            delayMilliseconds > 0)
+        {
+            return Task.Delay(delayMilliseconds);
+        }
+#endif
+        return Task.CompletedTask;
     }
 
     /// <summary>Refreshes the tree and the value list for F5, keeping the view. See <see cref="RefreshTreeAsync"/>.</summary>

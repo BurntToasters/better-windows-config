@@ -107,9 +107,11 @@ public sealed class SettingsStore<T>
     {
         ArgumentNullException.ThrowIfNull(value);
 
+        byte[] bytes = SerializeCapped(value);
+
         if (_elevated)
         {
-            SaveElevated(value);
+            SaveElevated(value, bytes);
             return;
         }
 
@@ -122,7 +124,6 @@ public sealed class SettingsStore<T>
         string temporaryPath = Path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, _jsonTypeInfo);
             using (var stream = new FileStream(
                 temporaryPath,
                 FileMode.CreateNew,
@@ -140,6 +141,18 @@ public sealed class SettingsStore<T>
             TryDeleteTemporaryFile(temporaryPath);
             throw;
         }
+    }
+
+    private byte[] SerializeCapped(T value)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, _jsonTypeInfo);
+        if (bytes.Length > MaxFileBytes)
+        {
+            throw new IOException(
+                $"Settings for '{Path}' serialize to {bytes.Length} bytes, exceeding the {MaxFileBytes}-byte read limit.");
+        }
+
+        return bytes;
     }
 
     private byte[]? ReadCappedFile()
@@ -419,7 +432,7 @@ public sealed class SettingsStore<T>
         return new T();
     }
 
-    private void SaveElevated(T value)
+    private void SaveElevated(T value, byte[] bytes)
     {
         if (_memoryOnly)
         {
@@ -451,7 +464,6 @@ public sealed class SettingsStore<T>
             return;
         }
 
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(value, _jsonTypeInfo);
         string temporaryName = name + ".tmp-" + Guid.NewGuid().ToString("N");
         if (folder.OpenFile(
                 temporaryName,

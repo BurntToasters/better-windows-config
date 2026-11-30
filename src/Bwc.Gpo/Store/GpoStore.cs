@@ -172,6 +172,18 @@ public sealed class GpoStore
             PrepareGpt(gpt, gptPath, side, pol.Document is null ? null : pol.Document.RecordCount > 0);
         }
 
+        // Serialize and check every proposed output before the first replacement. The reader caps are part of the file
+        // contract: a successful save must not create a file that this store will reject when it is reopened.
+        byte[]? cmtxBytes = cmtxChanged
+            ? SerializeWithinReaderLimit(cmtx.Document!.ToBytes(), cmtxPath, CmtxDocument.MaxBytes)
+            : null;
+        byte[]? polBytes = polChanged
+            ? SerializeWithinReaderLimit(pol.Document!.ToBytes(), polPath, PolReader.MaxStreamBytes)
+            : null;
+        byte[]? gptBytes = gptChanged
+            ? SerializeWithinReaderLimit(gpt.Document!.ToBytes(), gptPath, GptIni.MaxBytes)
+            : null;
+
         // Nothing is written until every target is known to be writable, so a read-only file cannot split a save.
         if (cmtxChanged)
         {
@@ -205,21 +217,21 @@ public sealed class GpoStore
         {
             if (cmtxChanged)
             {
-                _writer.WriteAtomic(cmtxPath, cmtx.Document!.ToBytes());
+                _writer.WriteAtomic(cmtxPath, cmtxBytes!);
                 written.Add(cmtxPath);
             }
 
             if (polChanged)
             {
-                _writer.WriteAtomic(polPath, pol.Document!.ToBytes());
+                _writer.WriteAtomic(polPath, polBytes!);
                 written.Add(polPath);
             }
 
             if (gptChanged)
             {
-                _writer.WriteAtomic(gptPath, gpt.Document!.ToBytes());
+                _writer.WriteAtomic(gptPath, gptBytes!);
                 written.Add(gptPath);
-                version = gpt.Document.Version;
+                version = gpt.Document!.Version;
             }
         }
         catch (GpoStoreException e) when (written.Count > 0)
@@ -255,6 +267,21 @@ public sealed class GpoStore
     }
 
     private readonly record struct RecoveryState(bool PolPending, bool GptPending, bool RefreshPending);
+
+    private static byte[] SerializeWithinReaderLimit(byte[] bytes, string path, long maxBytes)
+    {
+        if (bytes.LongLength > maxBytes)
+        {
+            throw new GpoStoreException(
+                GpoStoreFailure.OutputTooLarge,
+                "Preflight",
+                path,
+                0,
+                $"Serialized output for '{path}' is {bytes.LongLength} bytes, larger than the reader limit of {maxBytes} bytes.");
+        }
+
+        return bytes;
+    }
 
     private static void PrepareGpt(Loaded<GptIni> gpt, string gptPath, GpoSide side, bool? sideHasSettings)
     {

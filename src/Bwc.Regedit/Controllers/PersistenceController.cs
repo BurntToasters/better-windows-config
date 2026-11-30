@@ -43,7 +43,6 @@ internal sealed class PersistenceController
         state.FindLastHitKey = settings.FindLastHitKey;
         state.FindLastHitValue = settings.FindLastHitValue;
         state.FindLastHitKind = settings.FindLastHitKind;
-        state.FindLastHitText = settings.FindLastHitText;
         _find.RestoreFindState();
 
         if (_context.Shell.IsAddressBarVisible != state.AddressBarVisible)
@@ -92,7 +91,6 @@ internal sealed class PersistenceController
             FindLastHitKey = state.FindLastHitKey,
             FindLastHitValue = state.FindLastHitValue,
             FindLastHitKind = state.FindLastHitKind,
-            FindLastHitText = state.FindLastHitText,
             FontSize = state.FontSize,
             FontFaceName = state.FontFaceName,
             FontWeight = state.FontWeight,

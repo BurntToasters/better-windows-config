@@ -97,16 +97,171 @@ internal sealed class TreeSnapshot
     // Rejects a manifest whose entries could point outside the root.
     internal void ValidatePaths()
     {
+        if (string.IsNullOrWhiteSpace(Label) || string.IsNullOrWhiteSpace(Root) || Entries is null)
+        {
+            throw new InvalidDataException("snapshot label, root, and entry list must be present.");
+        }
+        if (Kind is not ("absent" or "file" or "directory"))
+        {
+            throw new InvalidDataException($"snapshot {Label} has unsupported kind '{Kind}'.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (SnapshotEntry entry in Entries)
         {
+            if (entry is null)
+            {
+                throw new InvalidDataException($"snapshot {Label} has an empty entry.");
+            }
             if (entry.Path.Length == 0)
             {
-                continue;
+                if (!seen.Add(string.Empty)) throw new InvalidDataException($"snapshot {Label} has duplicate root entries.");
+            }
+            else
+            {
+                if (System.IO.Path.IsPathRooted(entry.Path) || entry.Path.Split('\\', '/').Any(p => p.Length == 0 || p == "." || p == ".."))
+                {
+                    throw new InvalidDataException($"manifest entry '{entry.Path}' in {Label} is not a plain relative path.");
+                }
+                if (!seen.Add(entry.Path)) throw new InvalidDataException($"snapshot {Label} has duplicate path '{entry.Path}'.");
             }
 
-            if (System.IO.Path.IsPathRooted(entry.Path) || entry.Path.Split('\\', '/').Any(p => p.Length == 0 || p == "." || p == ".."))
+            if (entry.Size < 0)
             {
-                throw new InvalidDataException($"manifest entry '{entry.Path}' in {Label} is not a plain relative path.");
+                throw new InvalidDataException($"snapshot {Label} has a negative size at '{entry.Path}'.");
+            }
+            if (entry.Attributes < 0 || (entry.Attributes & (int)FileAttributes.ReparsePoint) != 0 ||
+                ((entry.Attributes & (int)FileAttributes.Directory) != 0) != entry.IsDirectory)
+            {
+                throw new InvalidDataException($"snapshot {Label} has invalid attributes at '{entry.Path}'.");
+            }
+            if (entry.LastWriteUtcTicks < DateTime.MinValue.Ticks || entry.LastWriteUtcTicks > DateTime.MaxValue.Ticks)
+            {
+                throw new InvalidDataException($"snapshot {Label} has invalid last-write time at '{entry.Path}'.");
+            }
+            if (entry.IsDirectory)
+            {
+                if (entry.Sha256 is not null || entry.Size != 0)
+                    throw new InvalidDataException($"snapshot {Label} has file metadata on directory '{entry.Path}'.");
+            }
+            else if (entry.Sha256 is null || !System.Text.RegularExpressions.Regex.IsMatch(entry.Sha256, "^[0-9a-fA-F]{64}$"))
+            {
+                throw new InvalidDataException($"snapshot {Label} has no valid SHA-256 at '{entry.Path}'.");
+            }
+        }
+
+        SnapshotEntry[] roots = Entries.Where(e => e.Path.Length == 0).ToArray();
+        if (Kind == "absent" && Entries.Count != 0)
+            throw new InvalidDataException($"absent snapshot {Label} has entries.");
+        if (Kind == "file" && (Entries.Count != 1 || roots.Length != 1 || roots[0].IsDirectory))
+            throw new InvalidDataException($"file snapshot {Label} must have one root file entry.");
+        if (Kind == "directory" && (roots.Length != 1 || !roots[0].IsDirectory))
+            throw new InvalidDataException($"directory snapshot {Label} must have one root directory entry.");
+
+        var byPath = Entries.ToDictionary(e => e.Path, StringComparer.OrdinalIgnoreCase);
+        foreach (SnapshotEntry entry in Entries.Where(e => e.Path.Length > 0))
+        {
+            string[] parts = entry.Path.Split('\\', '/');
+            for (int i = 1; i < parts.Length; i++)
+            {
+                string parent = string.Join('\\', parts.Take(i));
+                if (!byPath.TryGetValue(parent, out SnapshotEntry? parentEntry) || !parentEntry.IsDirectory)
+                    throw new InvalidDataException($"snapshot {Label} is missing directory '{parent}'.");
+            }
+        }
+    }
+
+    // Verifies the complete backup tree before the caller is allowed to touch any live destination.
+    internal List<string> ValidateBackup(string backupLocation)
+    {
+        var errors = new List<string>();
+        try
+        {
+            ValidatePaths();
+            if (!Directory.Exists(backupLocation))
+            {
+                errors.Add($"{Label}: backup folder is missing: {backupLocation}");
+                return errors;
+            }
+            FileOps.RefuseReparse(new DirectoryInfo(backupLocation));
+
+            var expectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var expectedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (Kind == "file") expectedFiles.Add("root.file");
+            if (Kind == "directory")
+            {
+                expectedDirs.Add("tree");
+                foreach (SnapshotEntry entry in Entries.Where(e => e.Path.Length > 0))
+                {
+                    string relative = "tree\\" + entry.Path;
+                    if (entry.IsDirectory) expectedDirs.Add(relative);
+                    else expectedFiles.Add(relative);
+                }
+            }
+
+            foreach (SnapshotEntry entry in Entries.Where(e => !e.IsDirectory))
+            {
+                string backup = BackupPath(backupLocation, entry);
+                try
+                {
+                    var info = new FileInfo(backup);
+                    if (!info.Exists)
+                    {
+                        errors.Add($"{Label}: backup file is missing '{entry.Path}'");
+                        continue;
+                    }
+                    FileOps.RefuseReparse(info);
+                    if (info.Length != entry.Size)
+                    {
+                        errors.Add($"{Label}: backup size differs for '{entry.Path}' (expected {entry.Size}, found {info.Length})");
+                        continue;
+                    }
+                    string actual = FileOps.Sha256(backup);
+                    if (!string.Equals(actual, entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                        errors.Add($"{Label}: backup hash differs for '{entry.Path}' (expected {entry.Sha256}, found {actual})");
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{Label}: backup file '{entry.Path}' could not be verified ({ex.GetType().Name}: {ex.Message})");
+                }
+            }
+
+            foreach (string directory in expectedDirs)
+            {
+                string backup = System.IO.Path.Combine(backupLocation, directory);
+                if (!Directory.Exists(backup)) errors.Add($"{Label}: backup directory is missing '{directory}'");
+            }
+
+            CheckBackupEntries(backupLocation, string.Empty, expectedFiles, expectedDirs, errors);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"{Label}: backup manifest is invalid ({ex.GetType().Name}: {ex.Message})");
+        }
+        return errors;
+    }
+
+    private void CheckBackupEntries(string directory, string relative, HashSet<string> expectedFiles, HashSet<string> expectedDirs, List<string> errors)
+    {
+        foreach (FileSystemInfo child in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        {
+            string childRelative = relative.Length == 0 ? child.Name : relative + "\\" + child.Name;
+            try
+            {
+                FileOps.RefuseReparse(child);
+                if (child is DirectoryInfo sub)
+                {
+                    if (!expectedDirs.Contains(childRelative)) errors.Add($"{Label}: unexpected backup directory '{childRelative}'");
+                    CheckBackupEntries(sub.FullName, childRelative, expectedFiles, expectedDirs, errors);
+                }
+                else if (!expectedFiles.Contains(childRelative))
+                {
+                    errors.Add($"{Label}: unexpected backup file '{childRelative}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{Label}: backup entry '{childRelative}' could not be inspected ({ex.GetType().Name}: {ex.Message})");
             }
         }
     }
@@ -268,14 +423,25 @@ internal sealed class TreeSnapshot
     private static void RestoreFile(string path, string backupFile, SnapshotEntry entry)
     {
         string expected = entry.Sha256 ?? string.Empty;
-        bool same = File.Exists(path) && string.Equals(FileOps.Sha256(path), expected, StringComparison.Ordinal);
+        if (Directory.Exists(path)) FileOps.DeleteTree(path);
+        if (File.Exists(path)) FileOps.RefuseReparse(new FileInfo(path));
+        bool same = File.Exists(path) && new FileInfo(path).Length == entry.Size &&
+            string.Equals(FileOps.Sha256(path), expected, StringComparison.OrdinalIgnoreCase);
         if (!same)
         {
-            FileOps.CopyVerified(backupFile, path, expected);
-            File.SetLastWriteTimeUtc(path, new DateTime(entry.LastWriteUtcTicks, DateTimeKind.Utc));
+            FileOps.CopyVerifiedAtomic(
+                backupFile,
+                path,
+                expected,
+                entry.Size,
+                (FileAttributes)entry.Attributes,
+                new DateTime(entry.LastWriteUtcTicks, DateTimeKind.Utc));
         }
-
-        File.SetAttributes(path, (FileAttributes)entry.Attributes);
+        else
+        {
+            File.SetLastWriteTimeUtc(path, new DateTime(entry.LastWriteUtcTicks, DateTimeKind.Utc));
+            File.SetAttributes(path, (FileAttributes)entry.Attributes);
+        }
     }
 
     private static void DeleteExtras(DirectoryInfo dir, string relative, HashSet<string> wanted, List<string> errors)

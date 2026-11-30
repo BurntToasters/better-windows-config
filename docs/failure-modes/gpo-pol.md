@@ -26,8 +26,10 @@ reports a failure for the side and never overwrites the file.
 
 ### 1.3 Record framing
 Record: `[` key NUL `;` name NUL `;` type(4) `;` size(4) `;` data(size) `]`, delimiters are UTF-16LE characters.
-- A byte after the last record that does not start a record: `ExpectedRecordStart` at that offset. A single stray byte
-  or zero padding after the last `]` is refused, not skipped.
+- Bytes after the last record that do not start a record: `ExpectedRecordStart` at that offset, except for exactly one
+  terminal UTF-16 code unit after a parsed record. That captured legacy case is ignored and dropped on save; multiple
+  trailing code units, a stray unit before another record, a unit after the header, a single stray byte, and zero padding
+  are refused.
 - File ends inside a record at any point: `Truncated` at the offset where more bytes were needed.
 - A string with no NUL terminator before the end of the file: `UnterminatedString`, offset of the string start.
 - Missing `;` after the key, name, type or size: `MissingDelimiter` at the offset of the missing delimiter.
@@ -106,6 +108,17 @@ Ways this can fail: a zero-byte file reads as "no policy yet" and a save overwri
 classic: `D/File_Empty`); a stray tail refuses the file where classic opened it (above; one stray character after the last
 record is ignored and dropped on the next save, `D/File_TrailingBytes`; other tails stay refused, gap GAP-05); a long value name is refused; the unrelated save changes the
 bytes of the records it did not touch.
+
+### 1.8 Interior damage and the terminal tail, seen by the editor
+
+The reader rules of 1.3 reach the user through the editor: a damaged `Registry.pol` must not show partial states, and
+the one tolerated tail must not make a valid file look damaged. The E2E class `GpeditIntegrityTests` proves both shapes
+on a real editor window over a sandbox policy object. Its check ids are under `gpedit.integrity.*`.
+
+| ID | Case | Intended behavior |
+| --- | --- | --- |
+| 1.8a | Two valid records with one stray UTF-16 unit (2 bytes) between them: interior damage | Refused with `ExpectedRecordStart`. The editor still lists the computer rows, shows every state as Unknown, names `Machine\Registry.pol` in the policy-file notice, opens an affected dialog with no state selected and Apply disabled, and leaves the five policy-file hashes unchanged. Proof: `Gpedit_Integrity_InteriorDamage` (`gpedit.integrity.interiorDamage.*`). |
+| 1.8b | One valid record followed by exactly two stray bytes at the end: terminal tail | Tolerated (`IsStrayTail`). The editor reads the states normally (Class machine flag shows Enabled, not Unknown), raises no policy-file notice for the machine file, and browsing leaves the five policy-file hashes unchanged. Proof: `Gpedit_Integrity_TerminalTail` (`gpedit.integrity.terminalTail.*`). |
 
 ## 2. Editing
 

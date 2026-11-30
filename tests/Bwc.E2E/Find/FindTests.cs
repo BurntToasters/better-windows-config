@@ -10,6 +10,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 
 namespace Bwc.E2E.Find;
 
@@ -411,6 +412,203 @@ public sealed class FindTests
         FailIfNeeded();
     }
 
+    [TestMethod]
+    [TestCategory("Find")]
+    [TestCategory("E2EOnly")]
+    public void Find_RestoresOnlyCursorIdentityAfterMatchingLargeData()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        sandbox.Cleanup();
+        const string query = "cursorNeedle";
+        string matchingData = "LEAK-BEGIN" + new string('x', 180_000) + query + new string('y', 180_000) + "LEAK-END";
+        using (RegistryKey root = sandbox.CreateSubKey(string.Empty))
+        {
+            root.SetValue("AlphaLargeData", matchingData, RegistryValueKind.String);
+            root.SetValue("ZuluNextData", "the cursorNeedle next hit", RegistryValueKind.String);
+        }
+
+        string dataRoot = CreateFreshDataRoot(config, "find-cursor-minimal");
+        string settingsPath = Path.Combine(dataRoot, "regedit", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        var legacySettings = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["LastKey"] = sandbox.RunRootDisplayPath,
+            ["FindText"] = "LegacyDraft",
+            ["FindFlags"] = 6,
+            // Keep the persisted legacy cursor valid but unrelated to the query exercised below.
+            ["FindQueryText"] = "legacyCursorQuery",
+            ["FindQueryFlags"] = 4,
+            ["FindLastHitKey"] = sandbox.RunRootDisplayPath,
+            ["FindLastHitValue"] = "AlphaLargeData",
+            ["FindLastHitKind"] = 2,
+            ["FindLastHitText"] = "LEGACY-EXTRA-MATCHED-TEXT",
+        };
+        File.WriteAllText(settingsPath, JsonSerializer.Serialize(legacySettings));
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+            ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+        };
+
+        try
+        {
+            using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
+            using (var driver = new FindDialogDriver(session))
+            {
+                bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+                bool legacyOpened = navigated && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
+                bool legacyRestored = legacyOpened &&
+                    string.Equals(driver.TextOf("FindText"), "LegacyDraft", StringComparison.Ordinal) &&
+                    !driver.IsChecked("FindKeys") &&
+                    driver.IsChecked("FindValues") &&
+                    driver.IsChecked("FindData") &&
+                    !driver.IsChecked("FindSubtree");
+                bool legacyClosed = legacyOpened && driver.SendFindKey(VirtualKeyShort.ESCAPE) && driver.WaitForFindClosed();
+                Record(
+                    "find.cursor.legacy-settings",
+                    legacyRestored && legacyClosed,
+                    $"old settings draft and flags restored={legacyRestored}, dialog closed={legacyClosed}.");
+
+                bool opened = legacyClosed && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
+                bool prepared = opened &&
+                    driver.SetChecked("FindKeys", false) &&
+                    driver.SetChecked("FindValues", false) &&
+                    driver.SetChecked("FindData", true) &&
+                    driver.SetChecked("FindSubtree", false) &&
+                    driver.TypeFindText(query);
+                bool clicked = prepared && driver.Click("DialogPrimary");
+                bool findClosed = clicked && driver.WaitForFindClosed();
+                bool progressOpened = findClosed && driver.WaitForProgressOpen();
+                bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
+                AutomationElement? largeRow = ControlTestSupport.FindRowByName(
+                    session,
+                    ControlTestSupport.ListControl,
+                    ControlType.DataItem,
+                    "AlphaLargeData");
+                bool firstHit = progressClosed && largeRow is not null && ControlTestSupport.IsSelected(largeRow);
+                Record(
+                    "find.cursor.large-hit",
+                    prepared && firstHit,
+                    $"prepared={prepared}, progress={progressOpened}/{progressClosed}, large data value selected={firstHit}.");
+                session.Close();
+            }
+
+            string settings = File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : string.Empty;
+            bool retainedIdentity = settings.Contains("AlphaLargeData", StringComparison.Ordinal) &&
+                settings.Contains("FindLastHitKind", StringComparison.Ordinal);
+            bool omittedMatchedData = !settings.Contains("LEAK-BEGIN", StringComparison.Ordinal) &&
+                !settings.Contains("LEAK-END", StringComparison.Ordinal) &&
+                !settings.Contains("FindLastHitText", StringComparison.Ordinal) &&
+                !settings.Contains("LEGACY-EXTRA-MATCHED-TEXT", StringComparison.Ordinal);
+            long settingsLength = File.Exists(settingsPath) ? new FileInfo(settingsPath).Length : -1;
+            bool settingsBounded = settingsLength is >= 0 and < 32 * 1024;
+            Record(
+                "find.cursor.settings-minimal",
+                retainedIdentity && omittedMatchedData && settingsBounded,
+                $"key/value identity retained={retainedIdentity}, matched data omitted={omittedMatchedData}, settings bytes={settingsLength}.");
+
+            using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
+            using (var driver = new FindDialogDriver(session))
+            {
+                bool restoredKey = ControlTestSupport.WaitForTreeSelection(
+                    session, config.RunId, TimeSpan.FromSeconds(15));
+                bool restoredRows = restoredKey && ControlTestSupport.WaitUntil(
+                    () =>
+                    {
+                        string[] names = ControlTestSupport.ListRowNames(session);
+                        return names.Contains("AlphaLargeData", StringComparer.Ordinal) &&
+                            names.Contains("ZuluNextData", StringComparer.Ordinal);
+                    },
+                    TimeSpan.FromSeconds(15));
+                bool nextSent = restoredRows && SendAccelerator(session, "F3");
+                bool progressOpened = nextSent && driver.WaitForProgressOpen();
+                bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
+                AutomationElement? nextRow = ControlTestSupport.FindRowByName(
+                    session,
+                    ControlTestSupport.ListControl,
+                    ControlType.DataItem,
+                    "ZuluNextData");
+                bool nextHit = progressClosed && nextRow is not null && ControlTestSupport.IsSelected(nextRow);
+                Record(
+                    "find.cursor.restart-next",
+                    nextSent && progressOpened && progressClosed && nextHit && !driver.FindOpen,
+                    $"restored key/rows={restoredKey}/{restoredRows}, F3 sent={nextSent}, progress={progressOpened}/{progressClosed}, next value selected={nextHit}, Find reopened={driver.FindOpen}.");
+                session.Close();
+            }
+
+            FailIfNeeded();
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+            DeleteDataRoot(dataRoot);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Settings")]
+    [TestCategory("E2EOnly")]
+    public void Settings_OversizedSaveKeepsPreviousReadableFile()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        sandbox.Cleanup();
+        string dataRoot = CreateFreshDataRoot(config, "settings-save-limit");
+        string settingsPath = Path.Combine(dataRoot, "regedit", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+
+        // Compact valid input fits just under the 1 MiB load cap. The settings serializer writes the
+        // same text plus the view-state fields and indentation, so the proposed replacement exceeds it.
+        const int maxFileBytes = 1_048_576;
+        string original = "{\"FindText\":\"" + new string('p', maxFileBytes - 64) + "\"}";
+        byte[] originalBytes = Encoding.UTF8.GetBytes(original);
+        File.WriteAllBytes(settingsPath, originalBytes);
+        E2EResults.Record(
+            "settings.save-limit.fixture",
+            originalBytes.Length < maxFileBytes,
+            $"valid input bytes={originalBytes.Length}, cap={maxFileBytes}.");
+
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+            ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+        };
+
+        try
+        {
+            using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
+            {
+                bool windowOpened = session.MainHwnd != 0 && session.IsEnabled;
+                E2EResults.Record("settings.save-limit.open", windowOpened, $"settings loaded and main window enabled={windowOpened}.");
+                session.Close();
+            }
+
+            byte[] after = File.Exists(settingsPath) ? File.ReadAllBytes(settingsPath) : Array.Empty<byte>();
+            bool previousKept = originalBytes.SequenceEqual(after);
+            string[] temporaryFiles = Directory.GetFiles(Path.GetDirectoryName(settingsPath)!, "settings.json.tmp-*");
+            E2EResults.Record(
+                "settings.save-limit.previous-kept",
+                previousKept && temporaryFiles.Length == 0,
+                $"previous bytes unchanged={previousKept}, after bytes={after.Length}, temporary files={temporaryFiles.Length}.");
+
+            FailIfNeeded();
+        }
+        finally
+        {
+            DeleteDataRoot(dataRoot);
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
     /// <summary>
     /// Edit &gt; Find (menu command 662) is opened with real keyboard input only: Alt+E opens the Edit menu, the F
     /// mnemonic invokes Find, and the seeded value is found through the Find dialog. The menu item must exist with
@@ -743,6 +941,14 @@ public sealed class FindTests
 
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static void DeleteDataRoot(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, recursive: true);
+        }
     }
 
     private static AppletFindFlags ReadFindFlags()

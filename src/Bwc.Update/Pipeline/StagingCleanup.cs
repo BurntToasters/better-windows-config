@@ -88,6 +88,36 @@ public static partial class StagingCleanup
         return removed;
     }
 
+    /// <summary>
+    /// Removes one operation-owned staging folder after its helper exits. The name is a random 32-character id supplied
+    /// by the Hub, so canceling one helper never walks away and deletes another helper's receiptless in-progress folder.
+    /// </summary>
+    public static bool DiscardOperation(string root, string stagingFolderName)
+    {
+        if (!IsStagingFolderName(stagingFolderName) || !IsPlainRoot(root))
+        {
+            return false;
+        }
+
+        try
+        {
+            string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            string folder = Path.GetFullPath(Path.Combine(fullRoot, stagingFolderName));
+            if (!string.Equals(Path.GetDirectoryName(folder), fullRoot, StringComparison.OrdinalIgnoreCase)
+                || !Directory.Exists(folder)
+                || IsReparsePoint(folder))
+            {
+                return false;
+            }
+
+            return Remove(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
     private static IEnumerable<string> StagingFolders(string root)
     {
         if (!Directory.Exists(root))

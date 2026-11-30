@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.1/BetterWindowsConfig-0.2.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.1/BetterWindowsConfig-0.2.1-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.2/BetterWindowsConfig-0.2.2-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.2/BetterWindowsConfig-0.2.2-win-arm64-setup.exe) | | |
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -16,6 +16,13 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.2.2:`
+
+- **Local Group Policy Editor:** Refuse incomplete policy files and serialized writes that exceed the reader limits; preserve changes to fields another editor changed while a dialog was open.
+- **Registry Editor:** Keep the exact selected registry path through branch export and Favorites; protect another writer's data during remote rename failures.
+- **Release:** Reuse build output only when every file matches its recorded size and SHA-256. Sign a verified staging copy and freeze the complete public asset inventory, including detached signatures, before draft upload and promotion.
+- **Oracle recovery:** Validate the complete GPEDIT backup before changing live files, then restore each file from a verified temporary copy with an atomic replacement.
 
 ## Changes in `v0.2.1:`
 

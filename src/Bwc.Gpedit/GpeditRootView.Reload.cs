@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bwc.Core;
 using Bwc.Gpedit.List;
 using Bwc.Gpedit.Policy;
@@ -219,6 +220,7 @@ public sealed partial class GpeditRootView
     {
         _model = model;
         UpgradeLegacySortKeys(model);
+        UpdatePolicyFileIssueNotice(model);
         UpdateReadOnlyNotice(model);
         UpdateTemplateNotice(model);
         Log.Info(
@@ -277,6 +279,7 @@ public sealed partial class GpeditRootView
                 _refreshes++;
             }
 
+            UpdatePolicyFileIssueNotice(model);
             UpdateReadOnlyNotice(model);
             UpdateTemplateNotice(model);
         }
@@ -349,6 +352,30 @@ public sealed partial class GpeditRootView
         ReadOnlyNotice.Text = text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(ReadOnlyNotice, text);
         ReadOnlyNotice.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+    }
+
+    /// <summary>Shows which side has an unreadable Registry.pol; the other side remains usable.</summary>
+    private void UpdatePolicyFileIssueNotice(GpeditModel model)
+    {
+        string text = string.Join(
+            Environment.NewLine,
+            model.Problems
+                .Where(problem => problem.Kind == GpeditProblemKind.PolicyFile)
+                .Select(problem =>
+                {
+                    string side = Path.GetFileName(Path.GetDirectoryName(problem.Path) ?? string.Empty);
+                    string sideName = side.Equals("User", StringComparison.OrdinalIgnoreCase)
+                        ? GpeditStrings.Tree("GpeditNodeUserConfiguration")
+                        : GpeditStrings.Tree("GpeditNodeComputerConfiguration");
+                    string file = side.Length == 0 ? Path.GetFileName(problem.Path) : side + "\\" + Path.GetFileName(problem.Path);
+                    return string.Format(CultureInfo.CurrentCulture, GpeditStrings.Tree("GpeditPolicyFileIssueNotice"), sideName, file);
+                }));
+
+        PolicyFileIssueNotice.Text = text;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PolicyFileIssueNotice, text);
+        PolicyFileIssueNotice.Visibility = string.IsNullOrEmpty(text)
+            ? Microsoft.UI.Xaml.Visibility.Collapsed
+            : Microsoft.UI.Xaml.Visibility.Visible;
     }
 
     // ---- what a reload keeps ------------------------------------------------------------------------

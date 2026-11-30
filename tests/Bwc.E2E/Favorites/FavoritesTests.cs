@@ -251,6 +251,74 @@ public sealed class FavoritesTests
         }
     }
 
+    [TestMethod]
+    [TestCategory("Favorites")]
+    [TestCategory("Mutating")]
+    public void Favorites_RestartedFavoritePreservesTrailingSpaceInKeyPath()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string rootDisplay = $@"Computer\HKEY_CURRENT_USER\Software\BWC-E2E\{config.RunId}";
+        string spacedDisplay = rootDisplay + @"\Profile ";
+        string favoritesRoot = sandbox.RunRootDisplayPath + @"\Favorites";
+        string dataRoot = CreateFreshDataRoot(config, "favorites-exact-path");
+        try
+        {
+            sandbox.Cleanup();
+            sandbox.SetString("Profile", "PlainMarker", "unspaced-sibling");
+            sandbox.SetString("Profile ", "SpacedMarker", "spaced-target");
+            using (RegistryKey favorites = sandbox.CreateSubKey("Favorites"))
+            {
+                favorites.SetValue("SpacedTarget", spacedDisplay, RegistryValueKind.String);
+            }
+
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+                ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+                ["BWC_E2E_FAVORITES_ROOT"] = favoritesRoot,
+            };
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: environment);
+            using var driver = new EditingDriver(session);
+            using var automation = new UIA3Automation();
+
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            string[] names = ReadFavoriteEntryNames(session, driver, automation, expectedCount: 1);
+            bool loaded = names.SequenceEqual(new[] { "SpacedTarget" }, StringComparer.Ordinal);
+            E2EResults.Record(
+                "favorites.exact-path.loaded",
+                navigated && loaded,
+                $"navigated={navigated}, favorite entries=[{string.Join(",", names)}], persisted path='{spacedDisplay}'.");
+            E2EGuards.RequireSandboxSelection(session, sandbox, "favorites.exact-path.sandbox");
+
+            bool clicked = loaded && InvokeFavoriteEntry(session, driver, automation, "SpacedTarget");
+            bool exactAddress = clicked && ControlTestSupport.WaitUntil(
+                () => string.Equals(AddressText(session), spacedDisplay, StringComparison.Ordinal),
+                UiTimeout);
+            bool selected = exactAddress && ControlTestSupport.WaitForTreeSelection(session, "Profile ", UiTimeout);
+            bool spacedMarker = selected && ControlTestSupport.WaitUntil(
+                () => ControlTestSupport.ListRowNames(session).Contains("SpacedMarker", StringComparer.Ordinal),
+                UiTimeout);
+            bool plainMarkerAbsent = !ControlTestSupport.ListRowNames(session).Contains("PlainMarker", StringComparer.Ordinal);
+            E2EResults.Record(
+                "favorites.exact-path.navigate",
+                clicked && exactAddress && selected && spacedMarker && plainMarkerAbsent,
+                $"clicked={clicked}, address='{AddressText(session)}', exact={exactAddress}, selected spaced key={selected}, spaced marker={spacedMarker}, plain sibling marker absent={plainMarkerAbsent}.");
+
+            FailIfNeeded();
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+            DeleteDataRoot(dataRoot);
+        }
+    }
+
     private static void Seed(SandboxRegistry sandbox, string missingDisplayPath)
     {
         using (var root = sandbox.CreateSubKey(string.Empty))

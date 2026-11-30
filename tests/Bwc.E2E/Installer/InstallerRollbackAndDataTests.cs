@@ -1,6 +1,8 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Bwc.E2E.Harness;
+using Microsoft.Win32;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Installer;
@@ -110,6 +112,36 @@ public sealed partial class InstallerUpdateTests
     [TestMethod]
     [TestCategory("Installer")]
     [TestCategory("E2EOnly")]
+    public void Installer_LateUpgradeFailure_RestoresRegistrationAndShortcuts()
+    {
+        InstallerInputs? inputs = InstallerInputs.TryRead();
+        if (inputs is null)
+        {
+            Assert.Inconclusive("The installer E2E is started by scripts/test-installer-e2e.js.");
+            return;
+        }
+
+        RunUpgradeShellStateFailureCase(inputs);
+    }
+
+    [TestMethod]
+    [TestCategory("Installer")]
+    [TestCategory("E2EOnly")]
+    public void Installer_SameTargetSetupsSerializeBeforeStaging()
+    {
+        InstallerInputs? inputs = InstallerInputs.TryRead();
+        if (inputs is null)
+        {
+            Assert.Inconclusive("The installer E2E is started by scripts/test-installer-e2e.js.");
+            return;
+        }
+
+        RunConcurrentSetupCase(inputs);
+    }
+
+    [TestMethod]
+    [TestCategory("Installer")]
+    [TestCategory("E2EOnly")]
     public void Installer_Upgrade_RemovesStaleManifestFilesAndKeepsUnlisted()
     {
         InstallerInputs? inputs = InstallerInputs.TryRead();
@@ -123,9 +155,9 @@ public sealed partial class InstallerUpdateTests
     }
 
     /// <summary>
-    /// A folder where the last shortcut file goes makes CreateShortCut fail after the payload is in place, so the first
-    /// install rolls back. The install folder must be gone (it held empty payload folders before the fix), and a second
-    /// run of the same setup must succeed (the leftover folder made BwcCheckInstDir refuse it).
+    /// A file occupying the shortcut-directory path makes shortcut creation fail after the payload is in place, so the
+    /// first install rolls back. The install folder and its staging/backup folders must be gone, and a second run of the
+    /// same setup must succeed after the fixture removes its blocking file.
     /// </summary>
     private static void RunFirstInstallFailureCase(InstallerInputs inputs)
     {
@@ -137,15 +169,16 @@ public sealed partial class InstallerUpdateTests
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            using InstallerRun run = InstallerRun.Create(config, "firstfail");
-            string blocker = Path.Combine(run.ShortcutDir, InstallerRun.ProductShortcuts[^1].Name);
-            Directory.CreateDirectory(blocker);
+            RunShortcutPathDirectoryCase(config, inputs);
+
+            using InstallerRun run = InstallerRun.Create(config, "firstfail", createShortcutDirectory: false);
+            File.WriteAllText(run.ShortcutDir, "fixture-owned shortcut-directory blocker");
 
             int exit = run.RunSetup(inputs.InstallerA, SetupTimeout);
             InstallerChecks.Record(
                 "firstfail.setup.exit",
                 exit > 0,
-                $"The setup with a folder in the place of a shortcut file exited {exit}; a rolled back install is a non-zero exit (-1 is a timeout).");
+                    $"The setup with a file in the shortcut-directory path exited {exit}; a rolled back install is a non-zero exit (-1 is a timeout).");
             InstallerChecks.Record(
                 "firstfail.installDir",
                 !Directory.Exists(run.InstallDir),
@@ -165,7 +198,8 @@ public sealed partial class InstallerUpdateTests
                 !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
                 "No <install folder>.new or .old is left after the rollback.");
 
-            Directory.Delete(blocker, recursive: true);
+            File.Delete(run.ShortcutDir);
+            Directory.CreateDirectory(run.ShortcutDir);
             _ = InstallSilently(run, inputs.InstallerA, inputs.VersionA, "firstfail.rerun");
         }
         catch (Exception ex)
@@ -178,6 +212,46 @@ public sealed partial class InstallerUpdateTests
         }
 
         AssertNoFailures(start);
+    }
+
+    /// <summary>
+    /// A directory whose name collides with a product .lnk path is not a saved shortcut. Setup must leave its contents
+    /// untouched, refuse cleanly, and allow a retry after the fixture removes the collision.
+    /// </summary>
+    private static void RunShortcutPathDirectoryCase(E2EConfig config, InstallerInputs inputs)
+    {
+        using InstallerRun run = InstallerRun.Create(config, "firstfail-link-directory");
+        string blocker = Path.Combine(run.ShortcutDir, InstallerRun.ProductShortcuts[^1].Name);
+        Directory.CreateDirectory(blocker);
+        string fixtureFile = Path.Combine(blocker, "fixture-owned.txt");
+        File.WriteAllText(fixtureFile, "this is fixture state, not a shortcut");
+        string fixtureHash = Hash(fixtureFile);
+
+        int exit = run.RunSetup(inputs.InstallerA, SetupTimeout);
+        InstallerChecks.Record(
+            "firstfail.linkDirectory.exit",
+            exit > 0,
+            $"Setup refused a directory at the shortcut path with exit {exit} (a refusal is non-zero; -1 is a timeout).");
+        InstallerChecks.Record(
+            "firstfail.linkDirectory.installDir",
+            !Directory.Exists(run.InstallDir),
+            Directory.Exists(run.InstallDir) ? "The refused first install left the install folder." : "The refused first install left no install folder.");
+        InstallerChecks.Record(
+            "firstfail.linkDirectory.registration",
+            !run.UninstallKeyExists(),
+            "A refused first install created no uninstall registration.");
+        InstallerChecks.Record(
+            "firstfail.linkDirectory.noLeftovers",
+            !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
+            "The refused first install left no .new or .old folder.");
+        bool obstaclePreserved = Directory.Exists(blocker) && File.Exists(fixtureFile) && Hash(fixtureFile) == fixtureHash;
+        InstallerChecks.Record(
+            "firstfail.linkDirectory.obstaclePreserved",
+            obstaclePreserved,
+            obstaclePreserved ? "The directory and fixture-owned contents at the .lnk path remain byte-identical." : "The refusal changed or removed fixture-owned contents at the .lnk path.");
+
+        Directory.Delete(blocker, recursive: true);
+        _ = InstallSilently(run, inputs.InstallerA, inputs.VersionA, "firstfail.linkDirectory.rerun");
     }
 
     /// <summary>
@@ -244,6 +318,332 @@ public sealed partial class InstallerUpdateTests
         }
 
         AssertNoFailures(start);
+    }
+
+    /// <summary>
+    /// Forces B to fail immediately after changing DisplayVersion. Rollback must restore the complete HKCU registration,
+    /// including an unknown value, every previous shortcut byte, and A's payload; a failure before this point would not
+    /// exercise the late rollback path.
+    /// </summary>
+    private static void RunUpgradeShellStateFailureCase(InstallerInputs inputs)
+    {
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        RequireFile(inputs.InstallerA);
+        RequireFile(inputs.InstallerB);
+
+        int start = InstallerChecks.Count;
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            using InstallerRun run = InstallerRun.Create(config, "latefail");
+            if (InstallSilently(run, inputs.InstallerA, inputs.VersionA, "latefail.a"))
+            {
+                run.SetRollbackMarker("preserve the entire key");
+                Dictionary<string, string> registrationBefore = SnapshotRegistration(run);
+                Dictionary<string, string> shortcutsBefore = HashTree(run.ShortcutDir);
+                Dictionary<string, string> filesBefore = HashTree(run.InstallDir);
+
+                int exit = run.RunSetup(
+                    inputs.InstallerB,
+                    SetupTimeout,
+                    environment: new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["BWC_E2E_INSTALLER_FAIL_AFTER_DISPLAY_VERSION"] = "1",
+                    });
+                InstallerChecks.Record("latefail.setup.exit", exit > 0, $"The injected late failure exited {exit} (a refusal is non-zero; -1 is a timeout).");
+
+                Dictionary<string, string> registrationAfter = SnapshotRegistration(run);
+                bool registrationRestored = DictionaryEqual(registrationBefore, registrationAfter);
+                InstallerChecks.Record(
+                    "latefail.registrationRestored",
+                    registrationRestored,
+                    registrationRestored ? "Every registry value and type, including RollbackMarker, matches the previous registration." : "The uninstall registration differs after rollback.");
+
+                Dictionary<string, string> shortcutsAfter = HashTree(run.ShortcutDir);
+                bool shortcutsRestored = DictionaryEqual(shortcutsBefore, shortcutsAfter);
+                InstallerChecks.Record(
+                    "latefail.shortcutsRestored",
+                    shortcutsRestored,
+                    shortcutsRestored ? "Every previous shortcut file is byte-identical after rollback." : "The shortcut inventory or bytes differ after rollback.");
+
+                Dictionary<string, string> filesAfter = HashTree(run.InstallDir);
+                bool filesRestored = DictionaryEqual(filesBefore, filesAfter)
+                    && InstallerRun.VersionOf(run.HubExe) == inputs.VersionA;
+                InstallerChecks.Record("latefail.filesRestored", filesRestored, $"A's files and Hub version are restored ({InstallerRun.VersionOf(run.HubExe)}).");
+                InstallerChecks.Record(
+                    "latefail.noLeftovers",
+                    !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
+                    "The failed upgrade left no .new or .old folder.");
+
+                _ = InstallSilently(run, inputs.InstallerB, inputs.VersionB, "latefail.rerun");
+            }
+        }
+        catch (Exception ex)
+        {
+            InstallerChecks.Record("latefail.exception", false, ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            InstallerChecks.Duration("latefail", stopwatch.ElapsedMilliseconds);
+        }
+
+        AssertNoFailures(start);
+    }
+
+    /// <summary>
+    /// Holds setup A just after it acquires the target lock and before it stages files. Setup B must then reach the lock
+    /// wait and leave the target, registry, and staging folders untouched until A is released. A then B must finish as
+    /// two complete sequential versions, with B last.
+    /// </summary>
+    private static void RunConcurrentSetupCase(InstallerInputs inputs)
+    {
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        RequireFile(inputs.InstallerA);
+        RequireFile(inputs.InstallerB);
+
+        int start = InstallerChecks.Count;
+        var stopwatch = Stopwatch.StartNew();
+        InstallerRun? run = null;
+        Process? first = null;
+        Process? second = null;
+        Mutex? testGate = null;
+        bool testGateOwned = false;
+        try
+        {
+            run = InstallerRun.Create(config, "serialize");
+            string gateName = "Local\\BWC-E2E-Installer-Gate-" + run.RunId;
+            testGate = new Mutex(true, gateName, out bool gateCreated);
+            testGateOwned = gateCreated;
+            InstallerChecks.Record("serialize.testGateCreated", gateCreated, gateCreated ? "The test owns a unique named mutex before starting setup A." : "The unique test mutex already existed and was not acquired.");
+
+            string enteredPath = Path.Combine(run.Root, "first-lock-held.txt");
+            string waitingPath = Path.Combine(run.Root, "second-lock-waiting.txt");
+            string secondEnteredPath = Path.Combine(run.Root, "second-lock-acquired.txt");
+            if (gateCreated)
+            {
+                first = run.StartSetup(
+                    inputs.InstallerA,
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["BWC_E2E_INSTALLER_LOCK_ENTERED"] = enteredPath,
+                    });
+
+                bool firstOwnsLock = WaitForCondition(() => MarkerContains(enteredPath, "held"), TimeSpan.FromSeconds(30));
+                InstallerChecks.Record("serialize.firstOwnsLock", firstOwnsLock, firstOwnsLock ? "Setup A holds the per-target lock before staging." : "Setup A never reached its controlled lock gate.");
+                bool firstStillRunning = firstOwnsLock && first is not null && !first.HasExited;
+                InstallerChecks.Record("serialize.firstStillRunning", firstStillRunning, firstStillRunning ? "Setup A still owns its controlled pre-stage run." : "Setup A exited after creating the lock marker.");
+                if (firstStillRunning)
+                {
+                    bool firstUntouched = !Directory.Exists(run.InstallDir)
+                        && !Directory.Exists(run.InstallDir + ".new")
+                        && !Directory.Exists(run.InstallDir + ".old")
+                        && !run.UninstallKeyExists();
+                    InstallerChecks.Record("serialize.firstNoEarlyMutation", firstUntouched, firstUntouched ? "Setup A is held before creating target, staging, backup, or registration state." : "Setup A changed target state before its controlled gate was released.");
+
+                    second = run.StartSetup(
+                        inputs.InstallerB,
+                        new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["BWC_E2E_INSTALLER_LOCK_ENTERED"] = secondEnteredPath,
+                            ["BWC_E2E_INSTALLER_LOCK_WAITING"] = waitingPath,
+                        });
+                    bool secondWaiting = WaitForCondition(() => MarkerContains(waitingPath, "waiting"), TimeSpan.FromSeconds(30));
+                    if (secondWaiting)
+                    {
+                        _ = WaitForCondition(() => MarkerContains(secondEnteredPath, "held") || second.HasExited, TimeSpan.FromMilliseconds(500));
+                    }
+
+                    bool secondEntered = MarkerContains(secondEnteredPath, "held");
+                    bool installExists = Directory.Exists(run.InstallDir);
+                    bool stageExists = Directory.Exists(run.InstallDir + ".new");
+                    bool backupExists = Directory.Exists(run.InstallDir + ".old");
+                    bool registrationExists = run.UninstallKeyExists();
+                    bool firstExited = first is null || first.HasExited;
+                    bool secondBlocked = secondWaiting && !secondEntered;
+                    bool noTargetMutation = !installExists && !stageExists && !backupExists && !registrationExists;
+                    InstallerChecks.Record("serialize.secondWaits", secondBlocked && !second.HasExited, secondBlocked ? "Setup B reported reaching the lock wait but has not passed the acquisition gate." : "Setup B reached the wait marker and then acquired the lock before setup A released it.");
+                    string mutationState = $"waiting={secondWaiting}; entered={secondEntered}; exited={second.HasExited}; firstExited={firstExited}; gateOwned={testGateOwned}; app={installExists}; new={stageExists}; old={backupExists}; registration={registrationExists}";
+                    InstallerChecks.Record("serialize.noEarlyMutation", secondBlocked && noTargetMutation, secondBlocked && noTargetMutation ? "The blocked setup has not created target, staging, backup, or registration state." : "Setup B changed the target or passed the acquisition gate before setup A released it: " + mutationState + ".");
+                }
+            }
+            else
+            {
+                InstallerChecks.Record("serialize.firstOwnsLock", false, "Setup A was not started because its unique test gate could not be acquired.");
+                InstallerChecks.Record("serialize.firstStillRunning", false, "Setup A was not started.");
+            }
+        }
+        catch (Exception ex)
+        {
+            InstallerChecks.Record("serialize.exception", false, ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            bool gateReleased = false;
+            if (testGate is not null && testGateOwned)
+            {
+                try
+                {
+                    testGate.ReleaseMutex();
+                    gateReleased = true;
+                    testGateOwned = false;
+                }
+                catch (ApplicationException)
+                {
+                    // The test thread no longer owns the mutex, so the setup must not be left waiting on it.
+                }
+            }
+            InstallerChecks.Record("serialize.testGateReleased", gateReleased, gateReleased ? "The test released its mutex so setup A could finish." : "The test gate was not released by its owner.");
+            testGate?.Dispose();
+
+            bool firstFinished = FinishSetup(first, SetupTimeout, out int firstExit);
+            bool secondFinished = FinishSetup(second, SetupTimeout, out int secondExit);
+            bool setupsSucceeded = first is not null && second is not null
+                && firstFinished && secondFinished && firstExit == 0 && secondExit == 0;
+            InstallerChecks.Record("serialize.setupsFinished", setupsSucceeded, $"Setup A exited {firstExit}; setup B exited {secondExit} (-1 is a timeout).");
+
+            if (run is not null && setupsSucceeded)
+            {
+                bool finalB = InstallerRun.VersionOf(run.HubExe) == inputs.VersionB
+                    && run.ReadUninstallValue("DisplayVersion") == inputs.VersionB;
+                InstallerChecks.Record("serialize.finalVersion", finalB, $"The final Hub and registration versions are {InstallerRun.VersionOf(run.HubExe)} and {run.ReadUninstallValue("DisplayVersion")}; expected {inputs.VersionB}.");
+                bool payloadMatches = InstalledPayloadMatches(run.InstallDir, inputs.PublishB);
+                InstallerChecks.Record("serialize.payloadMatchesB", payloadMatches, payloadMatches ? "Every installed payload file and the complete inventory match B's published payload hashes." : "The installed payload is incomplete, mixed, or has extra files.");
+                bool complete = finalB
+                    && payloadMatches
+                    && run.ShortcutCount() == InstallerRun.ProductShortcuts.Count
+                    && !Directory.Exists(run.InstallDir + ".new")
+                    && !Directory.Exists(run.InstallDir + ".old");
+                InstallerChecks.Record("serialize.complete", complete, complete ? "The final payload, registration, shortcuts, and folders form one complete version." : "The final install inventory is incomplete or mixed.");
+            }
+
+            InstallerChecks.Duration("serialize", stopwatch.ElapsedMilliseconds);
+            run?.Dispose();
+        }
+
+        AssertNoFailures(start);
+    }
+
+    private static Dictionary<string, string> SnapshotRegistration(InstallerRun run)
+    {
+        using RegistryKey key = OpenRegistrationKey(run)
+            ?? throw new InvalidOperationException("The per-user uninstall registration is missing.");
+        var snapshot = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in key.GetValueNames().Order(StringComparer.OrdinalIgnoreCase))
+        {
+            RegistryValueKind kind = key.GetValueKind(name);
+            object? value = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            string text = value switch
+            {
+                byte[] bytes => Convert.ToHexString(bytes),
+                string[] strings => string.Join("\0", strings),
+                null => "(null)",
+                _ => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "(null)",
+            };
+            snapshot[name] = kind + ":" + text;
+        }
+
+        return snapshot;
+    }
+
+    private static bool InstalledPayloadMatches(string installDir, string publishDir)
+    {
+        if (!Directory.Exists(publishDir))
+        {
+            return false;
+        }
+
+        Dictionary<string, string> expected = HashTree(publishDir);
+        Dictionary<string, string> actual = HashTree(installDir);
+        string manifestPath = Path.Combine(installDir, "installed-files.txt");
+        string[] expectedManifest = expected.Keys
+            .Order(StringComparer.Ordinal)
+            .Concat(["LICENSE", "THIRD-PARTY-NOTICES.txt"])
+            .ToArray();
+        if (!File.Exists(manifestPath)
+            || !File.ReadAllLines(manifestPath).SequenceEqual(expectedManifest, StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        var expectedNames = new HashSet<string>(expected.Keys, StringComparer.OrdinalIgnoreCase)
+        {
+            "LICENSE",
+            "THIRD-PARTY-NOTICES.txt",
+            "installed-files.txt",
+            InstallerRun.UninstallerName,
+        };
+        return actual.Count == expectedNames.Count
+            && actual.Keys.All(expectedNames.Contains)
+            && expected.All(pair => actual.TryGetValue(pair.Key, out string? hash) && hash == pair.Value);
+    }
+
+    private static RegistryKey? OpenRegistrationKey(InstallerRun run)
+    {
+        using RegistryKey currentUser = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
+        string path = @"Software\BWC-E2E\" + run.RunId + @"\Uninstall\BetterWindowsConfig";
+        return currentUser.OpenSubKey(path, writable: false);
+    }
+
+    private static bool DictionaryEqual(Dictionary<string, string> left, Dictionary<string, string> right) =>
+        left.Count == right.Count && left.All(pair => right.TryGetValue(pair.Key, out string? value) && value == pair.Value);
+
+    private static bool WaitForCondition(Func<bool> condition, TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (condition())
+            {
+                return true;
+            }
+
+            Thread.Sleep(25);
+        }
+
+        return condition();
+    }
+
+    private static bool MarkerContains(string path, string expected)
+    {
+        try
+        {
+            return File.Exists(path)
+                && string.Equals(File.ReadAllText(path).Trim(), expected, StringComparison.Ordinal);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static bool FinishSetup(Process? process, TimeSpan timeout, out int exitCode)
+    {
+        if (process is null)
+        {
+            exitCode = -1;
+            return true;
+        }
+
+        if (!process.WaitForExit(timeout))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                _ = process.WaitForExit(TimeSpan.FromSeconds(10));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+            {
+                // A setup can exit while the timeout cleanup is running.
+            }
+
+            exitCode = -1;
+            return false;
+        }
+
+        exitCode = process.ExitCode;
+        return true;
     }
 
     /// <summary>

@@ -17,7 +17,8 @@ internal sealed record Route(
     int? StopAfter = null,
     TimeSpan? Pause = null,
     string? Location = null,
-    TimeSpan? TrickleDelay = null);
+    TimeSpan? TrickleDelay = null,
+    TimeSpan? BeforeBodyDelay = null);
 
 /// <summary>Minimal HTTP/1.1 responder on 127.0.0.1 for scripted failures. Needs no URL ACL.</summary>
 internal sealed class LoopbackServer : IAsyncDisposable
@@ -135,6 +136,11 @@ internal sealed class LoopbackServer : IAsyncDisposable
         if (route.Status == 302)
         {
             return;
+        }
+
+        if (route.BeforeBodyDelay is { } beforeBodyDelay)
+        {
+            await Task.Delay(beforeBodyDelay, _stop.Token);
         }
 
         if (route.TrickleDelay is { } delay)

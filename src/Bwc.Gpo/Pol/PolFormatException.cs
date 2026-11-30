@@ -16,8 +16,8 @@ public enum PolFormatReason
     BadVersion,
 
     /// <summary>
-    /// Bytes after a record, or after the header, do not start a record with <c>[</c>. One stray character after the last
-    /// record is ignored instead (D/File_TrailingBytes).
+    /// Bytes after a record, or after the header, do not start a record with <c>[</c>. One stray UTF-16 code unit is
+    /// ignored only when it is exactly two terminal bytes after a parsed record (D/File_TrailingBytes).
     /// </summary>
     ExpectedRecordStart,
 

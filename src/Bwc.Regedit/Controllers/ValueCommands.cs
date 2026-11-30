@@ -265,9 +265,11 @@ internal sealed class ValueCommands
             return;
         }
 
+        byte[] editedData = dialog.Data;
         try
         {
-            store.SetValue(key, rawName, (RegistryValueType)value.Type, dialog.Data);
+            await _context.RunRegistryWriteAsync(
+                () => store.SetValue(key, rawName, (RegistryValueType)value.Type, editedData));
         }
         catch (RegistryOperationException ex)
         {
@@ -447,9 +449,10 @@ internal sealed class ValueCommands
             return;
         }
 
+        string editedValue = dialog.Value;
         try
         {
-            store.SetString(key, string.Empty, dialog.Value);
+            await _context.RunRegistryWriteAsync(() => store.SetString(key, string.Empty, editedValue));
         }
         catch (RegistryOperationException ex)
         {
@@ -477,16 +480,20 @@ internal sealed class ValueCommands
             return false;
         }
 
+        string editedValue = dialog.Value;
         try
         {
-            if (expandable)
+            await _context.RunRegistryWriteAsync(() =>
             {
-                store.SetExpandString(key, rawName, dialog.Value);
-            }
-            else
-            {
-                store.SetString(key, rawName, dialog.Value);
-            }
+                if (expandable)
+                {
+                    store.SetExpandString(key, rawName, editedValue);
+                }
+                else
+                {
+                    store.SetString(key, rawName, editedValue);
+                }
+            });
 
             return true;
         }
@@ -516,9 +523,10 @@ internal sealed class ValueCommands
             return false;
         }
 
+        uint editedValue = dialog.Value;
         try
         {
-            store.SetDword(key, rawName, dialog.Value);
+            await _context.RunRegistryWriteAsync(() => store.SetDword(key, rawName, editedValue));
             return true;
         }
         catch (RegistryOperationException ex)
@@ -547,9 +555,10 @@ internal sealed class ValueCommands
             return false;
         }
 
+        ulong editedValue = dialog.Value;
         try
         {
-            store.SetQword(key, rawName, dialog.Value);
+            await _context.RunRegistryWriteAsync(() => store.SetQword(key, rawName, editedValue));
             return true;
         }
         catch (RegistryOperationException ex)
@@ -573,15 +582,13 @@ internal sealed class ValueCommands
             return false;
         }
 
+        byte[] editedData = RegistryValueCodec.EncodeMultiString(dialog.Value, value.Data);
         try
         {
             // Encoding against the bytes that were read keeps an odd trailing byte, and an unchanged edit
-            // writes the original data back exactly.
-            store.SetValue(
-                key,
-                rawName,
-                RegistryValueType.MultiString,
-                RegistryValueCodec.EncodeMultiString(dialog.Value, value.Data));
+            // writes the original data back exactly. The UI result is captured before the worker starts.
+            await _context.RunRegistryWriteAsync(() => store.SetValue(
+                    key, rawName, RegistryValueType.MultiString, editedData));
             return true;
         }
         catch (RegistryOperationException ex)
@@ -617,10 +624,17 @@ internal sealed class ValueCommands
             return;
         }
 
-        string valueName = NextUniqueValueName(key, store);
+        string valueName = MessageCatalog.NewValueNamePrefix + "1";
         try
         {
-            WriteDefaultValue(key, store, valueName, kind);
+            // The unique-name reads can be remote too, so find and create off the UI thread as one gated operation.
+            // The key and store captured above remain the target even if the command's caller changes later.
+            valueName = await _context.RunRegistryWriteAsync(() =>
+            {
+                string uniqueName = NextUniqueValueName(key, store);
+                WriteDefaultValue(key, store, uniqueName, kind);
+                return uniqueName;
+            });
         }
         catch (RegistryOperationException ex)
         {
@@ -629,7 +643,10 @@ internal sealed class ValueCommands
         }
 
         await _context.RefreshWrittenValuesAsync(key, store, valueName);
-        BeginListRenameSoon();
+        if (_context.IsListBoundTo(key, store))
+        {
+            BeginListRenameSoon(key, store);
+        }
     }
 
     /// <summary>
@@ -667,13 +684,21 @@ internal sealed class ValueCommands
     /// Starts the inline editor on the next dispatcher turn, after the row selection that the refresh
     /// queued. A menu flyout that closes later would otherwise take the rename box focus away.
     /// </summary>
-    private void BeginListRenameSoon()
+    private void BeginListRenameSoon(RegistryPath key, RegistryStore store)
     {
+        void BeginRenameIfStillBound()
+        {
+            if (_context.IsListBoundTo(key, store))
+            {
+                _context.Shell.ListContent.BeginRenameSelected();
+            }
+        }
+
         if (!_context.Shell.DispatcherQueue.TryEnqueue(
                 DispatcherQueuePriority.Low,
-                _context.Shell.ListContent.BeginRenameSelected))
+                BeginRenameIfStillBound))
         {
-            _context.Shell.ListContent.BeginRenameSelected();
+            BeginRenameIfStillBound();
         }
     }
 

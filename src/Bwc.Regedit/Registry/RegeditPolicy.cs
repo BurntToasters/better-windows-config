@@ -8,7 +8,7 @@ namespace Bwc.Regedit.Registry;
 /// The administrator policy that disables registry editing:
 /// <c>Policies\System\DisableRegistryTools</c> under HKCU and HKLM. The application only reads it. A
 /// value of 1 or 2 disables the window; 2 also refuses a silent import. An E2E build can replace the
-/// value with the <c>BWC_E2E_DISABLE_REGISTRY_TOOLS</c> environment variable, so tests never set the
+/// value with per-hive <c>BWC_E2E_DISABLE_REGISTRY_TOOLS_HIVES</c> observations, so tests never set the
 /// real policy.
 /// </summary>
 public static partial class RegeditPolicy
@@ -16,6 +16,7 @@ public static partial class RegeditPolicy
     private const string PolicyKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
     private const string ValueName = "DisableRegistryTools";
     private const string E2EOverrideVariable = "BWC_E2E_DISABLE_REGISTRY_TOOLS";
+    private const string E2EHiveOverrideVariable = "BWC_E2E_DISABLE_REGISTRY_TOOLS_HIVES";
 
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;
@@ -27,6 +28,11 @@ public static partial class RegeditPolicy
     public static int ReadDisableRegistryTools()
     {
 #if BWC_E2E
+        if (TryReadE2EHiveOverrides(out int hiveOverride))
+        {
+            return hiveOverride;
+        }
+
         if (TryReadE2EOverride(out int overridden))
         {
             return overridden;
@@ -67,9 +73,7 @@ public static partial class RegeditPolicy
             }
 
             RegistryValueInfo? value = reader.ReadValue(key, ValueName);
-            return value is not null && RegistryValueCodec.IsValidDword(value.Data)
-                ? (int)RegistryValueCodec.DecodeDword(value.Data)
-                : 0;
+            return value is null ? 0 : ValidPolicyLevel(value.Type, value.Data);
         }
         catch (Exception ex) when (ex is RegistryOperationException or FormatException)
         {
@@ -79,6 +83,66 @@ public static partial class RegeditPolicy
     }
 
 #if BWC_E2E
+    private static bool TryReadE2EHiveOverrides(out int value)
+    {
+        string? configured = Environment.GetEnvironmentVariable(E2EHiveOverrideVariable);
+        value = 0;
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return false;
+        }
+
+        int user = 0;
+        int machine = 0;
+        bool sawUser = false;
+        bool sawMachine = false;
+        foreach (string observation in configured.Split(
+                     ';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            int equals = observation.IndexOf('=');
+            if (equals <= 0 || equals == observation.Length - 1)
+            {
+                return false;
+            }
+
+            string hive = observation[..equals];
+            string payload = observation[(equals + 1)..];
+            int colon = payload.IndexOf(':');
+            if (colon <= 0 || colon == payload.Length - 1 ||
+                !uint.TryParse(payload[..colon], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out uint type) ||
+                !uint.TryParse(payload[(colon + 1)..], System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out uint level))
+            {
+                return false;
+            }
+
+            int observationLevel = ValidPolicyLevel(type, RegistryValueCodec.EncodeDword(level));
+            if (string.Equals(hive, "user", StringComparison.OrdinalIgnoreCase) && !sawUser)
+            {
+                user = observationLevel;
+                sawUser = true;
+            }
+            else if (string.Equals(hive, "machine", StringComparison.OrdinalIgnoreCase) && !sawMachine)
+            {
+                machine = observationLevel;
+                sawMachine = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        if (!sawUser || !sawMachine)
+        {
+            return false;
+        }
+
+        value = Math.Max(user, machine);
+        return true;
+    }
+
     private static bool TryReadE2EOverride(out int value)
     {
         string? configured = Environment.GetEnvironmentVariable(E2EOverrideVariable);
@@ -87,6 +151,17 @@ public static partial class RegeditPolicy
             && value >= 0;
     }
 #endif
+
+    private static int ValidPolicyLevel(uint type, byte[] data)
+    {
+        if (type != (uint)RegistryValueType.Dword || !RegistryValueCodec.IsValidDword(data))
+        {
+            return 0;
+        }
+
+        uint level = RegistryValueCodec.DecodeDword(data);
+        return level <= 2 ? (int)level : 0;
+    }
 
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int MessageBoxW(nint hWnd, string text, string caption, uint type);
