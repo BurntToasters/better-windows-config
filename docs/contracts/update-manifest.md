@@ -158,7 +158,9 @@ Progress goes to stdout as one line per few megabytes, before the result line:
 `{"progress":{"received":<bytes>,"total":<bytes>}}`. The result is the last line, one JSON object:
 `{"ok":true|false,"failure":"<UpdateFailure>","detail":"...","version":"...","notesUrl":"...","stagingFolder":"<folder>"}`.
 `stagingFolder` is set only when `ok` is true. A killed or canceled helper leaves no staging folder that
-has a receipt, and the Hub removes folders without a receipt (`StagingCleanup.DiscardIncomplete`).
+has a receipt. The Hub removes only the folder of the helper it canceled or that timed out
+(`StagingCleanup.DiscardOperation`), and the next successful download removes any other folder
+(step 3 above).
 
 Exit codes: `0` staged, `1` refused, `2` usage.
 
