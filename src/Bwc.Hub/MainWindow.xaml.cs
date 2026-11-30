@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
     private readonly UpdateService _updates = new();
     private readonly Dictionary<string, RowParts> _rows = new(StringComparer.Ordinal);
     private readonly nint _hwnd;
+    private readonly IDisposable _caption;
     private HubSettings _settings = new();
     private HubVersion _version = new("unknown", null);
     private ClassicMenuKeyboard? _menuKeyboard;
@@ -67,6 +68,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         _hwnd = WindowNative.GetWindowHandle(this);
+        _caption = BwcCaption.Attach(_hwnd);
         CrashHandler.SetOwnerWindow(_hwnd);
 
         Title = HubStrings.Get("ProductName");
@@ -528,6 +530,7 @@ public sealed partial class MainWindow : Window
         MarkClosedAndCancelUpdateWork();
         CrashHandler.SetOwnerWindow(0);
         BwcTheme.Changed -= OnThemeChanged;
+        _caption.Dispose();
         _menuKeyboard?.Dispose();
         _menuKeyboard = null;
         AppWindow.Closing -= OnAppWindowClosing;

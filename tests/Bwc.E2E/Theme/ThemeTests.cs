@@ -4,8 +4,12 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
+using Bwc.E2E.ImportExport;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
+using FlaUI.UIA3;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 
@@ -31,6 +35,7 @@ namespace Bwc.E2E.Theme;
 public sealed class ThemeTests
 {
     private const string ThemeEnvironmentVariable = "BWC_E2E_THEME";
+    private const string HighContrastEnvironmentVariable = "BWC_E2E_HIGH_CONTRAST";
     private const string ConsoleKey = "Console";
     private const string HkcuKey = "HKEY_CURRENT_USER";
     private const string TreeRowPrefix = "TreeRow_";
@@ -104,6 +109,243 @@ public sealed class ThemeTests
             {
                 [ThemeEnvironmentVariable] = "Dark",
             });
+    }
+
+    [TestMethod]
+    [TestCategory("Theme")]
+    [TestCategory("E2EOnly")]
+    public void Theme_E2EOnly_DarkOverride_CaptionsAreDark()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        RunCaptionCase(
+            "caption-dark",
+            new Dictionary<string, string>(StringComparer.Ordinal) { [ThemeEnvironmentVariable] = "Dark" },
+            expectedCaption: 1);
+    }
+
+    [TestMethod]
+    [TestCategory("Theme")]
+    [TestCategory("E2EOnly")]
+    public void Theme_E2EOnly_LightOverride_CaptionsAreLight()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        RunCaptionCase(
+            "caption-light",
+            new Dictionary<string, string>(StringComparer.Ordinal) { [ThemeEnvironmentVariable] = "Light" },
+            expectedCaption: 0);
+    }
+
+    [TestMethod]
+    [TestCategory("Theme")]
+    [TestCategory("E2EOnly")]
+    public void Theme_E2EOnly_HighContrast_LeavesSystemCaption()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        RunCaptionCase(
+            "caption-highcontrast",
+            new Dictionary<string, string>(StringComparer.Ordinal) { [HighContrastEnvironmentVariable] = "1" },
+            expectedCaption: 0);
+    }
+
+    /// <summary>
+    /// Reads DWMWA_USE_IMMERSIVE_DARK_MODE from every window that owns a caption: the Registry Editor main window,
+    /// its Find dialog, the message box that the Find dialog shows for an empty search, the Local Group Policy Editor
+    /// main window, and the Hub main window. Each must report <paramref name="expectedCaption"/>. Each window is
+    /// also saved as a PNG under artifacts/e2e/visual/theme/, next to the samples file.
+    /// </summary>
+    private static void RunCaptionCase(string caseId, IReadOnlyDictionary<string, string> environment, int expectedCaption)
+    {
+        var config = GuiGate.Config;
+        int start = E2EResults.CheckCount;
+        config.EnsureExecutablesExist();
+        Directory.CreateDirectory(VisualDir(config));
+
+        var samples = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["expectedCaption"] = expectedCaption.ToString(),
+        };
+
+        CheckRegeditCaptions(config, caseId, environment, expectedCaption, samples);
+        CheckGpeditCaption(config, caseId, environment, expectedCaption, samples);
+        CheckHubCaption(config, caseId, environment, expectedCaption, samples);
+        WriteSamples(config, caseId, samples);
+        AssertNoFailures(start, caseId);
+    }
+
+    private static void CheckRegeditCaptions(
+        E2EConfig config,
+        string caseId,
+        IReadOnlyDictionary<string, string> environment,
+        int expectedCaption,
+        Dictionary<string, string> samples)
+    {
+        using var session = new AppSession(
+            config,
+            config.RegeditExePath,
+            environment: SessionEnvironment(config, caseId + "-regedit", environment));
+        session.WaitForElement(ControlTestSupport.TreeControl);
+        RecordCaption(config, caseId, "regedit.main", session.MainHwnd, expectedCaption, samples, "regedit-main");
+
+        // Ctrl+F opens the Find dialog. An empty search text makes Enter show the Find message box, which is a
+        // classic message box with its own caption.
+        using var automation = new UIA3Automation();
+        _ = ControlTestSupport.EnsureForeground(session);
+        session.Find(ControlTestSupport.TreeControl)?.Focus();
+        ControlTestSupport.SendKeys(session, "CONTROL+KEY_F");
+        IntPtr find = WaitForWindowWithId(automation, session,"FindText", TimeSpan.FromSeconds(15));
+        Record(caseId, "regedit.find.open", find != IntPtr.Zero, "Ctrl+F opened the Find dialog.");
+        if (find == IntPtr.Zero)
+        {
+            return;
+        }
+
+        RecordCaption(config, caseId, "regedit.find", find, expectedCaption, samples, "regedit-find");
+
+        _ = ForegroundGuard.Ensure(find, "theme.caption.find.foreground", TimeSpan.FromSeconds(2));
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
+        Keyboard.Type(VirtualKeyShort.DELETE);
+        Keyboard.Type(VirtualKeyShort.RETURN);
+
+        IntPtr message = WaitForWindowWithId(automation, session,"DialogMessage", TimeSpan.FromSeconds(10));
+        Record(caseId, "regedit.message.open", message != IntPtr.Zero, "Enter with an empty search shows the Find message box.");
+        if (message != IntPtr.Zero)
+        {
+            RecordCaption(config, caseId, "regedit.message", message, expectedCaption, samples, "regedit-message");
+            Keyboard.Type(VirtualKeyShort.RETURN);
+            _ = ControlTestSupport.WaitUntil(
+                () => FindWindowWithId(automation, session, "DialogMessage") == IntPtr.Zero,
+                TimeSpan.FromSeconds(10));
+        }
+
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+    }
+
+    private static void CheckGpeditCaption(
+        E2EConfig config,
+        string caseId,
+        IReadOnlyDictionary<string, string> environment,
+        int expectedCaption,
+        Dictionary<string, string> samples)
+    {
+        using var session = new AppSession(
+            config,
+            config.GpeditExePath,
+            environment: SessionEnvironment(config, caseId + "-gpedit", environment));
+        RecordCaption(config, caseId, "gpedit.main", session.MainHwnd, expectedCaption, samples, "gpedit-main");
+    }
+
+    private static void CheckHubCaption(
+        E2EConfig config,
+        string caseId,
+        IReadOnlyDictionary<string, string> environment,
+        int expectedCaption,
+        Dictionary<string, string> samples)
+    {
+        using var session = new AppSession(
+            config,
+            config.HubExePath,
+            environment: SessionEnvironment(config, caseId + "-hub", environment));
+        _ = ControlTestSupport.WaitUntil(() => session.Find("ToolRow_regedit") is not null, TimeSpan.FromSeconds(15));
+        RecordCaption(config, caseId, "hub.main", session.MainHwnd, expectedCaption, samples, "hub-main");
+    }
+
+    /// <summary>The data and temp folders of one launch, with the case's environment on top.</summary>
+    private static Dictionary<string, string> SessionEnvironment(
+        E2EConfig config,
+        string scope,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (KeyValuePair<string, string> pair in config.DataRootEnvironment(scope))
+        {
+            result[pair.Key] = pair.Value;
+        }
+
+        foreach (KeyValuePair<string, string> pair in config.TempEnvironment(scope))
+        {
+            result[pair.Key] = pair.Value;
+        }
+
+        foreach (KeyValuePair<string, string> pair in environment)
+        {
+            result[pair.Key] = pair.Value;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Records one window's DWMWA_USE_IMMERSIVE_DARK_MODE and saves the window as a PNG. A capture that is not judged
+    /// (the window is covered) is noted by WindowCapture and leaves no file, which is not a failed check.
+    /// </summary>
+    private static void RecordCaption(
+        E2EConfig config,
+        string caseId,
+        string check,
+        IntPtr hwnd,
+        int expectedCaption,
+        Dictionary<string, string> samples,
+        string pictureName)
+    {
+        int value = ImportExportWindows.ImmersiveDarkCaption(hwnd);
+        samples[check] = value.ToString();
+        Record(caseId, check + ".caption", value == expectedCaption, $"DWMWA_USE_IMMERSIVE_DARK_MODE={value}, expected {expectedCaption}.");
+
+        string picture = WindowCapture.SaveArtifact(
+            "theme.caption.picture",
+            hwnd,
+            Path.Combine(VisualDir(config), caseId + "-" + pictureName + ".png"));
+        samples[check + ".picture"] = picture;
+    }
+
+    /// <summary>
+    /// The handle of the owned window (not the main window) that holds a control with this automation id, waiting up to
+    /// <paramref name="timeout"/>. UIA can report an owned dialog's content under the main window element, so each
+    /// top-level window of the process is asked for the control through its own handle.
+    /// </summary>
+    private static IntPtr WaitForWindowWithId(UIA3Automation automation, AppSession session, string automationId, TimeSpan timeout)
+    {
+        IntPtr found = IntPtr.Zero;
+        _ = ControlTestSupport.WaitUntil(
+            () =>
+            {
+                found = FindWindowWithId(automation, session, automationId);
+                return found != IntPtr.Zero;
+            },
+            timeout);
+        return found;
+    }
+
+    /// <summary>One pass over the visible top-level windows of the session's process, except its main window.</summary>
+    private static IntPtr FindWindowWithId(UIA3Automation automation, AppSession session, string automationId)
+    {
+        IntPtr found = IntPtr.Zero;
+        _ = EnumWindows(
+            (hwnd, lParam) =>
+            {
+                _ = lParam;
+                if (Win32.ProcessIdOf(hwnd) != (uint)session.ProcessId || hwnd == session.MainHwnd || !Win32.IsVisible(hwnd))
+                {
+                    return true;
+                }
+
+                try
+                {
+                    if (automation.FromHandle(hwnd).FindFirstDescendant(condition => condition.ByAutomationId(automationId)) is not null)
+                    {
+                        found = hwnd;
+                        return false;
+                    }
+                }
+                catch (Exception)
+                {
+                    // The window closed while it was read. The next window is tried.
+                }
+
+                return true;
+            },
+            IntPtr.Zero);
+        return found;
     }
 
     private static void RunPaletteCase(string caseId, string mode, IReadOnlyDictionary<string, string>? environment)
@@ -938,6 +1180,10 @@ public sealed class ThemeTests
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
 
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetDesktopWindow();

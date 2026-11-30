@@ -1,8 +1,10 @@
 using Bwc.Gpedit;
 using Bwc.Regedit.Controllers;
+using Bwc.UI.Theme;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
+using WinRT.Interop;
 
 namespace Bwc.Gpedit.App;
 
@@ -12,11 +14,15 @@ public sealed partial class MainWindow : Window
     private const int DefaultHeightDip = 700;
 
     private readonly bool _placementApplied;
+    private readonly IDisposable _caption;
     private bool _initialSizeApplied;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // The caption follows the palette from the first show, and the subscription ends in OnClosed.
+        _caption = BwcCaption.Attach(WindowNative.GetWindowHandle(this));
 
         Title = GpeditStrings.Get("GpeditTitle");
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc-gpo.ico"));
@@ -57,6 +63,7 @@ public sealed partial class MainWindow : Window
     {
         RootView.Loaded -= OnRootViewLoaded;
         Closed -= OnClosed;
+        _caption.Dispose();
     }
 
     /// <summary>

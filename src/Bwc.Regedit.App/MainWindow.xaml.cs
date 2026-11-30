@@ -2,6 +2,7 @@ using Bwc.Core;
 using Bwc.Regedit;
 using Bwc.Regedit.Controllers;
 using Bwc.Regedit.Registry;
+using Bwc.UI.Theme;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -27,6 +28,7 @@ public sealed partial class MainWindow : Window
     private bool _placementApplied;
     private bool _closeWhenWritesEnd;
     private DispatcherQueueTimer? _settingsTimer;
+    private readonly IDisposable _caption;
 
     /// <summary>The last rectangle seen while the window was not maximized or minimized. Saved at close.</summary>
     private WindowBounds? _normalBounds;
@@ -41,6 +43,9 @@ public sealed partial class MainWindow : Window
         RegeditSettings settings = LoadSettings();
 
         InitializeComponent();
+
+        // The caption follows the palette from the first show, and the subscription ends in OnClosed.
+        _caption = BwcCaption.Attach(WindowNative.GetWindowHandle(this));
 
         Title = RegeditStrings.Get("RegeditTitle");
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc-regedit.ico"));
@@ -218,6 +223,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing -= OnAppWindowClosing;
         AppWindow.Changed -= OnAppWindowChanged;
         RootView.DetachMenuKeyboard();
+        _caption.Dispose();
         (Application.Current as App)?.ReleaseSingleInstance();
     }
 
