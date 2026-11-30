@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { EXIT, repoRootFrom, writeJson } from "./lib/cli.js";
-import { assetBytesMatch } from "./lib/github-release.js";
+import { assetBytesMatch, discardDraftRelease, ghDeleteReleaseArgs, resolveRepo } from "./lib/github-release.js";
 import {
   assetFilesFromManifest,
   checkBranch,
@@ -50,9 +50,11 @@ import { buildManifest, installerTrustedComment, manifestFileName, serializeMani
 import {
   captureUploadInventory,
   expectedAssetNames,
+  inventoryChangedDetail,
   loadReleaseBundle,
   unexpectedAssets,
   uploadInventoryPath,
+  uploadInventoryPathForDir,
   verifyUploadInventory,
 } from "./lib/release-bundle.js";
 import { SIGNING_REQUIRED_VARIABLES } from "./release-policy.js";
@@ -1359,8 +1361,10 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   );
   const changedDetail = changedDetached.errors.find((entry) => entry.reason === "asset-inventory-changed")?.detail ?? "";
   expectCheck(
-    "the inventory-changed refusal names the inventory file to delete and --replace-assets for an existing draft",
-    changedDetail.includes(path.basename(uploadInventoryPath(bundle))) && changedDetail.includes("--replace-assets"),
+    "the stable inventory-changed refusal names the inventory file and --discard-draft --apply, and not --replace-assets",
+    changedDetail.includes(path.basename(uploadInventoryPath(bundle))) &&
+      changedDetail.includes("--discard-draft --apply") &&
+      !changedDetail.includes("--replace-assets"),
     changedDetail || JSON.stringify(changedDetached.errors),
     cases,
   );
@@ -2408,6 +2412,228 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
   );
 }
 
+// ---- --discard-draft: the draft delete and the local file removal, with an injected gh and real temp files ----
+
+const DISCARD_VERSION = "0.2.3";
+const DISCARD_TAG = `v${DISCARD_VERSION}`;
+
+/** The two local files a discard removes, in the channel folder's artifact root. */
+function discardFiles(root, version, channel) {
+  const dir = path.join(root, "artifacts", "release", version, channel);
+  return [uploadInventoryPathForDir(dir), path.join(dir, "draft-result.json")];
+}
+
+function writeDiscardFiles(files) {
+  for (const file of files) writeText(file, "{}\n");
+  return files;
+}
+
+/** A fake gh for the injected dependencies: the release list is given, and each delete is recorded or fails. */
+function discardDeps({ releases = [], deleteError = null } = {}) {
+  const calls = { list: 0, deleted: [] };
+  return {
+    calls,
+    deps: {
+      listReleases: () => {
+        calls.list += 1;
+        return releases;
+      },
+      deleteRelease: (_repo, releaseId) => {
+        calls.deleted.push(releaseId);
+        if (deleteError) throw deleteError;
+        return null;
+      },
+    },
+  };
+}
+
+function bothExist(files) {
+  return files.every((file) => fs.existsSync(file));
+}
+
+function noneExist(files) {
+  return files.every((file) => !fs.existsSync(file));
+}
+
+function runDiscardDraftCases(temp, cases) {
+  const repo = resolveRepo("selftest-owner/selftest-repo");
+  const draft = { id: 41, tag_name: DISCARD_TAG, draft: true };
+  const published = { id: 7, tag_name: DISCARD_TAG, draft: false };
+  const discard = (files, deps) => discardDraftRelease({ repo, tag: DISCARD_TAG, localFiles: files, cwd: temp }, deps);
+  const fixtureFiles = (name) => writeDiscardFiles(discardFiles(path.join(temp, "discard", name), DISCARD_VERSION, "stable"));
+
+  expectCheck(
+    "discard: the delete request names the release id and no tag or ref",
+    JSON.stringify(ghDeleteReleaseArgs(repo, 41)) ===
+      JSON.stringify(["api", "--method", "DELETE", "/repos/selftest-owner/selftest-repo/releases/41"]),
+    JSON.stringify(ghDeleteReleaseArgs(repo, 41)),
+    cases,
+  );
+
+  const draftFiles = fixtureFiles("draft");
+  const draftRun = discardDeps({ releases: [draft] });
+  const deleted = discard(draftFiles, draftRun.deps);
+  expectCheck(
+    "discard: a draft is deleted by id, then both local files are removed",
+    deleted.ok && draftRun.calls.deleted.join(",") === "41" && deleted.removed.length === 2 && noneExist(draftFiles),
+    JSON.stringify(deleted),
+    cases,
+  );
+
+  const publishedFiles = fixtureFiles("published");
+  const publishedRun = discardDeps({ releases: [published] });
+  const refusedPublished = discard(publishedFiles, publishedRun.deps);
+  expectCheck(
+    "discard: a published release is refused draft-published, nothing is deleted, and no local file is removed",
+    !refusedPublished.ok &&
+      refusedPublished.reason === "draft-published" &&
+      refusedPublished.exitCode === EXIT.REFUSED &&
+      publishedRun.calls.deleted.length === 0 &&
+      bothExist(publishedFiles),
+    JSON.stringify(refusedPublished),
+    cases,
+  );
+
+  const duplicateFiles = fixtureFiles("duplicate");
+  const duplicateRun = discardDeps({ releases: [draft, { id: 42, tag_name: DISCARD_TAG, draft: true }] });
+  const refusedDuplicate = discard(duplicateFiles, duplicateRun.deps);
+  expectCheck(
+    "discard: two drafts for the tag are refused duplicate-drafts, with nothing deleted or removed",
+    !refusedDuplicate.ok &&
+      refusedDuplicate.reason === "duplicate-drafts" &&
+      duplicateRun.calls.deleted.length === 0 &&
+      bothExist(duplicateFiles),
+    JSON.stringify(refusedDuplicate),
+    cases,
+  );
+
+  const noReleaseFiles = fixtureFiles("none");
+  const noReleaseRun = discardDeps({ releases: [{ id: 9, tag_name: "v0.2.2", draft: true }] });
+  const onlyLocal = discard(noReleaseFiles, noReleaseRun.deps);
+  expectCheck(
+    "discard: with no release for the tag, only the local files are removed, and a draft of another tag is untouched",
+    onlyLocal.ok &&
+      onlyLocal.deletedReleaseId === null &&
+      noReleaseRun.calls.deleted.length === 0 &&
+      onlyLocal.removed.length === 2 &&
+      noneExist(noReleaseFiles),
+    JSON.stringify(onlyLocal),
+    cases,
+  );
+  const rerun = discard(noReleaseFiles, discardDeps({ releases: [] }).deps);
+  expectCheck(
+    "discard: missing local files are tolerated and reported as absent",
+    rerun.ok && rerun.absent.length === 2 && rerun.removed.length === 0,
+    JSON.stringify(rerun),
+    cases,
+  );
+
+  const failingFiles = fixtureFiles("failing");
+  const failure = Object.assign(new Error("gh failed (gh api --method DELETE ...): HTTP 500"), {
+    reason: "gh-failed",
+    exitCode: EXIT.EXTERNAL,
+  });
+  const failed = discard(failingFiles, discardDeps({ releases: [draft], deleteError: failure }).deps);
+  expectCheck(
+    "discard: a failed delete exits 4 with gh-failed and keeps both local files",
+    !failed.ok && failed.reason === "gh-failed" && failed.exitCode === EXIT.EXTERNAL && bothExist(failingFiles),
+    JSON.stringify(failed),
+    cases,
+  );
+
+  const blockedFiles = fixtureFiles("blocked");
+  fs.rmSync(blockedFiles[0]);
+  fs.mkdirSync(blockedFiles[0]);
+  const blockedRun = discardDeps({ releases: [draft] });
+  const blocked = discard(blockedFiles, blockedRun.deps);
+  expectCheck(
+    "discard: a local file that cannot be removed after the draft delete refuses local-remove-failed and exits 1",
+    !blocked.ok &&
+      blocked.reason === "local-remove-failed" &&
+      blocked.exitCode === EXIT.REFUSED &&
+      blockedRun.calls.deleted.join(",") === "41",
+    JSON.stringify(blocked),
+    cases,
+  );
+
+  const stableDetail = inventoryChangedDetail(path.join(temp, "stable-upload-inventory.json"), {
+    version: DISCARD_VERSION,
+    channel: "stable",
+  });
+  expectCheck(
+    "discard: the stable asset-inventory-changed detail names --discard-draft --apply and the inventory file, not --replace-assets",
+    stableDetail.includes("--discard-draft --apply") &&
+      stableDetail.includes("stable-upload-inventory.json") &&
+      !stableDetail.includes("--replace-assets"),
+    stableDetail,
+    cases,
+  );
+  const betaDetail = inventoryChangedDetail(path.join(temp, "beta-upload-inventory.json"), {
+    version: VERSION,
+    channel: "beta",
+  });
+  expectCheck(
+    "discard: the beta asset-inventory-changed detail keeps the --replace-assets advice",
+    betaDetail.includes("--replace-assets") && betaDetail.includes("beta-upload-inventory.json"),
+    betaDetail,
+    cases,
+  );
+
+  // The command line. Dry runs and refusals never reach gh, so no case here needs gh or the network.
+  const stableRoot = path.join(temp, "discard-cli-stable");
+  writeText(
+    path.join(stableRoot, "package.json"),
+    `${JSON.stringify({ name: "discard-selftest", version: DISCARD_VERSION }, null, 2)}\n`,
+  );
+  const stableCliFiles = writeDiscardFiles(discardFiles(stableRoot, DISCARD_VERSION, "stable"));
+  const stableDry = run("scripts/release-draft.js", ["--root", stableRoot, "--discard-draft"]);
+  expectCheck(
+    "discard dry run on stable prints the plan for the tag, exits 0, and changes nothing",
+    stableDry.status === EXIT.OK &&
+      stableDry.stdout.includes("no gh process started") &&
+      stableDry.stdout.includes(`  tag: ${DISCARD_TAG}`) &&
+      stableDry.stdout.includes("  channel: stable") &&
+      bothExist(stableCliFiles),
+    stableDry.stderr.split(/\r?\n/).filter(Boolean).slice(0, 4).join(" | "),
+    cases,
+  );
+  expectRefusal(
+    "discard combined with --replace-assets is refused discard-draft-combined, even with --apply",
+    run("scripts/release-draft.js", ["--root", stableRoot, "--discard-draft", "--apply", "--replace-assets"]),
+    ["discard-draft-combined"],
+    cases,
+  );
+  expectRefusal(
+    "discard combined with an upload-only flag (--skip-preflight) is refused discard-draft-combined",
+    run("scripts/release-draft.js", ["--root", stableRoot, "--discard-draft", "--skip-preflight"]),
+    ["discard-draft-combined"],
+    cases,
+  );
+  expectCheck(
+    "the refused discard combinations remove no local file",
+    bothExist(stableCliFiles),
+    stableCliFiles.filter((file) => !fs.existsSync(file)).join(", "),
+    cases,
+  );
+  expectRefusal(
+    "discard with a --channel that does not match the version is refused channel-mismatch",
+    run("scripts/release-draft.js", ["--root", stableRoot, "--discard-draft", "--channel", "beta"]),
+    ["channel-mismatch"],
+    cases,
+  );
+
+  const betaRoot = path.join(temp, "discard-cli-beta");
+  writeText(path.join(betaRoot, "package.json"), `${JSON.stringify({ name: "discard-selftest", version: VERSION }, null, 2)}\n`);
+  const betaCliFiles = writeDiscardFiles(discardFiles(betaRoot, VERSION, "beta"));
+  const betaDry = run("scripts/release-draft.js", ["--root", betaRoot, "--discard-draft"]);
+  expectCheck(
+    "discard dry run on beta is allowed, exits 0, and changes nothing",
+    betaDry.status === EXIT.OK && betaDry.stdout.includes("  channel: beta") && bothExist(betaCliFiles),
+    betaDry.stderr.split(/\r?\n/).filter(Boolean).slice(0, 4).join(" | "),
+    cases,
+  );
+}
+
 async function main() {
   const started = Date.now();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-release-selftest-"));
@@ -2430,6 +2656,7 @@ async function main() {
     runReadinessCliCases(temp, fixture, cases);
     await runRestrictedLaunchCases(cases);
     runRestrictedSyncAndGatePlanCases(temp, cases);
+    runDiscardDraftCases(temp, cases);
     expectCheck(
       "release-verify accepts --allow-published (the publish rerun check)",
       (() => {
