@@ -431,7 +431,8 @@ reports is shown as the generic 7072 text.
 - `RegistrySecurityWalkException` carries the list of failed subkeys after the walk ends.
 
 The texts are generated from the oracle table, and the choice is `RegistryPermissionsDialog.SaveMessageKey`.
-Tests: partial DACL propagation is `PropagationContinuesPastAChildOwnedByAdministrators` (Elevated, section 39).
+Tests: partial DACL propagation has no test that observes a failed subkey (gap, section 39). The elevated
+`PropagationOverAnAdministratorsOwnedChild` proves the guarded refusal and the owner override instead.
 Partial owner recursion is `OwnerRecursionContinuesPastADeniedChild` (unelevated). The message choice itself is not
 under an automated test: the dialog's message path needs an aclui failure that the E2E cannot force from outside aclui.
 
@@ -541,10 +542,38 @@ and they report Inconclusive when the process is not elevated, so `scripts/test-
 
 - `Permissions_ElevatedAddAndRemoveAudit` (E2E): adds and removes an audit entry on a sandbox key (SeSecurityPrivilege).
 - `Permissions_ElevatedOwnerToAdministratorsAndBack` (E2E): owner to Administrators and back (SeRestore and SeTakeOwnership).
-- `PropagationContinuesPastAChildOwnedByAdministrators` (registry tests): a child owned by Administrators is refused by
-  the propagation, and the walk changes its sibling.
+- `PropagationOverAnAdministratorsOwnedChild` (registry tests): a child owned by Administrators with an empty DACL. The
+  guarded sandbox writer refuses the propagation and changes no key; a writer that follows links, as shipping does,
+  changes the child and its sibling, because the elevated token holds the owner. Formerly
+  `PropagationContinuesPastAChildOwnedByAdministrators`.
 
 They were compiled but not run in this change, because the elevated runner is started by the user.
+
+Cleanup of the Administrators-owned child (defect in the test, found in the elevated run of 2026-11-30 at e6854ad).
+The test gave `Tree\A` the owner Administrators and an empty DACL, then put the owner back in `finally` through
+`RegistryWriter.SetKeySecurity`. The sandbox policy rejects links, so the guarded open asks for query and enumerate
+rights on the final key as well as `WRITE_OWNER`. An empty DACL grants neither, so the owner restore failed with
+Win32 error 5. That exception replaced the test's own result. The run tree was still removed. Required: the cleanup must not need
+any right that the empty DACL refuses, and a cleanup failure must not hide the test result. The owner restore is
+removed. `SandboxRunCleanup.RemoveRunTree` opens each child with `WRITE_DAC` alone and does not follow links. The
+elevated token holds Administrators, the owner, so that open succeeds. The cleanup then grants the current user full
+control and deletes the tree.
+
+With the cleanup fixed, the hidden result showed a second test defect. The propagation ran through the sandbox policy,
+which sets `RejectsSymbolicLinks`. Before any key changes, that policy walks the subtree to look for links. It cannot
+open the Administrators-owned child, so it refuses the whole propagation with Win32 error 5. That refusal is correct:
+a subtree that cannot be inspected is not proved free of links, and no key changes. But it is not the behavior the test
+was written for. The shipping policy does not reject links (`ShippingAssemblyTests`), so the shipping propagation
+skips that check. A writer with the sandbox's path checks that follows links showed the third defect, in the test's
+premise. The child is owned by Administrators, the elevated token holds Administrators, and the owner always gets
+`WRITE_DAC`. The shipping walk changed the child, so the partial failure the test named never happens under the
+elevation that the test needs to set that owner. Required: the test asserts what happens. The guarded sandbox writer
+refuses with error 5 and leaves the sibling's DACL unchanged. The writer that follows links changes the child and the
+sibling, each to the one inherited entry. The test is renamed `PropagationOverAnAdministratorsOwnedChild`. A failed
+subkey in a DACL propagation is now a gap: an unelevated test needs a child that refuses `WRITE_DAC` to its owner (an
+OWNER RIGHTS entry) and a cleanup that can still remove it. Owner recursion keeps its unelevated proof,
+`OwnerRecursionContinuesPastADeniedChild`. The run tree is made by the test and holds no links. Proof: the elevated
+registry run reports the test as passed, and no `propagation-*` key is left under `HKCU\Software\BWC-E2E`.
 
 ## 40. Apply drops the inherited entries of a key (defect, fixed in 0.1.2)
 

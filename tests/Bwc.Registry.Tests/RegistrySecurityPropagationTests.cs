@@ -589,14 +589,17 @@ public sealed class RegistrySecurityPropagationTests
     }
 
     /// <summary>
-    /// Elevated: a child owned by Administrators, with no entry for the current user, cannot take WRITE_DAC. The
-    /// propagation fails for that child with access denied, and the walk still changes its sibling. The owner is
-    /// restored under SeRestorePrivilege in the finally block, before the run tree is removed.
-    /// See docs/failure-modes/permissions.md sections 33 and 39.
+    /// Elevated: a child owned by Administrators with an empty DACL. The sandbox writer rejects links, so it inspects the
+    /// whole subtree before any change; the empty DACL refuses it the read rights, so it refuses the propagation with
+    /// access denied and changes no key. A writer that follows links, as shipping does, opens the child with WRITE_DAC
+    /// alone. The elevated token holds Administrators, the owner, and the owner always gets WRITE_DAC, so the child and
+    /// its sibling are both changed. The owner is not put back: the guarded open also asks for read rights. The run tree
+    /// cleanup opens the child with WRITE_DAC alone and removes it. See docs/failure-modes/permissions.md sections 33
+    /// and 39.
     /// </summary>
     [TestMethod]
     [TestCategory("Elevated")]
-    public void PropagationContinuesPastAChildOwnedByAdministrators()
+    public void PropagationOverAnAdministratorsOwnedChild()
     {
         if (!IsElevated())
         {
@@ -628,28 +631,47 @@ public sealed class RegistrySecurityPropagationTests
             byte[] parent = UserDescriptor("D:(A;CI;KA;;;{0})");
             writer.SetKeySecurity(Hkcu(tree), RegistrySecurityInformation.Dacl | RegistrySecurityInformation.UnprotectedDacl, parent);
 
-            RegistrySecurityWalkException walk = Assert.ThrowsExactly<RegistrySecurityWalkException>(
+            // The guarded sandbox writer cannot prove the subtree free of links, so it refuses before any key changes.
+            string siblingBefore = Read(tree + @"\C").GetSddlForm(AccessControlSections.Access);
+            RegistryOperationException refused = Assert.ThrowsExactly<RegistryOperationException>(
                 () => writer.SetKeySecurity(Hkcu(tree), parent, RegistrySecurityInformation.Dacl, propagateToSubkeys: true));
+            Assert.AreEqual(ErrorAccessDenied, refused.Win32Error, "The guarded walk is refused by the child it cannot open.");
+            Assert.AreEqual(
+                siblingBefore,
+                Read(tree + @"\C").GetSddlForm(AccessControlSections.Access),
+                "A refused guarded propagation changes no key.");
 
-            Assert.AreEqual(1, walk.Failures.Count, "Only the Administrators-owned child fails.");
-            Assert.AreEqual(ErrorAccessDenied, walk.Failures[0].Win32Error);
-            Assert.AreEqual(1, Dacl(Read(tree + @"\C")).Count, "The sibling still receives its inherited entry.");
+            // The shipping walk follows links and does not inspect the subtree first. The paths are still checked by the
+            // sandbox policy, and the tree was made above, so it holds no link.
+            var following = new RegistryWriter(new FollowLinksSandboxPolicy(Hkcu(top)));
+            following.SetKeySecurity(Hkcu(tree), parent, RegistrySecurityInformation.Dacl, propagateToSubkeys: true);
+
+            Assert.AreEqual(1, Dacl(Read(tree + @"\A")).Count, "The owner override lets the walk give the child its inherited entry.");
+            Assert.AreEqual(1, Dacl(Read(tree + @"\C")).Count, "The sibling receives its inherited entry.");
         }
         finally
         {
-            try
-            {
-                // The restore privilege is still enabled here, so the owner can be set back to the current user.
-                WriterFor(top).SetKeySecurity(
-                    Hkcu(tree + @"\A"),
-                    RegistrySecurityInformation.Owner,
-                    UserDescriptor("O:{0}"));
-            }
-            finally
-            {
-                CleanupRun(runId);
-            }
+            CleanupRun(runId);
         }
+    }
+
+    // Follows symbolic links as the shipping policy does, so a propagation takes the shipping walk. Every path is still
+    // decided by SandboxWritePolicy, so writes stay in the run key.
+    private sealed class FollowLinksSandboxPolicy : IRegistryWritePolicy
+    {
+        private readonly SandboxWritePolicy _inner;
+
+        public FollowLinksSandboxPolicy(RegistryPath sandboxRoot)
+        {
+            _inner = new SandboxWritePolicy(sandboxRoot);
+        }
+
+        public bool AllowsLinkValues => _inner.AllowsLinkValues;
+
+        public bool RejectsSymbolicLinks => false;
+
+        public void EnsureWriteAllowed(string? computerName, RegistryPath path, RegistryWriteOperation operation) =>
+            _inner.EnsureWriteAllowed(computerName, path, operation);
     }
 
     /// <summary>
