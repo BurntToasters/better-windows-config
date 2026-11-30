@@ -247,6 +247,31 @@ under `C:\Program Files\ImageMagick-*`; nothing is downloaded). Each `.ico` hold
 64, 48, 40, 32, 24, 20, and 16 px images. `npm run icons:normalize -- --check` fails when an `.ico` is
 missing a size or older than its source. Run the normalize command again, then commit the `.ico`.
 
+## Adding a tool
+
+The exe heads are listed once in `scripts/lib/tools.js`. The build, flavor, icon, launch and installer
+scripts read that list, so a new tool adds a row there and no script array. The other copies are
+hand-kept, and `scripts/artifact-signing-selftest.js` (check "tools: the tool lists agree") fails until
+they agree with the list, naming each copy that disagrees. A new tool needs:
+
+1. A row in `TOOLS` in `scripts/lib/tools.js`: id, project name, csproj path, project dir, exe name, main
+   assembly dll, source manifest, icon PNG and ICO paths under `resources/`, the requested level per flavor,
+   and `flavorIsolated`. Then run `npm run icons:normalize` to make the ICO.
+2. A `Tool` row in `src/Bwc.Core/ToolCatalog.cs`: id, display name, exe name, description, and the icon file
+   name (the same name as the ICO, for example `bwc-regedit.ico`).
+3. The flavor-isolated condition in `Directory.Build.props`, when the tool is flavor isolated.
+4. An exe name constant in `tests/Bwc.E2E/Harness/E2EConfig.cs`.
+5. The exe in `BWC_ROOT_APPS` in `scripts/release-policy.js`.
+6. In `installer/include/bwc-common.nsh`, the `BWC_<NAME>_EXE`, `BWC_<NAME>_SHORTCUT`, and `BWC_<NAME>_AUMID`
+   defines, and the matching shortcut create, AUMID set, uninstall delete, and rollback restore in
+   `installer/bwc.nsi`.
+7. The app id in `src/Bwc.Core/AppIdentity.cs` and the shortcut and id pair in
+   `src/Bwc.Update/Helper/ShortcutAumidRules.cs`.
+
+The guard fails until items 2 to 7 agree with `tools.js`. The lists are compared as sets, so a missing,
+extra, or repeated entry is reported by name. The failure modes behind this are in
+`docs/failure-modes/build-scripts.md` ("Tool lists").
+
 ## npm scripts
 
 | Script | What it runs |

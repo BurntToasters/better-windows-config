@@ -2,11 +2,15 @@ namespace Bwc.Core;
 
 public static class ToolCatalog
 {
-    public sealed record Tool(string Id, string DisplayName, string ExeName, string Description);
+    /// <summary>
+    /// One tool. <paramref name="IconFile"/> is the icon file name under the app folder (AppContext.BaseDirectory).
+    /// The guard in scripts/artifact-signing-selftest.js checks it against scripts/lib/tools.js.
+    /// </summary>
+    public sealed record Tool(string Id, string DisplayName, string ExeName, string Description, string IconFile);
 
     public static IReadOnlyList<Tool> Tools { get; } =
     [
-        new("regedit", "Registry Editor", "BwcRegedit.exe", "Browse and edit the Windows registry."),
-        new("gpedit", "Local Group Policy Editor", "BwcGpedit.exe", "Browse and edit local group policy."),
+        new("regedit", "Registry Editor", "BwcRegedit.exe", "Browse and edit the Windows registry.", "bwc-regedit.ico"),
+        new("gpedit", "Local Group Policy Editor", "BwcGpedit.exe", "Browse and edit local group policy.", "bwc-gpo.ico"),
     ];
 }

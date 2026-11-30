@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/normalize-icons.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -21,11 +22,10 @@ const ICO_SIZES = [256, 128, 96, 72, 64, 48, 40, 32, 24, 20, 16];
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const IMAGEMAGICK_ROOT = process.env.ProgramFiles || "C:\\Program Files";
 
-// One row per app icon. Add a row when another tool gets its own icon.
+// The suite icon, then one row per tool icon. The tool rows come from scripts/lib/tools.js.
 const APP_ICONS = [
   { source: "resources/bwc.png", icon: "resources/bwc.ico" },
-  { source: "resources/bwc-regedit.png", icon: "resources/bwc-regedit.ico" },
-  { source: "resources/bwc-gpo.png", icon: "resources/bwc-gpo.ico" },
+  ...TOOLS.filter((tool) => tool.icon !== null).map((tool) => ({ source: tool.icon.png, icon: tool.icon.ico })),
 ];
 
 function printHelp() {

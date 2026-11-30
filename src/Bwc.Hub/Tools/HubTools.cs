@@ -33,11 +33,10 @@ internal static class HubTools
 
     public static string RowAutomationId(ToolCatalog.Tool tool) => RowAutomationPrefix + tool.Id;
 
-    public static string LaunchAutomationId(ToolCatalog.Tool tool) => "Launch_" + tool.Id;
-
     /// <summary>
-    /// The icon of a known tool is decoded from its adjacent ICO file. Unknown future tools use the
-    /// shell thumbnail fallback. Returns null when the executable is missing or no icon is available.
+    /// The icon of a tool is decoded from its icon file (<see cref="ToolCatalog.Tool.IconFile"/>) beside the exe.
+    /// When that file is missing, the icon comes from the shell thumbnail of the exe. Returns null when the
+    /// executable is missing or no icon is available.
     /// </summary>
     public static async Task<ImageSource?> LoadIconAsync(ToolCatalog.Tool tool, int size)
     {
@@ -49,15 +48,10 @@ internal static class HubTools
 
         try
         {
-            string? iconName = tool.Id switch
+            string iconPath = Path.Combine(AppContext.BaseDirectory, tool.IconFile);
+            if (File.Exists(iconPath))
             {
-                "regedit" => "bwc-regedit.ico",
-                "gpedit" => "bwc-gpo.ico",
-                _ => null,
-            };
-            if (iconName is not null)
-            {
-                StorageFile iconFile = await StorageFile.GetFileFromPathAsync(Path.Combine(AppContext.BaseDirectory, iconName));
+                StorageFile iconFile = await StorageFile.GetFileFromPathAsync(iconPath);
                 using var stream = await iconFile.OpenReadAsync();
                 var iconBitmap = new BitmapImage { DecodePixelWidth = size, DecodePixelHeight = size };
                 await iconBitmap.SetSourceAsync(stream);

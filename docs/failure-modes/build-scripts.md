@@ -179,6 +179,31 @@ without a `<Version>` element stops the run with exit 1 before writing. The erro
 the file and the missing structure. `--check` follows the same validation and never
 writes a partial result.
 
+## Tool lists
+
+The exe heads of the suite are listed once, in `scripts/lib/tools.js`. The build, flavor, icon, launch and
+installer scripts read that list. The C# catalog (`src/Bwc.Core/ToolCatalog.cs`) keeps its own rows because the
+runtime reads them. Four other copies are written by hand: the flavor-isolated condition in
+`Directory.Build.props`, the exe constants in `tests/Bwc.E2E/Harness/E2EConfig.cs`, `BWC_ROOT_APPS` in
+`scripts/release-policy.js`, and the NSIS `BWC_*_EXE` defines in `installer/include/bwc-common.nsh`.
+
+`artifact-signing-selftest.js` reads each copy and fails, naming the list, when a copy disagrees with
+`tools.js` (the check "tools: the tool lists agree"). It compares sets, so it reports a missing or extra
+entry. The table names each way the lists can drift.
+
+| Drift | How it happens | Detector |
+| --- | --- | --- |
+| Tool ids differ between catalog and tools.js | A tool is added or removed in one list only | Set compare of the catalog ids with the tools.js rows that have an icon |
+| Exe name differs | A rename or a stale name in one list | Set compare of the exe names in ToolCatalog.cs, E2EConfig.cs, BWC_ROOT_APPS, and the NSIS `_EXE` defines |
+| Icon file missing or mismatched | The catalog `IconFile` is not under `resources/`, or differs from the `.ico` in tools.js | Each catalog icon must exist under `resources/`; the icon names must equal the tools.js icon names |
+| Flavor-isolated set differs | A tool becomes flavor isolated in tools.js but not in the `Directory.Build.props` condition, so its obj and bin roots are shared | Set compare of the `MSBuildProjectName` names in the condition with the tools.js rows marked `flavorIsolated` |
+| BwcUpdate missing from a root list | BWC_ROOT_APPS or the NSIS defines omit BwcUpdate, so its exe is not signed or not checked | The expected exe set adds BwcUpdate from tools.js, and both lists must match it |
+| Hub missing from a list | The Hub is a tool head with no catalog row, so a list can omit it while the catalog still agrees | The exe set compare includes the Hub exe for E2EConfig.cs, BWC_ROOT_APPS, and the NSIS defines |
+| Duplicate id or exe name | A second row reuses an id or exe name | `tools.js` throws when it loads with a repeated id, exe name, or project. The guard names any repeated entry in a copy, since a set compare alone would miss it |
+| Order differs | A script prints or publishes in its list order, and the order changes | Not a set property, so the guard does not see it. Each script keeps its historic order in its own code, and the output of `--help` and the publish logs must not change |
+| Level differs from the manifest | The requested level in tools.js disagrees with `app.manifest` | Not detected by this guard. `flavor-metadata.js` compares each built exe with its source manifest in ship, and with asInvoker in E2E, after every publish |
+| Project file path wrong | A tools.js row names a csproj that does not exist | Not detected by this guard. The publish of that project fails |
+
 ## Commit trailer policy
 
 ### Human trailer deleted
