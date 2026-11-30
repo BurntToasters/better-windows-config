@@ -137,8 +137,8 @@ const managedWriteAllowlist = new Map([
   ["tests/Bwc.E2E/Permissions/PermissionsTests.cs", "Seeds E2E run keys through the harness for permissions tests."],
   [
     "tests/Bwc.E2E/Installer/InstallerRun.cs",
-    "Deletes only its own run key, Software/BWC-E2E/<run-id>: HKCU for the per-user sandbox, " +
-      "and HKLM (64-bit view) for the elevated machine-mode tests, where only cleanup deletes it and its empty BWC-E2E parent.",
+    "Writes the fixed RollbackMarker only to the existing HKCU uninstall key under Software/BWC-E2E/<run-id> in per-user tests, and cleanup removes only its own run key. " +
+      "Machine-mode tests are rejected by the marker helper and clean only their HKLM (64-bit view) run key and empty BWC-E2E parent.",
   ],
   [
     "tools/Bwc.Oracle.Capture/RegistryGuard.cs",
@@ -179,6 +179,10 @@ const unnamedCallAllowlist = new Map([
   ],
   [
     "tests/Bwc.E2E/Gpedit/Filter/GpeditFilterSupport.cs",
+    "Calls PolDocument.SetValue inside a save of the E2E sandbox store. No registry API is reached.",
+  ],
+  [
+    "tests/Bwc.E2E/Gpedit/GpeditConflictTests.cs",
     "Calls PolDocument.SetValue inside a save of the E2E sandbox store. No registry API is reached.",
   ],
   [

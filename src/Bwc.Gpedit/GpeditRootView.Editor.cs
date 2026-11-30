@@ -404,10 +404,10 @@ public sealed partial class GpeditRootView
 
         dialog.Applied += (_, _) => OnPolicySaved(store);
         _policyDialog = dialog;
-        _ = RunPolicyDialogAsync(dialog, Win32Interop.GetWindowFromWindowId(environment.AppWindowId));
+        _ = RunPolicyDialogAsync(dialog, store, Win32Interop.GetWindowFromWindowId(environment.AppWindowId));
     }
 
-    private async Task RunPolicyDialogAsync(PolicySettingDialog dialog, nint owner)
+    private async Task RunPolicyDialogAsync(PolicySettingDialog dialog, PolicySaveStore store, nint owner)
     {
         try
         {
@@ -425,6 +425,14 @@ public sealed partial class GpeditRootView
             {
                 if (!_closed)
                 {
+                    // After a conflict the store holds a newer snapshot but no Applied event fired, so the model is synced here when
+                    // the dialog closes, and the next dialog opens on the files as they are now. The rows are rebuilt only when the
+                    // model changed, before the selection is restored.
+                    if (ReplaceModelFromStore(store))
+                    {
+                        RefreshPolicyRows();
+                    }
+
                     SelectPolicyRow(dialog.Shown);
                     StateChanged();
                 }
@@ -467,12 +475,23 @@ public sealed partial class GpeditRootView
     /// </summary>
     private void OnPolicySaved(PolicySaveStore store)
     {
+        _ = ReplaceModelFromStore(store);
+        RefreshPolicyRows();
+    }
+
+    /// <summary>
+    /// Replaces the loaded model with the files that the store read last, when they are not the files the model already holds.
+    /// Returns true when the model was replaced.
+    /// </summary>
+    private bool ReplaceModelFromStore(PolicySaveStore store)
+    {
         if (store.Snapshot is { } snapshot && _model is { } model && !ReferenceEquals(model.Snapshot, snapshot))
         {
             _model = model.WithSnapshot(snapshot);
+            return true;
         }
 
-        RefreshPolicyRows();
+        return false;
     }
 
     /// <summary>

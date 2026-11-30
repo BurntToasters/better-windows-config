@@ -11,6 +11,7 @@ import {
   missingRuntimeFiles,
 } from "./flavor-metadata.js";
 import { buildEnvironment } from "./lib/build-environment.js";
+import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { captureSourceState, invalidatePublishArtifact, sameCleanSourceState } from "./lib/release-policy.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
 
@@ -550,11 +551,21 @@ function main(argv = process.argv) {
     }
   }
 
+  let publishInventory = null;
+  if (errorMessage === null) {
+    try {
+      publishInventory = inventoryPublishTree(outDir);
+      fileCount = publishInventory.length;
+    } catch (error) {
+      errorMessage = `publish inventory failed: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
   const pass = errorMessage === null;
   const sourceStateEnd = captureSourceState(REPO_ROOT);
   const sourceMatches = sameCleanSourceState(sourceStateStart, sourceStateEnd);
   const artifact = {
-    schema: 2,
+    schema: 3,
     version,
     rid,
     flavor,
@@ -564,6 +575,7 @@ function main(argv = process.argv) {
     sourceStateStart,
     sourceStateEnd,
     outputDir: displayOutDir,
+    publishInventory,
     startedUtc,
     durationMs: Date.now() - startedMs,
     pass,

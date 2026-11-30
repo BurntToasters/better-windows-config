@@ -272,6 +272,9 @@ function checkToolCatalog() {
   const common = readRepoFile("installer", "include", "bwc-common.nsh");
   const nsi = readRepoFile("installer", "bwc.nsi");
   const rules = readRepoFile("src", "Bwc.Update", "Helper", "ShortcutAumidRules.cs");
+  const rollback = nsi.match(/^\s*Function BwcWriteFailed\b([\s\S]*?)^\s*FunctionEnd/m)?.[1] ?? "";
+  const uninstall = nsi.match(/^\s*Section "Uninstall"([\s\S]*?)^\s*SectionEnd/m)?.[1] ?? "";
+  const restore = common.match(/^\s*Function BwcRestoreShellState\b([\s\S]*?)^\s*FunctionEnd/m)?.[1] ?? "";
   const exes = ["BetterWindowsConfig.exe", ...[...catalog.matchAll(/"(Bwc[A-Za-z]+\.exe)"/g)].map((match) => match[1])];
   const problems = [];
   if (exes.length < 3) problems.push(`ToolCatalog.cs lists ${exes.length - 1} tool exe(s); expected at least two`);
@@ -285,10 +288,27 @@ function checkToolCatalog() {
   for (const [, key, file] of shortcuts) {
     const aumid = common.match(new RegExp(`^!define BWC_${key}_AUMID "([^"]+)"`, "m"))?.[1];
     const count = (pattern) => nsi.split("\n").filter((line) => pattern.test(line)).length;
+    const inBlock = (block, pattern) => block.split("\n").filter((line) => pattern.test(line)).length;
+    const shortcutToken = `\${BWC_${key}_SHORTCUT}`;
     if (!aumid) problems.push(`BWC_${key}_AUMID is not defined`);
     if (count(new RegExp(`^\\s*CreateShortCut .*BWC_${key}_SHORTCUT`)) !== 1) problems.push(`bwc.nsi must create BWC_${key}_SHORTCUT once`);
     if (count(new RegExp(`BWC_SET_AUMID_BODY .*BWC_${key}_SHORTCUT.*BWC_${key}_AUMID`)) !== 1) problems.push(`bwc.nsi must set BWC_${key}_AUMID once`);
-    if (count(new RegExp(`^\\s*Delete .*BWC_${key}_SHORTCUT`)) !== 2) problems.push(`bwc.nsi must delete BWC_${key}_SHORTCUT in the rollback and the uninstall`);
+    if (!rollback.includes("Call BwcRestoreShellState") || !rollback.includes("Call BwcRollback")) {
+      problems.push("bwc.nsi must restore the previous shell state before rolling back the payload");
+    } else if (rollback.indexOf("Call BwcRestoreShellState") > rollback.indexOf("Call BwcRollback")) {
+      problems.push("bwc.nsi must restore the previous shell state before rolling back the payload");
+    }
+    const backupReference = `rollback-state\\shortcuts\\${shortcutToken}`;
+    const restoreLines = restore.split("\n");
+    const checkIndex = restoreLines.findIndex((line) => /^\s*IfFileExists /.test(line) && line.includes(backupReference));
+    const deleteIndex = restoreLines.findIndex((line) => /^\s*Delete /.test(line) && line.includes(shortcutToken));
+    const copyIndex = restoreLines.findIndex((line) => /^\s*CopyFiles \/SILENT /.test(line) && line.includes(backupReference));
+    if (checkIndex < 0 || deleteIndex <= checkIndex || copyIndex <= deleteIndex) {
+      problems.push(`BwcRestoreShellState must restore the previous ${shortcutToken} or delete it when no prior shortcut existed`);
+    }
+    if (inBlock(uninstall, new RegExp(`^\\s*Delete .*BWC_${key}_SHORTCUT`)) !== 1) {
+      problems.push(`the uninstall section must delete BWC_${key}_SHORTCUT once`);
+    }
     if (aumid && !identity.includes(`"${aumid}"`)) problems.push(`${aumid} is not an AppIdentity id`);
     if (aumid && !rules.includes(`"${aumid}"`)) problems.push(`${aumid} is not in ShortcutAumidRules`);
     if (!rules.includes(`"${file}"`)) problems.push(`"${file}" is not in ShortcutAumidRules`);

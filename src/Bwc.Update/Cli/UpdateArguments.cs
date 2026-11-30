@@ -29,8 +29,9 @@ public sealed class UpdateArguments
             Exit: 0 ready, 1 refused, 2 usage.
 
           BwcUpdate.exe --download --manifest-url <https url> --signature-url <https url>
-                        --channel stable|beta --current-version <semver>
+                        --channel stable|beta --current-version <semver> [--staging-id <32 lowercase hex>]
             Verifies the manifest, then reuses or downloads and verifies the installer.
+            The optional staging id is assigned by the Hub so cancellation can remove only this operation's folder.
             Prints progress lines and one JSON line with stagingFolder.
             Exit: 0 staged, 1 refused, 2 usage.
 
@@ -78,6 +79,7 @@ public sealed class UpdateArguments
 
     private static readonly HashSet<string> CheckValues = ["--manifest-url", "--signature-url", "--channel", "--current-version"];
     private static readonly HashSet<string> CheckRequired = ["--manifest-url", "--signature-url", "--channel", "--current-version"];
+    private static readonly HashSet<string> DownloadValues = [.. CheckValues, "--staging-id"];
 
     private static readonly HashSet<string> ApplyValues =
         ["--apply", "--receipt", "--current-version", "--install-dir", "--wait-pid", "--wait-timeout-ms", "--installer-switch"];
@@ -144,7 +146,7 @@ public sealed class UpdateArguments
                 break;
             case "--download":
                 mode = UpdateMode.Download;
-                values = CheckValues;
+                values = DownloadValues;
                 required = CheckRequired;
                 repeatable = [];
                 break;
@@ -259,6 +261,13 @@ public sealed class UpdateArguments
                 if (!UpdateChannelNames.TryParse(parsed.Single("--channel"), out _))
                 {
                     return "--channel must be stable or beta";
+                }
+
+                if (parsed.Mode == UpdateMode.Download
+                    && parsed.Single("--staging-id") is { } stagingId
+                    && !Bwc.Update.StagingCleanup.IsStagingFolderName(stagingId))
+                {
+                    return "--staging-id must be 32 lowercase hexadecimal characters";
                 }
 
                 return SemVer.TryParse(parsed.Single("--current-version"), out _) ? null : "--current-version must be SemVer";

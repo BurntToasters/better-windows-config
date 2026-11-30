@@ -129,14 +129,16 @@ policy; a row object reused after the node changed; 3,403 rows read the state at
   for the side (`ConsoleListRow` with Setting, State, Comment). The UIA name comes from `ItemNameFormatter` and the row's tag
   (policy rows get " setting"). The state of each policy is read from the Registry.pol of the node's side with
   `PolicyStateReader.Read` (a class Both policy is read from the document of the node's side). The comment is
-  `CmtxDocument.GetComment(policy.Namespace, policy.Name)`: any non-empty text is "Yes". A pol or cmtx that did not load gives
-  an empty State or "No". All Settings lists every policy of the side (`AllSettings.List`) sorted by display name, with the
+  `CmtxDocument.GetComment(policy.Namespace, policy.Name)`: any non-empty text is "Yes". An unreadable pol shows `Unknown`
+  in State and a `GpeditPolicyFileIssueNotice` names the affected side and file; an unreadable cmtx still shows "No".
+  All Settings lists every policy of the side (`AllSettings.List`) sorted by display name, with the
   same three columns (the Path column and the filter belong to G5).
-- Rows are rebuilt from the model on every selection; no row object is shared between nodes. Reading a state is a small
-  document lookup, only for the rows of the node.
+- Rows are rebuilt from the model on every selection; no row object is shared between nodes. The policy-state reader caches
+  its normalized document view once per source `PolDocument.Version`; a new snapshot after save gets a new view.
 - Detector: `Gpedit_List_Category` (names, order, columns, folder rows), `Gpedit_List_States` (Enabled, Disabled, Not configured,
-  a class Both policy that differs per side, Comment Yes and No), `Gpedit_List_UnreadablePolicyFile` (a garbage file gives empty
-  States, Comment still works, a problem is recorded, the app stays alive).
+  a class Both policy that differs per side, Comment Yes and No), `Gpedit_List_UnreadablePolicyFile` (a garbage file shows
+  Unknown, names `Machine\Registry.pol` in the editor and dialog, leaves the radio buttons unselected, keeps User browsable,
+  and records the problem).
 
 ## 7. Read failures never reach the UI thread
 

@@ -303,10 +303,21 @@ public sealed class GpeditRefreshTests
             "problemReported",
             ShellRun.WaitUntil(() => run.Count("Problems") >= 1 && run.Str("ProblemList").Contains("PolicyFile", StringComparison.Ordinal)),
             $"Problems={run.Count("Problems")}, list='{run.Str("ProblemList")}'.");
-        checks.Record("statesBlank", ShellRun.WaitUntil(() => run.Rows().All(r => (r.Cells.ElementAtOrDefault(1) ?? "?").Length == 0)), "an unreadable file shows no state.");
+        checks.Record(
+            "statesUnknown",
+            ShellRun.WaitUntil(() => run.Rows().Count == 12 && run.Rows().All(r => r.Cells.ElementAtOrDefault(1) == "Unknown")),
+            $"an unreadable file shows Unknown for all rows: {string.Join("|", run.Rows().Select(r => r.Cells.ElementAtOrDefault(1) ?? "?"))}.");
         checks.Record("keepsNode", run.NodePath().SequenceEqual(BasicsPath) && run.Rows().Count == 12, $"node={run.Str("Node")}, rows={run.Rows().Count}.");
         checks.Record("windowAlive", run.Shell.Session.IsEnabled && run.Shell.Find(GpeditRun.RootId) is not null, "the window answers and is enabled.");
         run.WriteArtifacts("gpedit-refresh-failure.png");
+
+        run.GoTo(Root, User, Admin, Oracle, BasicsName);
+        string[] userStates = run.Rows().Select(r => r.Cells.ElementAtOrDefault(1) ?? "?").ToArray();
+        checks.Record(
+            "healthySideUnaffected",
+            userStates.SequenceEqual(["Not configured", "Disabled", "Enabled", "Not configured"]),
+            $"user-side states={string.Join("|", userStates)}.");
+        run.GoTo(BasicsPath);
 
         // The file is fixed: the next Refresh recovers.
         sandbox.WritePolicyFile(GpoSide.Machine, Standard);

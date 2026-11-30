@@ -58,6 +58,19 @@ Var BwcCommitStarted
 Var BwcMovedIn
 Var BwcOutFailed
 Var BwcRestoreFailed
+Var BwcShellStateFailed
+Var BwcShellRestoreFailed
+Var BwcShellShortcutWritesStarted
+Var BwcRegistrationExisted
+Var BwcRegistrationRootName
+Var BwcPendingKeyHandle
+Var BwcTargetLockHandle
+Var BwcTargetMutexName
+Var BwcCryptoProvider
+Var BwcCryptoHash
+Var BwcHashLength
+Var BwcHashBytes
+Var BwcLockReady
 ; "1" once the section has confirmed that <install folder>.new is free to use (absent, empty, or ours).
 Var BwcStageOwned
 ; "1" for a per-machine run: every ship run, and the E2E flavor with /MACHINE. "0" is the E2E per-user sandbox.
@@ -272,6 +285,37 @@ Function BwcCheckInstDir
   !insertmacro BWC_DIR_REFUSE "$INSTDIR is the root of a drive or a network share. Nothing was changed."
   BwcDir_free:
   Call BwcCheckStageFree
+FunctionEnd
+
+; Returns $R0 = "1" when $R9 names an existing directory. A directory at a shortcut's .lnk path is an obstruction,
+; not a shortcut that can be snapshotted or replaced, so reject it before staging or changing the installed version.
+Function BwcIsPathDirectory
+  StrCpy $R0 "0"
+  IfFileExists "$R9" 0 BwcPathDirectory_done
+  System::Call 'kernel32::GetFileAttributesW(t "$R9") i .R1'
+  IntCmp $R1 -1 BwcPathDirectory_done BwcPathDirectory_done BwcPathDirectory_attributes
+  BwcPathDirectory_attributes:
+  IntOp $R1 $R1 & 0x10
+  StrCmp $R1 "16" 0 BwcPathDirectory_done
+  StrCpy $R0 "1"
+  BwcPathDirectory_done:
+FunctionEnd
+
+; Refuses a directory at any product shortcut path before staging. Setup can safely overwrite an existing .lnk file,
+; but a directory there cannot be captured as the previous shortcut and must remain owned by its creator.
+Function BwcCheckShortcutPathDirectories
+  StrCpy $R9 "$BwcShortcutDir\${BWC_HUB_SHORTCUT}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  StrCpy $R9 "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  StrCpy $R9 "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  Return
+  BwcShortcutPathDirectory_found:
+  !insertmacro BWC_DIR_REFUSE "A directory is in the way of a ${BWC_PRODUCT} shortcut at $R9. Move it, then run setup again. Nothing was changed."
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
@@ -1163,52 +1207,414 @@ FunctionEnd
 ; A reinstall before the restart that follows an uninstall (installer.md M51). The in-place uninstaller queued
 ; "Delete /REBOOTOK <install dir>\Uninstall.exe", and a new Uninstall.exe written now would be deleted at the restart.
 ; PendingFileRenameOperations is a REG_MULTI_SZ of pairs (source, destination), and a delete has an empty destination. The
-; value is read whole with the System plugin (ReadRegStr returns only its first string). An entry that names this
-; install's Uninstall.exe aborts with "restart first". An unreadable value is not a refusal. Uses $R0 to $R9.
+; value is read whole with the System plugin (ReadRegStr returns only its first string). The observed *1 source prefix is
+; removed before comparing. Only a valid deletion pair that names this install's Uninstall.exe aborts with "restart first".
+; An unreadable or malformed value is not a refusal. Uses $R0 to $R9 and BwcPendingKeyHandle.
 ; ---------------------------------------------------------------------------
 
 Function BwcRefusePendingUninstall
   StrCpy $R3 "\??\$INSTDIR\${BWC_UNINSTALLER}"
+  StrCpy $BwcPendingKeyHandle ""
   System::Call 'advapi32::RegOpenKeyExW(p 0x80000002, t "SYSTEM\CurrentControlSet\Control\Session Manager", i 0, i 0x20119, *p .R1) i .R2'
   StrCmp $R2 "0" 0 BwcPend_end
+  StrCpy $BwcPendingKeyHandle $R1
   System::Alloc 4
   Pop $R6
+  StrCmp $R6 "0" BwcPend_end 0
   System::Call '*$R6(i 0)'
-  System::Call 'advapi32::RegQueryValueExW(p $R1, t "PendingFileRenameOperations", p 0, p 0, p 0, p $R6) i .R2'
-  System::Call '*$R6(i .R4)'
+  System::Call 'advapi32::RegQueryValueExW(p $BwcPendingKeyHandle, t "PendingFileRenameOperations", p 0, *i .R9, p 0, p $R6) i .R2'
   StrCmp $R2 "0" 0 BwcPend_freeCell
-  IntCmp $R4 4194304 BwcPend_sizeOk BwcPend_sizeOk BwcPend_freeCell
-  BwcPend_sizeOk:
+  StrCmp $R9 "7" BwcPend_typeOk 0
+  Goto BwcPend_freeCell
+  BwcPend_typeOk:
+  System::Call '*$R6(i .R4)'
+  IntCmp $R4 4194304 BwcPend_initialSizeOk BwcPend_initialSizeOk BwcPend_freeCell
+  BwcPend_initialSizeOk:
+  IntOp $R9 $R4 / 2
+  IntOp $R9 $R9 * 2
+  StrCmp $R9 $R4 BwcPend_initialSizeEven 0
+  Goto BwcPend_freeCell
+  BwcPend_initialSizeEven:
   IntOp $R5 $R4 + 4
   System::Alloc $R5
   Pop $R5
   StrCmp $R5 "0" BwcPend_freeCell 0
-  System::Call 'advapi32::RegQueryValueExW(p $R1, t "PendingFileRenameOperations", p 0, p 0, p $R5, p $R6) i .R2'
+  System::Call 'advapi32::RegQueryValueExW(p $BwcPendingKeyHandle, t "PendingFileRenameOperations", p 0, *i .R9, p $R5, p $R6) i .R2'
   StrCmp $R2 "0" 0 BwcPend_freeData
-  IntOp $R8 $R5 + $R4
-  StrCpy $R7 $R5
-  BwcPend_next:
-  IntCmpU $R7 $R8 BwcPend_freeData BwcPend_entry BwcPend_freeData
-  BwcPend_entry:
-  System::Call 'kernel32::lstrlenW(p $R7) i .R9'
-  System::Call 'kernel32::lstrcpynW(t .R0, p $R7, i 1000) i .R2'
-  System::Call 'kernel32::lstrcmpiW(t "$R0", t "$R3") i .R2'
-  StrCmp $R2 "0" BwcPend_found 0
-  IntOp $R9 $R9 + 1
+  StrCmp $R9 "7" BwcPend_typeRead 0
+  Goto BwcPend_freeData
+  BwcPend_typeRead:
+  System::Call '*$R6(i .R4)'
+  IntCmp $R4 4 BwcPend_minSizeOk BwcPend_freeData BwcPend_minSizeOk
+  BwcPend_minSizeOk:
+  IntCmp $R4 4194304 BwcPend_dataSizeOk BwcPend_dataSizeOk BwcPend_freeData
+  BwcPend_dataSizeOk:
+  IntOp $R9 $R4 / 2
   IntOp $R9 $R9 * 2
-  IntOp $R7 $R7 + $R9
-  Goto BwcPend_next
+  StrCmp $R9 $R4 BwcPend_dataSizeEven 0
+  Goto BwcPend_freeData
+  BwcPend_dataSizeEven:
+  IntOp $R8 $R5 + $R4
+  IntOp $R0 $R8 - 4
+  System::Call '*$R0(i .R9)'
+  StrCmp $R9 "0" BwcPend_terminatorOk 0
+  Goto BwcPend_freeData
+  BwcPend_terminatorOk:
+  ; Add two zero WCHARs in the extra allocation so malformed data cannot make lstrlenW read out of bounds.
+  IntOp $R0 $R5 + $R4
+  System::Call '*$R0(i 0)'
+  StrCpy $R7 $R5
+  BwcPend_nextPair:
+  IntCmpU $R7 $R8 BwcPend_freeData BwcPend_source BwcPend_freeData
+  BwcPend_source:
+  System::Call 'kernel32::lstrlenW(p $R7) i .R9'
+  StrCmp $R9 "0" BwcPend_freeData 0
+  IntOp $R0 $R9 + 1
+  IntOp $R0 $R0 * 2
+  IntOp $R0 $R7 + $R0
+  IntCmpU $R0 $R8 BwcPend_sourceTerminated BwcPend_sourceTerminated BwcPend_freeData
+  BwcPend_sourceTerminated:
+  System::Call 'kernel32::lstrcpynW(t .R0, p $R7, i 1000) i .R2'
+  StrCpy $R1 $R0 2
+  StrCmp $R1 "*1" BwcPend_stripPrefix 0
+  Goto BwcPend_compareSource
+  BwcPend_stripPrefix:
+  StrCpy $R0 $R0 "" 2
+  BwcPend_compareSource:
+  System::Call 'kernel32::lstrcmpiW(t "$R0", t "$R3") i .R2'
+  IntOp $R0 $R9 + 1
+  IntOp $R0 $R0 * 2
+  IntOp $R7 $R7 + $R0
+  IntCmpU $R7 $R8 BwcPend_freeData BwcPend_destination BwcPend_freeData
+  BwcPend_destination:
+  System::Call 'kernel32::lstrlenW(p $R7) i .R9'
+  IntOp $R0 $R9 + 1
+  IntOp $R0 $R0 * 2
+  IntOp $R0 $R7 + $R0
+  IntCmpU $R0 $R8 BwcPend_destinationTerminated BwcPend_destinationTerminated BwcPend_freeData
+  BwcPend_destinationTerminated:
+  StrCmp $R2 "0" BwcPend_checkDeletion 0
+  Goto BwcPend_advanceDestination
+  BwcPend_checkDeletion:
+  StrCmp $R9 "0" BwcPend_found 0
+  BwcPend_advanceDestination:
+  IntOp $R0 $R9 + 1
+  IntOp $R0 $R0 * 2
+  IntOp $R7 $R7 + $R0
+  Goto BwcPend_nextPair
   BwcPend_found:
   System::Free $R5
   System::Free $R6
-  System::Call 'advapi32::RegCloseKey(p $R1) i .R2'
+  System::Call 'advapi32::RegCloseKey(p $BwcPendingKeyHandle) i .R2'
+  StrCpy $BwcPendingKeyHandle ""
   !insertmacro BWC_DIR_REFUSE "Windows has to restart first: an earlier uninstall of ${BWC_PRODUCT} left $INSTDIR\${BWC_UNINSTALLER} to be removed at the next restart, and a new install would lose it. Restart Windows, then run the installer again. Nothing was changed."
   BwcPend_freeData:
   System::Free $R5
   BwcPend_freeCell:
   System::Free $R6
-  System::Call 'advapi32::RegCloseKey(p $R1) i .R2'
   BwcPend_end:
+  StrCmp $BwcPendingKeyHandle "" BwcPend_done 0
+  System::Call 'advapi32::RegCloseKey(p $BwcPendingKeyHandle) i .R2'
+  StrCpy $BwcPendingKeyHandle ""
+  BwcPend_done:
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Per-target setup ownership. The case-folded absolute target path is SHA-256 hashed into a global mutex name. Setup,
+; updater-launched setup, and uninstall all acquire the same mutex before staging or changing files, keys, or shortcuts.
+; ---------------------------------------------------------------------------
+
+!macro BWC_ACQUIRE_TARGET_LOCK_BODY ID
+  StrCpy $BwcTargetLockHandle ""
+  StrCpy $BwcCryptoProvider ""
+  StrCpy $BwcCryptoHash ""
+  StrCpy $BwcHashLength ""
+  StrCpy $BwcHashBytes ""
+  StrCpy $BwcLockReady "0"
+  GetFullPathName $R0 "$INSTDIR"
+  System::Call 'kernel32::LCMapStringW(i 127, i 0x100, t "$R0", i -1, t .R1, i 1024) i .R2'
+  StrCmp $R2 "0" BwcLock_${ID}_cleanup 0
+  StrLen $R3 $R1
+  IntOp $R3 $R3 * 2
+  System::Call 'advapi32::CryptAcquireContextW(*p .R4, p 0, p 0, i 24, i 0xF0000000) i .R5'
+  StrCmp $R5 "0" BwcLock_${ID}_cleanup 0
+  StrCpy $BwcCryptoProvider $R4
+  System::Call 'advapi32::CryptCreateHash(p $BwcCryptoProvider, i 0x800c, p 0, i 0, *p .R4) i .R5'
+  StrCmp $R5 "0" BwcLock_${ID}_cleanup 0
+  StrCpy $BwcCryptoHash $R4
+  System::Call 'advapi32::CryptHashData(p $BwcCryptoHash, t "$R1", i $R3, i 0) i .R5'
+  StrCmp $R5 "0" BwcLock_${ID}_cleanup 0
+  System::Alloc 4
+  Pop $BwcHashLength
+  StrCmp $BwcHashLength "0" BwcLock_${ID}_cleanup 0
+  System::Call '*$BwcHashLength(i 32)'
+  System::Alloc 32
+  Pop $BwcHashBytes
+  StrCmp $BwcHashBytes "0" BwcLock_${ID}_cleanup 0
+  System::Call 'advapi32::CryptGetHashParam(p $BwcCryptoHash, i 2, p $BwcHashBytes, p $BwcHashLength, i 0) i .R5'
+  StrCmp $R5 "0" BwcLock_${ID}_cleanup 0
+  StrCpy $BwcTargetMutexName "Global\BWC-Target-"
+  StrCpy $R6 $BwcHashBytes
+  StrCpy $R9 0
+  BwcLock_${ID}_hashLoop:
+  IntCmp $R9 32 BwcLock_${ID}_hashDone BwcLock_${ID}_hashByte BwcLock_${ID}_hashDone
+  BwcLock_${ID}_hashByte:
+  System::Call '*$R6(&i1 .R0)'
+  IntOp $R8 $R0 / 16
+  IntOp $R7 $R8 * 16
+  IntOp $R7 $R0 - $R7
+  StrCpy $R1 ${BWC_HEX} 1 $R8
+  StrCpy $R2 ${BWC_HEX} 1 $R7
+  StrCpy $BwcTargetMutexName "$BwcTargetMutexName$R1$R2"
+  IntOp $R6 $R6 + 1
+  IntOp $R9 $R9 + 1
+  Goto BwcLock_${ID}_hashLoop
+  BwcLock_${ID}_hashDone:
+  StrCpy $BwcLockReady "1"
+  BwcLock_${ID}_cleanup:
+  StrCmp $BwcHashBytes "" BwcLock_${ID}_skipHashBytes 0
+  StrCmp $BwcHashBytes "0" BwcLock_${ID}_skipHashBytes 0
+  System::Free $BwcHashBytes
+  BwcLock_${ID}_skipHashBytes:
+  StrCmp $BwcHashLength "" BwcLock_${ID}_skipHashLength 0
+  StrCmp $BwcHashLength "0" BwcLock_${ID}_skipHashLength 0
+  System::Free $BwcHashLength
+  BwcLock_${ID}_skipHashLength:
+  StrCmp $BwcCryptoHash "" BwcLock_${ID}_skipHash 0
+  System::Call 'advapi32::CryptDestroyHash(p $BwcCryptoHash) i .R5'
+  BwcLock_${ID}_skipHash:
+  StrCmp $BwcCryptoProvider "" BwcLock_${ID}_skipProvider 0
+  System::Call 'advapi32::CryptReleaseContext(p $BwcCryptoProvider, i 0) i .R5'
+  BwcLock_${ID}_skipProvider:
+  StrCmp $BwcLockReady "1" BwcLock_${ID}_createMutex 0
+  !insertmacro BWC_DIR_REFUSE "Windows could not create a setup lock for $INSTDIR. Nothing was changed."
+  BwcLock_${ID}_createMutex:
+  !ifdef BWC_E2E
+    ReadEnvStr $R0 "BWC_E2E_INSTALLER_LOCK_WAITING"
+    StrCmp $R0 "" BwcLock_${ID}_create 0
+    ClearErrors
+    FileOpen $R1 "$R0" w
+    IfErrors BwcLock_${ID}_create 0
+    FileWrite $R1 "waiting$\r$\n"
+    FileClose $R1
+    BwcLock_${ID}_create:
+  !endif
+  ; No initial ownership: the wait below is the only acquisition, and one ReleaseMutex frees it.
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, t "$BwcTargetMutexName") p .R0'
+  StrCmp $R0 "0" BwcLock_${ID}_refused 0
+  StrCpy $BwcTargetLockHandle $R0
+  System::Call 'kernel32::WaitForSingleObject(p $BwcTargetLockHandle, i -1) i .R2'
+  StrCmp $R2 "0" BwcLock_${ID}_acquired 0
+  StrCmp $R2 "128" BwcLock_${ID}_acquired 0
+  System::Call 'kernel32::CloseHandle(p $BwcTargetLockHandle) i .R2'
+  StrCpy $BwcTargetLockHandle ""
+  BwcLock_${ID}_refused:
+  !insertmacro BWC_DIR_REFUSE "Another setup or uninstall could not be excluded for $INSTDIR. Nothing was changed."
+  BwcLock_${ID}_acquired:
+!macroend
+
+Function BwcAcquireTargetLock
+  !insertmacro BWC_ACQUIRE_TARGET_LOCK_BODY "in"
+FunctionEnd
+
+Function un.BwcAcquireTargetLock
+  !insertmacro BWC_ACQUIRE_TARGET_LOCK_BODY "un"
+FunctionEnd
+
+Function BwcReleaseTargetLock
+  StrCmp $BwcTargetLockHandle "" BwcLockRelease_done 0
+  System::Call 'kernel32::ReleaseMutex(p $BwcTargetLockHandle) i .R0'
+  System::Call 'kernel32::CloseHandle(p $BwcTargetLockHandle) i .R0'
+  StrCpy $BwcTargetLockHandle ""
+  BwcLockRelease_done:
+FunctionEnd
+
+Function un.BwcReleaseTargetLock
+  StrCmp $BwcTargetLockHandle "" BwcLockReleaseUn_done 0
+  System::Call 'kernel32::ReleaseMutex(p $BwcTargetLockHandle) i .R0'
+  System::Call 'kernel32::CloseHandle(p $BwcTargetLockHandle) i .R0'
+  StrCpy $BwcTargetLockHandle ""
+  BwcLockReleaseUn_done:
+FunctionEnd
+
+; Controlled E2E gate after ownership is acquired and before any folder or registry write. Release builds contain no gate.
+Function BwcTestWaitAfterTargetLock
+  !ifdef BWC_E2E
+    ReadEnvStr $R0 "BWC_E2E_INSTALLER_LOCK_ENTERED"
+    StrCmp $R0 "" BwcTestLock_done 0
+    ClearErrors
+    FileOpen $R1 "$R0" w
+    IfErrors BwcTestLock_done 0
+    FileWrite $R1 "held$\r$\n"
+    FileClose $R1
+    ReadEnvStr $R0 "BWC_E2E_INSTALLER_LOCK_WAITING"
+    StrCmp $R0 "" BwcTestLock_testGate 0
+    Goto BwcTestLock_done
+    BwcTestLock_testGate:
+    StrCpy $R0 "Local\BWC-E2E-Installer-Gate-$BwcRunId"
+    System::Call 'kernel32::OpenMutexW(i 0x00100000, i 0, t "$R0") p .R1'
+    StrCmp $R1 "0" BwcTestLock_gateMissing 0
+    System::Call 'kernel32::WaitForSingleObject(p $R1, i -1) i .R2'
+    StrCmp $R2 "0" BwcTestLock_releaseGate 0
+    StrCmp $R2 "128" BwcTestLock_releaseGate 0
+    System::Call 'kernel32::CloseHandle(p $R1) i .R3'
+    !insertmacro BWC_DIR_REFUSE "The E2E setup test gate failed for $INSTDIR. Nothing was changed."
+    BwcTestLock_releaseGate:
+    System::Call 'kernel32::ReleaseMutex(p $R1) i .R3'
+    System::Call 'kernel32::CloseHandle(p $R1) i .R3'
+    Goto BwcTestLock_done
+    BwcTestLock_gateMissing:
+    !insertmacro BWC_DIR_REFUSE "The E2E setup test gate was not created for $INSTDIR. Nothing was changed."
+    BwcTestLock_done:
+  !endif
+FunctionEnd
+
+; ---------------------------------------------------------------------------
+; Snapshot the existing uninstall key and product shortcuts before setup replaces them. The .old folder survives until
+; the upgrade either succeeds or rolls back, so the complete old shell state can be restored after a late write failure.
+; ---------------------------------------------------------------------------
+
+Function BwcSaveShellState
+  StrCpy $BwcShellStateFailed "0"
+  StrCpy $BwcShellRestoreFailed "0"
+  StrCpy $BwcShellShortcutWritesStarted "0"
+  StrCpy $BwcRegistrationExisted "0"
+  StrCmp $BwcMachine "1" BwcSaveShell_machine 0
+  StrCpy $BwcRegistrationRootName "HKCU"
+  System::Call 'advapi32::RegOpenKeyExW(p 0x80000001, t "$BwcUninstallKey", i 0, i 0x101, *p .R1) i .R2'
+  Goto BwcSaveShell_keyOpened
+  BwcSaveShell_machine:
+  StrCpy $BwcRegistrationRootName "HKLM"
+  System::Call 'advapi32::RegOpenKeyExW(p 0x80000002, t "$BwcUninstallKey", i 0, i 0x101, *p .R1) i .R2'
+  BwcSaveShell_keyOpened:
+  StrCmp $R2 "2" BwcSaveShell_keyMissing 0
+  StrCmp $R2 "0" BwcSaveShell_keyPresent 0
+  Goto BwcSaveShell_failed
+  BwcSaveShell_keyPresent:
+  System::Call 'advapi32::RegCloseKey(p $R1) i .R3'
+  StrCpy $BwcRegistrationExisted "1"
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state"
+  IfErrors BwcSaveShell_failed 0
+  ClearErrors
+  ; nsExec runs reg.exe without a console window. Only the result "0" is success.
+  nsExec::Exec '"$WINDIR\System32\reg.exe" export "$BwcRegistrationRootName\$BwcUninstallKey" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\registration.reg" /y /reg:64'
+  Pop $R0
+  StrCmp $R0 "0" BwcSaveShell_shortcuts 0
+  Goto BwcSaveShell_failed
+  BwcSaveShell_keyMissing:
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_shortcuts:
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  IfFileExists "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" BwcSaveShell_hub 0
+  Goto BwcSaveShell_regeditCheck
+  BwcSaveShell_hub:
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_regeditCheck:
+  IfFileExists "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" BwcSaveShell_regedit 0
+  Goto BwcSaveShell_gpeditCheck
+  BwcSaveShell_regedit:
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_gpeditCheck:
+  IfFileExists "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" BwcSaveShell_gpedit 0
+  Goto BwcSaveShell_done
+  BwcSaveShell_gpedit:
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  Goto BwcSaveShell_done
+  BwcSaveShell_failed:
+  StrCpy $BwcShellStateFailed "1"
+  BwcSaveShell_done:
+FunctionEnd
+
+Function BwcRestoreShellState
+  StrCpy $BwcShellRestoreFailed "0"
+  ClearErrors
+  DeleteRegKey SHCTX "$BwcUninstallKey"
+  IfErrors BwcRestoreShell_verifyDelete 0
+  Goto BwcRestoreShell_registryDeleted
+  BwcRestoreShell_verifyDelete:
+  StrCmp $BwcMachine "1" BwcRestoreShell_verifyMachineRoot 0
+  System::Call 'advapi32::RegOpenKeyExW(p 0x80000001, t "$BwcUninstallKey", i 0, i 0x101, *p .R1) i .R2'
+  Goto BwcRestoreShell_verifyKey
+  BwcRestoreShell_verifyMachineRoot:
+  System::Call 'advapi32::RegOpenKeyExW(p 0x80000002, t "$BwcUninstallKey", i 0, i 0x101, *p .R1) i .R2'
+  BwcRestoreShell_verifyKey:
+  StrCmp $R2 "2" BwcRestoreShell_registryDeleted 0
+  StrCmp $R2 "0" BwcRestoreShell_keyStillPresent 0
+  Goto BwcRestoreShell_regFailed
+  BwcRestoreShell_keyStillPresent:
+  System::Call 'advapi32::RegCloseKey(p $R1) i .R3'
+  Goto BwcRestoreShell_regFailed
+  BwcRestoreShell_registryDeleted:
+  StrCmp $BwcRegistrationExisted "1" BwcRestoreShell_import 0
+  Goto BwcRestoreShell_shortcuts
+  BwcRestoreShell_import:
+  ClearErrors
+  ; nsExec runs reg.exe without a console window. Only the result "0" is success.
+  nsExec::Exec '"$WINDIR\System32\reg.exe" import "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\registration.reg" /reg:64'
+  Pop $R0
+  StrCmp $R0 "0" BwcRestoreShell_shortcuts 0
+  BwcRestoreShell_regFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_shortcuts:
+  CreateDirectory "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_shortcutDirFailed 0
+  Goto BwcRestoreShell_hubCheck
+  BwcRestoreShell_shortcutDirFailed:
+  ; If this run has not started shortcut writes and there were no saved shortcuts, there is no shell state to restore.
+  ; A blocked destination folder on a first install must not strand the payload rollback and its empty backup folder.
+  StrCmp $BwcShellShortcutWritesStarted "1" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_HUB_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_shortcutDirFailedNeeded:
+  StrCpy $BwcShellRestoreFailed "1"
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_hubCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_HUB_SHORTCUT}" BwcRestoreShell_hubCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_HUB_SHORTCUT}"
+  Goto BwcRestoreShell_regeditCheck
+  BwcRestoreShell_hubCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_HUB_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_hubFailed 0
+  Goto BwcRestoreShell_regeditCheck
+  BwcRestoreShell_hubFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_regeditCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_regeditCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}"
+  Goto BwcRestoreShell_gpeditCheck
+  BwcRestoreShell_regeditCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_regeditFailed 0
+  Goto BwcRestoreShell_gpeditCheck
+  BwcRestoreShell_regeditFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_gpeditCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_gpeditCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_gpeditCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_gpeditFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_gpeditFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_done:
 FunctionEnd
 
 ; ---------------------------------------------------------------------------

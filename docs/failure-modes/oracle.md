@@ -400,3 +400,21 @@ reads properties and patterns. It does not send input.
   local text, not the tracked file.
 - **Element tree too large.** The walk stops at depth 12 or 800 elements, and the record says so.
 - **Print host not found.** The 60 second search and the cancel in section 21 still apply.
+
+## 23. GPEDIT snapshot restore (session recovery)
+
+The GPEDIT capture backs up `GroupPolicy` and the MMC state before it writes templates or opens `gpedit.msc`. A crash
+can leave the manifest and backup for `gpedit restore`. Recovery must not write any live destination until the entire
+manifest's backup set is known to be complete and every backup file has the recorded size and SHA-256.
+
+| Failure | Required result |
+|---------|-----------------|
+| A snapshot kind, root entry, path, duplicate entry, size, or digest is malformed | Refuse restore before closing recorded processes or touching live files; keep the manifest and backup. |
+| Any expected backup file is missing, is a reparse point, or differs by size or SHA-256 | Refuse the complete restore before changing either live tree. Hash both live trees before and after the refusal in the self-test. |
+| The backup contains an unexpected entry or lacks a required directory | Refuse before modifying the destination; retain evidence for manual recovery. |
+| A copy fails or the destination is locked while restoring one file | Copy to a unique sibling temporary file, flush and verify it, then atomically replace the destination. A failed staging copy leaves that destination file byte-identical; keep the manifest so restore can be retried. |
+| A verified staged file is replaced but metadata setting or final tree verification fails | Report failure, keep the manifest, and allow an idempotent retry. Never delete the manifest on a failed verify. |
+| One snapshot is valid but the other is damaged | Validate both snapshots first; do not restore the valid one before refusing the damaged one. |
+
+The scoped sandbox command is `dotnet run --project tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj -c Release -- gpedit selftest`.
+It runs without elevation or MMC and writes `artifacts/oracle/gpedit/selftest.json`.

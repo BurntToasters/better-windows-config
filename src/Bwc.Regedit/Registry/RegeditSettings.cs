@@ -51,9 +51,6 @@ public sealed class RegeditSettings
     /// <summary>The last hit kind, matching RegistryFindHitKind: 0 key, 1 name, 2 data. -1 is none.</summary>
     public int FindLastHitKind { get; set; } = -1;
 
-    /// <summary>The text the finder matched for the last hit.</summary>
-    public string? FindLastHitText { get; set; }
-
     /// <summary>Left edge of the normal (not maximized) window in physical pixels. Null until saved.</summary>
     public int? WindowX { get; set; }
 

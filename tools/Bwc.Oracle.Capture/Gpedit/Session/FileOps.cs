@@ -110,6 +110,90 @@ internal static class FileOps
         }
     }
 
+    // Stages and verifies a restore file beside its destination, then replaces the destination in one filesystem operation.
+    internal static void CopyVerifiedAtomic(
+        string src,
+        string dst,
+        string expectedHash,
+        long expectedSize,
+        FileAttributes attributes,
+        DateTime lastWriteUtc)
+    {
+        string directory = Path.GetDirectoryName(dst) ?? throw new InvalidOperationException($"destination has no folder: {dst}");
+        Directory.CreateDirectory(directory);
+        RefuseReparse(new DirectoryInfo(directory));
+        string temp = Path.Combine(directory, $".{Path.GetFileName(dst)}.{Guid.NewGuid():N}.restore-tmp");
+        try
+        {
+            RefuseReparse(new FileInfo(src));
+            using (var input = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                input.CopyTo(output);
+                output.Flush(flushToDisk: true);
+            }
+
+            var staged = new FileInfo(temp);
+            string stagedHash = Sha256(temp);
+            if (staged.Length != expectedSize || !string.Equals(stagedHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException($"staged restore copy of {src} does not match the manifest (expected {expectedSize} bytes, SHA-256 {expectedHash}; found {staged.Length} bytes, SHA-256 {stagedHash}).");
+            }
+
+            // Do not mark the staged file read-only until after the replace succeeds.
+            File.SetAttributes(temp, attributes & ~FileAttributes.ReadOnly);
+            File.SetLastWriteTimeUtc(temp, lastWriteUtc);
+
+            bool destinationExists = File.Exists(dst);
+            if (destinationExists)
+            {
+                var destination = new FileInfo(dst);
+                RefuseReparse(destination);
+                FileAttributes oldAttributes = File.GetAttributes(dst);
+                if ((oldAttributes & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(dst, oldAttributes & ~FileAttributes.ReadOnly);
+                try
+                {
+                    Retry(() => File.Replace(temp, dst, null));
+                }
+                catch
+                {
+                    if (File.Exists(dst)) File.SetAttributes(dst, oldAttributes);
+                    throw;
+                }
+            }
+            else
+            {
+                if (Directory.Exists(dst)) throw new IOException($"destination is a folder: {dst}");
+                Retry(() => File.Move(temp, dst));
+            }
+
+            File.SetLastWriteTimeUtc(dst, lastWriteUtc);
+            File.SetAttributes(dst, attributes);
+            var restored = new FileInfo(dst);
+            string restoredHash = Sha256(dst);
+            if (restored.Length != expectedSize || !string.Equals(restoredHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new IOException($"restored file {dst} failed its final size or SHA-256 check.");
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.SetAttributes(temp, FileAttributes.Normal);
+                    File.Delete(temp);
+                }
+            }
+            catch
+            {
+                // Keep the original failure; a leftover named temporary is harmless and can be inspected.
+            }
+        }
+    }
+
     // Writes a new file. An existing file is never replaced (FileMode.CreateNew).
     internal static void CopyNew(string src, string dst)
     {

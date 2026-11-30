@@ -131,7 +131,10 @@
   </data>
   <!-- BWC text for the notice of a setting dialog whose policy file could not be read. -->
   <data name="DialogUnreadableNotice" xml:space="preserve">
-    <value>This setting cannot be changed because its policy file could not be read.</value>
+    <value>This setting cannot be changed because {0} could not be read. Its state is unknown.</value>
+  </data>
+  <data name="DialogSaveOutputTooLarge" xml:space="preserve">
+    <value>The setting was not saved because the generated {0} file would exceed the size limit that the editor can read. Nothing was changed.</value>
   </data>
   <!-- BWC text of the save error for a policy file with the read-only attribute. {0} is the file. -->
   <data name="DialogSaveReadOnlyFile" xml:space="preserve">
@@ -164,5 +167,14 @@
   <!-- BWC text of the save error for every other failure. {0} is the file. -->
   <data name="DialogSaveFailed" xml:space="preserve">
     <value>The setting was not saved because a policy file could not be written: {0}.</value>
+  </data>
+  <data name="DialogSaveConflict" xml:space="preserve">
+    <value>The setting was changed by another editor, so nothing was saved. The fields that changed: {0}. Your pending edits are still open. Close the setting and open it again to see the current values.</value>
+  </data>
+  <data name="DialogSaveConflictStateOptions" xml:space="preserve">
+    <value>policy state and options</value>
+  </data>
+  <data name="DialogSaveConflictComment" xml:space="preserve">
+    <value>comment</value>
   </data>
 </root>

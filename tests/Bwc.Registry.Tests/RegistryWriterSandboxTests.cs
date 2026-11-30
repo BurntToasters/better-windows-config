@@ -121,6 +121,36 @@ public sealed class RegistryWriterSandboxTests
     }
 
     [TestMethod]
+    public void RemoteRenameReservationRefusesAKeyCreatedByAnotherWriter()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        RegistryPath destination = runRoot.Append("Destination");
+
+        try
+        {
+            var competitor = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            competitor.CreateKey(runRoot);
+            competitor.CreateKey(destination);
+            competitor.SetValue(destination, "OwnerMarker", 1, Encoding.Unicode.GetBytes("other-writer\0"));
+
+            var renamer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            bool reserved = renamer.TryCreateKeyForRemoteRename(destination);
+
+            Assert.IsFalse(reserved, "The destination was created by another operation before the atomic reservation.");
+            RegistryReader reader = new();
+            RegistryValueInfo? marker = reader.ReadValue(destination, "OwnerMarker");
+            Assert.IsNotNull(marker);
+            Assert.AreEqual("other-writer", RegistryValueCodec.DecodeString(marker!.Data));
+            Assert.IsTrue(reader.KeyExists(destination));
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    [TestMethod]
     public void WriteOutsideTheSandboxIsDeniedAndCreatesNothing()
     {
         string runId = NewRunId();

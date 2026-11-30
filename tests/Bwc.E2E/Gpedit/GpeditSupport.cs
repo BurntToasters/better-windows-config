@@ -224,6 +224,56 @@ internal sealed class GpeditSandbox
     }
 
     /// <summary>
+    /// Writes the signature and version of a policy file followed by the given parts in order, as raw bytes of the file. The
+    /// parts are records from <see cref="PolRecordBytes"/> or stray bytes, so a test can place damage between or after records.
+    /// </summary>
+    internal void WriteRawPolicyFile(GpoSide side, params byte[][] parts)
+    {
+        using var bytes = new MemoryStream();
+        bytes.Write([0x50, 0x52, 0x65, 0x67, 0x01, 0x00, 0x00, 0x00]);
+        foreach (byte[] part in parts)
+        {
+            bytes.Write(part);
+        }
+
+        string path = GpoFileNames.PolPath(GpoRoot, side);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, bytes.ToArray());
+    }
+
+    /// <summary>
+    /// One Registry.pol record framed as the format requires: <c>[key;name;type;size;data]</c> with the delimiters and the
+    /// key and name as UTF-16LE units, each string ending in a NUL, and the numbers little endian. It is written here, not by
+    /// the product's writer, so a test reads back bytes that this seed made on its own.
+    /// </summary>
+    internal static byte[] PolRecordBytes(string key, string name, uint type, byte[] data)
+    {
+        using var bytes = new MemoryStream();
+        foreach (byte[] part in new[]
+        {
+            System.Text.Encoding.Unicode.GetBytes("["),
+            System.Text.Encoding.Unicode.GetBytes(key + '\0'),
+            System.Text.Encoding.Unicode.GetBytes(";"),
+            System.Text.Encoding.Unicode.GetBytes(name + '\0'),
+            System.Text.Encoding.Unicode.GetBytes(";"),
+            BitConverter.GetBytes(type),
+            System.Text.Encoding.Unicode.GetBytes(";"),
+            BitConverter.GetBytes((uint)data.Length),
+            System.Text.Encoding.Unicode.GetBytes(";"),
+            data,
+            System.Text.Encoding.Unicode.GetBytes("]"),
+        })
+        {
+            bytes.Write(part);
+        }
+
+        return bytes.ToArray();
+    }
+
+    /// <summary>The two bytes of one UTF-16LE code unit, the stray unit that a damaged file carries.</summary>
+    internal static byte[] StrayUnitBytes(char unit) => System.Text.Encoding.Unicode.GetBytes(unit.ToString());
+
+    /// <summary>
     /// Replaces the template folder by a copy of the fixture with the named broken templates added. A case is a folder
     /// below fixture/bad.
     /// </summary>

@@ -68,6 +68,57 @@ public sealed class ValueDisplayTests
         FailIfNeeded();
     }
 
+    [TestMethod]
+    [TestCategory("ValueDisplay")]
+    [TestCategory("Mutating")]
+    public void ValueDisplay_MegabyteBinaryPreviewUsesOnlyTheClassicPrefix()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string dataRoot = config.DataRootFor("value-display-binary-preview");
+        if (Directory.Exists(dataRoot))
+        {
+            Directory.Delete(dataRoot, recursive: true);
+        }
+
+        Directory.CreateDirectory(dataRoot);
+        try
+        {
+            sandbox.Cleanup();
+            byte[] data = Enumerable.Range(0, 1024 * 1024).Select(index => (byte)index).ToArray();
+            sandbox.SetBinary(string.Empty, "MegabyteBinary", data);
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+                ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+            };
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: environment);
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            ValueRow? row = null;
+            bool listed = navigated && ControlTestSupport.WaitUntil(
+                () => (row = ClassicValueCompare.ReadBwcRows(session)
+                    .FirstOrDefault(candidate => candidate.Name == "MegabyteBinary")) is not null,
+                TimeSpan.FromSeconds(15));
+            string expected = string.Join(" ", Enumerable.Range(0, 64).Select(index => ((byte)index).ToString("x2"))) + "...";
+            bool boundedText = listed && row is not null && row.Data == expected && row.Data.Length == 194;
+            E2EResults.Record(
+                "valuedisplay.binary-preview.boundary",
+                boundedText,
+                $"listed={listed}, data characters={row?.Data.Length ?? -1}, exact 64-byte prefix={row?.Data == expected}, source bytes={data.Length}.");
+
+            FailIfNeeded();
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
     private static void RunCase(
         string caseId,
         string childKey,

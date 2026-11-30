@@ -6,7 +6,6 @@
  * --apply reads the draft inventory and downloads every required asset through gh, then
  * re-validates the downloaded manifest, signature, sizes, and hashes. No publish.
  */
-import fs from "node:fs";
 import path from "node:path";
 
 import { EXIT, describeError, parseArguments, printRefusals, relativeTo, sha256FileStream, writeJson } from "./lib/cli.js";
@@ -22,7 +21,14 @@ import {
   removeDirectory,
   selectRelease,
 } from "./lib/github-release.js";
-import { expectedAssetNames, loadReleaseBundle, unexpectedAssets } from "./lib/release-bundle.js";
+import {
+  expectedAssetNames,
+  loadReleaseBundle,
+  readUploadInventory,
+  unexpectedAssets,
+  uploadAssetPaths,
+  verifyUploadInventory,
+} from "./lib/release-bundle.js";
 import { prepareReleaseContext } from "./lib/release-context.js";
 import { readTrustedKeysFile } from "./lib/trusted-keys.js";
 import { git } from "./lib/release-policy.js";
@@ -103,7 +109,9 @@ function resolveCommitish(root, value) {
 function verificationCommands(context) {
   if (!context.repo) return [];
   const commands = [ghListReleasesArgs(context.repo), ghGetReleaseArgs(context.repo, "<draft-id>")];
-  for (const asset of context.bundle?.requiredAssets ?? []) {
+  const assets = context.uploadInventory?.inventory.assets.map((entry) => entry.name) ??
+    (context.bundle ? expectedAssetNames(context.bundle) : []);
+  for (const asset of assets) {
     commands.push(ghDownloadAssetArgs(context.repo, "<asset-id>"));
   }
   return commands;
@@ -125,6 +133,12 @@ function printPlan(context) {
 }
 
 async function applyVerify(context, options) {
+  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
+  const localInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  if (!localInventory.ok) {
+    for (const error of localInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
+    return EXIT.REFUSED;
+  }
   const releases = listReleases(context.repo, { cwd: context.root });
   const selected = selectRelease(releases, context.tag);
   if (!selected.ok) {
@@ -156,12 +170,16 @@ async function applyVerify(context, options) {
     return EXIT.REFUSED;
   }
 
-  // The asset names are the local file names: bwc-<channel>.json, its .minisig, and the setup EXEs.
-  const expected = [
-    { name: path.basename(context.bundle.manifestPath), file: context.bundle.manifestPath },
-    { name: path.basename(context.bundle.signaturePath), file: context.bundle.signaturePath },
-    ...context.bundle.installers.map((installer) => ({ name: installer.fileName, file: installer.file })),
-  ];
+  const filesByName = new Map(uploadAssetPaths(context.bundle).map((file) => [path.basename(file), file]));
+  const expected = context.uploadInventory.inventory.assets.map((entry) => ({
+    ...entry,
+    file: filesByName.get(entry.name),
+  }));
+  const unmapped = expected.filter((entry) => !entry.file);
+  if (unmapped.length > 0) {
+    for (const entry of unmapped) console.error(`${SCRIPT}: REFUSED [asset-inventory-invalid]: no local file path for ${entry.name}`);
+    return EXIT.REFUSED;
+  }
   const missing = expected.filter((entry) => !assetByName(release, entry.name));
   if (missing.length > 0) {
     for (const entry of missing) {
@@ -171,7 +189,7 @@ async function applyVerify(context, options) {
   }
 
   // An asset outside the expected set is refused (release.md LF1), such as a stray old-name feed file.
-  const unexpected = unexpectedAssets(release, expectedAssetNames(context.bundle));
+  const unexpected = unexpectedAssets(release, expected.map((entry) => entry.name));
   if (unexpected.length > 0) {
     for (const asset of unexpected) {
       console.error(`${SCRIPT}: REFUSED [asset-unexpected]: the release holds ${asset?.name ?? "(unnamed)"}, which is not part of this bundle`);
@@ -182,12 +200,17 @@ async function applyVerify(context, options) {
   const errors = [];
   for (const entry of expected) {
     const asset = assetByName(release, entry.name);
-    const localSize = fs.statSync(entry.file).size;
-    if (typeof asset.size === "number" && asset.size !== localSize) {
+    if (typeof asset.size !== "number" || asset.size !== entry.size) {
       errors.push({
         reason: "asset-size-mismatch",
-        detail: `${entry.name}: draft is ${asset.size} bytes, local is ${localSize}`,
+        detail: `${entry.name}: draft is ${asset.size ?? "unknown"} bytes, inventory is ${entry.size}`,
       });
+    }
+    if (asset.state !== "uploaded") {
+      errors.push({ reason: "asset-incomplete", detail: `${entry.name}: draft asset state is ${asset.state ?? "unknown"}` });
+    }
+    if (typeof asset.digest === "string" && asset.digest.startsWith("sha256:") && asset.digest.slice(7) !== entry.sha256) {
+      errors.push({ reason: "asset-hash-mismatch", detail: `${entry.name}: draft metadata digest does not match the frozen inventory` });
     }
   }
   if (errors.length > 0) {
@@ -205,15 +228,21 @@ async function applyVerify(context, options) {
       await downloadAssetToFile(args, destination);
       const remoteHash = await sha256FileStream(destination);
       const localHash = await sha256FileStream(entry.file);
-      if (remoteHash !== localHash) {
+      if (remoteHash !== entry.sha256 || localHash !== entry.sha256) {
         errors.push({
           reason: "asset-hash-mismatch",
-          detail: `${entry.name}: draft SHA-256 ${remoteHash} does not match local ${localHash}`,
+          detail: `${entry.name}: draft SHA-256 ${remoteHash}, local ${localHash}, inventory ${entry.sha256}`,
         });
       }
     }
     if (errors.length > 0) {
       printRefusals("release-verify", errors);
+      return EXIT.REFUSED;
+    }
+
+    const afterDownload = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+    if (!afterDownload.ok) {
+      for (const error of afterDownload.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
       return EXIT.REFUSED;
     }
 
@@ -273,6 +302,26 @@ async function run(options) {
     requireSession: options.apply,
     allowTestKey: !options.apply,
   });
+
+  if (options.apply && context.errors.length === 0) {
+    const saved = readUploadInventory(context.bundle);
+    if (!saved.exists) {
+      context.errors.push({ reason: "asset-inventory-missing", detail: "release:draft has not frozen the upload inventory", exitCode: EXIT.REFUSED });
+    } else if (saved.errors.length > 0) {
+      context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+    } else {
+      const verified = await verifyUploadInventory(context.bundle, saved.inventory, {
+        version: context.version,
+        channel: context.channel,
+        tag: context.tag,
+      });
+      if (!verified.ok) {
+        context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+      } else {
+        context.uploadInventory = { file: saved.file, inventory: saved.inventory };
+      }
+    }
+  }
 
   if (options.json && !options.apply) {
     console.log(

@@ -432,7 +432,10 @@ public sealed class RobustnessTests
 
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["BWC_E2E_DISABLE_REGISTRY_TOOLS"] = "1",
+            // A malformed user-hive observation must not mask a supported machine-hive level.
+            // The legacy scalar deliberately conflicts so this exercises per-hive validation.
+            ["BWC_E2E_DISABLE_REGISTRY_TOOLS_HIVES"] = "user=1:2;machine=4:1",
+            ["BWC_E2E_DISABLE_REGISTRY_TOOLS"] = "0",
         };
         using Process process = StartRegedit(config, "robust-policy", environment, Array.Empty<string>());
         using var automation = new UIA3Automation();

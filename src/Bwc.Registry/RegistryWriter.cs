@@ -45,10 +45,10 @@ public sealed partial class RegistryWriter
         _reader = reader;
     }
 
-    public void CreateKey(RegistryPath path) => CreateKey(path, className: null);
+    public void CreateKey(RegistryPath path) => _ = CreateKey(path, className: null);
 
     /// <summary>Creates the key with <paramref name="className"/> as its class, or with no class when it is empty.</summary>
-    private void CreateKey(RegistryPath path, string? className)
+    private bool CreateKey(RegistryPath path, string? className)
     {
         ArgumentNullException.ThrowIfNull(path);
         RejectRoot(path, "A predefined registry root cannot be created.");
@@ -73,6 +73,7 @@ public sealed partial class RegistryWriter
             : REG_SAM_FLAGS.KEY_WRITE | REG_SAM_FLAGS.KEY_WOW64_64KEY;
 
         SafeRegistryHandle? created = null;
+        bool createdByThisCall = false;
         try
         {
             WIN32_ERROR error = CreateKeyHandle(
@@ -81,7 +82,8 @@ public sealed partial class RegistryWriter
                 className,
                 options,
                 access,
-                out SafeRegistryHandle createdHandle);
+                out SafeRegistryHandle createdHandle,
+                out createdByThisCall);
 
             created = createdHandle;
             ThrowIfFailed(error, Operation, path);
@@ -95,6 +97,8 @@ public sealed partial class RegistryWriter
         {
             created?.Dispose();
         }
+
+        return createdByThisCall;
     }
 
     /// <summary>
@@ -107,17 +111,26 @@ public sealed partial class RegistryWriter
         string? className,
         REG_OPEN_CREATE_OPTIONS options,
         REG_SAM_FLAGS access,
-        out SafeRegistryHandle created)
+        out SafeRegistryHandle created,
+        out bool createdByThisCall)
     {
+        REG_CREATE_KEY_DISPOSITION disposition;
+        WIN32_ERROR error;
         if (string.IsNullOrEmpty(className))
         {
-            return PInvoke.RegCreateKeyEx(parent, leaf, default, options, access, null, out created);
+            error = PInvoke.RegCreateKeyEx(parent, leaf, default, options, access, null, out created, out disposition);
+        }
+        else
+        {
+            fixed (char* classPointer = className)
+            {
+                error = PInvoke.RegCreateKeyEx(parent, leaf, new PWSTR(classPointer), options, access, null, out created, out disposition);
+            }
         }
 
-        fixed (char* classPointer = className)
-        {
-            return PInvoke.RegCreateKeyEx(parent, leaf, new PWSTR(classPointer), options, access, null, out created);
-        }
+        createdByThisCall = error == WIN32_ERROR.ERROR_SUCCESS &&
+            disposition == REG_CREATE_KEY_DISPOSITION.REG_CREATED_NEW_KEY;
+        return error;
     }
 
     public void SetValue(RegistryPath key, string valueName, uint type, ReadOnlySpan<byte> data)
@@ -254,8 +267,9 @@ public sealed partial class RegistryWriter
     /// <summary>
     /// Renames a key by copying its tree to the new name and then deleting the original. This is the fallback
     /// for <see cref="RenameKey"/> on a remote root. The new key must not exist. It is created first, because
-    /// <see cref="CopyTree"/> copies into an existing key. A failed copy removes the new key, which this call
-    /// created. A failed delete of the original keeps the copy, because a recursive delete is not atomic.
+    /// <see cref="CopyTree"/> copies into an existing key. The native create disposition confirms that this call
+    /// reserved a new key before any copy or rollback can touch it. A failed delete of the original keeps the copy,
+    /// because a recursive delete is not atomic.
     /// </summary>
     internal void RenameKeyByCopy(RegistryPath path, string newName)
     {
@@ -288,7 +302,14 @@ public sealed partial class RegistryWriter
 
         // The destination takes the source's class name, so the renamed key keeps it (writer section J4).
         string className = _reader?.GetKeyInfo(path).ClassName ?? string.Empty;
-        CreateKey(destination, className);
+        if (!TryCreateKeyForRemoteRename(destination, className))
+        {
+            throw new RegistryOperationException(
+                Operation,
+                path,
+                ErrorFileExists,
+                $"A key named '{newName}' already exists.");
+        }
 
         try
         {
@@ -331,6 +352,14 @@ public sealed partial class RegistryWriter
                 $"Both keys now exist. The tree was copied to '{destination.ToAbbreviatedString()}', but the original '{path.ToAbbreviatedString()}' could not be removed. The copy holds the full tree; the original may be partly removed.");
         }
     }
+
+    /// <summary>
+    /// Creates the destination through the native registry create call and reports whether the native disposition says
+    /// this operation created it. RegCreateKeyEx also opens an existing key, so a separate absence check alone does
+    /// not establish rollback ownership.
+    /// </summary>
+    internal bool TryCreateKeyForRemoteRename(RegistryPath destination, string? className = null) =>
+        CreateKey(destination, className);
 
     private static bool IsRemoteRenameFallback(WIN32_ERROR error) =>
         error is WIN32_ERROR.ERROR_INVALID_HANDLE

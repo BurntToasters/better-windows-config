@@ -70,13 +70,17 @@ const NSIS_SCRIPT = path.join(REPO_ROOT, "installer", "bwc.nsi");
 const OLD_LAYOUT_VERSION = "0.1.99";
 const OLD_LAYOUT_DROPPED_FILE = /^BwcGpedit\./i;
 const OLD_LAYOUT_KEPT_EXES = ["BetterWindowsConfig.exe", "BwcRegedit.exe", "BwcUpdate.exe"];
-// Checks the result must hold and pass, so a run where a required case was skipped or filtered out cannot pass (121, 125, 126).
+// Checks the result must hold and pass, so a run where a required case was skipped or filtered out cannot pass (121, 125 to 128).
 const REQUIRED_PROOF_CHECKS = [
   "old.a.noGpeditExe",
   "old.after.shortcuts",
   "old.after.gpedit.starts",
   "old.after.userData",
   "upfail.filesRestored",
+  "latefail.registrationRestored",
+  "latefail.shortcutsRestored",
+  "serialize.payloadMatchesB",
+  "serialize.complete",
   "upstale.staleFileGone",
 ];
 const LICENSE_FILE = path.join(REPO_ROOT, "LICENSE");
@@ -416,7 +420,7 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
 }
 
 /** Runs the Installer tests. The result file is the verdict, so a missing or stale file is a failure. */
-function runInstallerTests({ rid, publishA, setupA, setupB, setupOld, versionA, versionB, versionOld, runId }) {
+function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, versionA, versionB, versionOld, runId }) {
   const dotnet = dotnetCommand();
   const args = [
     "test",
@@ -440,6 +444,7 @@ function runInstallerTests({ rid, publishA, setupA, setupB, setupOld, versionA, 
     BWC_INSTALLER_B: setupB,
     BWC_INSTALLER_VERSION_A: versionA,
     BWC_INSTALLER_VERSION_B: versionB,
+    BWC_INSTALLER_PUBLISH_B: publishB,
     BWC_INSTALLER_OLD: setupOld,
     BWC_INSTALLER_VERSION_OLD: versionOld,
     BWC_INSTALLER_RESULT: RESULT_PATH,
@@ -585,7 +590,7 @@ function main(argv = process.argv.slice(2)) {
   }
 
   mkdirSync(E2E_DIR, { recursive: true });
-  const testExit = runInstallerTests({ rid, publishA, setupA, setupB, setupOld, versionA, versionB, versionOld, runId });
+  const testExit = runInstallerTests({ rid, publishA, publishB: publishNext, setupA, setupB, setupOld, versionA, versionB, versionOld, runId });
   const verdict = readVerdict();
   if (verdict === null) {
     console.error(`installer-e2e: FAIL: dotnet test exited ${testExit} and wrote no verdict.`);

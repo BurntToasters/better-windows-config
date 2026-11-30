@@ -260,16 +260,36 @@ public sealed class GpeditListTests
         GpeditSandbox sandbox = GpeditSandbox.Create("gpedit-list-unreadable");
         sandbox.SeedStandard();
         sandbox.WriteUnreadablePolicyFile(Bwc.Gpo.Store.GpoSide.Machine);
+        sandbox.DialogEnabled = true;
         using GpeditRun run = GpeditRun.Open("gpedit-list-unreadable", sandbox);
 
         checks.Record("problemRecorded", run.Int("Problems") >= 1 && run.Str("ProblemList").Contains("PolicyFile", StringComparison.Ordinal), $"Problems={run.Int("Problems")}, list={run.Str("ProblemList")}.");
 
-        // The computer states are unknown (blank), the rows are still listed, and the window is alive.
+        // The computer states are explicitly unknown, the affected file is named, and the rows are still listed.
         run.GoTo(Root, Computer, Admin, Oracle, "Basics");
         List<GpeditRow> computer = run.Rows();
         checks.Record("rowsStillListed", computer.Select(r => r.Name).SequenceEqual(ComputerBasics), $"rows={string.Join("|", computer.Select(r => r.Name))}.");
         string[] states = computer.Select(r => r.Cells.ElementAtOrDefault(1) ?? "?").ToArray();
-        checks.Record("statesUnknown", states.All(s => s.Length == 0), $"states={string.Join("|", states)}; an unreadable file shows no state.");
+        checks.Record("statesUnknown", states.All(s => s == "Unknown"), $"states={string.Join("|", states)}; an unreadable file shows Unknown.");
+        string notice = ShellRun.SafeName(run.Shell.Find("GpeditPolicyFileIssueNotice"));
+        checks.Record("affectedFileVisible", notice.Contains("Machine\\Registry.pol", StringComparison.Ordinal), $"notice='{notice}'; it names the affected side and file.");
+
+        using (GpeditDialog? dialog = GpeditDialog.Open(run, "Class machine flag setting"))
+        {
+            checks.Record("dialogOpens", dialog is not null, "the unreadable policy dialog opens.");
+            if (dialog is not null)
+            {
+                bool noStateSelected = !dialog.IsSelected(GpeditDialog.NotConfigured)
+                    && !dialog.IsSelected(GpeditDialog.Enabled)
+                    && !dialog.IsSelected(GpeditDialog.Disabled);
+                checks.Record("dialogStateUnknown", noStateSelected, "the dialog leaves all policy states unselected when Registry.pol cannot be read.");
+                string dialogNotice = dialog.Find("DialogReadOnlyNotice", 3) is null ? string.Empty : dialog.TextOf("DialogReadOnlyNotice");
+                checks.Record("dialogNamesFile", dialogNotice.Contains("Machine\\Registry.pol", StringComparison.Ordinal), $"dialog notice='{dialogNotice}'.");
+                checks.Record("dialogCannotEdit", !dialog.IsEnabled(GpeditDialog.Apply), "the unknown policy cannot be edited.");
+                _ = dialog.Invoke(GpeditDialog.Cancel);
+                _ = dialog.WaitClosed();
+            }
+        }
 
         // The user file is fine, so its states are still read.
         run.GoTo(Root, User, Admin, Oracle, "Basics");
@@ -277,6 +297,7 @@ public sealed class GpeditListTests
         checks.Record("userSideRead", userStates.SequenceEqual(["Not configured", "Disabled", "Enabled", "Not configured"]), $"user states={string.Join("|", userStates)}.");
 
         run.Measure("problems", run.Str("ProblemList"));
+        run.Measure("policyFileNotice", notice);
         run.Measure("computerStates", states);
         run.WriteArtifacts("gpedit-list-unreadable.png");
         checks.AssertAllPassed();

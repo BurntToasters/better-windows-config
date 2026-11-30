@@ -275,6 +275,20 @@ export async function assembleBundle(options) {
     errors.push(...validation.errors);
   }
 
+  const publicFiles = [manifestPath, `${manifestPath}.minisig`, `${manifestPath}.sig`];
+  for (const installer of Object.values(installers)) {
+    publicFiles.push(installer.file, `${installer.file}.minisig`, `${installer.file}.sig`);
+  }
+  const publicAssets = [];
+  for (const file of publicFiles) {
+    publicAssets.push({
+      name: path.basename(file),
+      size: fs.statSync(file).size,
+      sha256: await sha256FileStream(file),
+    });
+  }
+  publicAssets.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+
   const summary = {
     schema: 1,
     tool: SCRIPT,
@@ -293,6 +307,7 @@ export async function assembleBundle(options) {
         { file: entry.fileName, size: entry.size, sha256: entry.sha256 },
       ]),
     ),
+    publicAssets,
     ok: validation.ok && errors.length === 0,
   };
   writeJson(path.join(channelDir, "assembly.json"), summary);

@@ -65,7 +65,8 @@ internal sealed class Scenario : IAsyncDisposable
         string? path = null,
         byte[]? bytes = null,
         string? comment = null,
-        SigningKey? signer = null)
+        SigningKey? signer = null,
+        Route? route = null)
     {
         var routePath = path ?? $"/bwc/{architecture}.exe";
         var payloadBytes = bytes ?? Payloads.Pattern(size, seed: architecture.Length);
@@ -76,7 +77,7 @@ internal sealed class Scenario : IAsyncDisposable
         var payload = new InstallerPayload(file, payloadBytes, Payloads.Sha256Hex(payloadBytes), envelope, trusted);
         _installers[architecture] = payload;
 
-        Server.Map(routePath, new Route(Body: payloadBytes));
+        Server.Map(routePath, route ?? new Route(Body: payloadBytes));
         ((JsonObject)Manifest["installers"]!)[architecture] = new JsonObject
         {
             ["url"] = Server.Url(routePath).AbsoluteUri,

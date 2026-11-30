@@ -40,6 +40,14 @@ the Hub, in `--update-result <code>`.
 | `RunningElevated` | `--check`, `--download`, or `--apply` ran with an elevated token. `--check` and `--download` print it in their own JSON shape with exit code `1` and fetch and write nothing (an elevated Hub cannot update: the download must run unelevated, so nothing could be handed to `--apply-elevated`). |
 | `DeElevationFailed` | `--launch-hub` is elevated and cannot start the Hub through the desktop shell. Nothing was started. |
 
+## Download staging ownership
+
+`--download` accepts the optional `--staging-id <32 lowercase hex>` value. The Hub supplies a fresh id for each helper
+process, and the helper stages the installer in `%TEMP%\\BWC-Update\\<id>`. Omitting the value keeps the existing behavior:
+the helper chooses a random folder name. The id is validated before network access, and an existing folder with that id is
+never reused or overwritten. On cancel or timeout, after the helper has exited, the Hub removes only that operation's
+folder. Normal stale-folder pruning continues to keep other recent stages.
+
 ## `--close-running`
 
 ```

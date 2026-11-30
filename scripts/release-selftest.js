@@ -29,7 +29,8 @@ import {
 } from "./lib/release-policy.js";
 import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
 import { buildPlan } from "./test-all.js";
-import { publishIsGood } from "./build-installer.js";
+import { copyPublishTreeToStage, publishIsGood, verifyPublishSigningDelta } from "./build-installer.js";
+import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { envelope, generateKeyPair, signFile } from "./lib/minisign.js";
 import { buildEnvironment } from "./lib/build-environment.js";
 import {
@@ -46,7 +47,14 @@ import {
 } from "./flavor-metadata.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
 import { buildManifest, installerTrustedComment, manifestFileName, serializeManifest } from "./lib/update-manifest.js";
-import { expectedAssetNames, loadReleaseBundle, unexpectedAssets } from "./lib/release-bundle.js";
+import {
+  captureUploadInventory,
+  expectedAssetNames,
+  loadReleaseBundle,
+  unexpectedAssets,
+  uploadInventoryPath,
+  verifyUploadInventory,
+} from "./lib/release-bundle.js";
 import { SIGNING_REQUIRED_VARIABLES } from "./release-policy.js";
 import { publishedReleaseMismatch } from "./release-publish.js";
 import { runClient, verdictOf } from "./updater-client-live.js";
@@ -1306,9 +1314,54 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
     (name) => [`${name}.minisig`, `${name}.sig`],
   );
   expectCheck(
-    "LF1 the expected set holds every .minisig and .sig that release:assemble writes and release:draft uploads",
-    sidecars.length > 2 && sidecars.every((name) => names.includes(name)),
+    "LF1 the expected set holds every .minisig, .sig, and detached .asc that the release publishes",
+    sidecars.length > 2 && sidecars.every((name) => names.includes(name)) &&
+      names.filter((name) => name.endsWith(".asc")).length === names.length - sidecars.length -
+        [manifestFileName("stable"), ...names.filter((name) => name.endsWith("-setup.exe"))].length,
     JSON.stringify(names),
+    cases,
+  );
+
+  const publicBaseNames = names.filter((name) => !name.endsWith(".asc"));
+  for (const name of publicBaseNames) {
+    writeText(path.join(stableDir, `${name}.asc`), `detached signature for ${name}\n`);
+  }
+  const inventoryOptions = { version: VERSION_UNDER_TEST, channel: "stable", tag: `v${VERSION_UNDER_TEST}` };
+  const frozen = await captureUploadInventory(bundle, inventoryOptions);
+  expectCheck(
+    "release inventory freezes every assembled public file and its detached signature by name, size, and SHA-256",
+    frozen.ok && frozen.inventory.assets.length === names.length &&
+      frozen.inventory.assets.map((entry) => entry.name).sort().join("\n") === [...names].sort().join("\n") &&
+      !frozen.inventory.assets.some((entry) => entry.name === "assembly.json"),
+    JSON.stringify(frozen.errors ?? frozen.inventory?.assets?.map((entry) => entry.name)),
+    cases,
+  );
+  const verifiedFrozen = frozen.ok ? await verifyUploadInventory(bundle, frozen.inventory, inventoryOptions) : { ok: false };
+  expectCheck("unchanged frozen release assets verify", verifiedFrozen.ok, JSON.stringify(verifiedFrozen.errors), cases);
+  const firstDetached = path.join(stableDir, `${publicBaseNames[0]}.asc`);
+  const detachedBytes = fs.readFileSync(firstDetached);
+  fs.rmSync(firstDetached);
+  const missingDetached = await captureUploadInventory(bundle, inventoryOptions);
+  expectCheck(
+    "a missing detached signature prevents the inventory from being frozen",
+    !missingDetached.ok && missingDetached.errors.some((entry) => entry.reason === "asset-missing"),
+    JSON.stringify(missingDetached.errors),
+    cases,
+  );
+  fs.writeFileSync(firstDetached, detachedBytes);
+  fs.writeFileSync(firstDetached, Buffer.concat([detachedBytes, Buffer.from("tampered") ]));
+  const changedDetached = await verifyUploadInventory(bundle, frozen.inventory, inventoryOptions);
+  expectCheck(
+    "a modified detached signature invalidates the frozen inventory",
+    !changedDetached.ok && changedDetached.errors.some((entry) => entry.reason === "asset-inventory-changed"),
+    JSON.stringify(changedDetached.errors),
+    cases,
+  );
+  const changedDetail = changedDetached.errors.find((entry) => entry.reason === "asset-inventory-changed")?.detail ?? "";
+  expectCheck(
+    "the inventory-changed refusal names the inventory file to delete and --replace-assets for an existing draft",
+    changedDetail.includes(path.basename(uploadInventoryPath(bundle))) && changedDetail.includes("--replace-assets"),
+    changedDetail || JSON.stringify(changedDetached.errors),
     cases,
   );
   expectCheck(
@@ -2046,11 +2099,13 @@ function runPublishReuseCases(temp, cases) {
   const recordPath = path.join(build, "win-x64.json");
   const exePath = path.join(publish, "BetterWindowsConfig.exe");
   writeText(exePath, "exe");
+  writeText(path.join(publish, "helper.dll"), "unsigned helper");
+  const recordedInventory = inventoryPublishTree(publish);
   const cleanHead = { commit: FAKE_COMMIT, clean: true };
   const unavailableGitState = captureSourceState(temp);
   const reuse = (fields, extra = {}) => {
     writeJson(recordPath, {
-      schema: 2,
+      schema: 3,
       version: VERSION,
       rid: "win-x64",
       flavor: "ship",
@@ -2058,6 +2113,7 @@ function runPublishReuseCases(temp, cases) {
       commit: FAKE_COMMIT,
       clean: true,
       reusable: true,
+      publishInventory: recordedInventory,
       ...fields,
     });
     return publishIsGood({
@@ -2071,6 +2127,50 @@ function runPublishReuseCases(temp, cases) {
     });
   };
   expectCheck("publish reuse: a passing record for the matching clean commit is reused", reuse({}) === true, "reused", cases);
+  writeText(path.join(publish, "nested", "new.dll"), "new payload");
+  expectCheck("publish reuse: an added stale file invalidates the receipt", reuse({}) === false, "not reused", cases);
+  fs.rmSync(path.join(publish, "nested"), { recursive: true, force: true });
+  writeText(exePath, "changed exe");
+  expectCheck("publish reuse: changed executable bytes invalidate the receipt", reuse({}) === false, "not reused", cases);
+  writeText(exePath, "exe");
+  fs.rmSync(exePath, { force: true });
+  expectCheck("publish reuse: a missing executable invalidates the receipt", reuse({}) === false, "not reused", cases);
+  writeText(exePath, "exe");
+  const staged = path.join(temp, "reuse-staged");
+  copyPublishTreeToStage(publish, staged);
+  expectCheck(
+    "installer signing uses a verified staged copy and leaves publish bytes reusable",
+    JSON.stringify(inventoryPublishTree(staged)) === JSON.stringify(recordedInventory) && reuse({}) === true,
+    "staged inventory differs from source or the source receipt stopped matching",
+    cases,
+  );
+  const stagedBeforeSigning = inventoryPublishTree(staged);
+  writeText(path.join(staged, "BetterWindowsConfig.exe"), "signed stage bytes");
+  const stagedAfterSigning = inventoryPublishTree(staged);
+  const signedTarget = verifyPublishSigningDelta(stagedBeforeSigning, stagedAfterSigning, ["BetterWindowsConfig.exe"]);
+  expectCheck("signing may change only its named staged targets", signedTarget.ok, JSON.stringify(signedTarget.errors), cases);
+  writeText(path.join(staged, "helper.dll"), "unexpected signer change");
+  const changedHelper = verifyPublishSigningDelta(stagedBeforeSigning, inventoryPublishTree(staged), ["BetterWindowsConfig.exe"]);
+  expectCheck("signing refuses changes to a non-target staged file", !changedHelper.ok, JSON.stringify(changedHelper.errors), cases);
+  expectCheck(
+    "changing a staged signed executable does not change the cached publish output",
+    fs.readFileSync(exePath, "utf8") === "exe" && reuse({}) === true,
+    "the publish cache changed with the staged signature",
+    cases,
+  );
+  const corruptStage = path.join(temp, "reuse-stage-corrupt");
+  let stageRefused = false;
+  try {
+    copyPublishTreeToStage(publish, corruptStage, { copyFile: (_source, destination) => writeText(destination, "corrupt") });
+  } catch {
+    stageRefused = true;
+  }
+  expectCheck(
+    "a corrupt staging copy is refused and removed",
+    stageRefused && !fs.existsSync(corruptStage) && reuse({}) === true,
+    "the corrupt copy was accepted, left behind, or changed the source",
+    cases,
+  );
   expectCheck("publish reuse: a record for another version is not reused", reuse({ version: OTHER_VERSION }) === false, "not reused", cases);
   expectCheck("publish reuse: a record for another RID is not reused", reuse({ rid: "win-arm64" }) === false, "not reused", cases);
   expectCheck("publish reuse: a record for another flavor is not reused", reuse({ flavor: "e2e" }) === false, "not reused", cases);

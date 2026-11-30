@@ -561,19 +561,19 @@ internal sealed class ImportExportCommands
     private const string ComputerPrefix = @"Computer\";
 
     /// <summary>
-    /// Parses a typed branch path. The Computer prefix and trailing backslashes are removed, and the path is
-    /// parsed as a registry path, which compares names without regard to case.
+    /// Parses a typed branch path. The Computer prefix and trailing backslashes are removed. Whitespace inside the
+    /// path, including at the end of a key component, is part of the registry key name and must be preserved.
     /// </summary>
     private static bool TryParseBranch(string text, out RegistryPath? key)
     {
-        string trimmed = text.Trim();
-        if (trimmed.StartsWith(ComputerPrefix, StringComparison.OrdinalIgnoreCase))
+        string candidate = text.TrimStart();
+        if (candidate.StartsWith(ComputerPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            trimmed = trimmed[ComputerPrefix.Length..];
+            candidate = candidate[ComputerPrefix.Length..];
         }
 
-        trimmed = trimmed.TrimEnd('\\');
-        if (trimmed.Length > 0 && RegistryPath.TryParse(trimmed, out RegistryPath? parsed) && parsed is not null)
+        candidate = candidate.TrimEnd('\\');
+        if (candidate.Length > 0 && RegistryPath.TryParse(candidate, out RegistryPath? parsed) && parsed is not null)
         {
             key = parsed;
             return true;

@@ -8,13 +8,19 @@ rules are in `docs/failure-modes/policy-state.md`, the store in `docs/failure-mo
 `docs/failure-modes/gpo-pol.md`. Piece E6b (groups B and C, the option mapping and the defaults function) is in
 `docs/failure-modes/policy-defaults.md`.
 
-The contract of `PolicySave.Save(store, side, policy, edit, comment)`:
+The contract of `PolicySave.Save(store, side, policy, edit, comment)` and the editor-only field-aware
+`PolicySave.SaveWithIntent(..., intent)`:
 
 1. Validate with `PolicyEditValidator` first. A problem returns the problems and reads, locks and writes nothing.
 2. One `GpoStore.Save` of the side. Inside it: `PolicyStateWriter.Apply` on the models read under the lock, then the
    comment, then `RestrictNamespacesTo(policy.Namespace)` when the state the dialog shows, a record or the comment changed.
 3. `edit == null` saves the comment alone. The Registry.pol model is still read, so a malformed file refuses the save.
 4. Nothing is written when the edit throws, and nothing when nothing changed.
+5. The field-aware call applies the submitted state/options only when `intent.State` is true and applies the submitted comment
+   only when `intent.Comment` is true. Unselected fields come from the models read under the lock. The baseline-aware editor
+   call compares original, current and desired values for each selected field under that same lock. It applies the edit when
+   the current value still matches the baseline or already matches the requested value; a divergent same-field edit returns
+   the conflicting fields without writing.
 
 ## S. Save
 
@@ -37,6 +43,7 @@ The contract of `PolicySave.Save(store, side, policy, edit, comment)`:
 | S15 | A malformed `Registry.pol` is overwritten, or a comment-only save skips reading it and bumps the version on top of it. | The save throws a malformed-file failure and writes nothing (D9). | `K/KeyLeadingBackslash_ReadAsWritten` (refused start), `PolicySaveContractTests.S15_...` |
 | S16 | Read-only mode, lock timeout or a write failure are hidden in the outcome. | `GpoStoreException` reaches the caller unchanged. | `tests/Bwc.Gpo.Tests` (store tests) |
 | S17 | `PolicyStateWriter.Apply` returns problems inside the store edit (the template changed between the dialog and the lock) and the edit returns with a model that is partly changed, or after the comment was set. | `PolicySave.Save` returns the problems and `Changed` false, the comment is not set, the store writes nothing and does not refresh (S2). The code throws a private `EditRefusedException` inside the edit, so `GpoStore.Save` discards the models and writes nothing, and the catch maps it to the problems outcome. | `PolicySaveContractTests.S17_...` |
+| S18 | A dialog submits its stale comment while changing only state, or submits stale state while changing only comment; two dialogs change the same field. | Untouched state/options or comment stay as read under the lock. A baseline-aware save applies when the disk still matches the original value or already matches the requested value; otherwise it reports the conflicting field and writes nothing. The dialog keeps its pending controls and original baseline. | `Gpedit_List_UnreadablePolicyFile` covers the dialog/list path; `Gpedit_Dialog_ConcurrentFieldConflicts` covers comment and state/options conflicts in both save orders; `artifacts/audit-0.2.1-main/policy/measure.ps1` exercises two store sessions and separate state/comment reads. |
 
 Not decided and not tested here: a policy of class Machine saved with side User (the UI never offers it).
 

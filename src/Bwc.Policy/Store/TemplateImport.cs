@@ -263,7 +263,7 @@ public sealed class TemplateImport
         var admxExists = File.Exists(path);
         if (admxExists)
         {
-            var dependents = Dependents(path, uiCulture, cancellationToken);
+            var dependents = Dependents(path, cancellationToken);
             if (dependents.Count > 0)
             {
                 return new TemplateRemoveResult(false, dependents, []);
@@ -448,25 +448,57 @@ public sealed class TemplateImport
             TemplateImportProblemCode.VerifyFailed, admxPath, templateNamespace, failure?.Code);
     }
 
-    private List<TemplateImportProblem> Dependents(string admxPath, string? uiCulture, CancellationToken cancellationToken)
+    private List<TemplateImportProblem> Dependents(string admxPath, CancellationToken cancellationToken)
     {
-        var set = TemplateLoader.Load([sources.StoreFolder], uiCulture, cancellationToken);
-        var self = set.Files.FirstOrDefault(f => TemplateStoreChecks.IsSame(f.AdmxPath, admxPath));
+        TemplateFile? self = ReadDependencyHeader(admxPath);
         var result = new List<TemplateImportProblem>();
         if (self is null)
         {
             return result;
         }
 
-        foreach (var other in set.Files.Where(f => !ReferenceEquals(f, self)))
+        string[] admxFiles;
+        try
         {
-            if (other.Usings.Any(u => string.Equals(u.Namespace, self.Namespace, StringComparison.OrdinalIgnoreCase)))
+            admxFiles = Directory.EnumerateFiles(sources.StoreFolder, "*" + TemplateFileNames.AdmxExtension).ToArray();
+            Array.Sort(admxFiles, static (left, right) =>
+                StringComparer.OrdinalIgnoreCase.Compare(Path.GetFileName(left), Path.GetFileName(right)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [new TemplateImportProblem(
+                TemplateImportProblemCode.StoreUnavailable,
+                sources.StoreFolder,
+                TemplateStoreStatus.Unreadable + ": 0x" + e.HResult.ToString("X8", CultureInfo.InvariantCulture))];
+        }
+
+        foreach (string otherPath in admxFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (TemplateStoreChecks.IsSame(otherPath, admxPath))
             {
-                result.Add(new TemplateImportProblem(TemplateImportProblemCode.UsedByTemplate, other.AdmxPath, self.Namespace));
+                continue;
+            }
+
+            // Dependency declarations belong to ADMX. Requiring a localized ADML here made the safety check depend on the
+            // UI language and hid imported files that had no matching localization.
+            TemplateFile? other = ReadDependencyHeader(otherPath);
+            if (other?.Usings.Any(u => string.Equals(u.Namespace, self.Namespace, StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                result.Add(new TemplateImportProblem(TemplateImportProblemCode.UsedByTemplate, otherPath, self.Namespace));
             }
         }
 
         return result;
+    }
+
+    private static TemplateFile? ReadDependencyHeader(string admxPath)
+    {
+        var failures = new FailureSink(AdmxLimits.MaxFailuresPerFile);
+        var root = SafeXml.Load(admxPath, failures);
+        return root is null
+            ? null
+            : AdmxParser.ReadHeader(root, admxPath, new ParseContext(admxPath, failures));
     }
 
     private TemplateImportProblem? StoreProblem(TemplateStoreStatus status, string detail) =>

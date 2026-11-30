@@ -144,6 +144,22 @@ internal static partial class SelfTest
             AssertRestored(paths, before);
         });
 
+        Case("all backup files are preflighted before either live tree changes", () =>
+        {
+            TemplateSet templates = Reset(paths, groupPolicy: true, mmcState: true);
+            Before original = Snapshot(paths);
+            GpeditSession.RunCore(paths, "selftest", templates, ctx => Mutate(paths), simulateCrash: true);
+            Before changed = Snapshot(paths);
+            string mmcBackup = Path.Combine(paths.BackupDir, "MmcState", "root.file");
+            File.AppendAllText(mmcBackup, "damaged backup");
+
+            RestoreResult refused = GpeditRestorer.Restore(paths, _ => { });
+            Expect(!refused.Ok && File.Exists(paths.ManifestPath), "a damaged backup was accepted or the manifest was deleted");
+            AssertTreesUnchanged(paths, changed);
+            Expect(TreeSnapshot.Compare(original.GroupPolicy, TreeSnapshot.Scan("GroupPolicy", paths.GroupPolicyDir)).Count > 0,
+                "the fixture did not leave a changed GroupPolicy tree to protect");
+        });
+
         Case("existing template name is refused and untouched", () =>
         {
             TemplateSet templates = Reset(paths, groupPolicy: true, mmcState: true);
@@ -172,12 +188,15 @@ internal static partial class SelfTest
             Before before = Snapshot(paths);
             GpeditSession.RunCore(paths, "selftest", templates, ctx => Mutate(paths), simulateCrash: true);
             RestoreResult locked;
-            using (new FileStream(Path.Combine(paths.GroupPolicyDir, "Machine", "Registry.pol"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            string lockedPath = Path.Combine(paths.GroupPolicyDir, "Machine", "Registry.pol");
+            string lockedHash = FileOps.Sha256(lockedPath);
+            using (new FileStream(lockedPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 locked = GpeditRestorer.Restore(paths, _ => { });
             }
 
             Expect(!locked.Ok && File.Exists(paths.ManifestPath), "a locked file did not keep the manifest");
+            Expect(string.Equals(lockedHash, FileOps.Sha256(lockedPath), StringComparison.Ordinal), "the locked destination was partially overwritten");
             RestoreResult released = GpeditRestorer.Restore(paths, _ => { });
             Expect(released.Ok, "restore failed after the lock was released: " + string.Join("; ", released.Errors));
             AssertRestored(paths, before);
@@ -307,6 +326,13 @@ internal static partial class SelfTest
         Expect(string.Equals(before.DecoyHash, FileOps.Sha256(Path.Combine(paths.PolicyDefinitionsDir, "Decoy.admx")), StringComparison.Ordinal), "a file that is not ours was changed");
         Expect(!GpeditRegistry.Exists(paths.RegistryTargets[0]), "registry key left behind");
         Expect(!File.Exists(paths.ManifestPath), "manifest left behind");
+    }
+
+    private static void AssertTreesUnchanged(GpeditPaths paths, Before before)
+    {
+        var diffs = TreeSnapshot.Compare(before.GroupPolicy, TreeSnapshot.Scan("GroupPolicy", paths.GroupPolicyDir));
+        diffs.AddRange(TreeSnapshot.Compare(before.MmcState, TreeSnapshot.Scan("MmcState", paths.MmcStatePath)));
+        Expect(diffs.Count == 0, "a refused restore changed live files: " + string.Join("; ", diffs));
     }
 
     // Every kind of change a capture can make: edit, delete, add, new folder, remove an empty folder, console state, registry value.

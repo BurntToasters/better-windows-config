@@ -247,7 +247,7 @@ internal static class GpeditListBuilder
             PolicyState.Enabled => GpeditStrings.Tree("GpeditStateEnabled"),
             PolicyState.Disabled => GpeditStrings.Tree("GpeditStateDisabled"),
             PolicyState.NotConfigured => GpeditStrings.Tree("GpeditStateNotConfigured"),
-            _ => string.Empty,
+            _ => GpeditStrings.Tree("GpeditStateUnknown"),
         };
         string comment = GpeditStrings.Tree(model.HasComment(policy, side) ? "GpeditCommentYes" : "GpeditCommentNo");
 

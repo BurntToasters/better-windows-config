@@ -123,6 +123,10 @@ ShowUninstDetails show
 ; BWC_PAYLOAD_DELETE, and BWC_PAYLOAD_RMDIRS.
 !include "${BWC_PAYLOAD_NSH}"
 
+!ifdef BWC_E2E
+Var BwcFailAfterDisplayVersion
+!endif
+
 Name "${BWC_PRODUCT}"
 OutFile "${BWC_OUTPUT}"
 ; Ship and /MACHINE: a per-machine run sets $INSTDIR itself in .onInit (BwcPickMachineTarget), so this default is not
@@ -176,12 +180,17 @@ Function .onInit
   Call BwcNoteRawDir
   BwcInit_target:
   Call BwcTrimInstDir
+  Call BwcAcquireTargetLock
+  Call BwcTestWaitAfterTargetLock
   Call BwcCheckHost
   Call BwcCheckArchitecture
-  Call BwcCheckInstDir
-  Call BwcRefuseNewer
+  ; Report the restart-first reason before the generic nonempty-folder refusal: the uninstall residue may be the only
+  ; thing left in the folder, and moving it aside must not hide the queued deletion of the next Uninstall.exe.
   StrCmp $BwcMachine "1" 0 +2
   Call BwcRefusePendingUninstall
+  Call BwcCheckShortcutPathDirectories
+  Call BwcCheckInstDir
+  Call BwcRefuseNewer
   Call BwcReadParentPid
 FunctionEnd
 
@@ -201,6 +210,7 @@ Function un.onInit
   Call un.BwcRequireElevated
   Call un.BwcCheckInstallLocation
   BwcUnInit_done:
+  Call un.BwcAcquireTargetLock
 FunctionEnd
 
 ; /PARENTPID=<n> is optional. When it is present it must be 1 to 10 decimal digits, or the setup
@@ -259,6 +269,7 @@ Function .onInstSuccess
   StrCpy $R5 ""
   Call BwcLaunchHub
   BwcRelaunch_skip:
+  Call BwcReleaseTargetLock
 FunctionEnd
 
 ; A failed install removes its staging folder. After the swap has started, BwcRollback owns the
@@ -279,6 +290,7 @@ Function .onInstFailed
   StrCpy $R5 "--update-result InstallerFailed"
   Call BwcLaunchHub
   BwcFailed_done:
+  Call BwcReleaseTargetLock
 FunctionEnd
 
 ; Close step for the install. It runs the BwcUpdate.exe in the staging folder, which is the version being installed
@@ -368,6 +380,7 @@ Function BwcRollback
   BwcRb_restore:
   !insertmacro BWC_RESTORE_LISTED_BODY "rollback"
   StrCmp $BwcRestoreFailed "1" BwcRb_keep 0
+  StrCmp $BwcShellRestoreFailed "1" BwcRb_keep 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcRb_manifest BwcRb_noManifest
   BwcRb_manifest:
   Delete "$INSTDIR\${BWC_MANIFEST}"
@@ -393,17 +406,11 @@ Function BwcRollback
   Abort "The upgrade failed and the rollback did not finish. The previous files are in $INSTDIR${BWC_BACKUP_SUFFIX}. Restore them by hand, see docs/installer.md, then run the installer again."
 FunctionEnd
 
-; A shortcut or the uninstall entry could not be written. The install is rolled back as a whole (BwcRollback ends in
-; Abort). A first install also loses what was written here. An upgrade keeps the previous entry and shortcuts: they
-; have the same names and point at the files that the rollback puts back.
+; A shortcut or the uninstall entry could not be written. Restore the saved registry key and shortcut files before the
+; payload rollback. If restoring either shell surface fails, BwcRollback keeps .old so the snapshots remain available.
 Function BwcWriteFailed
   DetailPrint "A shortcut or the uninstall entry could not be written (see above)."
-  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcWf_upgrade 0
-  Delete "$BwcShortcutDir\${BWC_HUB_SHORTCUT}"
-  Delete "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}"
-  Delete "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
-  DeleteRegKey SHCTX "$BwcUninstallKey"
-  BwcWf_upgrade:
+  Call BwcRestoreShellState
   Call BwcRollback
 FunctionEnd
 
@@ -501,9 +508,16 @@ Section "Better Windows Config" SecMain
   ; 5. Shortcuts, the uninstall entry, and the AppUserModelID the apps set at startup. The shortcuts are all-users in a
   ;    per-machine run. A shortcut or entry that cannot be written is fatal: the install is rolled back as a whole
   ;    (BwcWriteFailed). Only the AUMID write is non-fatal: the shortcut still works without it.
+  Call BwcSaveShellState
+  StrCmp $BwcShellStateFailed "1" BwcSec_shellStateFailed 0
+  !ifdef BWC_E2E
+    ; Read before ClearErrors protects the shell writes. ReadEnvStr sets the NSIS error flag when the test variable is absent.
+    ReadEnvStr $BwcFailAfterDisplayVersion "BWC_E2E_INSTALLER_FAIL_AFTER_DISPLAY_VERSION"
+  !endif
   ClearErrors
   CreateDirectory "$BwcShortcutDir"
   IfErrors BwcSec_writeFailed 0
+  StrCpy $BwcShellShortcutWritesStarted "1"
   CreateShortCut "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" "$INSTDIR\${BWC_HUB_EXE}" "" "$INSTDIR\${BWC_HUB_EXE}" 0
   IfErrors BwcSec_writeFailed 0
   CreateShortCut "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" "$INSTDIR\${BWC_REGEDIT_EXE}" "" "$INSTDIR\${BWC_REGEDIT_EXE}" 0
@@ -513,6 +527,10 @@ Section "Better Windows Config" SecMain
 
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayName" "${BWC_PRODUCT}"
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayVersion" "${BWC_VERSION}"
+  !ifdef BWC_E2E
+    ; Test-only late failure: exercise rollback after the first registration value has changed.
+    StrCmp $BwcFailAfterDisplayVersion "1" BwcSec_writeFailed 0
+  !endif
   WriteRegStr SHCTX "$BwcUninstallKey" "Publisher" "${BWC_PUBLISHER}"
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayIcon" "$INSTDIR\${BWC_HUB_EXE}"
   WriteRegStr SHCTX "$BwcUninstallKey" "InstallLocation" "$INSTDIR"
@@ -530,6 +548,11 @@ Section "Better Windows Config" SecMain
     WriteRegStr SHCTX "$BwcUninstallKey" "ShortcutDir" "$BwcShortcutDir"
   !endif
   IfErrors BwcSec_writeFailed 0
+  Goto BwcSec_shellStateSaved
+  BwcSec_shellStateFailed:
+  DetailPrint "The previous registration or shortcuts could not be saved. Rolling back before changing them."
+  Call BwcRollback
+  BwcSec_shellStateSaved:
 
   ; The AUMID is written by the installed BwcUpdate.exe (--set-aumid), never by PowerShell (installer.md M45). The working
   ; folder is moved out of the staging folder first, so the child never inherits a folder the install is about to remove.
@@ -545,6 +568,14 @@ Section "Better Windows Config" SecMain
   ; 6. The upgrade is complete. Remove the backup of the previous version and the staging folder.
   Call BwcFinishUpgrade
 SectionEnd
+
+Function un.onUninstSuccess
+  Call un.BwcReleaseTargetLock
+FunctionEnd
+
+Function un.onUninstFailed
+  Call un.BwcReleaseTargetLock
+FunctionEnd
 
 ; ---------------------------------------------------------------------------
 ; Uninstall

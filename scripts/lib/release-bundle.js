@@ -57,33 +57,187 @@ function keySummary(loadedPaths, texts, embeddedTexts) {
   });
 }
 
-/**
- * The asset names a release of this bundle may hold: the manifest and the setups, each with the .minisig and the .sig
- * (base64 envelope) that release:assemble writes beside it. These are the files release:draft uploads. Nothing else is
- * expected, so nothing else is uploaded.
- */
-export function expectedAssetNames(bundle) {
+/** Assets written by assembly that will be uploaded, before detached GPG signatures are added. */
+export function expectedBaseAssetNames(bundle) {
   const primary = [path.basename(bundle.manifestPath), ...bundle.installers.map((installer) => installer.fileName)];
-  return [
-    ...new Set([
-      path.basename(bundle.signaturePath),
-      ...primary.flatMap((name) => [name, `${name}.minisig`, `${name}.sig`]),
-    ]),
-  ];
+  return [...new Set([path.basename(bundle.signaturePath), ...primary.flatMap((name) => [name, `${name}.minisig`, `${name}.sig`])])];
 }
 
-/**
- * The assets of a release that are outside the expected set (release.md LF1). A GPG signature `<expected name>.asc` is a
- * sidecar of an expected asset and is allowed. Names compare exactly, so a stray file of any name is never ignored.
- */
+/** Every public asset and its detached signature is required in a release. */
+export function expectedAssetNames(bundle) {
+  const base = expectedBaseAssetNames(bundle);
+  return [...base, ...base.map((name) => `${name}.asc`)];
+}
+
+export function uploadAssetPaths(bundle) {
+  const files = [bundle.manifestPath, bundle.signaturePath, `${bundle.manifestPath}.sig`];
+  for (const installer of bundle.installers) {
+    files.push(installer.file, `${installer.file}.minisig`, `${installer.file}.sig`);
+  }
+  const byName = new Map(files.map((file) => [path.basename(file), path.resolve(file)]));
+  return expectedAssetNames(bundle).map((name) => {
+    const detached = name.endsWith(".asc");
+    const baseName = detached ? name.slice(0, -4) : name;
+    const basePath = byName.get(baseName);
+    if (!basePath) throw new Error(`release bundle has no local path for ${name}`);
+    return detached ? `${basePath}.asc` : basePath;
+  });
+}
+
+/** Assets outside the complete frozen set (including every expected detached `.asc`) are refused. */
 export function unexpectedAssets(release, expectedNames) {
   const allowed = new Set(expectedNames);
-  return (release?.assets ?? []).filter((asset) => {
-    const name = asset?.name;
-    if (typeof name !== "string") return true;
-    if (allowed.has(name)) return false;
-    return !(name.endsWith(".asc") && allowed.has(name.slice(0, -4)));
-  });
+  return (release?.assets ?? []).filter((asset) => typeof asset?.name !== "string" || !allowed.has(asset.name));
+}
+
+const SHA256 = /^[0-9a-f]{64}$/;
+
+function assetPathsByName(bundle) {
+  const files = [bundle.manifestPath, bundle.signaturePath, `${bundle.manifestPath}.sig`];
+  for (const installer of bundle.installers) {
+    files.push(installer.file, `${installer.file}.minisig`, `${installer.file}.sig`);
+  }
+  const paths = new Map();
+  for (const file of files) paths.set(path.basename(file), path.resolve(file));
+  return paths;
+}
+
+function inventoryError(reason, detail) {
+  return { ok: false, errors: [{ reason, detail }] };
+}
+
+/** Builds the exact upload inventory from assembly's frozen file list plus every required detached signature. */
+export async function captureUploadInventory(bundle, { version, channel, tag }) {
+  if (!bundle?.artifactDir || !version || !channel || !tag) {
+    return inventoryError("asset-inventory-invalid", "bundle, version, channel, and tag are required");
+  }
+  const assemblyPath = path.join(bundle.artifactDir, "assembly.json");
+  let assembly;
+  try {
+    const stat = fs.lstatSync(assemblyPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("assembly.json is not a regular file");
+    assembly = JSON.parse(fs.readFileSync(assemblyPath, "utf8"));
+  } catch (error) {
+    return inventoryError("asset-inventory-invalid", `assembly.json cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (assembly.ok !== true || assembly.version !== version || assembly.channel !== channel) {
+    return inventoryError("asset-inventory-invalid", "assembly.json does not describe this successful version and channel");
+  }
+  const baseNames = expectedBaseAssetNames(bundle).sort();
+  if (!Array.isArray(assembly.publicAssets) || assembly.publicAssets.length !== baseNames.length) {
+    return inventoryError("asset-inventory-invalid", "assembly.json does not contain the complete public asset list");
+  }
+  const declaredByName = new Map();
+  for (const entry of assembly.publicAssets) {
+    if (
+      !entry || typeof entry.name !== "string" || !Number.isSafeInteger(entry.size) || entry.size < 0 ||
+      typeof entry.sha256 !== "string" || !SHA256.test(entry.sha256) || declaredByName.has(entry.name)
+    ) {
+      return inventoryError("asset-inventory-invalid", "assembly.json contains a malformed or duplicate public asset entry");
+    }
+    declaredByName.set(entry.name, entry);
+  }
+  if (baseNames.some((name) => !declaredByName.has(name)) || [...declaredByName.keys()].some((name) => !baseNames.includes(name))) {
+    return inventoryError("asset-inventory-invalid", "assembly.json public asset names differ from the required release bundle");
+  }
+
+  const paths = assetPathsByName(bundle);
+  const assets = [];
+  for (const name of baseNames) {
+    const file = paths.get(name);
+    const declared = declaredByName.get(name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error("not a regular file");
+      const sha256 = await sha256FileStream(file);
+      if (stat.size !== declared.size || sha256 !== declared.sha256) {
+        return inventoryError("assembly-asset-mismatch", `${name} differs from the size or SHA-256 frozen at assembly`);
+      }
+      assets.push({ name, size: stat.size, sha256 });
+    } catch (error) {
+      return inventoryError("asset-missing", `${name} is missing or unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  for (const name of baseNames) {
+    const detachedName = `${name}.asc`;
+    const file = `${paths.get(name)}.asc`;
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) throw new Error("not a nonempty regular file");
+      assets.push({ name: detachedName, size: stat.size, sha256: await sha256FileStream(file) });
+    } catch (error) {
+      return inventoryError("asset-missing", `${detachedName} is missing or unreadable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  assets.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+  return {
+    ok: true,
+    inventory: {
+      schema: 1,
+      tag,
+      version,
+      channel,
+      assemblySha256: await sha256FileStream(assemblyPath),
+      assets,
+    },
+    errors: [],
+  };
+}
+
+/** Recomputes all local bytes and compares them with a previously saved upload inventory. */
+export async function verifyUploadInventory(bundle, inventory, options) {
+  if (
+    !inventory || inventory.schema !== 1 || inventory.version !== options.version || inventory.channel !== options.channel ||
+    inventory.tag !== options.tag || !SHA256.test(inventory.assemblySha256 ?? "") || !Array.isArray(inventory.assets)
+  ) {
+    return inventoryError("asset-inventory-invalid", "saved upload inventory is malformed or belongs to another release");
+  }
+  const current = await captureUploadInventory(bundle, options);
+  if (!current.ok) return current;
+  const recorded = inventory.assets;
+  const actual = current.inventory.assets;
+  const valid = recorded.length === actual.length && recorded.every((entry, index) =>
+    entry && typeof entry.name === "string" && Number.isSafeInteger(entry.size) && entry.size >= 0 &&
+    typeof entry.sha256 === "string" && SHA256.test(entry.sha256) &&
+    entry.name === actual[index].name && entry.size === actual[index].size && entry.sha256 === actual[index].sha256,
+  );
+  if (!valid || inventory.assemblySha256 !== current.inventory.assemblySha256) {
+    const file = uploadInventoryPath(bundle);
+    return inventoryError(
+      "asset-inventory-changed",
+      `a frozen release asset or assembly record changed after the upload inventory ${file} was written. ` +
+        `If the rebuild or re-sign was intended, delete ${file} to freeze the new bytes. ` +
+        "If a draft release already holds the old assets, also rerun the draft with --replace-assets.",
+    );
+  }
+  return { ok: true, inventory, errors: [] };
+}
+
+export function uploadInventoryPath(bundle) {
+  return path.join(path.dirname(bundle.artifactDir), `${path.basename(bundle.artifactDir)}-upload-inventory.json`);
+}
+
+export function readUploadInventory(bundle) {
+  const file = uploadInventoryPath(bundle);
+  if (!fs.existsSync(file)) return { exists: false, file, inventory: null, errors: [] };
+  try {
+    return { exists: true, file, inventory: JSON.parse(fs.readFileSync(file, "utf8")), errors: [] };
+  } catch (error) {
+    return {
+      exists: true,
+      file,
+      inventory: null,
+      errors: [{ reason: "asset-inventory-invalid", detail: `saved upload inventory cannot be read: ${error instanceof Error ? error.message : String(error)}` }],
+    };
+  }
+}
+
+/** Creates the persisted inventory only once; a later draft run must verify the existing snapshot. */
+export function writeUploadInventory(bundle, inventory) {
+  const file = uploadInventoryPath(bundle);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(inventory, null, 2)}\n`, { encoding: "utf8", flag: "wx" });
+  return file;
 }
 
 /**

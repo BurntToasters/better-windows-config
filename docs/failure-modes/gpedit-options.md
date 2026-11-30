@@ -267,13 +267,19 @@ item loses its ampersand.
 Failure mode: changing an option does not enable Apply, Apply is enabled at open, a typed value is lost by a move, `ElementValues`
 returns the values of the previous policy, Apply writes the pane defaults when the policy is switched from Disabled to Enabled
 without touching the pane (the defaults must be written), a comment-only change writes the option values, an unchanged OK writes
-anything.
+anything, or a successful Apply of an all-unchecked boolean policy resets the open dialog to Disabled and blocks a following
+option edit.
 
 - Handling: every control calls `MarkOptionsDirty` on its change event (not while loading). `ElementValues` reads the
   controls (an element without a control keeps its read value). Switching to Enabled is a state change, so the values (the
-  defaults) are written by Apply. A comment-only change builds no edit (G3a).
+  defaults) are written by Apply. A comment-only change builds no edit (G3a). After a successful Apply, the fresh snapshot is
+  used for the stored option values and conflict baseline, while the dialog keeps the state the user submitted as its clean
+  editing baseline. This matters because the reader classifies an all-unchecked boolean policy as Disabled; that readback must
+  not disable controls before the user can change an option. If the post-save snapshot is unreadable, the dialog clears and
+  disables the state controls and shows the unreadable notice.
 - E2E: `Gpedit_Options_Roundtrip` checks Apply is disabled at open, enabled after one edit of each control kind, disabled after
-  Apply; the dirty readout is 1; `Gpedit_Options_Defaults` selects Enabled and applies without touching the pane and the
+  Apply; the dirty readout is 1; its boolean case applies the all-unchecked defaults, checks one box, applies again and reopens
+  with the enabled state and value; `Gpedit_Options_Defaults` selects Enabled and applies without touching the pane and the
   reopened controls show the defaults.
 
 ## 13. Validation messages and focus

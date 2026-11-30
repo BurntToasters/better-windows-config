@@ -132,7 +132,8 @@ public sealed class FavoritesStore
                     continue;
                 }
 
-                string text = RegistryValueCodec.DecodeString(value.Data).Trim();
+                // Every character in a registry key component is significant, including leading or trailing spaces.
+                string text = RegistryValueCodec.DecodeString(value.Data);
                 if (!RegistryPath.TryParse(text, out RegistryPath? path) || path is null)
                 {
                     Log.Warn(

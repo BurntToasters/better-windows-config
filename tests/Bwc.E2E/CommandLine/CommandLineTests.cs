@@ -314,6 +314,92 @@ public sealed class CommandLineTests
         }
     }
 
+    [TestMethod]
+    [TestCategory("CommandLine")]
+    [TestCategory("Mutating")]
+    public void CommandLine_DisablePolicyValidatesEachHiveBeforeCombining()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string tempDir = Path.Combine(config.ArtifactsDir, "command-line-policy", config.RunId);
+        string dataRoot = config.DataRootFor("command-line-policy");
+        try
+        {
+            sandbox.Cleanup();
+            using (sandbox.CreateSubKey(string.Empty))
+            {
+                // Import creates descendants through the RegistryWriter; the E2E policy permits writes only
+                // below this pre-created run root, not to the shared sandbox parent.
+            }
+
+            Directory.CreateDirectory(tempDir);
+            if (Directory.Exists(dataRoot))
+            {
+                Directory.Delete(dataRoot, recursive: true);
+            }
+
+            Directory.CreateDirectory(dataRoot);
+            var cases = new[]
+            {
+                new PolicyCase("valid-user-level-two", "user=4:2;machine=1:1", "0", ExpectedExit: 1, Writes: false),
+                new PolicyCase("wrong-user-type", "user=1:2;machine=4:0", "2", ExpectedExit: 0, Writes: true),
+                new PolicyCase("unsupported-user-level", "user=4:99;machine=4:0", "2", ExpectedExit: 0, Writes: true),
+                new PolicyCase("machine-level-two-wins", "user=4:1;machine=4:2", "0", ExpectedExit: 1, Writes: false),
+            };
+
+            foreach (PolicyCase policyCase in cases)
+            {
+                string relative = "PolicyCheck_" + policyCase.Name;
+                string target = "HKEY_CURRENT_USER\\" + sandbox.RunRootPath + "\\" + relative;
+                string file = Path.Combine(tempDir, policyCase.Name + ".reg");
+                File.WriteAllBytes(file, EncodeV5(
+                    "Windows Registry Editor Version 5.00\r\n\r\n" +
+                    "[" + target + "]\r\n" +
+                    "\"Marker\"=\"written\"\r\n"));
+
+                var overrides = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["BWC_E2E_DISABLE_REGISTRY_TOOLS_HIVES"] = policyCase.HiveObservations,
+                    ["BWC_E2E_DISABLE_REGISTRY_TOOLS"] = policyCase.LegacyOverride,
+                };
+                CommandResult result = RunWithEnvironment(
+                    config,
+                    sandbox,
+                    dataRoot,
+                    overrides,
+                    "/s",
+                    file);
+                string? marker = sandbox.ReadString(relative, "Marker");
+                bool wroteAsExpected = policyCase.Writes
+                    ? marker == "written"
+                    : marker is null;
+                E2EResults.Record(
+                    "commandline.policy." + policyCase.Name,
+                    result.Exited && result.ExitCode == policyCase.ExpectedExit && wroteAsExpected,
+                    $"exit={result.ExitCode}, expected={policyCase.ExpectedExit}, marker='{marker ?? "(missing)"}', writes expected={policyCase.Writes}, stderr='{result.StandardError.Trim()}'.");
+            }
+
+            FailIfNeeded();
+        }
+        finally
+        {
+            sandbox.Cleanup();
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+
+            if (Directory.Exists(dataRoot))
+            {
+                Directory.Delete(dataRoot, recursive: true);
+            }
+        }
+    }
+
     private static void SeedSandbox(SandboxRegistry sandbox)
     {
         using (RegistryKey key = sandbox.CreateSubKey(string.Empty))
@@ -623,6 +709,19 @@ public sealed class CommandLineTests
         E2EConfig config,
         SandboxRegistry sandbox,
         params string[] arguments)
+        => RunWithEnvironment(
+            config,
+            sandbox,
+            config.DataRootFor("command-line"),
+            new Dictionary<string, string>(StringComparer.Ordinal),
+            arguments);
+
+    private static CommandResult RunWithEnvironment(
+        E2EConfig config,
+        SandboxRegistry sandbox,
+        string dataRoot,
+        IReadOnlyDictionary<string, string> overrides,
+        params string[] arguments)
     {
         var startInfo = new ProcessStartInfo(config.RegeditExePath)
         {
@@ -639,8 +738,12 @@ public sealed class CommandLineTests
         }
 
         startInfo.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
-        startInfo.Environment[E2EConfig.DataRootEnvironmentVariable] = config.DataRootFor("command-line");
+        startInfo.Environment[E2EConfig.DataRootEnvironmentVariable] = dataRoot;
         startInfo.Environment["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath;
+        foreach ((string name, string value) in overrides)
+        {
+            startInfo.Environment[name] = value;
+        }
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException(
@@ -720,4 +823,11 @@ public sealed class CommandLineTests
         bool Exited,
         bool SawWindow,
         string StandardError);
+
+    private sealed record PolicyCase(
+        string Name,
+        string HiveObservations,
+        string LegacyOverride,
+        int ExpectedExit,
+        bool Writes);
 }

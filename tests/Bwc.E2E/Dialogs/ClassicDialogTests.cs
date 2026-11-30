@@ -36,6 +36,8 @@ public sealed class ClassicDialogTests
     private const string HexId = "BaseHex";
     private const string DecId = "BaseDec";
     private const string HeadingId = "DialogHeading";
+    private const string ListRenameBoxId = "ListRenameBox";
+    private const string DefaultNewValueName = "New Value #1";
     private const string DefaultName = "(Default)";
     private const string ZebraName = "ZebraString";
     private const int MenuEdit = 513;
@@ -117,6 +119,100 @@ public sealed class ClassicDialogTests
                 0,
                 failures.Count,
                 $"Classic dialog checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Mutating")]
+    public void ClassicDialogs_CreateAndEditWritesStayResponsiveDuringSlowRegistryCalls()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        try
+        {
+            sandbox.Cleanup();
+            Seed(sandbox);
+            string dataRoot = FreshDataRoot(config, "dialogs-slow-writes");
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+                ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+                ["BWC_E2E_DELAY_REGISTRY_WRITE_MS"] = "1500",
+            };
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: environment);
+            using var driver = new EditingDriver(session);
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            E2EResults.Record("dialogs.slow-write.navigate", navigated, $"navigated={navigated}.");
+            E2EGuards.RequireSandboxSelection(session, sandbox, "dialogs.slow-write.sandbox");
+
+            AutomationElement? row = OpenValueRow(session, sandbox, StringName, "dialogs.slow-write.edit-row");
+            bool editorOpened = row is not null && OpenEditor(session, driver, row, "dialogs.slow-write.edit-open");
+            bool typed = editorOpened && SendAltLetter('V') && driver.WaitForElement(ValueInput) is not null;
+            if (typed)
+            {
+                SelectAllAndType("edited-after-delay");
+                Keyboard.Type(VirtualKeyShort.RETURN);
+            }
+
+            bool editDialogClosed = typed && driver.WaitForNoDialog();
+            bool editWriteInProgress = editDialogClosed && ControlTestSupport.WaitUntil(
+                () => !session.IsEnabled,
+                TimeSpan.FromSeconds(2));
+            bool responsiveDuringEdit = editWriteInProgress && session.Find(ControlTestSupport.TreeControl) is not null;
+            bool editSaved = ControlTestSupport.WaitUntil(
+                () => sandbox.ReadString(string.Empty, StringName) == "edited-after-delay",
+                TimeSpan.FromSeconds(10));
+            bool editOwnerRestored = ControlTestSupport.WaitUntil(() => session.IsEnabled, TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "dialogs.slow-write.edit",
+                editDialogClosed && editWriteInProgress && responsiveDuringEdit && editSaved && editOwnerRestored,
+                $"closed={editDialogClosed}, write gate visible={editWriteInProgress}, tree still queryable={responsiveDuringEdit}, saved={editSaved}, owner restored={editOwnerRestored}.");
+
+            E2EGuards.RequireSandboxSelection(session, sandbox, "dialogs.slow-write.new-value");
+            bool createMenu = false;
+            try
+            {
+                driver.OpenMenu(513, 516, 664);
+                createMenu = true;
+            }
+            catch (Exception)
+            {
+                // Record the failed dispatch below.
+            }
+
+            bool createWriteInProgress = createMenu && ControlTestSupport.WaitUntil(
+                () => !session.IsEnabled,
+                TimeSpan.FromSeconds(2));
+            bool responsiveDuringCreate = createWriteInProgress && session.Find(ControlTestSupport.TreeControl) is not null;
+            bool created = ControlTestSupport.WaitUntil(
+                () => sandbox.ReadString(string.Empty, DefaultNewValueName) == string.Empty,
+                TimeSpan.FromSeconds(10));
+            bool createOwnerRestored = ControlTestSupport.WaitUntil(() => session.IsEnabled, TimeSpan.FromSeconds(5));
+            bool inlineEditor = created && driver.WaitForElement(ListRenameBoxId, TimeSpan.FromSeconds(5)) is not null;
+            E2EResults.Record(
+                "dialogs.slow-write.create",
+                createMenu && createWriteInProgress && responsiveDuringCreate && created && createOwnerRestored && inlineEditor,
+                $"menu dispatched={createMenu}, write gate visible={createWriteInProgress}, tree still queryable={responsiveDuringCreate}, value created={created}, owner restored={createOwnerRestored}, inline editor={inlineEditor}.");
+            if (inlineEditor)
+            {
+                driver.TypeKeys("Escape");
+            }
+
+            var failures = E2EResults.FailedChecksSince(_checkStart);
+            Assert.AreEqual(
+                0,
+                failures.Count,
+                $"Slow registry write checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
         }
         finally
         {
