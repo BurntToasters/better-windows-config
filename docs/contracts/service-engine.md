@@ -47,5 +47,6 @@ operations, including a restart across several dependents. On failure or cancell
 reports that some services may remain stopped. The elevated test fixture verifies ownership
 before cleanup. Its live contract run is pending. The shipping GUI comparison matched all 298
 service rows on the x64 development machine and verified unchanged service configuration hashes
-after opening General and closing it with Cancel.
+after opening General, Log On, Recovery and Dependencies for Windows Event Log and closing
+Properties with Cancel. All 799 service configuration hashes matched.
 The [parity audit](../parity/services-audit.md) links the checks to the classic console behaviors.
