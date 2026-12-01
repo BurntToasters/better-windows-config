@@ -92,6 +92,7 @@ internal static class ClassicControlFactory
 {
     internal const string DefaultRadioGroupName = "BwcClassicGroup";
     private const string TextControlThemeMinHeight = "TextControlThemeMinHeight";
+    private const string TextControlBorderThemeThicknessFocused = "TextControlBorderThemeThicknessFocused";
 
     internal static ClassicHostedControl Create(
         ClassicControlDefinition definition,
@@ -337,6 +338,14 @@ internal static class ClassicControlFactory
         if (!definition.Multiline)
         {
             SetClassicSingleLineHeight(box);
+        }
+
+        if (definition.Borderless)
+        {
+            // A native ES_READONLY edit can omit WS_BORDER; preserve the default text template but suppress its
+            // focused frame as well so selection/caret behavior stays native without drawing a frame.
+            box.Resources[TextControlBorderThemeThicknessFocused] = new Thickness(0);
+            box.BorderThickness = new Thickness(0);
         }
 
         box.Style = StyleOf(styles, "BwcClassicTextBoxStyle");

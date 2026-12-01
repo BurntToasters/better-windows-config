@@ -13,13 +13,18 @@ internal static class ServicesAppearanceEditClipping
 {
     private const double MinimumFrameContrast = 24;
     private const int MinimumDescenderInk = 2;
+    private const int MinimumVisibleTextInk = 12;
+    private const int MinimumBottomClearPixels = 2;
 
     internal static void CheckPage(
         string checkId,
         string pageId,
         EditingDriver driver,
         string screenshotPath,
-        IntPtr windowHandle)
+        IntPtr windowHandle,
+        string expectedServiceName,
+        string expectedDisplayName,
+        string expectedBinaryPath)
     {
         bool pngAvailable = File.Exists(screenshotPath) && new FileInfo(screenshotPath).Length > 0;
         Win32.NativeRect windowRect = default;
@@ -41,9 +46,9 @@ internal static class ServicesAppearanceEditClipping
         switch (pageId)
         {
             case "general":
-                CheckTextField(checkId + ".service-name", driver, image, windowBounds, "ServicesGeneralServiceName");
-                CheckTextField(checkId + ".display-name", driver, image, windowBounds, "ServicesGeneralDisplayName");
-                CheckTextField(checkId + ".binary-path", driver, image, windowBounds, "ServicesGeneralBinaryPath");
+                CheckTextField(checkId + ".service-name", driver, image, windowBounds, "ServicesGeneralServiceName", expectedServiceName);
+                CheckTextField(checkId + ".display-name", driver, image, windowBounds, "ServicesGeneralDisplayName", expectedDisplayName);
+                CheckTextField(checkId + ".binary-path", driver, image, windowBounds, "ServicesGeneralBinaryPath", expectedBinaryPath);
                 CheckFrame(checkId + ".start-parameters", driver, image, windowBounds, "ServicesGeneralStartParameters", checkPasswordMask: false);
                 CheckStartParametersFocusStates(checkId, driver, windowHandle);
                 break;
@@ -63,20 +68,23 @@ internal static class ServicesAppearanceEditClipping
         EditingDriver driver,
         Bitmap image,
         Rectangle windowBounds,
-        string automationId)
+        string automationId,
+        string expectedText)
     {
         AutomationElement? control = driver.WaitForElement(automationId, TimeSpan.FromMilliseconds(500));
         string text = control is null ? string.Empty : driver.TextOf(automationId);
+        bool fullValueMatches = string.Equals(text, expectedText, StringComparison.Ordinal);
         bool hasDescender = text.Any(character => "gjpqy".Contains(char.ToLowerInvariant(character)));
         bool inPng = TryLocalBounds(control, image, windowBounds, out Rectangle localBounds);
-        PixelSample sample = inPng ? Measure(image, localBounds, countLowerInk: true) : default;
-        bool passed = inPng && hasDescender
-            && sample.BorderContrast >= MinimumFrameContrast
-            && sample.LowerInkPixels >= MinimumDescenderInk;
+        TextSample sample = inPng ? MeasureText(image, localBounds) : default;
+        bool passed = inPng && fullValueMatches && hasDescender
+            && sample.VisibleInkPixels >= MinimumVisibleTextInk
+            && sample.LowerInkPixels >= MinimumDescenderInk
+            && sample.BottomClearPixels >= MinimumBottomClearPixels;
         E2EResults.Record(
             checkId,
             passed,
-            $"Full-page appearance PNG sampled, control bounds captured={inPng}, synthetic value has a descender={hasDescender}, bottom-frame contrast={sample.BorderContrast:0.0}, lower glyph ink pixels={sample.LowerInkPixels}.");
+            $"Full-page PNG exact UIA value={fullValueMatches}, descender present={hasDescender}, visible glyph pixels={sample.VisibleInkPixels}, lower descender pixels={sample.LowerInkPixels}, clear rows below final glyph={sample.BottomClearPixels}; field bounds in PNG={inPng}.");
     }
 
     private static void CheckFrame(
@@ -90,7 +98,7 @@ internal static class ServicesAppearanceEditClipping
         AutomationElement? control = driver.WaitForElement(automationId, TimeSpan.FromMilliseconds(500));
         bool masked = !checkPasswordMask || control?.Properties.IsPassword.ValueOrDefault == true;
         bool inPng = TryLocalBounds(control, image, windowBounds, out Rectangle localBounds);
-        PixelSample sample = inPng ? Measure(image, localBounds, countLowerInk: false) : default;
+        PixelSample sample = inPng ? MeasureFrame(image, localBounds) : default;
         bool passed = inPng && masked && sample.BorderContrast >= MinimumFrameContrast;
         E2EResults.Record(
             checkId,
@@ -171,7 +179,7 @@ internal static class ServicesAppearanceEditClipping
     private static PixelSample InspectFieldPng(string path)
     {
         using var image = new Bitmap(path);
-        return Measure(image, new Rectangle(0, 0, image.Width, image.Height), countLowerInk: false);
+        return MeasureFrame(image, new Rectangle(0, 0, image.Width, image.Height));
     }
 
     private static bool TryLocalBounds(AutomationElement? control, Bitmap image, Rectangle windowBounds, out Rectangle local)
@@ -188,7 +196,7 @@ internal static class ServicesAppearanceEditClipping
             && new Rectangle(0, 0, image.Width, image.Height).Contains(local);
     }
 
-    private static PixelSample Measure(Bitmap image, Rectangle bounds, bool countLowerInk)
+    private static PixelSample MeasureFrame(Bitmap image, Rectangle bounds)
     {
         int right = bounds.Right - 2;
         int sampleLeft = bounds.Left + (bounds.Width * 7 / 8);
@@ -199,28 +207,37 @@ internal static class ServicesAppearanceEditClipping
 
         var bottom = new Rectangle(sampleLeft, bounds.Bottom - 1, right - sampleLeft, 1);
         var face = new Rectangle(sampleLeft, bounds.Top + bounds.Height / 2, right - sampleLeft, 1);
-        if (!countLowerInk)
-        {
-            return new PixelSample(Math.Abs(AverageLuminance(image, bottom) - AverageLuminance(image, face)), 0);
-        }
+        return new PixelSample(Math.Abs(AverageLuminance(image, bottom) - AverageLuminance(image, face)));
+    }
 
-        Rectangle inner = Rectangle.Inflate(bounds, -2, -2);
-        double background = AverageLuminance(image, inner);
+    private static TextSample MeasureText(Bitmap image, Rectangle bounds)
+    {
+        Rectangle inner = Rectangle.Inflate(bounds, -2, -1);
+        int backgroundLeft = bounds.Left + (bounds.Width * 7 / 8);
+        var backgroundArea = Rectangle.FromLTRB(backgroundLeft, inner.Top, inner.Right, inner.Bottom);
+        double background = AverageLuminance(image, backgroundArea);
         int lowerStart = Math.Max(inner.Top, bounds.Top + (bounds.Height * 2 / 3));
-        int lowerEnd = Math.Max(lowerStart, inner.Bottom - 1);
-        int ink = 0;
-        for (int y = lowerStart; y < lowerEnd; y++)
+        int visibleInk = 0;
+        int lowerInk = 0;
+        int lastInkY = -1;
+        for (int y = inner.Top; y < inner.Bottom; y++)
         {
-            for (int x = inner.Left; x < bounds.Left + (bounds.Width * 7 / 8); x++)
+            for (int x = inner.Left; x < inner.Right; x++)
             {
                 if (Math.Abs(Luminance(image.GetPixel(x, y)) - background) >= 18)
                 {
-                    ink++;
+                    visibleInk++;
+                    lastInkY = y;
+                    if (y >= lowerStart)
+                    {
+                        lowerInk++;
+                    }
                 }
             }
         }
 
-        return new PixelSample(Math.Abs(AverageLuminance(image, bottom) - AverageLuminance(image, face)), ink);
+        int bottomClearPixels = lastInkY < 0 ? 0 : (bounds.Bottom - 1) - lastInkY;
+        return new TextSample(visibleInk, lowerInk, bottomClearPixels);
     }
 
     private static double AverageLuminance(Bitmap image, Rectangle bounds)
@@ -247,5 +264,7 @@ internal static class ServicesAppearanceEditClipping
     private static void RecordFailure(string checkId, string pageId, string reason) =>
         E2EResults.Record(checkId + ".edit-clipping", false, $"Could not inspect {pageId} edit pixels: {reason}");
 
-    private readonly record struct PixelSample(double BorderContrast, int LowerInkPixels);
+    private readonly record struct PixelSample(double BorderContrast);
+
+    private readonly record struct TextSample(int VisibleInkPixels, int LowerInkPixels, int BottomClearPixels);
 }

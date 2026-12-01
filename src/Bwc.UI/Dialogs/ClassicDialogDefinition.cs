@@ -102,6 +102,9 @@ public sealed record ClassicControlDefinition(
     /// <summary>True for a read-only edit (ES_READONLY).</summary>
     public bool ReadOnly { get; init; }
 
+    /// <summary>True for a native edit without the WS_BORDER frame.</summary>
+    public bool Borderless { get; init; }
+
     /// <summary>True for a multi-line edit (ES_MULTILINE). Enter inserts a line break.</summary>
     public bool Multiline { get; init; }
 

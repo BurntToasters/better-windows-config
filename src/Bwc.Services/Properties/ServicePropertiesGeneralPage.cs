@@ -84,13 +84,13 @@ internal sealed class ServicePropertiesGeneralPage
         218,
         [
             Control(ClassicControlKind.Label, 262, "ServicesGeneralServiceNameLabel", ServicePropertiesStrings.Get("GeneralServiceName"), 7, 9, 58, 8),
-            Edit(214, "ServicesGeneralServiceName", ServicePropertiesStrings.Get("GeneralServiceName"), 67, 9, 178, 8, readOnly: true, tabStop: true),
+            Edit(214, "ServicesGeneralServiceName", ServicePropertiesStrings.Get("GeneralServiceName"), 67, 9, 178, 12, readOnly: true, tabStop: true, borderless: true),
             Control(ClassicControlKind.Label, 264, "ServicesGeneralDisplayNameLabel", ServicePropertiesStrings.Get("GeneralDisplayName"), 7, 24, 57, 8),
-            Edit(213, "ServicesGeneralDisplayName", ServicePropertiesStrings.Get("GeneralDisplayName"), 67, 24, 178, 8, readOnly: true),
+            Edit(213, "ServicesGeneralDisplayName", ServicePropertiesStrings.Get("GeneralDisplayName"), 67, 24, 178, 12, readOnly: true, borderless: true),
             Control(ClassicControlKind.Label, 305, "ServicesGeneralDescriptionLabel", ServicePropertiesStrings.Get("GeneralDescription"), 7, 43, 57, 8),
             Edit(221, "ServicesGeneralDescription", ServicePropertiesStrings.Get("GeneralDescription"), 67, 40, 178, 22, readOnly: true, multiline: true),
             Control(ClassicControlKind.Label, 283, "ServicesGeneralPathLabel", ServicePropertiesStrings.Get("GeneralPath"), 7, 69, 65, 8),
-            Edit(215, "ServicesGeneralBinaryPath", ServicePropertiesStrings.Get("GeneralPath"), 7, 79, 238, 8, readOnly: true),
+            Edit(215, "ServicesGeneralBinaryPath", ServicePropertiesStrings.Get("GeneralPath"), 7, 79, 238, 12, readOnly: true, borderless: true),
             Control(ClassicControlKind.Label, 285, "ServicesGeneralStartupTypeLabel", ServicePropertiesStrings.Get("GeneralStartupType"), 7, 96, 55, 8),
             Control(ClassicControlKind.ComboBox, 224, "ServicesGeneralStartupType", PlainControlName("GeneralStartupType"), 67, 94, 178, 16, tabStop: true, disabled: isRemoteReadOnly),
             Control(ClassicControlKind.Label, -1, "ServicesGeneralSeparator", string.Empty, 7, 130, 237, 1),
@@ -256,9 +256,11 @@ internal sealed class ServicePropertiesGeneralPage
         bool readOnly = false,
         bool multiline = false,
         bool tabStop = false,
-        bool disabled = false) => new(ClassicControlKind.Edit, id, automationId, name, x, y, cx, cy)
+        bool disabled = false,
+        bool borderless = false) => new(ClassicControlKind.Edit, id, automationId, name, x, y, cx, cy)
     {
         ReadOnly = readOnly,
+        Borderless = borderless,
         Multiline = multiline,
         TabStop = tabStop,
         Disabled = disabled,

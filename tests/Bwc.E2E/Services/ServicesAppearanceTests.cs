@@ -52,13 +52,15 @@ public sealed class ServicesAppearanceTests
     {
         string scope = "services-appearance-" + variant.Id;
         string displayName = "Synthetic Appearance Fixture";
+        string serviceName = $"BwcE2E-{GuiGate.Config.RunId}-appearance";
+        string binaryPath = "synthetic-appearance-service.exe";
         ServicesSandbox sandbox = ServicesSandbox.Create(
             "appearance-" + variant.Id,
             new ServicesFixture(displayName)
             {
-                ServiceNameOverride = $"BwcE2E-{GuiGate.Config.RunId}-appearance",
+                ServiceNameOverride = serviceName,
                 Description = "Synthetic appearance fixture description",
-                BinaryPath = "synthetic-appearance-service.exe",
+                BinaryPath = binaryPath,
                 StartMode = "Manual",
                 State = "Stopped",
             });
@@ -92,7 +94,7 @@ public sealed class ServicesAppearanceTests
             {
                 for (int index = 0; index < Pages.Length; index += 1)
                 {
-                    CapturePage(run, driver, variant, Pages[index], index);
+                    CapturePage(run, driver, variant, Pages[index], index, serviceName, displayName, binaryPath);
                 }
             }
         }
@@ -130,7 +132,10 @@ public sealed class ServicesAppearanceTests
         EditingDriver driver,
         AppearanceVariant variant,
         AppearancePage page,
-        int index)
+        int index,
+        string serviceName,
+        string displayName,
+        string binaryPath)
     {
         string checkId = $"services.appearance.{variant.Id}.{page.Id}";
         bool selected = SelectPage(driver, index);
@@ -198,7 +203,15 @@ public sealed class ServicesAppearanceTests
         }
         else
         {
-            ServicesAppearanceEditClipping.CheckPage(checkId, page.Id, driver, screenshotPath, windowHandle);
+            ServicesAppearanceEditClipping.CheckPage(
+                checkId,
+                page.Id,
+                driver,
+                screenshotPath,
+                windowHandle,
+                serviceName,
+                displayName,
+                binaryPath);
         }
     }
 
