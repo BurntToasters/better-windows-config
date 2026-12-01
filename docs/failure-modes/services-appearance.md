@@ -1,0 +1,16 @@
+# Services Properties appearance failure modes
+
+Scope: visual verification of the four local Services Properties pages using the E2E fake SCM. Theme and text-scale
+overrides apply only to launched E2E processes; the test does not change Windows personalization settings.
+
+| Failure | Detection or containment |
+| --- | --- |
+| The Properties frame or a selected page ignores the requested Light or Dark palette. | Launch fresh E2E sessions with the existing `BWC_E2E_THEME` override, run the shared classic-dialog face and text-contrast checks on every page, and save a named image for manager review. |
+| A page tab is selected but its content is blank, unreadable, or not the expected page. | Select each stable page tab, wait for its fixed page label, and require that label to have a non-empty UI Automation name before recording the visual check. |
+| The frame buttons or page navigation are clipped at a page boundary. | For every capture, require all four page tabs and the visible OK, Cancel, and Apply buttons to be on-screen and within the sheet bounds. Capture the full foreground-owned sheet after the shared capture helper settles it. |
+| The existing 1.5 text-scale layout clips labels or frame controls. | Launch an isolated Light E2E session with `BWC_E2E_TEXT_SCALE=1.5`; repeat the same four-page visibility, contrast, and capture checks without changing the machine text-size setting. |
+| Appearance checks accidentally interact with or mutate real services, or leave a dirty sheet open. | Seed one synthetic local service in the E2E fake, use no service commands or edit controls, assert the journal contains only local read operations, and always close an opened Properties sheet with Cancel. |
+
+Acceptance: `ServicesAppearanceTests` records a full sheet image and contrast result for General, Log On, Recovery, and
+Dependencies under Light, Dark, and Light with 1.5 text scale. Image IDs name the variant and page so each result is
+reviewable from the E2E artifacts.

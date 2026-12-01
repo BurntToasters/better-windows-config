@@ -287,12 +287,28 @@ internal sealed class ServicesRun : IDisposable
 
     internal AppSession Session { get; }
 
-    internal static ServicesRun Open(string name, ServicesSandbox sandbox, string? connectTarget = null)
+    internal static ServicesRun Open(
+        string name,
+        ServicesSandbox sandbox,
+        string? connectTarget = null,
+        string? theme = null,
+        string? textScale = null)
     {
         ControlTestSupport.PrepareDpi();
         E2EConfig config = GuiGate.Config;
         config.EnsureServicesExecutableExists();
-        var session = new AppSession(config, config.ServicesExePath, environment: sandbox.Environment(connectTarget));
+        var environment = new Dictionary<string, string>(sandbox.Environment(connectTarget), StringComparer.Ordinal);
+        if (theme is not null)
+        {
+            environment["BWC_E2E_THEME"] = theme;
+        }
+
+        if (textScale is not null)
+        {
+            environment["BWC_E2E_TEXT_SCALE"] = textScale;
+        }
+
+        var session = new AppSession(config, config.ServicesExePath, environment: environment);
         var run = new ServicesRun(session, sandbox);
         try
         {
