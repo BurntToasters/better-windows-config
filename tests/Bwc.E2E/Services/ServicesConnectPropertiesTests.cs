@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
@@ -7,7 +8,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Services;
 
-/// <summary>Proves Services Properties stays target-bound when V8 connects to a read-only remote fake.</summary>
+/// <summary>Proves Services Properties stays target-bound when a read-only remote fake is selected.</summary>
 [TestClass]
 public sealed class ServicesConnectPropertiesTests
 {
@@ -15,6 +16,7 @@ public sealed class ServicesConnectPropertiesTests
     private const int ConnectCommandId = 62008;
     private const int PropertiesCommandId = 62009;
     private const string RemoteComputer = "bwc-e2e-properties-host";
+    private const string RemoteDependencyDisplayName = "Remote-Only Dependency Fixture";
 
     [TestMethod]
     [TestCategory("Services")]
@@ -24,6 +26,7 @@ public sealed class ServicesConnectPropertiesTests
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int checkStart = E2EResults.CheckCount;
         string sharedServiceName = $"BwcE2E-{GuiGate.Config.RunId}-1";
+        string remoteDependencyServiceName = $"BwcE2E-{GuiGate.Config.RunId}-remote-dependency";
         const string localDisplayName = "Local Properties Fixture";
         const string remoteDisplayName = "Remote Properties Fixture";
         ServicesSandbox sandbox = ServicesSandbox.CreateWithRemote(
@@ -45,7 +48,17 @@ public sealed class ServicesConnectPropertiesTests
                     BinaryPath = "remote-properties-service.exe",
                     StartMode = "Manual",
                     State = "Stopped",
+                    DependsOn = [remoteDependencyServiceName],
+                },
+                new ServicesFixture(RemoteDependencyDisplayName)
+                {
+                    ServiceNameOverride = remoteDependencyServiceName,
+                    Description = "Remote-only dependency description",
+                    BinaryPath = "remote-dependency-service.exe",
+                    StartMode = "Manual",
+                    State = "Stopped",
                 }]));
+        SeedRemoteRecovery(sandbox);
 
         using (ServicesRun run = ServicesRun.Open("connect-properties", sandbox, RemoteComputer))
         using (var driver = new EditingDriver(run.Session))
@@ -116,7 +129,8 @@ public sealed class ServicesConnectPropertiesTests
                 && driver.TextOf("ServicesGeneralDisplayName") == remoteDisplayName
                 && driver.TextOf("ServicesGeneralDescription") == "Remote properties description"
                 && driver.TextOf("ServicesGeneralBinaryPath") == "remote-properties-service.exe"
-                && driver.TextOf("ServicesGeneralStatus") == "Stopped";
+                && driver.TextOf("ServicesGeneralStatus") == "Stopped"
+                && driver.WaitForElement("ServicesGeneralStartupType")?.AsComboBox().SelectedItem?.Name == "Manual";
             bool remoteCommandsDisabled = remoteData
                 && driver.WaitForElement("ServicesGeneralStartupType")?.IsEnabled == false
                 && driver.WaitForElement("ServicesGeneralStartParameters")?.IsEnabled == false
@@ -125,8 +139,88 @@ public sealed class ServicesConnectPropertiesTests
                 && driver.WaitForElement("ServicesGeneralPause")?.IsEnabled == false
                 && driver.WaitForElement("ServicesGeneralResume")?.IsEnabled == false
                 && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false;
-            bool remoteCancelReachable = remoteData
-                && driver.WaitForElement("ServicesPropertySheetCancel")?.IsEnabled == true;
+            E2EResults.Record(
+                "services.connect-properties.remote-general-is-readable-and-read-only",
+                remoteData && remoteCommandsDisabled,
+                $"Target data={remoteData}, the same-named remote service remains Manual after the local edit, and edit/action/Apply controls disabled={remoteCommandsDisabled}.");
+
+            bool remoteLogOnSelected = remoteData && SelectPropertyPage(driver, 1);
+            string[] logOnControlIds =
+            [
+                "ServicesLogOnLocalSystem",
+                "ServicesLogOnThisAccount",
+                "ServicesLogOnInteractDesktop",
+                "ServicesLogOnAccount",
+                "ServicesLogOnBrowse",
+                "ServicesLogOnPassword",
+                "ServicesLogOnConfirmPassword",
+            ];
+            bool remoteLogOnReadOnly = remoteLogOnSelected
+                && logOnControlIds.All(id => driver.WaitForElement(id)?.IsEnabled == false)
+                && IsSelected(driver.WaitForElement("ServicesLogOnThisAccount"), expected: true)
+                && driver.TextOf("ServicesLogOnAccount") == @"NT AUTHORITY\LocalService"
+                && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false;
+            E2EResults.Record(
+                "services.connect-properties.remote-logon-is-readable-and-read-only",
+                remoteLogOnReadOnly,
+                $"Log On selected={remoteLogOnSelected}, seeded service identity visible and controls disabled={remoteLogOnReadOnly}, Apply remains disabled={driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false}.");
+
+            bool remoteRecoverySelected = remoteLogOnReadOnly && SelectPropertyPage(driver, 2);
+            string[] recoveryControlIds =
+            [
+                "ServicesRecoveryFirstAction",
+                "ServicesRecoverySecondAction",
+                "ServicesRecoverySubsequentAction",
+                "ServicesRecoveryResetPeriod.Text",
+                "ServicesRecoveryRestartDelay.Text",
+                "ServicesRecoveryRunOnNonCrash",
+                "ServicesRecoveryComputerOptions",
+                "ServicesRecoveryProgram",
+                "ServicesRecoveryBrowse",
+                "ServicesRecoveryParameters",
+                "ServicesRecoveryAppendFailureCount",
+            ];
+            bool remoteRecoveryValuesVisible = remoteRecoverySelected
+                && driver.WaitForElement("ServicesRecoveryFirstAction")?.AsComboBox().SelectedItem?.Name == "Restart the Service"
+                && driver.WaitForElement("ServicesRecoverySecondAction")?.AsComboBox().SelectedItem?.Name == "Run a Program"
+                && driver.WaitForElement("ServicesRecoverySubsequentAction")?.AsComboBox().SelectedItem?.Name == "Take No Action"
+                && driver.TextOf("ServicesRecoveryResetPeriod.Text") == "1"
+                && driver.TextOf("ServicesRecoveryRestartDelay.Text") == "1"
+                && driver.TextOf("ServicesRecoveryProgram") == "remote-recovery-fixture.exe"
+                && driver.TextOf("ServicesRecoveryParameters") == "/remote-read-only"
+                && driver.WaitForElement("ServicesRecoveryRunOnNonCrash")?.AsCheckBox().IsChecked == true;
+            bool remoteRecoveryReadOnly = remoteRecoveryValuesVisible
+                && recoveryControlIds.All(id => driver.WaitForElement(id)?.IsEnabled == false)
+                && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false;
+            E2EResults.Record(
+                "services.connect-properties.remote-recovery-is-readable-and-read-only",
+                remoteRecoveryReadOnly,
+                $"Seeded recovery values visible={remoteRecoveryValuesVisible}, all recovery controls and Apply disabled={remoteRecoveryReadOnly}.");
+
+            IReadOnlyList<ServicesJournalCall> callsBeforeDependencies = sandbox.JournalCalls();
+            bool remoteDependenciesSelected = remoteRecoveryReadOnly && SelectPropertyPage(driver, 3);
+            AutomationElement? prerequisites = driver.WaitForElement("ServicesDependenciesPrerequisites", TimeSpan.FromSeconds(5));
+            bool remoteOnlyDependencyVisible = remoteDependenciesSelected && WaitUntil(
+                () => FindTreeItem(prerequisites, RemoteDependencyDisplayName) is not null,
+                TimeSpan.FromSeconds(5));
+            IReadOnlyList<ServicesJournalCall> callsAfterDependencies = sandbox.JournalCalls();
+            ServicesJournalCall[] dependencyDelta = callsAfterDependencies.Skip(callsBeforeDependencies.Count).ToArray();
+            bool dependencyReadsBoundToRemote = dependencyDelta.Length >= 2
+                && dependencyDelta.All(call =>
+                    string.Equals(call.ComputerName, RemoteComputer, StringComparison.Ordinal)
+                    && IsReadOperation(call.Operation)
+                    && (string.Equals(call.ServiceName, sharedServiceName, StringComparison.Ordinal)
+                        || string.Equals(call.ServiceName, remoteDependencyServiceName, StringComparison.Ordinal)))
+                && dependencyDelta.Any(call => call.Operation == "EnumDependentServices"
+                    && string.Equals(call.ServiceName, sharedServiceName, StringComparison.Ordinal))
+                && dependencyDelta.Any(call => call.Operation == "QueryServiceConfig"
+                    && string.Equals(call.ServiceName, remoteDependencyServiceName, StringComparison.Ordinal));
+            E2EResults.Record(
+                "services.connect-properties.remote-dependencies-read-selected-target",
+                remoteDependenciesSelected && remoteOnlyDependencyVisible && dependencyReadsBoundToRemote,
+                $"Dependencies selected={remoteDependenciesSelected}, remote-only label visible={remoteOnlyDependencyVisible}, fresh page reads target-bound={dependencyReadsBoundToRemote}, delta=[{string.Join(", ", dependencyDelta.Select(call => $"{call.Operation}:{call.ServiceName}@{call.ComputerName ?? "local"}"))}].");
+
+            bool remoteCancelReachable = driver.WaitForElement("ServicesPropertySheetCancel")?.IsEnabled == true;
             bool remoteCanceled = remoteCancelReachable
                 && driver.Invoke("ServicesPropertySheetCancel")
                 && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
@@ -136,13 +230,9 @@ public sealed class ServicesConnectPropertiesTests
                 && run.ServiceNames().Contains(remoteDisplayName, StringComparer.Ordinal)
                 && run.SelectedServiceName() == remoteDisplayName;
             E2EResults.Record(
-                "services.connect-properties.remote-general-is-readable-and-read-only",
-                remoteData && remoteCommandsDisabled && remoteCancelReachable,
-                $"Target data={remoteData}, edit/action/Apply controls disabled={remoteCommandsDisabled}, Cancel enabled={remoteCancelReachable}.");
-            E2EResults.Record(
                 "services.connect-properties.remote-cancel-keeps-target",
-                remoteCanceled && remoteViewRetained && writesAfterRemoteProperties == writesBeforeRemoteProperties,
-                $"Cancel closed the remote sheet and retained its selected target={remoteViewRetained}; write count before/after={writesBeforeRemoteProperties}/{writesAfterRemoteProperties}.");
+                remoteCancelReachable && remoteCanceled && remoteViewRetained && writesAfterRemoteProperties == writesBeforeRemoteProperties,
+                $"Cancel enabled={remoteCancelReachable}, closed the remote sheet and retained its selected target={remoteViewRetained}; write count before/after={writesBeforeRemoteProperties}/{writesAfterRemoteProperties}.");
         }
 
         IReadOnlyList<ServicesJournalCall> calls = sandbox.JournalCalls();
@@ -164,7 +254,8 @@ public sealed class ServicesConnectPropertiesTests
                 && IsReadOperation(call.Operation)
                 && (call.Operation == "EnumerateServices"
                     ? call.ServiceName is null
-                    : string.Equals(call.ServiceName, sharedServiceName, StringComparison.Ordinal)));
+                    : string.Equals(call.ServiceName, sharedServiceName, StringComparison.Ordinal)
+                        || string.Equals(call.ServiceName, remoteDependencyServiceName, StringComparison.Ordinal)));
         E2EResults.Record(
             "services.connect-properties.journal-target-bound-no-remote-write",
             localGeneralWriteOnly && targetBoundReads,
@@ -177,6 +268,61 @@ public sealed class ServicesConnectPropertiesTests
             $"Local/remote seeds and exact-target journal are saved at {evidence}.");
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
         Assert.AreEqual(0, failures.Count, $"Services Connect and Properties checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    private static void SeedRemoteRecovery(ServicesSandbox sandbox)
+    {
+        JsonObject seed = JsonNode.Parse(File.ReadAllText(sandbox.SeedPath))?.AsObject()
+            ?? throw new InvalidDataException("The Services fixture seed did not contain a JSON object.");
+        JsonObject remoteComputers = seed["remoteComputers"]?.AsObject()
+            ?? throw new InvalidDataException("The Services fixture seed did not contain remote computers.");
+        JsonObject remoteComputer = remoteComputers[RemoteComputer]?.AsObject()
+            ?? throw new InvalidDataException("The Services fixture seed did not contain the selected remote computer.");
+        JsonArray services = remoteComputer["services"]?.AsArray()
+            ?? throw new InvalidDataException("The remote Services fixture seed did not contain services.");
+        JsonObject selectedService = services[0]?.AsObject()
+            ?? throw new InvalidDataException("The selected remote Services fixture was not an object.");
+        selectedService["recovery"] = new JsonObject
+        {
+            ["actions"] = new JsonArray(
+                new JsonObject { ["kind"] = "RestartService", ["delayMs"] = 60_000 },
+                new JsonObject { ["kind"] = "RunCommand", ["delayMs"] = 0 },
+                new JsonObject { ["kind"] = "None", ["delayMs"] = 0 }),
+            ["resetPeriodMs"] = 86_400_000,
+            ["command"] = "remote-recovery-fixture.exe /remote-read-only",
+            ["rebootMessage"] = "Remote recovery fixture message",
+            ["runActionsOnNonCrashFailures"] = true,
+        };
+        File.WriteAllText(sandbox.SeedPath, seed.ToJsonString());
+    }
+
+    private static AutomationElement? FindTreeItem(AutomationElement? tree, string name) =>
+        tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem))
+            .FirstOrDefault(element => string.Equals(element.Name, name, StringComparison.Ordinal));
+
+    private static bool IsSelected(AutomationElement? element, bool expected) =>
+        element?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == expected;
+
+    private static bool SelectPropertyPage(EditingDriver driver, int index)
+    {
+        AutomationElement? tab = driver.WaitForElement("ClassicDialogTab_" + index, TimeSpan.FromSeconds(3));
+        if (tab?.Patterns.SelectionItem.IsSupported != true)
+        {
+            return false;
+        }
+
+        try
+        {
+            tab.Patterns.SelectionItem.Pattern.Select();
+            return WaitUntil(
+                () => driver.WaitForElement("ClassicDialogTab_" + index, TimeSpan.FromMilliseconds(100))?
+                    .Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true,
+                TimeSpan.FromSeconds(3));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static bool HasActionConnectCommand(EditingDriver driver)
@@ -272,7 +418,7 @@ public sealed class ServicesConnectPropertiesTests
     }
 
     private static bool IsReadOperation(string operation) =>
-        operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus";
+        operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus" or "QueryServiceFailureActions" or "EnumDependentServices";
 
     private static bool IsWriteOperation(ServicesJournalCall call) => !IsReadOperation(call.Operation);
 }
