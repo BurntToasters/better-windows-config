@@ -164,6 +164,21 @@ rectangle, and it is taken only after the area is verified:
 
 A capture never raises, topmosts or activates a window except for that single re-assert.
 
+### DPI-virtualized screen coordinates
+
+`GetWindowRect`, `WindowFromPoint`, and `CopyFromScreen` must use the same physical-pixel coordinate basis. If
+PerMonitorV2 is prepared only in a class initializer, a test or cleanup can run on another thread: the rectangle and
+ownership probes can then be virtualized while the screen copy uses physical pixels. A displaced crop is not evidence
+that the app window was captured, even when the sampled points happen to land inside it.
+
+- Intended: every test thread prepares PerMonitorV2, and each capture re-establishes and verifies it before measuring
+  `GetWindowRect`, probing ownership, or copying screen pixels. If the context cannot be verified, capture is not
+  judged and no PNG is written.
+- `HarnessTests.ScreenshotHelperWritesAPng` launches the published Hub, pairs its Services row's UIA bounds with a
+  PerMonitorV2 `GetWindowRect`, then deliberately switches to an unaware thread context before capture. It checks that
+  the capture used the physical rectangle and that the saved image's dimensions and mapped UIA row agree with it. Run
+  this case on a scaled monitor for the regression check. A mismatched or unverified area fails closed.
+
 Writing a screenshot is not a pass or fail claim about the product. Every "screenshot written"
 check is a `Note` that names the path, and the PNG stays as an artifact under
 `artifacts/e2e/visual` or `artifacts/e2e/screenshots`. `HarnessTests` still checks the capture helper

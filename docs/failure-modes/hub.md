@@ -518,7 +518,24 @@ not-configured message in the dark palette. The loopback update checks
 run in light only. Release builds with `-p:Platform=ARM64` must have zero
 warnings. Run the checks with:
 
+| ID | Failure | Required result | Artifact-based E2E check |
+|----|---------|-----------------|--------------------------|
+| HV1 | A foreign popup briefly covers the Hub during the main-window capture, and the test sends an empty path to a pixel reader | Before capture, the test parks the pointer in the Hub's bottom status surface and waits for hover UI to settle. The existing capture ownership check still rejects foreign coverage and records its diagnostic. An empty path becomes a failed screenshot assertion and the pixel checks are skipped; no foreign window is hidden, closed, or ignored | `Hub_DarkTheme_MainWindowCapture` (`hub.main.dark.capture`, `hub.capture.notjudged`, `harness.foreign-foreground`) |
+| HV2 | A DPI-virtualized `GetWindowRect` is mixed with physical screen pixels, so the saved crop starts outside the visible Hub | The capture thread establishes and verifies PerMonitorV2 before reading the window rectangle, checking ownership, and copying pixels. The Hub geometry case pairs UIA bounds with the physical Win32 rectangle and checks the saved PNG on a scaled monitor. An unverifiable coordinate context makes capture inconclusive and writes no image | `HarnessTests.ScreenshotHelperWritesAPng` (`harness.screenshot`, `harness.screenshot.dpi`) |
+
+
 ```
 node scripts/dotnet-build.js --rid win-arm64 --flavor e2e
 node scripts/test-e2e.js --rid win-arm64 --flavor e2e --filter Hub
 ```
+
+## Third tool: Services (0.3.0)
+
+Written before the Hub E2E and catalog changes, per AGENTS.md. The Hub still renders the one `ToolCatalog.Tools` list in order;
+Services is the third row, uses the `BwcServices.exe` icon at run time, and launches that exe from the publish folder.
+
+| ID | Failure | Required result | Artifact-based E2E check |
+|----|---------|-----------------|--------------------------|
+| HS1 | Services is missing from the Hub or appears in the wrong order | The Hub shows Registry Editor, Local Group Policy Editor, then Services. The Services row has its display name, description, and installed status; its icon is visible in light and dark captures | `Hub_ListsThreeToolsInCatalogOrder` (`hub.rows.order`, `hub.rows.services.name`, `.description`, `.status`); light/dark capture (`hub.main.*.icon.services`) |
+| HS2 | The Services row launches another tool or no process | Enter on the Services row starts a new `BwcServices` process from the publish directory and finds its Services window; the test closes only that child process | `Hub_LaunchesServicesFromItsRow` (`hub.services.toolRow`, `.enter.precondition`, `.process`, `.window`, `.title`, `.hubClosed`) |
+| HS3 | Services is installed but shown as absent | The row reports `Installed` when `BwcServices.exe` is beside the Hub | `Hub_ListsThreeToolsInCatalogOrder` (`hub.rows.services.status`) |

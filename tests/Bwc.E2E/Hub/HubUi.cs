@@ -182,6 +182,15 @@ internal static class HubUi
     /// <summary>Brings a Hub window to the foreground through the guard. A foreign foreground is re-asserted.</summary>
     public static bool ForceForeground(IntPtr hwnd, TimeSpan timeout) => ForegroundGuard.Ensure(hwnd, "gui.foreground.hub", timeout);
 
+    /// <summary>Moves the pointer onto the neutral bottom surface of this test-owned Hub window.</summary>
+    public static void ParkPointerForCapture(IntPtr hwnd)
+    {
+        Rectangle frame = CaptureFrameRect(hwnd);
+        var point = new Point(frame.Left + (frame.Width / 2), frame.Bottom - 6);
+        Mouse.MoveTo(point);
+        E2EResults.Note("hub.capture.pointer", "Parked pointer inside the Hub status surface at " + point + ".");
+    }
+
     /// <summary>
     /// Names the foreground window, its process, and whether a Registry Editor process is still running. The text goes
     /// into the run record, so a failed About open shows which window held the focus.
@@ -403,8 +412,12 @@ internal static class HubUi
     /// screen copy (WindowCapture), so a window above it makes the capture not judged, and nothing is raised for the
     /// capture. Returns the path written.
     /// </summary>
-    public static string CaptureWindow(IntPtr hwnd, string path)
+    public static string CaptureWindow(IntPtr hwnd, string path) => CaptureWindow(hwnd, path, out _);
+
+    /// <summary>Saves a visible-frame capture and returns the reason when ownership checks refuse it.</summary>
+    public static string CaptureWindow(IntPtr hwnd, string path, out string diagnostic)
     {
+        diagnostic = string.Empty;
         Rectangle rect = CaptureFrameRect(hwnd);
         int width = rect.Width;
         int height = rect.Height;
@@ -421,8 +434,9 @@ internal static class HubUi
         }
         catch (WindowCapture.NotJudgedException ex)
         {
-            // An artifact, not a check: a covered window is a note and no file is claimed.
-            E2EResults.Note("hub.capture.notjudged", $"{Path.GetFileName(path)}: {ex.Message}");
+            // Keep the reason for the caller's failed screenshot assertion; do not claim an image was written.
+            diagnostic = Path.GetFileName(path) + ": " + ex.Message;
+            E2EResults.Note("hub.capture.notjudged", diagnostic);
             return string.Empty;
         }
 

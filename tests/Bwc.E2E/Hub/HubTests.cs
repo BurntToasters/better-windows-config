@@ -36,6 +36,8 @@ public sealed class HubTests
     private const string RegeditProcessName = "BwcRegedit";
     private const string GpeditTitle = "Local Group Policy Editor";
     private const string GpeditProcessName = "BwcGpedit";
+    private const string ServicesTitle = "Services";
+    private const string ServicesProcessName = "BwcServices";
     private const string UpdateProcessName = "BwcUpdate";
     private const string HelperExeName = "BwcUpdate.exe";
     private const string HubProcessName = "BetterWindowsConfig";
@@ -51,6 +53,7 @@ public sealed class HubTests
     private const string InstallScope = "hub-install";
     private const string ElevatedGateScope = "hub-elevated-gate";
     private const string GpeditLaunchScope = "hub-gpedit-launch";
+    private const string ServicesLaunchScope = "hub-services-launch";
     private const string RefuseScope = "hub-refuse";
     private const string MigrateScope = "hub-migrate";
     private const string KeepOffScope = "hub-keepoff";
@@ -103,15 +106,6 @@ public sealed class HubTests
     private static readonly Regex FullCommitPattern = new("[0-9a-fA-F]{40}", RegexOptions.CultureInvariant);
 
     private static int _checkStart;
-
-    [ClassInitialize]
-    public static void ClassInitialize(TestContext testContext)
-    {
-        _ = testContext;
-
-        // Window rectangles and screen captures are only exact in a per-monitor DPI aware process.
-        ControlTestSupport.PrepareDpi();
-    }
 
     [TestMethod]
     [TestCategory("Hub")]
@@ -216,13 +210,39 @@ public sealed class HubTests
     }
 
     /// <summary>
-    /// The Hub renders ToolCatalog.Tools in catalog order and keeps no second list. Both tools are listed, the Registry
-    /// Editor first and the Local Group Policy Editor second, each row with its display name, its description and the
-    /// Installed status (docs/failure-modes/gpedit-scaffold.md, Hub and catalog).
+    /// The Hub starts the Services console from its row. Enter must launch a new BwcServices process from the publish
+    /// folder and show the Services window without asking for elevation or touching the Service Control Manager.
     /// </summary>
     [TestMethod]
     [TestCategory("Hub")]
-    public void Hub_ListsBothToolsInCatalogOrder()
+    public void Hub_LaunchesServicesFromItsRow()
+    {
+        _checkStart = E2EResults.CheckCount;
+        var config = GuiGate.Config;
+        EnsureExecutables(config);
+
+        using var hub = new AppSession(config, config.HubExePath, environment: Environment(config, ServicesLaunchScope, null));
+        E2EResults.CurrentSession = hub;
+
+        AutomationElement? row = WaitFor(hub, "ToolRow_services");
+        E2EResults.Record("hub.services.toolRow", row is not null, row is null ? "ToolRow_services was not found." : "ToolRow_services was found.");
+        if (row is not null)
+        {
+            VerifyToolLaunchWithEnter(hub, row, ServicesTool(config));
+        }
+
+        hub.Close();
+        E2EResults.Record("hub.services.hubClosed", !IsRunning(hub.ProcessId), $"Hub pid {hub.ProcessId} was closed by the test.");
+        AssertNoFailures("Hub Services launch checks");
+    }
+
+    /// <summary>
+    /// Hub renders ToolCatalog.Tools in order; all three tools appear, with Services third.
+    /// Each row has a name, description, and installed status (docs/failure-modes/gpedit-scaffold.md, Hub and catalog).
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Hub")]
+    public void Hub_ListsThreeToolsInCatalogOrder()
     {
         _checkStart = E2EResults.CheckCount;
         var config = GuiGate.Config;
@@ -235,9 +255,9 @@ public sealed class HubTests
         E2EResults.Record("hub.rows.list", toolList is not null, toolList is null ? "ToolList was not found." : "ToolList was found.");
 
         // Full row ids: a bare "regedit" literal reads as a launch of the classic tool to the registry-writer scan.
-        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit" }.Select(row => row["ToolRow_".Length..]).ToArray();
-        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor" };
-        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy." };
+        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services" }.Select(row => row["ToolRow_".Length..]).ToArray();
+        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services" };
+        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services." };
         List<AutomationElement> rows = new();
         if (toolList is not null)
         {
@@ -1153,7 +1173,14 @@ public sealed class HubTests
         E2EResults.CurrentSession = hub;
         using var automation = new UIA3Automation();
 
-        string mainCapture = CaptureMain(hub, "main-light.png");
+        (string mainCapture, string captureDiagnostic) = CaptureMain(hub, "main-light.png");
+        if (!RecordMainCapture("hub.main.light.capture", mainCapture, captureDiagnostic))
+        {
+            hub.Close();
+            AssertNoFailures("Hub light theme checks");
+            return;
+        }
+
         CheckToolIcons(hub, automation, mainCapture, "hub.main.light.icon");
         double lightBrightness = HubUi.AverageBrightness(mainCapture);
         E2EResults.Record(
@@ -1573,7 +1600,14 @@ public sealed class HubTests
         E2EResults.CurrentSession = hub;
         using var automation = new UIA3Automation();
 
-        string capture = CaptureMain(hub, "main-dark.png");
+        (string capture, string captureDiagnostic) = CaptureMain(hub, "main-dark.png");
+        if (!RecordMainCapture("hub.main.dark.capture", capture, captureDiagnostic))
+        {
+            hub.Close();
+            AssertNoFailures("Hub dark theme checks");
+            return;
+        }
+
         CheckToolIcons(hub, automation, capture, "hub.main.dark.icon");
         double brightness = HubUi.AverageBrightness(capture);
         E2EResults.Record(
@@ -1634,6 +1668,8 @@ public sealed class HubTests
     private static LaunchTool RegeditTool(E2EConfig config) => new("hub.regedit", RegeditProcessName, config.RegeditExePath, RegeditTitle);
 
     private static LaunchTool GpeditTool(E2EConfig config) => new("hub.gpedit", GpeditProcessName, config.GpeditExePath, GpeditTitle);
+
+    private static LaunchTool ServicesTool(E2EConfig config) => new("hub.services", ServicesProcessName, config.ServicesExePath, ServicesTitle);
 
     /// <summary>True when the process runs the publish folder's Registry Editor and started after this run began.</summary>
     private static bool IsRunOwnedRegedit(Process process, E2EConfig config) =>
@@ -2366,6 +2402,7 @@ public sealed class HubTests
         {
             (AutomationId: "ToolIcon_regedit", Name: "Registry Editor"),
             (AutomationId: "ToolIcon_gpedit", Name: "Local Group Policy Editor"),
+            (AutomationId: "ToolIcon_services", Name: "Services"),
         };
         if (string.IsNullOrWhiteSpace(capturePath) || !File.Exists(capturePath))
         {
@@ -2425,14 +2462,29 @@ public sealed class HubTests
         }
     }
 
-    private static string CaptureMain(AppSession hub, string fileName)
+    private static (string Path, string Diagnostic) CaptureMain(AppSession hub, string fileName)
     {
         string path = Path.Combine(HubUi.VisualDir(GuiGate.Config), fileName);
         _ = HubUi.Foreground(hub.MainHwnd, TimeSpan.FromSeconds(3));
+        HubUi.ParkPointerForCapture(hub.MainHwnd);
         Thread.Sleep(750);
-        string saved = HubUi.CaptureWindow(hub.MainHwnd, path);
+        string saved = HubUi.CaptureWindow(hub.MainHwnd, path, out string diagnostic);
         E2EResults.Note("hub.capture." + Path.GetFileNameWithoutExtension(fileName), saved);
-        return saved;
+        return (saved, diagnostic);
+    }
+
+    private static bool RecordMainCapture(string checkId, string capture, string diagnostic)
+    {
+        bool saved = !string.IsNullOrWhiteSpace(capture) && File.Exists(capture);
+        string notes = saved
+            ? "Saved the main window capture " + Path.GetFileName(capture) + "."
+            : "The main window capture was rejected or not written; pixel checks were skipped.";
+        if (!saved && !string.IsNullOrWhiteSpace(diagnostic))
+        {
+            notes += " " + diagnostic;
+        }
+
+        return E2EResults.Record(checkId, saved, notes);
     }
 
     /// <summary>
@@ -2567,6 +2619,7 @@ public sealed class HubTests
         try
         {
             config.EnsureExecutablesExist();
+            config.EnsureServicesExecutableExists();
             E2EResults.Note("hub.publish.executables", config.PublishDir);
         }
         catch (FileNotFoundException ex)
