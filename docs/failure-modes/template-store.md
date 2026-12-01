@@ -218,3 +218,14 @@ remain in force.
 Regression coverage uses real private temporary stores and current-user ACL rules. The repeatable result artifact is
 `artifacts/template-store-recovery/template-results.json`; it records operation results and relative file paths without
 using the machine's system template folder.
+
+## K. Policy test scratch roots
+
+The policy tests create their own template and store roots under the test output folder or the user's temp folder. These
+roots are fixtures, not product data roots, but the normal import and cleanup entry points validate the data-root ACL
+before writing. A fixture that inherits write access for `BUILTIN\Users` is refused by design; do not weaken product
+validation to make a test fixture work.
+
+| ID | Case | Risk | Handling |
+| --- | --- | --- | --- |
+| K1 | A test-owned template or store sandbox root inherits write access for `BUILTIN\Users` | `TemplateImport.Import` refuses the fixture before the test reaches its import or cleanup assertion | Create each test-owned root with `ProtectedAcl.ForCurrentUser().NewSecurity()` at creation. Keep the unsafe-parent refusal cases so the production guard stays covered. The regression checks the fixture root with the same ACL helper, then imports and removes a template through `TemplateImport`. |

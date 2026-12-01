@@ -46,6 +46,26 @@ public sealed class TemplateStoreDataRootTests
     }
 
     [TestMethod]
+    public void Import_UsesTheProtectedFixtureRootAndRemovesThroughTheNormalEntry()
+    {
+        using var box = new TemplateStoreSandbox();
+        var fixtureRoot = new DirectoryInfo(box.Root).GetAccessControl();
+        Assert.IsTrue(fixtureRoot.AreAccessRulesProtected, "The fixture data root must not inherit its access list.");
+        Assert.IsNull(box.Acl.Inspect(fixtureRoot), "The fixture root must satisfy the same rules used by the writer.");
+
+        var source = box.AddTemplate(box.Folder("src"), "Imp", "T.Imp");
+        var importer = box.Importer();
+        var imported = importer.Import(source);
+        Assert.IsTrue(imported.Imported, string.Join("; ", imported.Problems.Select(problem => problem.Detail)));
+        Assert.AreEqual(TemplateStoreStatus.Ready, box.Sources().InspectStore().Status);
+
+        var removed = importer.Remove("T.Imp");
+        Assert.IsTrue(removed.Removed, string.Join("; ", removed.Problems.Select(problem => problem.Detail)));
+        Assert.IsFalse(File.Exists(Path.Combine(box.StoreFolder, "Imp.admx")));
+        Assert.IsFalse(File.Exists(Path.Combine(box.StoreFolder, "en-US", "Imp.adml")));
+    }
+
+    [TestMethod]
     public void EnsureStore_RefusesADataRootThatIsAJunction_AndCreatesNothingThroughIt()
     {
         var (box, root, store) = NewBox();
