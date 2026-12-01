@@ -1,5 +1,7 @@
 namespace Bwc.Scm;
 
+using Bwc.Scm.Native;
+
 /// <summary>The only public implementation of the service-manager contract.</summary>
 public sealed class ServiceManager : IServiceManager
 {
@@ -26,7 +28,21 @@ public sealed class ServiceManager : IServiceManager
             : new DenyAllScmWritePolicy();
         _operationRunner = new Operations.ServiceOperationRunner(clock);
     }
+
+    /// <summary>Creates a local native manager limited to the current E2E service-name sandbox.</summary>
+    public static ServiceManager OpenLocalNativeForE2E(string runId) =>
+        new(null, new SandboxScmWritePolicy(runId), new NativeScmBackend(null));
+#else
+    /// <summary>Creates a native manager using only the caller's current Windows permissions.</summary>
+    public ServiceManager(string? computerName = null, IScmWritePolicy? writePolicy = null)
+        : this(computerName, writePolicy ?? new ShippingScmWritePolicy(), new NativeScmBackend(computerName))
+    {
+    }
 #endif
+
+    /// <summary>Opens the local SCM for reads and fixes the write policy to deny every mutation.</summary>
+    public static ServiceManager OpenLocalReadOnly() =>
+        new(null, new DenyAllScmWritePolicy(), new NativeScmBackend(null));
 
     /// <summary>
     /// Internal injection point for the native backend added by the elevated SCM piece.
@@ -138,7 +154,7 @@ public sealed class ServiceManager : IServiceManager
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(change.Actions);
-        if (change.Actions.Any(action => !Enum.IsDefined(action.Kind) || action.Delay < TimeSpan.Zero)
+        if (change.Actions.Any(action => action is null || !Enum.IsDefined(action.Kind) || action.Delay < TimeSpan.Zero)
             || change.ResetPeriod < TimeSpan.Zero)
         {
             throw new ArgumentException("Recovery configuration contains an invalid action or duration.", nameof(change));

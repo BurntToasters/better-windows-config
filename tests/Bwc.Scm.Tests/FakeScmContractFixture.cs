@@ -123,6 +123,16 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
 
     public static FakeScmContractFixture CreateWithRawSeed(string seed) => new(".", CreateRunId(), seed);
 
+    public static FakeScmContractFixture CreateWithOwnRestartAction()
+    {
+        string runId = CreateRunId();
+        string seed = BuildSeed(runId).Replace(
+            "\"kind\":\"RestartService\"",
+            "\"kind\":\"OwnRestart\"",
+            StringComparison.Ordinal);
+        return new FakeScmContractFixture(".", runId, seed);
+    }
+
     public static FakeScmContractFixture CreateWithWrongNumericKind()
     {
         string runId = CreateRunId();

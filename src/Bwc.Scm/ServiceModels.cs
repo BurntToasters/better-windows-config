@@ -53,6 +53,7 @@ public enum ServiceRecoveryActionKind
     RestartService,
     RebootComputer,
     RunCommand,
+    OwnRestart = 4,
 }
 
 public sealed record ServiceRecord(
@@ -134,6 +135,20 @@ public sealed record ServiceAccountChange(
     ReadOnlyMemory<char> Password,
     bool? InteractWithDesktop = null)
 {
+    /// <summary>False preserves the existing password; true treats even an empty value as explicit.</summary>
+    public bool PasswordIsSpecified { get; init; } = true;
+
+    public static ServiceAccountChange WithoutPasswordChange(
+        string accountName,
+        bool? interactWithDesktop = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountName);
+        return new ServiceAccountChange(accountName, ReadOnlyMemory<char>.Empty, interactWithDesktop)
+        {
+            PasswordIsSpecified = false,
+        };
+    }
+
     public override string ToString() => $"{nameof(ServiceAccountChange)} {{ AccountName = {AccountName}, Password = [redacted] }}";
 
     public void Deconstruct(out string AccountName, out ReadOnlyMemory<char> Password)

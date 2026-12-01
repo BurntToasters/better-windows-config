@@ -9,7 +9,8 @@ pending work. Results belong to the computer and request that produced them.
 ## Service records and errors
 
 The service name identifies a service within its computer. The display name is for the UI.
-Enumeration returns snapshots. Status includes state, accepted controls, checkpoint, wait
+Enumeration returns snapshots of Win32 services and excludes kernel and file-system drivers.
+Status includes state, accepted controls, checkpoint, wait
 hint, and exit codes. Configuration includes the executable path, account, dependencies,
 description, start mode, delayed start, and trigger information. Recovery configuration
 preserves the ordered actions, reset period, command, reboot message, and failure flag.
@@ -29,6 +30,13 @@ Shipping calls run with the caller's Windows permissions. A denied operation ret
 own error. DenyAll refuses every write. The E2E sandbox accepts only local services owned
 by its current run and refuses granting account rights. Only the native writer may issue
 SCM mutations. Account passwords must never enter settings, errors, test seeds, or journals.
+
+An account change distinguishes an unspecified password from an empty password through
+`PasswordIsSpecified`. False means that the existing password is unchanged; an explicitly empty
+value means no password. Managed and virtual service accounts require a null native password.
+Built-in accounts that do not need a password use the documented no-password form. Native recovery
+action type 4 is retained as `OwnRestart` when it is read from Windows and is not a selectable new UI
+action.
 
 ## Verification
 

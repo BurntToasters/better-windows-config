@@ -157,6 +157,16 @@ public sealed class FakeScmContractTests : ScmContractTests
     }
 
     [TestMethod]
+    public void FakeProjection_PreservesNativeOnlyOwnRestartRecoveryAction()
+    {
+        using FakeScmContractFixture fixture = FakeScmContractFixture.CreateWithOwnRestartAction();
+
+        ServiceRecoveryConfiguration recovery = fixture.Manager.GetRecoveryConfiguration(fixture.RunningServiceName);
+
+        Assert.AreEqual(ServiceRecoveryActionKind.OwnRestart, recovery.Actions[0].Kind);
+    }
+
+    [TestMethod]
     public void Manager_RejectsInvalidNamesBeforeJournalOrBackendDispatch()
     {
         using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
