@@ -216,9 +216,8 @@ internal static class ServicesAppearanceEditClipping
         int backgroundLeft = bounds.Left + (bounds.Width * 7 / 8);
         var backgroundArea = Rectangle.FromLTRB(backgroundLeft, inner.Top, inner.Right, inner.Bottom);
         double background = AverageLuminance(image, backgroundArea);
-        int lowerStart = Math.Max(inner.Top, bounds.Top + (bounds.Height * 2 / 3));
         int visibleInk = 0;
-        int lowerInk = 0;
+        int firstInkY = -1;
         int lastInkY = -1;
         for (int y = inner.Top; y < inner.Bottom; y++)
         {
@@ -227,8 +226,26 @@ internal static class ServicesAppearanceEditClipping
                 if (Math.Abs(Luminance(image.GetPixel(x, y)) - background) >= 18)
                 {
                     visibleInk++;
+                    if (firstInkY < 0)
+                    {
+                        firstInkY = y;
+                    }
+
                     lastInkY = y;
-                    if (y >= lowerStart)
+                }
+            }
+        }
+
+        int lowerInk = 0;
+        if (firstInkY >= 0)
+        {
+            int textBandHeight = lastInkY - firstInkY + 1;
+            int lowerStart = firstInkY + (textBandHeight * 2 / 3);
+            for (int y = lowerStart; y <= lastInkY; y++)
+            {
+                for (int x = inner.Left; x < inner.Right; x++)
+                {
+                    if (Math.Abs(Luminance(image.GetPixel(x, y)) - background) >= 18)
                     {
                         lowerInk++;
                     }
