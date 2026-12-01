@@ -48,8 +48,17 @@ Taskpads, Favorites, the action pane, and New Window from Here fall outside the 
 
 ## Live oracle session
 
-The safe observation boundary is tracked in `docs/failure-modes/oracle-services-session.md`. Its
-executable selftest uses a sandbox backend and does not claim live parity. Group L reads one already
-open Services console and records its five UI Automation headers, Win32 list/header counts and UIA
-list tree without starting or controlling MMC. Group E remains blocked until it is bound through the
-protected C5 fixture adapter. `capture --list` reports that status and does not count E as measured.
+Open one local `services.msc` window and leave the service list visible. Run the following from an
+interactive PowerShell at the repository root. When prompted, open one service's Properties sheet
+in that console and press Enter in PowerShell. Close the sheet with Cancel after capture.
+
+```powershell
+dotnet run --project tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj -c Release -p:Platform=x64 -- services capture --groups L,E,P
+```
+
+Group L records the five UI Automation column headers and Win32 row and header counts. The
+Properties observation records recognized tabs, the selected tab and structural metadata for
+its controls. Each run writes a separate JSON file under `artifacts/oracle/services/live/`.
+The fixture-dependent behavior for E, P, M, A and C remains unmeasured. The standalone observer
+leaves service state and Windows account rights untouched. The [session failure modes](../failure-modes/oracle-services-session.md)
+describe capture limits and the sandbox selftest.
