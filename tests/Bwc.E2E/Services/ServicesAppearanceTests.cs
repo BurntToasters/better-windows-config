@@ -70,11 +70,21 @@ public sealed class ServicesAppearanceTests
             textScale: variant.TextScale);
         using var driver = new EditingDriver(run.Session);
         bool selected = run.SelectService(displayName);
-        bool opened = selected && ServicesPropertiesTests.OpenPropertiesFromContextMenu(run, driver, displayName);
+        bool foreground = selected && run.Session.EnsureForeground(TimeSpan.FromSeconds(3));
+        AutomationElement? selectedRow = foreground
+            ? run.Session.Find(ServicesRun.ListId)?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+                .FirstOrDefault(row => string.Equals(row.Name, displayName, StringComparison.Ordinal))
+            : null;
+        bool rowStillSelected = selectedRow?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true
+            && string.Equals(run.SelectedServiceName(), displayName, StringComparison.Ordinal);
+        bool invoked = rowStillSelected
+            && selectedRow?.Patterns.Invoke.IsSupported == true
+            && driver.Invoke(selectedRow.AutomationId ?? string.Empty);
+        bool opened = invoked && driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(5)) is not null;
         E2EResults.Record(
             $"services.appearance.{variant.Id}.sheet-opened",
             opened && driver.IsForegroundOwnedDialog(),
-            $"Local synthetic fixture selected={selected}, Properties sheet opened and owns the foreground={opened && driver.IsForegroundOwnedDialog()}, theme={variant.Theme}, text scale={variant.TextScale ?? "system"}.");
+            $"Local synthetic fixture selected={selected}, foregrounded={foreground}, current row retained selection={rowStillSelected}, row Invoke={invoked}, Properties sheet opened and owns the foreground={opened && driver.IsForegroundOwnedDialog()}, theme={variant.Theme}, text scale={variant.TextScale ?? "system"}.");
 
         try
         {

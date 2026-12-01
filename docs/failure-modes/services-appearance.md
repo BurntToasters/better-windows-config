@@ -11,6 +11,7 @@ overrides apply only to launched E2E processes; the test does not change Windows
 | The existing 1.5 text-scale layout clips labels or frame controls. | Launch an isolated Light E2E session with `BWC_E2E_TEXT_SCALE=1.5`; repeat the same four-page visibility, contrast, and capture checks without changing the machine text-size setting. |
 | A disabled checkbox label becomes unreadable in Light or Dark mode. | Keep the checkbox semantically disabled, but apply subdued opacity to its glyph and mark rather than the whole control root. Leave the label on the theme-aware text brush and retain the existing pixel-contrast threshold. |
 | Appearance checks accidentally interact with or mutate real services, or leave a dirty sheet open. | Seed one synthetic local service in the E2E fake, use no service commands or edit controls, assert the journal contains only local read operations, and always close an opened Properties sheet with Cancel. |
+| Appearance inspection is coupled to a flaky physical context-menu click. | Select the seeded row and invoke its UI Automation row action after foregrounding Services. Keep physical double-click and context-menu input exclusively in the dedicated Properties route tests, which verify readiness before clicking. |
 
 Acceptance: `ServicesAppearanceTests` records a full sheet image and contrast result for General, Log On, Recovery, and
 Dependencies under Light, Dark, and Light with 1.5 text scale. Image IDs name the variant and page so each result is

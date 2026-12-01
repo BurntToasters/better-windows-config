@@ -858,36 +858,7 @@ public sealed class ServicesPropertiesTests
 
     private static bool OpenProperties(ServicesRun run, EditingDriver driver, string serviceName)
     {
-        EnsureDetailView(run, driver);
-        System.Drawing.Point point = SelectVisibleNameCell(run, serviceName, "Properties double-click");
-        if (!run.Session.EnsureForeground(TimeSpan.FromSeconds(3)))
-        {
-            throw new InvalidOperationException("The Services window was not foreground immediately before the Properties double-click.");
-        }
-
-        IntPtr foregroundBefore = Win32.GetForegroundWindow();
-        if (Win32.RootWindowOf(foregroundBefore) != run.Session.MainHwnd)
-        {
-            throw new InvalidOperationException(
-                $"The Services window did not own the foreground immediately before the Properties double-click; " +
-                $"foreground=0x{foregroundBefore.ToInt64():X} '{Win32.TitleOf(foregroundBefore)}' class='{Win32.ClassNameOf(foregroundBefore)}', " +
-                $"root=0x{Win32.RootWindowOf(foregroundBefore).ToInt64():X}, main=0x{run.Session.MainHwnd.ToInt64():X}.");
-        }
-
-        IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
-        IntPtr hitRoot = Win32.RootWindowOf(hit);
-        if (hitRoot != run.Session.MainHwnd)
-        {
-            if (Win32.GetWindowRect(run.Session.MainHwnd, out Win32.NativeRect window))
-            {
-                throw new InvalidOperationException(
-                    $"The verified physical Name-cell point is not over the Services window before Properties double-click: " +
-                    $"point=({point.X},{point.Y}), hit=0x{hit.ToInt64():X} '{Win32.TitleOf(hit)}' class='{Win32.ClassNameOf(hit)}', " +
-                    $"hit root=0x{hitRoot.ToInt64():X}, main rect=({window.Left},{window.Top},{window.Right},{window.Bottom}), " +
-                    $"main=0x{run.Session.MainHwnd.ToInt64():X}.");
-            }
-        }
-
+        System.Drawing.Point point = PreparePhysicalNameCell(run, driver, serviceName, "Properties double-click", out IntPtr foregroundBefore);
         Mouse.DoubleClick(point);
         bool opened = driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(5)) is not null;
         if (!opened || !driver.IsForegroundOwnedDialog())
@@ -909,8 +880,7 @@ public sealed class ServicesPropertiesTests
 
     internal static bool OpenPropertiesFromContextMenu(ServicesRun run, EditingDriver driver, string serviceName)
     {
-        EnsureDetailView(run, driver);
-        System.Drawing.Point point = SelectVisibleNameCell(run, serviceName, "Properties context menu");
+        System.Drawing.Point point = PreparePhysicalNameCell(run, driver, serviceName, "Properties context menu", out _);
         Mouse.RightClick(point);
         bool commandVisible = driver.WaitForElement("ContextMenuCommand_62009", TimeSpan.FromSeconds(3)) is not null;
         if (!commandVisible || !driver.Invoke("ContextMenuCommand_62009"))
@@ -927,72 +897,123 @@ public sealed class ServicesPropertiesTests
         return true;
     }
 
-    private static System.Drawing.Point SelectVisibleNameCell(ServicesRun run, string serviceName, string action)
+    private static System.Drawing.Point PreparePhysicalNameCell(
+        ServicesRun run,
+        EditingDriver driver,
+        string serviceName,
+        string action,
+        out IntPtr foregroundBefore)
     {
-        AutomationElement? row = null;
-        bool rowFound = WaitUntil(
-            () => (row = FindVisibleNameRow(run, serviceName)) is not null,
-            TimeSpan.FromSeconds(3));
-        if (!rowFound || row is null)
-        {
-            AutomationElement? list = run.Session.Find(ServicesRun.ListId);
-            AutomationElement[] rows = list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem)) ?? [];
-            string names = string.Join(", ", rows.Select((item, index) =>
-            {
-                string cell = list?.Patterns.Grid.PatternOrDefault?.GetItem(index, 0)?.Name ?? string.Empty;
-                return $"row='{item.Name}', name-cell='{cell}'";
-            }));
-            throw new InvalidOperationException(
-                $"The service row '{serviceName}' was not present before physical {action}. " +
-                $"List={list?.BoundingRectangle}, rows=[{names}].");
-        }
-
+        EnsureDetailView(run, driver);
+        foregroundBefore = IntPtr.Zero;
         if (!run.SelectService(serviceName))
         {
-            throw new InvalidOperationException(
-                $"The service row '{serviceName}' was visible but UI Automation could not select it before physical {action}. " +
-                $"Row={row.BoundingRectangle}, selected='{run.SelectedServiceName()}'.");
+            throw new InvalidOperationException($"Could not select '{serviceName}' before physical {action}.");
         }
 
-        row = FindVisibleNameRow(run, serviceName);
-        if (row is null)
-        {
-            throw new InvalidOperationException(
-                $"The selected service row '{serviceName}' disappeared before physical {action}; selected='{run.SelectedServiceName()}'.");
-        }
-
-        System.Drawing.Rectangle? pointBounds = VisibleNameCellBounds(run, row);
-        if (!pointBounds.HasValue || pointBounds.Value.Width < 8 || pointBounds.Value.Height < 6)
-        {
-            throw new InvalidOperationException(
-                $"The service row '{serviceName}' had no visible Name-cell click area before physical {action}. " +
-                $"Row={row.BoundingRectangle}, list={run.Session.Find(ServicesRun.ListId)?.BoundingRectangle}, " +
-                $"header={run.Session.Find("ConsoleListHeader_name")?.BoundingRectangle}.");
-        }
-
-        System.Drawing.Rectangle visibleBounds = pointBounds.Value;
-        var point = new System.Drawing.Point(
-            visibleBounds.Left + visibleBounds.Width / 2,
-            visibleBounds.Top + visibleBounds.Height / 2);
         if (!run.Session.EnsureForeground(TimeSpan.FromSeconds(3)))
         {
-            IntPtr foreground = Win32.GetForegroundWindow();
-            throw new InvalidOperationException(
-                $"The Services window could not be brought to the foreground before physical {action}; " +
-                $"foreground=0x{foreground.ToInt64():X}, main=0x{run.Session.MainHwnd.ToInt64():X}.");
+            throw new InvalidOperationException($"The Services main window could not be foregrounded before physical {action}.");
         }
 
-        bool selected = row.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true
-            && string.Equals(run.SelectedServiceName(), serviceName, StringComparison.OrdinalIgnoreCase);
-        if (!selected)
+        if (!IsServicesForeground(run, out foregroundBefore))
         {
             throw new InvalidOperationException(
-                $"UIA selection was not retained before physical {action}; expected='{serviceName}', selected='{run.SelectedServiceName()}', " +
-                $"point=({point.X},{point.Y}), cell={visibleBounds}.");
+                $"The Services main HWND did not own the foreground before physical {action}; " +
+                $"foreground=0x{foregroundBefore.ToInt64():X}, main=0x{run.Session.MainHwnd.ToInt64():X}.");
+        }
+
+        System.Drawing.Rectangle? previousCellBounds = null;
+        int stableSamples = 0;
+        bool geometrySettled = WaitUntil(() =>
+        {
+            if (!IsServicesForeground(run, out _))
+            {
+                stableSamples = 0;
+                return false;
+            }
+
+            AutomationElement? row = FindVisibleNameRow(run, serviceName);
+            System.Drawing.Rectangle? cellBounds = row is null ? null : VisibleNameCellBounds(run, row);
+            if (!IsTargetSelected(run, row, serviceName)
+                || !cellBounds.HasValue || cellBounds.Value.Width < 8 || cellBounds.Value.Height < 6)
+            {
+                stableSamples = 0;
+                return false;
+            }
+
+            if (previousCellBounds == cellBounds)
+            {
+                stableSamples++;
+            }
+            else
+            {
+                previousCellBounds = cellBounds;
+                stableSamples = 1;
+            }
+
+            return stableSamples >= 2;
+        }, TimeSpan.FromSeconds(3));
+
+        if (!geometrySettled)
+        {
+            throw new InvalidOperationException(
+                $"The selected row and visible Name-cell geometry did not settle before physical {action}; " +
+                $"selected='{run.SelectedServiceName()}', cell={previousCellBounds}.");
+        }
+
+        // Reacquire the row and cell only after foreground and geometry have settled.
+        AutomationElement? row = FindVisibleNameRow(run, serviceName);
+        if (row is null)
+        {
+            throw new InvalidOperationException($"The selected service row '{serviceName}' disappeared before physical {action}.");
+        }
+
+        System.Drawing.Rectangle? currentBounds = VisibleNameCellBounds(run, row);
+        if (!IsTargetSelected(run, row, serviceName)
+            || !currentBounds.HasValue
+            || !previousCellBounds.HasValue
+            || currentBounds.Value != previousCellBounds.Value)
+        {
+            throw new InvalidOperationException(
+                $"The selected target or Name-cell geometry changed before physical {action}; " +
+                $"expected='{serviceName}', selected='{run.SelectedServiceName()}', stable={previousCellBounds}, current={currentBounds}.");
+        }
+
+        if (!IsServicesForeground(run, out _))
+        {
+            throw new InvalidOperationException($"The Services main HWND lost the foreground before physical {action}.");
+        }
+
+        System.Drawing.Point point = new(
+            currentBounds.Value.Left + currentBounds.Value.Width / 2,
+            currentBounds.Value.Top + currentBounds.Value.Height / 2);
+        IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
+        IntPtr hitRoot = Win32.RootWindowOf(hit);
+        if (hit == IntPtr.Zero
+            || hitRoot != run.Session.MainHwnd
+            || Win32.ProcessIdOf(hitRoot) != unchecked((uint)run.Session.ProcessId))
+        {
+            throw new InvalidOperationException(
+                $"The verified Name-cell point does not belong to the Services app before physical {action}; " +
+                $"point=({point.X},{point.Y}), hit=0x{hit.ToInt64():X}, root=0x{hitRoot.ToInt64():X}, " +
+                $"main=0x{run.Session.MainHwnd.ToInt64():X}.");
         }
 
         return point;
     }
+
+    private static bool IsServicesForeground(ServicesRun run, out IntPtr foreground)
+    {
+        foreground = Win32.GetForegroundWindow();
+        return foreground != IntPtr.Zero
+            && Win32.ProcessIdOf(foreground) == unchecked((uint)run.Session.ProcessId)
+            && Win32.RootWindowOf(foreground) == run.Session.MainHwnd;
+    }
+
+    private static bool IsTargetSelected(ServicesRun run, AutomationElement? row, string serviceName) =>
+        row?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true
+        && string.Equals(run.SelectedServiceName(), serviceName, StringComparison.OrdinalIgnoreCase);
 
     private static AutomationElement? FindVisibleNameRow(ServicesRun run, string displayName)
     {
