@@ -507,12 +507,44 @@ public sealed class ServicesPropertiesTests
                     () => driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false,
                     TimeSpan.FromSeconds(5));
 
+            int writesBeforeAbandonedDraft = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+            bool draftAccountSelected = localSystemApplied && SelectRadio(driver, "ServicesLogOnThisAccount");
+            bool abandonedPasswordEntered = draftAccountSelected
+                && TypePassword(driver, "ServicesLogOnPassword", password, out _);
+            bool returnedToLocalSystem = abandonedPasswordEntered && SelectRadio(driver, "ServicesLogOnLocalSystem");
+            bool abandonedPasswordFieldsDisabled = returnedToLocalSystem
+                && driver.WaitForElement("ServicesLogOnPassword")?.IsEnabled == false
+                && driver.WaitForElement("ServicesLogOnConfirmPassword")?.IsEnabled == false;
+            bool abandonedDraftCleared = returnedToLocalSystem && WaitUntil(
+                () => driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false
+                    && sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBeforeAbandonedDraft,
+                TimeSpan.FromSeconds(3));
+            int writesAfterAbandonedDraft = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+            bool localSystemInteractionChanged = abandonedDraftCleared
+                && SetToggled(driver.WaitForElement("ServicesLogOnInteractDesktop"), false);
+            bool localSystemApplyInvoked = localSystemInteractionChanged && driver.Invoke("ServicesPropertySheetApply");
+            bool localSystemInteractionApplied = localSystemApplyInvoked && WaitUntil(
+                () => driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false
+                    && sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBeforeAbandonedDraft + 1,
+                TimeSpan.FromSeconds(5));
+            bool localSystemPasswordError = localSystemApplyInvoked
+                && WaitForOwnedForegroundMessage(driver, "ServicesPropertiesErrorText", TimeSpan.FromMilliseconds(200));
+            bool localSystemAppliedWithoutPasswordError = localSystemApplyInvoked && !localSystemPasswordError;
+            bool unexpectedLocalSystemErrorDismissed = localSystemPasswordError
+                && DismissNestedMessage(driver, "ServicesPropertiesErrorText");
+            E2EResults.Record(
+                "services.properties.logon-abandoned-password-cleared-on-local-system",
+                writesBeforeAbandonedDraft == 1 && returnedToLocalSystem && abandonedPasswordFieldsDisabled && abandonedDraftCleared && localSystemInteractionChanged
+                    && localSystemInteractionApplied && localSystemAppliedWithoutPasswordError,
+                $"Draft password entered/Local System restored={abandonedPasswordEntered}/{returnedToLocalSystem}, fields disabled={abandonedPasswordFieldsDisabled}, Apply disabled and writes unchanged={abandonedDraftCleared}, later checkbox Apply completed without a password error={localSystemInteractionApplied}/{localSystemAppliedWithoutPasswordError}, writes before/after draft={writesBeforeAbandonedDraft}/{writesAfterAbandonedDraft}, unexpected error dismissed for follow-up={unexpectedLocalSystemErrorDismissed}.");
+
             bool thisAccountSelected = SelectRadio(driver, "ServicesLogOnThisAccount");
             bool accountEntered = driver.SetText("ServicesLogOnAccount", accountName);
             string logOnPageScreenshot = E2EResults.CaptureScreenshot("services.properties.logon-page-before-secret-input", run.Session);
             bool passwordEntered = TypePassword(driver, "ServicesLogOnPassword", password, out string passwordInputEvidence);
             bool passwordMasked = PasswordIsMasked(driver.WaitForElement("ServicesLogOnPassword"), password, out string passwordMaskEvidence);
             bool confirmationIsPassword = driver.WaitForElement("ServicesLogOnConfirmPassword")?.Properties.IsPassword.ValueOrDefault == true;
+            int writesBeforeMismatch = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
             bool mismatchApply = driver.Invoke("ServicesPropertySheetApply");
             bool mismatchMessage = WaitForOwnedForegroundMessage(driver, "ServicesPropertiesErrorText", TimeSpan.FromSeconds(5));
             int writesAfterMismatch = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
@@ -573,12 +605,12 @@ public sealed class ServicesPropertiesTests
                 "services.properties.logon-validation-secrecy-and-rights",
                 selectedPage && localSystemSelected && desktopEnabled && localSystemApplied
                     && thisAccountSelected && accountEntered && passwordEntered && passwordMasked && confirmationIsPassword
-                    && mismatchApply && mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty && mismatchDismissed
+                    && mismatchApply && mismatchMessage && writesBeforeMismatch == 2 && writesAfterMismatch == 2 && applyRemainsDirty && mismatchDismissed
                     && passwordReentered && confirmationEntered && accountApply && restartMessage && restartDismissed && logonRightMessage && rightMessageDismissed
-                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightPopupOwned && rightErrorTextPresent
+                    && configurationWrites == 3 && rightGrantAttempts == 0 && rightPopupOwned && rightErrorTextPresent
                     && rightFailureIsSpecific && rightSuccessNotShown
                     && rightErrorHasNoCredential && noCredentialData,
-                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} (owned/nonempty={rightPopupOwned}/{rightErrorTextPresent}; {rightPopupEvidence}; refusal text/code={rightFailureIsSpecific}; success popup absent={rightSuccessNotShown}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
+                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesBeforeMismatch == 2 && writesAfterMismatch == 2 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} (owned/nonempty={rightPopupOwned}/{rightErrorTextPresent}; {rightPopupEvidence}; refusal text/code={rightFailureIsSpecific}; success popup absent={rightSuccessNotShown}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), writes before/after mismatch/final={writesBeforeMismatch}/{writesAfterMismatch}/{configurationWrites}, backend right grants={rightGrantAttempts}, credential-free journal={noCredentialData}.");
 
             bool browsed = rightMessageDismissed && driver.Invoke("ServicesLogOnBrowse");
             bool browsePrompt = browsed && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;

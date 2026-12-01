@@ -121,11 +121,11 @@ internal sealed class ServicePropertiesLogOnPage
         {
             string selectedAccount = SelectedAccount();
             bool selectedInteract = _localSystem.IsChecked == true && _interactWithDesktop.IsChecked == true;
+            bool thisAccountSelected = _thisAccount.IsChecked == true;
             return _validationFailed
                 || !AccountEquals(selectedAccount, _initialAccount)
                 || selectedInteract != _initialInteractWithDesktop
-                || _password.Password.Length > 0
-                || _confirmation.Password.Length > 0;
+                || (thisAccountSelected && (_password.Password.Length > 0 || _confirmation.Password.Length > 0));
         }
     }
 
@@ -147,8 +147,9 @@ internal sealed class ServicePropertiesLogOnPage
             return await RejectAsync(ServicePropertiesStrings.Get("LogOnInvalidAccount"));
         }
 
-        string password = _password.Password;
-        string confirmation = _confirmation.Password;
+        bool thisAccountSelected = _thisAccount.IsChecked == true;
+        string password = thisAccountSelected ? _password.Password : string.Empty;
+        string confirmation = thisAccountSelected ? _confirmation.Password : string.Empty;
         if (!string.Equals(password, confirmation, StringComparison.Ordinal))
         {
             return await RejectAsync(ServicePropertiesStrings.Get("LogOnPasswordsMismatch"));
@@ -246,6 +247,11 @@ internal sealed class ServicePropertiesLogOnPage
 
     private void OnAccountModeChanged()
     {
+        if (_localSystem.IsChecked == true)
+        {
+            ClearPasswords();
+        }
+
         _validationFailed = false;
         UpdateEnablement();
         OnEdited();
