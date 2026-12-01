@@ -135,3 +135,45 @@ around a native API. The access boundary is also enforced in code: one internal 
 private construction ticket, and policy evaluation in the sole `ServiceManager`. The checker
 self-test and source review cover the known API families; the future fake and elevated contract
 suite verify behavior without granting logon rights or touching arbitrary services.
+
+## F. E2E fake and operation evidence
+
+- **F1. E2E fake leaks into shipping code.** The fake backend, seed loader, journal writer, sandbox
+  policy, and E2E construction seams exist only in the `BWC_E2E` compilation. Shipping cannot select
+  the fake through environment variables, reflection-friendly public factories, or a fallback path.
+- **F2. A malformed seed is partly trusted.** The E2E seed is parsed as one document. If it is
+  malformed, invalid, or cannot be read, the fake exposes an empty service set and all writes are
+  denied; it does not retain a valid prefix, continue with defaults, or fall through to a real SCM.
+- **F3. Fake data crosses a target or run boundary.** Seeded remote-computer data is visible only to
+  a manager explicitly constructed for that target. Sandbox writes require the current run's full
+  service-name pattern and local-computer target; similarly prefixed names, another run, invalid
+  suffixes, and non-ASCII digits do not dispatch.
+- **F4. Journal or projection retains a credential.** The journal records observable operation
+  inputs and results without password characters, credential-bearing request objects, or seed
+  internals. Configuration projections never contain a password, and rendering account-change
+  input for diagnostics redacts it.
+- **F5. Journal output is not repeatable evidence.** Each fake call is one complete JSON-lines record;
+  concurrent calls cannot interleave records. If the journal cannot accept a record, the fake does
+  not execute that operation, so a successful mutation cannot be missing from its evidence.
+- **F6. A rejected write reaches the fake backend.** `ServiceManager` validates identities and
+  observes cancellation, then evaluates policy before backend dispatch. A policy denial preserves
+  its own operation and access-denied code and has no fake journal entry or state change.
+- **F7. A timed-out or cancelled operation is reported as success.** The runner distinguishes target
+  convergence, timeout, and cancellation. A cancelled accepted control is not claimed to be undone;
+  restart reports a failed or cancelled Stop phase before attempting Start. Until BEH-001 is
+  captured, the operation cap is a provisional two minutes, the fallback wait hint is one second,
+  and the wait-hint/10 poll interval is clamped to 50 ms through one second. These values are not
+  classic-parity claims and must be replaced or confirmed by the live capture.
+- **F8. Shared contract tests encode a fake's fixture values.** Assertions about status,
+  configuration, accepted controls, recovery actions, and dependency names come from the fixture contract. The same
+  inherited suite can then validate the E2E fake and a safely staged real service without assuming
+  a particular account, executable path, desktop bit, or recovery setup.
+- **F9. A wrong JSON value kind escapes fail-closed seed loading.** Numeric fields are checked for
+  JSON number kind before numeric conversion. A string, boolean, object, or array where a number is
+  required invalidates the entire seed, exposes no services, and selects DenyAll.
+- **F10. Concurrent fake controls both accept the same initial state.** Each backend action is
+  serialized together with its journal append and status refresh. Poll delays remain outside that
+  lock, and cancellation is rechecked before dispatch after waiting for the lock.
+- **F11. Shipping metadata hides an E2E string from the isolation check.** The ship-flavor check
+  searches the compiled assembly as UTF-8 and UTF-16LE, which covers ordinary strings and .NET's
+  UTF-16 user-string metadata.
