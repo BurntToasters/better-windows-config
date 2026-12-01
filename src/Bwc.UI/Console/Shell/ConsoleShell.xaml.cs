@@ -446,6 +446,7 @@ public sealed partial class ConsoleShell : UserControl
         foreach (MenuBarItem item in MenuBarRoot.Items.OfType<MenuBarItem>())
         {
             item.Height = MenuBarHeight;
+            ClassicMenuMetrics.FitBarItemContent(item);
             item.FontSize = DenseMetrics.FontSize;
             item.FontFamily = DenseMetrics.FontFamily;
             double width = ClassicMenuMetrics.BarItemWidthDip(item.Title, scale);

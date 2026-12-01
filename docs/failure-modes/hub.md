@@ -474,6 +474,7 @@ plus padding and frame, and the paragraph grows in height instead.
 | HW1 | The paragraph has no maximum width, so the window is wider than its text needs | A dialog wider than the screen, the text on one line | `hub.update.available.width`: the Update Available window is no wider than 420 DIP plus padding and frame, at the window's DPI |
 | HW2 | The bound is set, but the paragraph is clipped or overlaps the controls below it instead of growing | Cut-off text, or text drawn over the notes link | `hub.update.available.wrap`: the paragraph is taller than its explicit lines at one notes-link height each (the notes link is one line of the same font), so a wrapped line adds height. `hub.update.available.fits`: the paragraph lies inside the window and ends above the notes link |
 | HW3 | The About paragraph has no maximum width | A wide About window | `hub.about.width`: the About window is no wider than 420 DIP plus padding and frame, at the window's DPI |
+| HW4 | A saved window height from a smaller Windows text size is restored at a larger one, so the list shows a clipped header and part of one row | Header text cut at the top, the second tool hidden | `ApplyDefaultSizeIfNone` grows a restored, not maximized window to the header plus every row; it never shrinks it or changes its width. Checked by hand at the real 150% setting (`artifacts/e2e/visual/text-scale-real/BetterWindowsConfig-150.png`); the E2E text-scale override starts the Hub without saved bounds |
 
 ## Verification
 

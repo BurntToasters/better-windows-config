@@ -129,9 +129,31 @@ from the rounded-unit model by more than the tolerance also fails.
 registry, and does not change glyph growth. XAML text still follows the real setting. Glyph growth at the real setting
 is checked by hand at 150, 200, and 225 percent.
 
+## Menus, console tabs, and the Hub at the real 150 percent setting
+
+The real setting grew the glyphs, and four sizes did not follow. Each now follows the factor, and each is checked at the
+E2E override (no glyph growth happens there, so the checks cover the layout only).
+
+| Element | Failure at 150 percent | Fix | E2E check |
+| --- | --- | --- | --- |
+| Menu item widths, all three apps (`ClassicMenuMetrics.BarItemWidthDip`) | Labels overlap ("File EditViewFavoriteHelp"). The width comes from GDI in the system menu font, which the text size does not change. | The measured text and its padding are multiplied by the factor. At 1.0 the result is unchanged. | `registry.menuBar.items` (each top-level item 1.5 times the default, within 1 px) |
+| Menu item content button (`ClassicMenuMetrics.FitBarItemContent`) | Labels clipped at the top and the bottom. The shared template pins `ContentButton` to `BwcMenuBarHeight` (19 DIP) in `Themes/Dense.xaml`. | The button is set to Auto at each template load, so it fills the item. The item height already follows the factor. `Dense.xaml` is not edited. | none (visual at real 150 percent) |
+| Hub menu bar (`MainWindow.Menus.cs`) | The bar kept its style height of 19 DIP, so the 29 DIP items overflowed it and the list top was covered. | The bar height is set from `DenseMetrics.MenuBarHeight`. | `hub.menuBar` (1.5 times the default, within 1 px) |
+| Console tabs, Extended 69 and Standard 68 (`ConsoleExtendedMetrics`) | Labels truncated to "Extend..." and "Stand...". The widths were fixed and captured once. | Both widths are multiplied by the factor, rounded once, and each tab re-reads its width on `DenseMetrics.Changed`. | `gpedit.tab.extended`, `gpedit.tab.standard` |
+| Hub list header (`MainWindow.xaml.cs`, height from `DenseMetrics.HeaderHeight`) | Header text clipped, and the window showed one of two rows. The header height was right, but the bar above it overlapped it (see the Hub menu bar row). | The header is named so UI Automation can measure it. Its height already scales. | `hub.header` (1.5 times the default, within 1 px) |
+| Hub minimum window height (`MainWindow.xaml.cs` `MinimumHeight`, 160) | A fixed minimum did not grow with the text. | Multiplied by the factor, rounded once. | none (read in code) |
+
+Not changed, with the reason:
+- The Registry Editor shell has no status bar, so there is nothing to scale.
+- The popup (flyout) item widths are measured with GDI, as the bar items were, and are not scaled. A popup label at the real
+  150 percent setting can still be wider than its item. This is the next thing to check by eye.
+
 ## Known gaps
 
 - A dialog that is open when the factor changes keeps its size. The dialog caches its metrics at creation and its minimum
   size for the last DPI. Reopen the dialog to see the new size.
 - The system change path (`TextScaleFactorChanged`) is not covered by E2E. Only the launch-time override is.
 - The ship scan does not cover `BWC_E2E_TEXT_SCALE` (see above).
+- The Hub sets its menu bar, list header, and rows when it starts (and its menu on rasterization change). A text size change
+  while the Hub is open is not applied to its list until it restarts.
+- The popup item widths, and the tab and menu checks at the real setting, are verified by eye, not by E2E.

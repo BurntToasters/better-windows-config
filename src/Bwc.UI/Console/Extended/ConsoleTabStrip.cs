@@ -29,8 +29,8 @@ public sealed class ConsoleTabStrip : UserControl
         AutomationProperties.SetName(this, ConsoleStrings.Get("ConsoleExtendedTabsName"));
         IsTabStop = false;
 
-        _extended = new ConsoleTabItem(this, ConsoleViewTab.Extended, ConsoleStrings.Get("ConsoleExtendedTabExtended"), ConsoleExtendedMetrics.ExtendedTabWidth);
-        _standard = new ConsoleTabItem(this, ConsoleViewTab.Standard, ConsoleStrings.Get("ConsoleExtendedTabStandard"), ConsoleExtendedMetrics.StandardTabWidth);
+        _extended = new ConsoleTabItem(this, ConsoleViewTab.Extended, ConsoleStrings.Get("ConsoleExtendedTabExtended"), () => ConsoleExtendedMetrics.ExtendedTabWidth);
+        _standard = new ConsoleTabItem(this, ConsoleViewTab.Standard, ConsoleStrings.Get("ConsoleExtendedTabStandard"), () => ConsoleExtendedMetrics.StandardTabWidth);
         _row.Orientation = Orientation.Horizontal;
         _row.HorizontalAlignment = HorizontalAlignment.Left;
         _row.Children.Add(_extended);
@@ -169,13 +169,16 @@ public sealed class ConsoleTabItem : UserControl
     private readonly Border _box = new();
     private readonly TextBlock _label = new();
 
-    internal ConsoleTabItem(ConsoleTabStrip owner, ConsoleViewTab tab, string label, double width)
+    private readonly Func<double> _widthDip;
+
+    internal ConsoleTabItem(ConsoleTabStrip owner, ConsoleViewTab tab, string label, Func<double> widthDip)
     {
         _owner = owner;
         Tab = tab;
         Label = label;
         IsTabStop = false;
-        Width = width;
+        _widthDip = widthDip;
+        Width = widthDip();
         HorizontalAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetAutomationId(this, "ConsoleExtendedTab_" + tab);
         AutomationProperties.SetName(this, label);
@@ -215,6 +218,7 @@ public sealed class ConsoleTabItem : UserControl
     {
         _label.FontSize = DenseMetrics.FontSize;
         _label.FontFamily = DenseMetrics.FontFamily;
+        Width = _widthDip();
         Height = ConsoleExtendedMetrics.TabHeight;
     }
 

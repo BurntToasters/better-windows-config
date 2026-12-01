@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
+using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 
 namespace Bwc.UI.Menu;
 
@@ -61,8 +64,10 @@ public static class ClassicMenuMetrics
                 return 0;
             }
 
+            // The GDI width is in the system menu font, which the Windows text size does not change. The XAML label
+            // grows with the text size, so the measured width and its padding grow by the same factor.
             int paddingPxPerSide = (int)Math.Round(BarItemPaddingDip * scale, MidpointRounding.AwayFromZero);
-            return (size.cx + (2 * paddingPxPerSide)) / scale;
+            return ((size.cx + (2 * paddingPxPerSide)) * BwcTextScale.Factor) / scale;
         }
         finally
         {
@@ -77,6 +82,48 @@ public static class ClassicMenuMetrics
             }
 
             _ = DeleteDC(dc);
+        }
+    }
+
+    /// <summary>
+    /// Lets the content button of a top-level bar item fill the item. The shared item template pins that button to the
+    /// one-line bar height (BwcMenuBarHeight in Themes/Dense.xaml), so a label taller than 19 DIP is clipped at the top and
+    /// the bottom whatever the item height is. The button is set to Auto, so it stretches to the item, and the item height
+    /// already follows the text scale. The fix runs on each template load, so it also covers a template built later.
+    /// </summary>
+    public static void FitBarItemContent(MenuBarItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        item.Loaded -= OnBarItemLoaded;
+        item.Loaded += OnBarItemLoaded;
+        if (item.IsLoaded)
+        {
+            FitContentButtons(item);
+        }
+    }
+
+    private static void OnBarItemLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuBarItem item)
+        {
+            FitContentButtons(item);
+        }
+    }
+
+    private static void FitContentButtons(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int index = 0; index < count; index++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, index);
+            if (child is FrameworkElement { Name: "ContentButton" } button)
+            {
+                button.Height = double.NaN;
+            }
+            else
+            {
+                FitContentButtons(child);
+            }
         }
     }
 

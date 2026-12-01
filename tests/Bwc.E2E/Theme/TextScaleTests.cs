@@ -41,6 +41,9 @@ public sealed class TextScaleTests
     private const string ListRow0 = "ListRow_0";
     private const string GpeditListRow0 = "ConsoleListRow_0";
     private const string GpeditStatusBarId = "StatusBar";
+    private const string GpeditExtendedTabId = "ConsoleExtendedTab_Extended";
+    private const string GpeditStandardTabId = "ConsoleExtendedTab_Standard";
+    private const string HubHeaderId = "ToolListHeader";
     private const string DialogRootId = "DialogRoot";
     private const int MenuEdit = 513;
     private const int MenuEditFind = 662;
@@ -86,6 +89,7 @@ public sealed class TextScaleTests
         CheckDip("registry.150.header", scaled.Header, Scaled(HeaderDip), scaled.Dpi, "list header at 1.5");
 
         CheckFind(scaled.Dpi, defaults, scaled);
+        CheckScaledWidths("registry.menuBar.items", defaults.MenuWidths, scaled.MenuWidths);
 
         WriteJson(
             visualDir,
@@ -135,6 +139,8 @@ public sealed class TextScaleTests
         CheckDip("gpedit.150.row", scaled.Row, Scaled(GpeditRowDip), scaled.Dpi, "Local Group Policy Editor list row at 1.5");
         CheckScaledPixels("gpedit.menuBar", defaults.MenuBar, scaled.MenuBar, "Local Group Policy Editor menu bar");
         CheckScaledPixels("gpedit.statusBar", defaults.StatusBar, scaled.StatusBar, "Local Group Policy Editor status bar");
+        CheckScaledPixels("gpedit.tab.extended", defaults.TabExtended, scaled.TabExtended, "Extended tab width");
+        CheckScaledPixels("gpedit.tab.standard", defaults.TabStandard, scaled.TabStandard, "Standard tab width");
 
         WriteJson(
             visualDir,
@@ -146,6 +152,79 @@ public sealed class TextScaleTests
                 ["scaled"] = scaled.ToDictionary(),
             });
         AssertNoFailures(checkStart, "Local Group Policy Editor text scale checks failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Theme")]
+    [TestCategory("E2EOnly")]
+    public void TextScale_E2EOnly_HubHeaderAndMenuBarFollowTheFactor()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        config.EnsureExecutablesExist();
+        string visualDir = PrepareVisualDir(config);
+
+        HubMeasure defaults = MeasureHub(config, "text-scale-hub-default", scaleValue: null, visualDir: null);
+        HubMeasure scaled = MeasureHub(config, "text-scale-hub-150", ScaledValue, visualDir);
+
+        CheckScaledPixels("hub.menuBar", defaults.MenuBar, scaled.MenuBar, "Hub menu bar");
+        CheckScaledPixels("hub.header", defaults.Header, scaled.Header, "Hub list header");
+
+        WriteJson(
+            visualDir,
+            "text-scale-hub-measurements.json",
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["factorOverride"] = ScaledValue,
+                ["default"] = defaults.ToDictionary(),
+                ["scaled"] = scaled.ToDictionary(),
+            });
+        AssertNoFailures(checkStart, "Hub text scale checks failed");
+    }
+
+    private static HubMeasure MeasureHub(E2EConfig config, string scope, string? scaleValue, string? visualDir)
+    {
+        // The Hub reads <data root>\hub\settings.json at launch. The startup update check is turned off so no first-run
+        // dialog covers the main window, as the Hub tests do.
+        string dataRoot = config.DataRootFor(scope);
+        string settingsDir = Path.Combine(dataRoot, "hub");
+        Directory.CreateDirectory(settingsDir);
+        File.WriteAllText(Path.Combine(settingsDir, "settings.json"), "{\n  \"CheckForUpdatesOnStartup\": false,\n  \"SettingsVersion\": 2\n}");
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+        };
+        if (scaleValue is not null)
+        {
+            environment[TextScaleVariable] = scaleValue;
+        }
+
+        string label = scaleValue is null ? "default" : scaleValue;
+        using var session = new AppSession(config, config.HubExePath, environment: environment);
+        _ = session.WaitForElement(HubHeaderId);
+        uint dpi = ControlTestSupport.WindowDpi(session);
+        double header = ControlTestSupport.HeightOf(session.Find(HubHeaderId));
+        AutomationElement? menu = session.Window.FindFirstDescendant(cf => cf.ByControlType(ControlType.MenuBar));
+        double menuBar = ControlTestSupport.HeightOf(menu);
+        string screenshot = visualDir is null
+            ? string.Empty
+            : WindowCapture.SaveArtifact("text-scale.hub." + label, session.MainHwnd, Path.Combine(visualDir, "hub-" + label + ".png"));
+        return new HubMeasure(scaleValue, dpi, header, menuBar, screenshot);
+    }
+
+    private static double WidthOf(AutomationElement? element) => element is null ? 0 : element.BoundingRectangle.Width;
+
+    private sealed record HubMeasure(string? ScaleValue, uint Dpi, double Header, double MenuBar, string Screenshot)
+    {
+        public Dictionary<string, object?> ToDictionary() => new(StringComparer.Ordinal)
+        {
+            ["scaleValue"] = ScaleValue,
+            ["dpi"] = Dpi,
+            ["headerPx"] = Header,
+            ["menuBarPx"] = MenuBar,
+            ["screenshot"] = Screenshot,
+        };
     }
 
     /// <summary>Rounds a DIP value the way DenseMetrics does at factor 1.5: once, away from zero.</summary>
@@ -272,9 +351,14 @@ public sealed class TextScaleTests
         double tree = ControlTestSupport.HeightOf(FirstTreeRow(session));
         double list = ControlTestSupport.HeightOf(session.Find(ListRow0));
         double header = ControlTestSupport.HeightOf(session.Find(ListHeaderId));
+        // Only the top-level items of the menu bar, not the other menu items the window may expose.
+        double[] menuWidths = session.Find("MenuBarRoot")?
+            .FindAllChildren(cf => cf.ByControlType(ControlType.MenuItem))
+            .Select(item => (double)item.BoundingRectangle.Width)
+            .ToArray() ?? Array.Empty<double>();
         (int findWidth, int findHeight) = MeasureFind(session, label, visualDir);
 
-        return new RegistryMeasure(scaleValue, dpi, tree, list, header, findWidth, findHeight, screenshot);
+        return new RegistryMeasure(scaleValue, dpi, tree, list, header, findWidth, findHeight, menuWidths, screenshot);
     }
 
     /// <summary>Opens Edit > Find, reads the client size of the dialog in physical pixels, saves it, and closes it.</summary>
@@ -319,10 +403,12 @@ public sealed class TextScaleTests
             AutomationElement? menu = run.Shell.Session.Window.FindFirstDescendant(cf => cf.ByControlType(ControlType.MenuBar));
             double menuBar = ControlTestSupport.HeightOf(menu);
             double statusBar = ControlTestSupport.HeightOf(run.Shell.Find(GpeditStatusBarId));
+            double tabExtended = WidthOf(run.Shell.Find(GpeditExtendedTabId));
+            double tabStandard = WidthOf(run.Shell.Find(GpeditStandardTabId));
             string screenshot = visualDir is null
                 ? string.Empty
                 : WindowCapture.SaveArtifact("text-scale.gpedit." + label, hwnd, Path.Combine(visualDir, "gpedit-" + label + ".png"));
-            return new GroupPolicyMeasure(scaleValue, dpi, row, menuBar, statusBar, screenshot);
+            return new GroupPolicyMeasure(scaleValue, dpi, row, menuBar, statusBar, tabExtended, tabStandard, screenshot);
         }
         finally
         {
@@ -381,6 +467,22 @@ public sealed class TextScaleTests
 
     private static void WriteJson(string visualDir, string fileName, Dictionary<string, object?> values) =>
         File.WriteAllText(Path.Combine(visualDir, fileName), JsonSerializer.Serialize(values, new JsonSerializerOptions { WriteIndented = true }));
+
+    /// <summary>
+    /// Each top-level menu item must be as wide at 1.5 as its default width times 1.5, within one pixel. The item count
+    /// must match, so a missing item fails the check.
+    /// </summary>
+    private static void CheckScaledWidths(string id, double[] defaults, double[] scaled)
+    {
+        bool sameCount = defaults.Length > 0 && defaults.Length == scaled.Length;
+        bool pass = sameCount && defaults.Zip(scaled).All(pair => Math.Abs(pair.Second - (pair.First * Factor)) <= 1);
+        string defaultText = string.Join(", ", defaults.Select(w => w.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)));
+        string scaledText = string.Join(", ", scaled.Select(w => w.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)));
+        E2EResults.Record(
+            id,
+            pass,
+            $"Top-level menu item widths: default [{defaultText}] px, at 1.5 [{scaledText}] px; each must be the default times 1.5 within 1 px.");
+    }
 
     /// <summary>A scaled measured height must equal the default measured height times 1.5, within one pixel.</summary>
     private static void CheckScaledPixels(string id, double defaultPx, double scaledPx, string what)
@@ -463,6 +565,7 @@ public sealed class TextScaleTests
         double Header,
         int FindWidth,
         int FindHeight,
+        double[] MenuWidths,
         string Screenshot)
     {
         public Dictionary<string, object?> ToDictionary() => new(StringComparer.Ordinal)
@@ -473,6 +576,7 @@ public sealed class TextScaleTests
             ["listRowPx"] = List,
             ["headerPx"] = Header,
             ["findClientPx"] = new[] { FindWidth, FindHeight },
+            ["menuItemWidthsPx"] = MenuWidths,
             ["screenshot"] = Screenshot,
         };
     }
@@ -483,6 +587,8 @@ public sealed class TextScaleTests
         double Row,
         double MenuBar,
         double StatusBar,
+        double TabExtended,
+        double TabStandard,
         string Screenshot)
     {
         public Dictionary<string, object?> ToDictionary() => new(StringComparer.Ordinal)
@@ -492,6 +598,8 @@ public sealed class TextScaleTests
             ["listRowPx"] = Row,
             ["menuBarPx"] = MenuBar,
             ["statusBarPx"] = StatusBar,
+            ["extendedTabPx"] = TabExtended,
+            ["standardTabPx"] = TabStandard,
             ["screenshot"] = Screenshot,
         };
     }
