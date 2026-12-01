@@ -27,10 +27,10 @@
     "src/Bwc.UI/Dialogs/Win32Dialog.cs (shipping regions only)"
   ],
   "counts": {
-    "equal": 174,
+    "equal": 186,
     "differs": 0,
     "template": 50,
-    "absent": 1988
+    "absent": 1976
   },
   "strings": [
     {
@@ -79,7 +79,7 @@
     },
     {
       "id": "ServDeps.dll:118",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "ServDeps.dll:10000",
@@ -159,7 +159,7 @@
     },
     {
       "id": "ServDeps.dll.mui:118",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "ServDeps.dll.mui:10000",
@@ -307,19 +307,19 @@
     },
     {
       "id": "filemgmt.dll:120",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:121",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:122",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:123",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:125",
@@ -399,7 +399,7 @@
     },
     {
       "id": "filemgmt.dll:160",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:161",
@@ -1863,19 +1863,19 @@
     },
     {
       "id": "filemgmt.dll.mui:120",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:121",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:122",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:123",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:125",
@@ -1955,7 +1955,7 @@
     },
     {
       "id": "filemgmt.dll.mui:160",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:161",
