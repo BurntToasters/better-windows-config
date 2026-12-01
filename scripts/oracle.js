@@ -188,6 +188,22 @@ function toolPath(project, tfm, name) {
   return path.join(ROOT, dir, "bin", platform, "Release", tfm, `${name}.exe`);
 }
 
+function projectsForSteps(toolName, steps) {
+  if (toolName === "regedit") {
+    return [
+      ...(steps.includes("resources") ? [RESOURCES_PROJECT] : []),
+      ...(steps.some((step) => CAPTURES.includes(step)) ? [CAPTURE_PROJECT] : []),
+    ];
+  }
+
+  if (toolName === "gpedit") {
+    // Keep GPEDIT's established probe build inputs; resources-only still needs only the resource project.
+    return [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
+  }
+
+  return [RESOURCES_PROJECT];
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -210,14 +226,10 @@ function main() {
   const record = { script: SCRIPT, tool: options.tool, startedAt: new Date().toISOString(), platform, steps: [], result: "running" };
   const results = [];
   const finishRun = (exitCode) => finish(record, results, exitCode, tool.runRecord);
+  let regeditCaptureStarted = false;
 
   if (!options.skipBuild) {
-    // regedit builds both projects as before. gpedit builds only what its chosen steps run.
-    const projects =
-      options.tool === "regedit"
-        ? [RESOURCES_PROJECT, CAPTURE_PROJECT]
-        : [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
-    for (const project of projects) {
+    for (const project of projectsForSteps(options.tool, steps)) {
       const build = dotnetBuild(project, platform);
       results.push(build);
       if (build.status !== 0) {
@@ -254,13 +266,16 @@ function main() {
     // in every output, so a non-96 value is visible in the data rather than hidden.
     const outcome = run(captureExe, [step, "--allow-dpi"], `capture ${step}`);
     results.push(outcome);
+    if (options.tool === "regedit" && !outcome.error) {
+      regeditCaptureStarted = true;
+    }
     if (outcome.status !== 0) {
       // Keep going: a failed capture does not stop the others, and the cleanup below still runs.
       console.error(`oracle: step '${step}' failed with status ${outcome.status}`);
     }
   }
 
-  if (options.tool === "regedit") {
+  if (options.tool === "regedit" && regeditCaptureStarted) {
     const cleanup = run(captureExe, ["cleanup"], "cleanup");
     results.push(cleanup);
   }

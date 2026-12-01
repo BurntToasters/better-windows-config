@@ -437,3 +437,20 @@ by coincidence.
 - Tracked parity outputs contain ids, statuses, and counts only; resource text remains in ignored local dumps.
 - `node scripts/check-regedit-strings.js --self-test` runs the CLI over synthetic inputs and writes a repeatable JSON
   result to `artifacts/oracle/string-parity-selftest.json` without launching a GUI or reading Windows resources.
+
+## 25. Static resource dumps start the capture tool
+
+`scripts/oracle.js --only resources` runs the static resource dumper. It must not build the GUI capture project, invoke a
+capture command, or run Regedit cleanup, because no capture has had a chance to create the BWC-Oracle tree. The same
+resource-only rule applies to `--tool gpedit` and `--tool services`.
+
+- For Registry Editor, the resource and capture projects are each built only if selected. Group Policy's probe builds
+  both projects. `--skip-build` suppresses all builds.
+- Registry cleanup runs only after a Regedit capture process was actually started. If that capture exits nonzero or is
+  interrupted, cleanup still runs; a resource-only run, a build failure, and a failed resource dump never run cleanup.
+- The CLI fixture executes a copied `scripts/oracle.js` through its normal entry point while a child-process stub records
+  commands and returns configured statuses. It proves the resources-only build/run plan and the mixed Regedit capture's
+  nonzero-exit cleanup without invoking a real capture executable, registry operation, or GUI. Its artifact is
+  `artifacts/oracle/oracle-selftest.json`.
+- The real `node scripts/oracle.js --only resources` run record must contain only the resource-project build and the
+  `resources` step. This check reads Windows resources only; it does not start the capture project or take the GUI mutex.
