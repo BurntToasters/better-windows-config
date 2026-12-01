@@ -129,6 +129,16 @@ internal sealed class EditingDriver : IDisposable
             callerFile: callerFile,
             callerLine: callerLine);
 
+    internal bool IsForegroundOwnedDialog()
+    {
+        IntPtr foreground = Win32.GetForegroundWindow();
+        return FindElement("DialogRoot") is not null
+            && foreground != IntPtr.Zero
+            && foreground != _session.MainHwnd
+            && Win32.ProcessIdOf(foreground) == unchecked((uint)_session.ProcessId)
+            && Win32.HasOwner(foreground, _session.MainHwnd);
+    }
+
     internal AutomationElement? WaitForElement(
         string automationId,
         TimeSpan? timeout = null,

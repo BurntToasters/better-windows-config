@@ -1,0 +1,291 @@
+using System.Text;
+using Bwc.Core;
+using Bwc.Scm;
+using Bwc.UI.Dialogs;
+using Microsoft.UI.Xaml.Controls;
+using WinRT.Interop;
+
+namespace Bwc.Services.Properties;
+
+internal delegate Task<ServiceStatusRecord?> ServicePropertiesActionRunner(
+    ServicePropertiesAction action,
+    ServiceRecord service,
+    IReadOnlyList<string>? startParameters,
+    nint owner,
+    CancellationToken cancellationToken);
+
+/// <summary>The classic Services Properties sheet, starting with the General page.</summary>
+internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
+{
+    private readonly ServicePropertiesTarget _target;
+    private readonly ServicePropertiesActionRunner _actionRunner;
+    private readonly ServicePropertiesGeneralPage _general;
+    private readonly bool _isRemoteReadOnly;
+    private bool _isActionRunning;
+
+    internal ServicePropertiesSheet(
+        ServicePropertiesTarget target,
+        ServicePropertiesData data,
+        ServicePropertiesActionRunner actionRunner)
+        : base(Definition(data, target.IsRemoteReadOnly))
+    {
+        _target = target ?? throw new ArgumentNullException(nameof(target));
+        ArgumentNullException.ThrowIfNull(data);
+        _actionRunner = actionRunner ?? throw new ArgumentNullException(nameof(actionRunner));
+        if (_target.IsRemoteReadOnly != (_target.ComputerName is not null))
+        {
+            throw new ArgumentException("The Properties target's read-only state must match its computer name.", nameof(target));
+        }
+
+        _isRemoteReadOnly = _target.IsRemoteReadOnly;
+        _general = new ServicePropertiesGeneralPage(this, data, _isRemoteReadOnly);
+    }
+
+    internal bool IsActionRunning => _isActionRunning;
+
+    internal bool IsRemoteReadOnly => _isRemoteReadOnly;
+
+    internal T RequireSheetControl<T>(string automationId)
+        where T : class =>
+        RequireControl<T>(automationId);
+
+    internal void OnStartupTypeChanged() => SetPageDirty(0, _general.HasStartupChange);
+
+    protected override bool OnApplyPage(int pageIndex)
+    {
+        if (_isRemoteReadOnly)
+        {
+            return false;
+        }
+
+        if (pageIndex != 0 || !_general.HasStartupChange)
+        {
+            return true;
+        }
+
+        ServiceStartupChoice? choice = _general.SelectedChoice;
+        if (choice is null || choice.DelayedStart && choice.Mode != ServiceStartMode.Automatic)
+        {
+            ShowScmErrorAsync(ServicePropertiesStrings.Get("InvalidStartupSelection"))
+                .Forget("Services startup validation message");
+            return false;
+        }
+
+        try
+        {
+            var change = new ServiceConfigurationChange(choice.Mode, choice.DelayedStart);
+            Task.Run(() => _target.Manager.ChangeConfiguration(_target.Service.ServiceName, change)).GetAwaiter().GetResult();
+            ServiceConfigurationRecord current = Task.Run(() => _target.Manager.GetConfiguration(_target.Service.ServiceName)).GetAwaiter().GetResult();
+            _general.UpdateConfiguration(current);
+            return true;
+        }
+        catch (ScmException exception)
+        {
+            ShowScmErrorAsync(ServicePropertiesData.ErrorText(exception)).Forget("Services startup apply error");
+            return false;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Bwc.Core.Log.Warn($"Services startup configuration failed ({exception.GetType().Name}).");
+            ShowScmErrorAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"))
+                .Forget("Services startup apply failure");
+            return false;
+        }
+    }
+
+    protected override void OnCommand(int id, string automationId)
+    {
+        if (_isRemoteReadOnly && id is ServicePropertiesGeneralPage.StartButtonId
+            or ServicePropertiesGeneralPage.StopButtonId
+            or ServicePropertiesGeneralPage.PauseButtonId
+            or ServicePropertiesGeneralPage.ResumeButtonId)
+        {
+            return;
+        }
+
+        switch (id)
+        {
+            case ServicePropertiesGeneralPage.StartButtonId:
+                _ = RunActionAsync(ServicePropertiesAction.Start);
+                return;
+            case ServicePropertiesGeneralPage.StopButtonId:
+                _ = RunActionAsync(ServicePropertiesAction.Stop);
+                return;
+            case ServicePropertiesGeneralPage.PauseButtonId:
+                _ = RunActionAsync(ServicePropertiesAction.Pause);
+                return;
+            case ServicePropertiesGeneralPage.ResumeButtonId:
+                _ = RunActionAsync(ServicePropertiesAction.Resume);
+                return;
+            default:
+                base.OnCommand(id, automationId);
+                return;
+        }
+    }
+
+    private static ClassicPropertySheetDefinition Definition(ServicePropertiesData data, bool isRemoteReadOnly)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        string displayName = data.Configuration?.DisplayName ?? data.Service.DisplayName;
+        ClassicDialogDefinition frame = new(
+            ServicePropertiesStrings.Format("PropertiesCaptionFormat", displayName),
+            "Services Properties sheet frame",
+            270,
+            258,
+            [
+                FrameButton(1, "ServicesPropertySheetOk", ServicePropertiesStrings.Get("PropertiesOk"), 102, 239, 50, 14, isDefault: true),
+                FrameButton(2, "ServicesPropertySheetCancel", ServicePropertiesStrings.Get("PropertiesCancel"), 158, 239, 50, 14),
+                FrameButton(ClassicPropertySheet.ApplyButtonId, "ServicesPropertySheetApply", ServicePropertiesStrings.Get("PropertiesApply"), 214, 239, 50, 14, disabled: true),
+            ])
+        {
+            FontFace = ClassicDialogMetrics.TemplateFontFace,
+            FontPointSize = 8,
+        };
+        return new ClassicPropertySheetDefinition(
+            frame,
+            [new ClassicPropertySheetPageDefinition(
+                ServicePropertiesStrings.Get("PropertiesTabGeneral"),
+                ServicePropertiesGeneralPage.Template(data, isRemoteReadOnly),
+                6,
+                18)]);
+    }
+
+    private async Task RunActionAsync(ServicePropertiesAction action)
+    {
+        if (_isActionRunning || _isRemoteReadOnly)
+        {
+            return;
+        }
+
+        _isActionRunning = true;
+        _general.ApplyStatus(_general.Status);
+        using var cancellation = new CancellationTokenSource();
+        try
+        {
+            IReadOnlyList<string>? parameters = action == ServicePropertiesAction.Start
+                ? ParseStartParameters(_general.StartParameters)
+                : null;
+            ServiceStatusRecord? status = await _actionRunner(
+                action,
+                _target.Service,
+                parameters,
+                WindowNative.GetWindowHandle(this),
+                cancellation.Token);
+            _general.ApplyStatus(status);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Bwc.Core.Log.Warn($"Services Properties action failed ({exception.GetType().Name}).");
+            await ShowScmErrorAsync(ServicePropertiesStrings.Get("ActionFailed"));
+        }
+        finally
+        {
+            _isActionRunning = false;
+            _general.ApplyStatus(_general.Status);
+        }
+    }
+
+    private async Task ShowScmErrorAsync(string message)
+    {
+        var dialog = new ClassicMessageBox(
+            ServicePropertiesStrings.Get("ActionErrorCaption"),
+            ServicePropertiesStrings.Format("ActionErrorFormat", message),
+            ClassicMessageIcon.Error,
+            ClassicMessageButtons.Ok,
+            textAutomationId: "ServicesPropertiesErrorText",
+            selectableText: true);
+        _ = await dialog.ShowAsync(WindowNative.GetWindowHandle(this));
+    }
+
+    private static IReadOnlyList<string> ParseStartParameters(string parameters)
+    {
+        var arguments = new List<string>();
+        var argument = new StringBuilder();
+        bool quoted = false;
+        bool started = false;
+        for (int index = 0; index < parameters.Length;)
+        {
+            char current = parameters[index];
+            if (char.IsWhiteSpace(current) && !quoted)
+            {
+                if (started)
+                {
+                    arguments.Add(argument.ToString());
+                    argument.Clear();
+                    started = false;
+                }
+
+                index++;
+                continue;
+            }
+
+            if (current == '\\')
+            {
+                int start = index;
+                while (index < parameters.Length && parameters[index] == '\\')
+                {
+                    index++;
+                }
+
+                int slashes = index - start;
+                if (index < parameters.Length && parameters[index] == '"')
+                {
+                    argument.Append('\\', slashes / 2);
+                    if ((slashes & 1) != 0)
+                    {
+                        argument.Append('"');
+                    }
+                    else
+                    {
+                        quoted = !quoted;
+                    }
+
+                    started = true;
+                    index++;
+                }
+                else
+                {
+                    argument.Append('\\', slashes);
+                    started = true;
+                }
+
+                continue;
+            }
+
+            if (current == '"')
+            {
+                quoted = !quoted;
+                started = true;
+                index++;
+                continue;
+            }
+
+            argument.Append(current);
+            started = true;
+            index++;
+        }
+
+        if (started)
+        {
+            arguments.Add(argument.ToString());
+        }
+
+        return arguments;
+    }
+
+    private static ClassicControlDefinition FrameButton(
+        int id,
+        string automationId,
+        string text,
+        int x,
+        int y,
+        int cx,
+        int cy,
+        bool isDefault = false,
+        bool disabled = false) => new(ClassicControlKind.Button, id, automationId, text, x, y, cx, cy)
+    {
+        IsDefault = isDefault,
+        TabStop = true,
+        Disabled = disabled,
+    };
+}

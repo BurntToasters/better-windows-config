@@ -4,7 +4,7 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="ServicesProgressCaption" xml:space="preserve"><value>Services</value></data>
+  <data name="ServicesProgressCaption" xml:space="preserve"><value>Service Control</value></data>
   <data name="ServicesProgressTitle" xml:space="preserve"><value>Changing service state</value></data>
   <data name="ServicesProgressCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="ServicesProgressStarting" xml:space="preserve"><value>Starting {0}...</value></data>
@@ -12,8 +12,10 @@
   <data name="ServicesProgressPausing" xml:space="preserve"><value>Pausing {0}...</value></data>
   <data name="ServicesProgressResuming" xml:space="preserve"><value>Resuming {0}...</value></data>
   <data name="ServicesProgressRestarting" xml:space="preserve"><value>Restarting {0}...</value></data>
-  <data name="ServicesRestartDependentsPrompt" xml:space="preserve"><value>Restarting this service will also restart these active dependent services after this service starts:&#xA;&#xA;{0}&#xA;&#xA;Do you want to continue?</value></data>
-  <data name="ServicesStopDependentsPrompt" xml:space="preserve"><value>Stopping this service also requires stopping these dependent services first:&#xA;&#xA;{0}&#xA;&#xA;Do you want to continue?</value></data>
+  <data name="ServicesRestartDependentsCaption" xml:space="preserve"><value>Restart Other Services</value></data>
+  <data name="ServicesRestartDependentsPrompt" xml:space="preserve"><value>The following services will also be stopped and restarted after this service starts:&#xA;&#xA;{0}&#xA;&#xA;Do you want to restart these services?</value></data>
+  <data name="ServicesStopDependentsCaption" xml:space="preserve"><value>Stop Other Services</value></data>
+  <data name="ServicesStopDependentsPrompt" xml:space="preserve"><value>The following services will also be stopped first:&#xA;&#xA;{0}&#xA;&#xA;Do you want to stop these services?</value></data>
   <data name="ServicesDependencyCycleMessage" xml:space="preserve"><value>A dependency cycle was found. No service was changed.</value></data>
   <data name="ServicesOperationError" xml:space="preserve"><value>Error {0}: {1}</value></data>
   <data name="ServicesRestartPartialFailure" xml:space="preserve"><value>The restart plan stopped at {0}. One or more services may remain stopped; check each service status.</value></data>

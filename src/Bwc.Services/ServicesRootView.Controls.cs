@@ -15,20 +15,42 @@ public sealed partial class ServicesRootView
     private async Task RunServiceCommandAsync(ServiceCommand command)
     {
         ServiceRowState? selected = SelectedState();
-        if (selected is null || _closed || !_busyServices.Add(selected.Record.ServiceName))
+        if (selected is null || _closed)
         {
             return;
         }
 
         if (!TryGetOwnerHandle(this, out nint owner) || !_modalSlot.TryReserve(() => !_closed))
         {
-            _ = _busyServices.Remove(selected.Record.ServiceName);
             UpdateCommandStates();
             return;
         }
 
+        _ = await RunServiceCommandCoreAsync(command, selected.Record, owner, ownsModalReservation: true, null, CancellationToken.None);
+    }
+
+    private async Task<ServiceStatusRecord?> RunServiceCommandCoreAsync(
+        ServiceCommand command,
+        ServiceRecord service,
+        nint owner,
+        bool ownsModalReservation,
+        IReadOnlyList<string>? startParameters,
+        CancellationToken externalCancellation)
+    {
+        if (_closed || !_modalSlot.IsReserved ||
+            !_busyServices.Add(service.ServiceName))
+        {
+            if (ownsModalReservation)
+            {
+                _ = _modalSlot.Release();
+            }
+
+            UpdateCommandStates();
+            return null;
+        }
+
         UpdateCommandStates();
-        var cancellation = new CancellationTokenSource();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
         ClassicProgressDialog? progress = null;
         Task<bool>? progressCompletion = null;
         string? errorText = null;
@@ -36,9 +58,10 @@ public sealed partial class ServicesRootView
         bool canceled = false;
         bool declined = false;
         var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ServiceStatusRecord? resultingStatus = null;
         try
         {
-            ServiceRowState current = await Task.Run(() => ReadOneService(selected, CancellationToken.None));
+            ServiceRowState current = await Task.Run(() => ReadOneService(service, CancellationToken.None));
             if (!CanRun(command, Capabilities(current)))
             {
                 errorText = ServicesStrings.Controls("ServicesCommandUnavailable");
@@ -82,7 +105,7 @@ public sealed partial class ServicesRootView
                     progressCompletion = progress.ShowAsync(owner);
                     OperationOutcome outcome = await Task.Run(
                         () => ExecuteServiceCommand(current, command, stopPlan, cancellation.Token, attempted, status =>
-                            _ = DispatcherQueue.TryEnqueue(() => progress.SetIndeterminate(status))));
+                            _ = DispatcherQueue.TryEnqueue(() => progress.SetIndeterminate(status)), startParameters));
                     canceled = outcome.Canceled;
                     errorText = outcome.ErrorText;
                     if (canceled)
@@ -124,7 +147,6 @@ public sealed partial class ServicesRootView
                 }
             }
 
-            cancellation.Dispose();
         }
 
         if (errorText is not null && !_closed)
@@ -132,16 +154,38 @@ public sealed partial class ServicesRootView
             await ShowMessageAsync(owner, errorText, errorAutomationId, ClassicMessageIcon.Error);
         }
 
-        _ = _busyServices.Remove(selected.Record.ServiceName);
-        _ = _modalSlot.Release();
+        if (!ownsModalReservation && !_closed)
+        {
+            try
+            {
+                resultingStatus = await Task.Run(() => _serviceManager.GetStatus(service.ServiceName));
+            }
+            catch (ScmException exception)
+            {
+                resultingStatus = null;
+                if (errorText is null)
+                {
+                    await ShowMessageAsync(owner, FormatScmError(exception), "ServicesOperationErrorText", ClassicMessageIcon.Error);
+                }
+            }
+        }
+
+        _ = _busyServices.Remove(service.ServiceName);
+        if (ownsModalReservation)
+        {
+            _ = _modalSlot.Release();
+        }
+
         UpdateCommandStates();
-        if (!_closed && !declined)
+        if (ownsModalReservation && !_closed && !declined)
         {
             await RefreshServicesAsync();
         }
+
+        return resultingStatus;
     }
 
-    private ServiceRowState ReadOneService(ServiceRowState original, CancellationToken cancellationToken)
+    private ServiceRowState ReadOneService(ServiceRecord original, CancellationToken cancellationToken)
     {
         ServiceStatusRecord? status = null;
         ServiceConfigurationRecord? configuration = null;
@@ -149,7 +193,7 @@ public sealed partial class ServicesRootView
         string? message = null;
         try
         {
-            status = _serviceManager.GetStatus(original.Record.ServiceName, cancellationToken);
+            status = _serviceManager.GetStatus(original.ServiceName, cancellationToken);
         }
         catch (ScmException exception)
         {
@@ -159,7 +203,7 @@ public sealed partial class ServicesRootView
 
         try
         {
-            configuration = _serviceManager.GetConfiguration(original.Record.ServiceName, cancellationToken);
+            configuration = _serviceManager.GetConfiguration(original.ServiceName, cancellationToken);
         }
         catch (ScmException exception)
         {
@@ -172,7 +216,7 @@ public sealed partial class ServicesRootView
             throw new ScmException(status is null ? "QueryServiceStatus" : "QueryServiceConfig", code ?? 1060);
         }
 
-        return new ServiceRowState(original.Record with { State = status.State }, status, configuration, code, message);
+        return new ServiceRowState(original with { State = status.State }, status, configuration, code, message);
     }
 
     private StopPlanResult BuildStopPlan(ServiceRecord root, CancellationToken cancellationToken)
@@ -234,7 +278,7 @@ public sealed partial class ServicesRootView
         string list = string.Join(Environment.NewLine, dependents.Select(service => "  " + service.DisplayName));
         string prompt = string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesStopDependentsPrompt"), list);
         var dialog = new ClassicMessageBox(
-            ServicesStrings.Get("ServicesTitle"),
+            ServicesStrings.Controls("ServicesStopDependentsCaption"),
             prompt,
             ClassicMessageIcon.Question,
             ClassicMessageButtons.YesNo,
@@ -254,7 +298,7 @@ public sealed partial class ServicesRootView
         string list = string.Join(Environment.NewLine, dependents.Select(service => "  " + service.DisplayName));
         string prompt = string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesRestartDependentsPrompt"), list);
         var dialog = new ClassicMessageBox(
-            ServicesStrings.Get("ServicesTitle"),
+            ServicesStrings.Controls("ServicesRestartDependentsCaption"),
             prompt,
             ClassicMessageIcon.Question,
             ClassicMessageButtons.YesNo,
@@ -269,7 +313,8 @@ public sealed partial class ServicesRootView
         IReadOnlyList<ServiceRecord> stopPlan,
         CancellationToken cancellationToken,
         ISet<string> attempted,
-        Action<string> progress)
+        Action<string> progress,
+        IReadOnlyList<string>? startParameters)
     {
         string activeService = selected.Record.DisplayName;
         bool restartMayLeaveServicesStopped = false;
@@ -340,7 +385,7 @@ public sealed partial class ServicesRootView
             switch (command)
             {
                 case ServiceCommand.Start:
-                    _serviceManager.Start(selected.Record.ServiceName, cancellationToken: cancellationToken);
+                    _serviceManager.Start(selected.Record.ServiceName, startParameters, cancellationToken);
                     break;
                 case ServiceCommand.Pause:
                     _serviceManager.Control(selected.Record.ServiceName, ServiceControl.Pause, cancellationToken);

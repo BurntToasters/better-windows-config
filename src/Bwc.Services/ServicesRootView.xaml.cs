@@ -71,7 +71,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         Shell.TreeContent.SetRoots([localRoot]);
         Shell.TreeContent.SelectNode(localRoot);
         Shell.SetMenuExtensions(CreateMenuExtensions());
-        Shell.Toolbar.SetButtonVisible(ConsoleToolbarIds.Properties, false);
+        Shell.Toolbar.SetButtonVisible(ConsoleToolbarIds.Properties, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Refresh, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.ExportList, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Help, true);
@@ -103,6 +103,8 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         Shell.ResultPaneTabHandler = _extended.TryMoveFocusWithin;
 
         _list.SelectionChanged += OnSelectionChanged;
+        _list.SelectionChanged += (_, _) => SyncPropertiesCommandState();
+        _list.ItemActivated += OnServiceItemActivated;
         _list.ContextMenuRequested += OnListContextMenuRequested;
         _list.SortChanged += OnSortChanged;
         _list.ColumnStateChanged += OnColumnStateChanged;

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="PropertiesCaptionFormat" xml:space="preserve"><value>Properties: {0}</value></data>
+  <data name="PropertiesTabGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="PropertiesTabLogOn" xml:space="preserve"><value>Log On</value></data>
+  <data name="PropertiesTabRecovery" xml:space="preserve"><value>Recovery</value></data>
+  <data name="PropertiesTabDependencies" xml:space="preserve"><value>Dependencies</value></data>
+  <data name="PropertiesOk" xml:space="preserve"><value>&amp;OK</value></data>
+  <data name="PropertiesCancel" xml:space="preserve"><value>&amp;Cancel</value></data>
+  <data name="PropertiesApply" xml:space="preserve"><value>&amp;Apply</value></data>
+  <data name="MenuProperties" xml:space="preserve"><value>&amp;Properties...</value></data>
+  <data name="GeneralServiceName" xml:space="preserve"><value>Service name:</value></data>
+  <data name="GeneralDisplayName" xml:space="preserve"><value>Display name:</value></data>
+  <data name="GeneralDescription" xml:space="preserve"><value>Description:</value></data>
+  <data name="GeneralConfigurationUnavailable" xml:space="preserve"><value>Configuration unavailable:</value></data>
+  <data name="GeneralPath" xml:space="preserve"><value>Path to executable:</value></data>
+  <data name="GeneralStartupType" xml:space="preserve"><value>Startup typ&amp;e:</value></data>
+  <data name="GeneralServiceStatus" xml:space="preserve"><value>Service status:</value></data>
+  <data name="GeneralStart" xml:space="preserve"><value>&amp;Start</value></data>
+  <data name="GeneralStop" xml:space="preserve"><value>S&amp;top</value></data>
+  <data name="GeneralPause" xml:space="preserve"><value>&amp;Pause</value></data>
+  <data name="GeneralResume" xml:space="preserve"><value>&amp;Resume</value></data>
+  <data name="GeneralStartHelp" xml:space="preserve"><value>You can specify the start parameters that apply when you start the service from here.</value></data>
+  <data name="GeneralStartParameters" xml:space="preserve"><value>Start para&amp;meters:</value></data>
+  <data name="StartupAutomatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="StartupAutomaticDelayed" xml:space="preserve"><value>Automatic (Delayed Start)</value></data>
+  <data name="StartupManual" xml:space="preserve"><value>Manual</value></data>
+  <data name="StartupDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="StartupBoot" xml:space="preserve"><value>Boot</value></data>
+  <data name="StartupSystem" xml:space="preserve"><value>System</value></data>
+  <data name="StartupUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="ConfigurationUnavailableValue" xml:space="preserve"><value>Configuration is unavailable</value></data>
+  <data name="StatusUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="StatusStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="StatusStartPending" xml:space="preserve"><value>Start Pending</value></data>
+  <data name="StatusStopPending" xml:space="preserve"><value>Stop Pending</value></data>
+  <data name="StatusRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="StatusContinuePending" xml:space="preserve"><value>Continue Pending</value></data>
+  <data name="StatusPausePending" xml:space="preserve"><value>Pause Pending</value></data>
+  <data name="StatusPaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="ScmErrorFormat" xml:space="preserve"><value>Error {0}: {1}</value></data>
+  <data name="ActionErrorCaption" xml:space="preserve"><value>Service Control</value></data>
+  <data name="ActionErrorFormat" xml:space="preserve"><value>The service operation could not be completed. {0}</value></data>
+  <data name="ActionFailed" xml:space="preserve"><value>The service operation could not be completed.</value></data>
+  <data name="PropertiesOpenFailed" xml:space="preserve"><value>The Properties sheet could not be opened.</value></data>
+  <data name="InvalidStartupSelection" xml:space="preserve"><value>Select a valid service startup type.</value></data>
+  <data name="ConfigurationApplyFailed" xml:space="preserve"><value>The startup type could not be changed.</value></data>
+  <data name="ProgressCaption" xml:space="preserve"><value>Service Control</value></data>
+  <data name="ProgressCancel" xml:space="preserve"><value>&amp;Cancel</value></data>
+  <data name="ProgressTitle" xml:space="preserve"><value>Updating service status</value></data>
+</root>

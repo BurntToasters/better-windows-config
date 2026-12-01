@@ -5,6 +5,7 @@ using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
 using Bwc.Core;
+using Bwc.Services.Properties;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
 using Windows.System;
@@ -21,6 +22,7 @@ public sealed partial class ServicesRootView
     private const int ServiceAllTasksCommand = 62006;
     private const int ServiceRefreshCommand = 62007;
     private const int ServiceConnectCommand = 62008;
+    private const int ServicePropertiesCommand = 62009;
 
     private const int ServiceToolbarStart = 100;
     private const int ServiceToolbarStop = 101;
@@ -100,6 +102,7 @@ public sealed partial class ServicesRootView
     private IReadOnlyList<ClassicCommandItem> CreateServiceContextItems(bool localRoot)
     {
         ServiceCapabilities capability = localRoot ? ServiceCapabilities.None : Capabilities(SelectedState());
+        bool canOpenProperties = !localRoot && SelectedServiceRecord is not null;
         List<ClassicCommandItem> tasks =
         [
             ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandStart"), ServiceStartCommand, capability.Start, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Start)),
@@ -122,6 +125,16 @@ public sealed partial class ServicesRootView
         items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandAllTasks"), ServiceAllTasksCommand, true, children: tasks));
         items.Add(ClassicCommandItem.Separator);
         items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh"), ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()));
+        if (!localRoot)
+        {
+            items.Add(ClassicCommandItem.Separator);
+            items.Add(ClassicMenuBuilder.Command(
+                ServicePropertiesStrings.Get("MenuProperties"),
+                ServicePropertiesCommand,
+                canOpenProperties,
+                invoke: OpenSelectedServiceProperties));
+        }
+
         return items;
     }
 
@@ -137,6 +150,9 @@ public sealed partial class ServicesRootView
                 return;
             case ConsoleToolbarIds.Help:
                 RunHelpTopics();
+                return;
+            case ConsoleToolbarIds.Properties:
+                OpenSelectedServiceProperties();
                 return;
             case ServiceToolbarStart:
                 _ = RunServiceCommandAsync(ServiceCommand.Start);
@@ -215,6 +231,11 @@ public sealed partial class ServicesRootView
     }
 
     private void SyncViewChecks() => ConsoleViewStateBinder.SyncViewModeChecks(Shell.MenuBar, _list.ViewMode);
+
+    private void SyncPropertiesCommandState() =>
+        Shell.Toolbar.SetButtonEnabled(
+            ConsoleToolbarIds.Properties,
+            SelectedServiceRecord is not null && !_modalSlot.IsReserved);
 
     private void RunRefresh() => _ = RefreshServicesAsync();
 
