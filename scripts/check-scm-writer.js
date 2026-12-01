@@ -76,8 +76,35 @@ const selfTestFixtures = [
   },
   {
     path: "tests/Bwc.Scm.TestService/Program.cs",
-    source: 'SetServiceStatus(handle, ref status); SetServiceStatus(handle, ref status); SetServiceStatus(handle, ref status); [DllImport("advapi32.dll", EntryPoint = "SetServiceStatus")] static extern bool Report(IntPtr handle);',
+    source: `
+      class TestService {
+        private void ReportStatusLocked() { SetServiceStatus(handle, ref status); }
+        private void OtherStatusMethod() { SetServiceStatus(handle, ref status); }
+        [DllImport("advapi32.dll", EntryPoint = "SetServiceStatus")]
+        static extern bool SetServiceStatus(IntPtr handle);
+      }`,
     violations: ["native-write"],
+  },
+  {
+    path: "tests/Bwc.E2E/Services/RealScmSandbox.cs",
+    source: `
+      class RealScmContractFixture {
+        private void CreateOwnedService() { CreateServiceW(manager, name); }
+        private void DeleteVerifiedOwnedService() { DeleteService(service); }
+        private void UnownedMethod() { CreateServiceW(manager, otherName); }
+      }`,
+    violations: ["native-write"],
+  },
+  {
+    path: "tests/Bwc.E2E/Services/RealScmNativeMethods.cs",
+    source: `
+      class NativeMethods {
+        [DllImport("advapi32.dll", EntryPoint = "CreateServiceW")]
+        static extern IntPtr CreateServiceW();
+        [DllImport("advapi32.dll", EntryPoint = "DeleteService")]
+        static extern bool DeleteService();
+      }`,
+    violations: [],
   },
   {
     path: "src/Bwc.Scm/Native/ScmWriter.cs",
@@ -126,9 +153,37 @@ const countedFixtureWriteAllowlist = new Map([
   [
     "tests/Bwc.Scm.TestService/Program.cs",
     {
-      api: new Map([["SetServiceStatus", 2]]),
-      entryPoint: new Map([["SetServiceStatus", 1]]),
-      reason: "The test service reports only its own SCM state; this exact file has two calls and one EntryPoint declaration.",
+      api: new Map([
+        ["ReportStatusLocked|SetServiceStatus", 1],
+        ["SetServiceStatus|SetServiceStatus", 1],
+      ]),
+      entryPoint: new Map([["SetServiceStatus|SetServiceStatus", 1]]),
+      reason: "Only the test service's status report method and its exact native declaration may report its own SCM state.",
+    },
+  ],
+  [
+    "tests/Bwc.E2E/Services/RealScmSandbox.cs",
+    {
+      api: new Map([
+        ["CreateOwnedService|CreateServiceW", 1],
+        ["DeleteVerifiedOwnedService|DeleteService", 1],
+      ]),
+      entryPoint: new Map(),
+      reason: "Only the fixed fixture's verified create and delete methods may register or remove its run-owned services.",
+    },
+  ],
+  [
+    "tests/Bwc.E2E/Services/RealScmNativeMethods.cs",
+    {
+      api: new Map([
+        ["CreateServiceW|CreateServiceW", 1],
+        ["DeleteService|DeleteService", 1],
+      ]),
+      entryPoint: new Map([
+        ["CreateServiceW|CreateServiceW", 1],
+        ["DeleteService|DeleteService", 1],
+      ]),
+      reason: "Only the two exact native fixture method declarations expose service creation and deletion.",
     },
   ],
 ]);
@@ -174,9 +229,9 @@ const serviceExecutableLiteral = /["'](?:[^"']*[\\/])?(sc|net|wmic|installutil|p
 const usage = `Usage: node scripts/check-scm-writer.js [options]
 
 Scans source and command scripts under src/, tests/, tools/, and scripts/ for service mutations.
-Only ${allowedWriterFile} may contain production SCM native writes. The test service has one counted
-exception for its own SetServiceStatus reporting calls; service creation and control have no fixture
-exception until such a fixture is implemented and narrowly reviewed.
+Only ${allowedWriterFile} may contain production SCM native writes. The test service and real SCM
+fixture have counted allowances scoped to exact fixture methods and declarations; calls elsewhere
+remain violations.
 
 Options:
   --root <repo>   Repository root to scan (default: the script's parent folder)
@@ -380,14 +435,56 @@ function lineAt(source, offset) {
   return source.slice(0, offset).split("\n").length;
 }
 
+function csharpMethodAtOffset(source, offset) {
+  const declaration = /\b(?:public|private|protected|internal)\s+(?:(?:static|extern|unsafe|async|virtual|override|sealed|partial|new)\s+)*[A-Za-z_][A-Za-z0-9_<>,?.\[\]]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{/g;
+  let selected = null;
+  for (const match of source.matchAll(declaration)) {
+    const openBrace = source.indexOf("{", match.index);
+    let depth = 0;
+    let closeBrace = -1;
+    for (let index = openBrace; index < source.length; index += 1) {
+      if (source[index] === "{") depth += 1;
+      if (source[index] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          closeBrace = index;
+          break;
+        }
+      }
+    }
+    if (closeBrace >= offset && match.index < offset && (selected === null || match.index > selected.start)) {
+      selected = { name: match[1], start: match.index, end: closeBrace };
+    }
+  }
+  if (selected !== null) {
+    return selected.name;
+  }
+
+  const start = Math.max(0, offset - 400);
+  const fragment = source.slice(start, Math.min(source.length, offset + 100));
+  for (const match of fragment.matchAll(/\bextern\s+[A-Za-z_][A-Za-z0-9_<>,?.\[\]]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+    const nameOffset = start + match.index + match[0].lastIndexOf(match[1]);
+    if (nameOffset === offset) {
+      return match[1];
+    }
+  }
+
+  return undefined;
+}
+
+function csharpExternNameAfter(source, offset) {
+  const declaration = source.slice(offset, offset + 1200).match(/\bextern\s+[A-Za-z_][A-Za-z0-9_<>,?.\[\]]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+  return declaration?.[1];
+}
+
 function addPatternFindings(findings, relative, source, pattern, rule, sourceForLines = source, category = undefined) {
   pattern.lastIndex = 0;
   for (const match of source.matchAll(pattern)) {
-    findings.push({ path: relative, rule, line: lineAt(sourceForLines, match.index), symbol: match[0], category });
+    findings.push({ path: relative, rule, line: lineAt(sourceForLines, match.index), symbol: match[0], category, offset: match.index });
   }
 }
 
-function applyCountedFixtureAllowance(relative, findings) {
+function applyCountedFixtureAllowance(relative, findings, code) {
   const allowance = countedFixtureWriteAllowlist.get(relative);
   if (allowance === undefined) {
     return findings;
@@ -400,14 +497,18 @@ function applyCountedFixtureAllowance(relative, findings) {
     if (category === undefined) {
       return true;
     }
-    const name = finding.category === "entry-point"
+    const symbolName = finding.category === "entry-point"
       ? finding.symbol.match(/EntryPoint\s*=\s*["']([^"']+)["']/i)?.[1]
       : finding.symbol.match(/^[A-Za-z0-9_]+/i)?.[0];
-    const remaining = name === undefined ? undefined : category.get(name);
+    const methodName = finding.category === "entry-point"
+      ? csharpExternNameAfter(code, finding.offset)
+      : csharpMethodAtOffset(code, finding.offset);
+    const key = methodName === undefined || symbolName === undefined ? undefined : `${methodName}|${symbolName}`;
+    const remaining = key === undefined ? undefined : category.get(key);
     if (remaining === undefined || remaining <= 0) {
       return true;
     }
-    category.set(name, remaining - 1);
+    category.set(key, remaining - 1);
     return false;
   });
 }
@@ -535,7 +636,7 @@ function scanFile(root, filePath) {
     addPatternFindings(findings, relative, code, /\b(?:ScmWriter|ScmWriterTicket)\b/g, "writer-call", source);
   }
 
-  return applyCountedFixtureAllowance(relative, findings);
+  return applyCountedFixtureAllowance(relative, findings, code);
 }
 
 function scanTree(root) {

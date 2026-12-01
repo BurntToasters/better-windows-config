@@ -16,6 +16,13 @@
     <ProjectReference Include="..\..\src\Bwc.Gpo\Bwc.Gpo.csproj" />
   </ItemGroup>
 
+  <!-- Real SCM fixture code, the shared contract, and its executable belong only to E2E builds. -->
+  <ItemGroup Condition="'$(BwcFlavor)' == 'E2E'">
+    <ProjectReference Include="..\..\src\Bwc.Scm\Bwc.Scm.csproj" />
+    <ProjectReference Include="..\Bwc.Scm.TestService\Bwc.Scm.TestService.csproj" ReferenceOutputAssembly="false" />
+    <Compile Include="..\Bwc.Scm.Tests\ScmContractTests.cs" Link="Services\ScmContractTests.cs" />
+  </ItemGroup>
+
   <!--
     The capture case reader of the policy tests, linked and not referenced: the replay tests read the same case.json and
     golden files and check their sizes and hashes before a case is replayed. The test project itself is never referenced.
@@ -30,6 +37,11 @@
   -->
   <ItemGroup>
     <ProjectReference Include="..\Bwc.E2E.FakeInstaller\Bwc.E2E.FakeInstaller.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(BwcFlavor)' != 'E2E'">
+    <Compile Remove="Services\RealScm*.cs" />
+    <Compile Remove="ScmFixturePolicy\ScmFixturePolicyTests.cs" />
   </ItemGroup>
 
 </Project>

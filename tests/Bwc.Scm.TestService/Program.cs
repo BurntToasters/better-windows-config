@@ -112,7 +112,8 @@ internal static class Program
         uint WaitHintMs,
         uint StartError,
         uint StartExitCode,
-        HangTarget HangOn)
+        HangTarget HangOn,
+        bool AcceptsPauseContinue)
     {
         private const uint MaxDelayMs = 2000;
         private const uint MinWaitHintMs = 100;
@@ -127,12 +128,25 @@ internal static class Program
             uint waitHintMs = 1000;
             uint startError = 0;
             uint startExitCode = 0;
+            bool acceptsPauseContinue = true;
             HangTarget hangOn = HangTarget.None;
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
             for (int i = 0; i < args.Length; i++)
             {
                 string option = args[i];
+                if (option == "--no-pause")
+                {
+                    if (!seen.Add(option))
+                    {
+                        configuration = null;
+                        return false;
+                    }
+
+                    acceptsPauseContinue = false;
+                    continue;
+                }
+
                 if (!seen.Add(option) || i + 1 >= args.Length)
                 {
                     configuration = null;
@@ -222,7 +236,8 @@ internal static class Program
                 waitHintMs,
                 startError,
                 startExitCode,
-                hangOn);
+                hangOn,
+                acceptsPauseContinue);
             return true;
         }
 
@@ -416,6 +431,11 @@ internal static class Program
                 if (_stopped)
                 {
                     return ErrorServiceCannotAcceptControl;
+                }
+
+                if ((control is ServiceControlPause or ServiceControlContinue) && !configuration.AcceptsPauseContinue)
+                {
+                    return ErrorInvalidServiceControl;
                 }
 
                 if (control == ServiceControlStop)
@@ -675,12 +695,12 @@ internal static class Program
             return false;
         }
 
-        private static uint AcceptedControlsFor(uint state)
+        private uint AcceptedControlsFor(uint state)
         {
             return state switch
             {
-                ServiceRunning => ServiceAcceptStop | ServiceAcceptPauseContinue,
-                ServicePaused => ServiceAcceptStop | ServiceAcceptPauseContinue,
+                ServiceRunning => ServiceAcceptStop | (configuration.AcceptsPauseContinue ? ServiceAcceptPauseContinue : 0),
+                ServicePaused => ServiceAcceptStop | (configuration.AcceptsPauseContinue ? ServiceAcceptPauseContinue : 0),
                 ServicePausePending or ServiceContinuePending => ServiceAcceptStop,
                 _ => 0,
             };

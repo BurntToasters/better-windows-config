@@ -14,8 +14,8 @@
 
   <!--
     Publish the SCM fixture as a single executable beside the source tree's explicit E2E artifacts.
-    The x64 copy is self-contained so the elevated runner can start it without relying on a machine
-    runtime. The ARM64 copy is framework-dependent, matching the fake installer stand-in pattern.
+    Both copies are self-contained so the LocalService fixture does not resolve a runtime from a
+    user-writable location during service startup.
   -->
   <Target Name="BwcPublishStandIns" AfterTargets="Build" Condition="'$(BwcStandInInner)' != 'true'">
     <PropertyGroup>
@@ -28,6 +28,6 @@
     <MSBuild
       Projects="$(MSBuildProjectFullPath)"
       Targets="Publish"
-      Properties="BwcStandInInner=true;Platform=ARM64;RuntimeIdentifier=win-arm64;PublishSingleFile=true;SelfContained=false;PublishDir=$(BwcStandInOut)\win-arm64\" />
+      Properties="BwcStandInInner=true;Platform=ARM64;RuntimeIdentifier=win-arm64;PublishSingleFile=true;SelfContained=true;PublishDir=$(BwcStandInOut)\win-arm64\" />
   </Target>
 </Project>
