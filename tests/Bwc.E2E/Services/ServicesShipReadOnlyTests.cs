@@ -55,6 +55,8 @@ public sealed class ServicesShipReadOnlyTests
         string artifactPath = ArtifactPath(config);
         AppSession? session = null;
         int gridRowCount = 0;
+        var gridScan = new GridScanMetrics();
+        var scanTimer = new Stopwatch();
         bool queryAttempted = false;
         bool queryTimedOut = false;
         long queryElapsedMilliseconds = 0;
@@ -202,46 +204,284 @@ public sealed class ServicesShipReadOnlyTests
             var observedByIndex = new SortedDictionary<int, string>();
             bool propertiesAttempted = false;
             string? propertiesError = null;
-            var scanTimer = Stopwatch.StartNew();
+            HashSet<int> previousViewportIndices = [];
+
+            void InspectPropertiesInViewport(HashSet<int> visibleIndices)
+            {
+                if (propertiesAttempted)
+                {
+                    return;
+                }
+
+                foreach (int index in visibleIndices.Order())
+                {
+                    if (!observedByIndex.TryGetValue(index, out string? displayName)
+                        || !string.Equals(displayName, selectedService.DisplayName, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    propertiesAttempted = true;
+                    AutomationElement? row = FindRow(session!, index);
+                    if (row is null)
+                    {
+                        propertiesError = $"UIA realized target row {index}, but it could not be reacquired for the General-page inspection.";
+                    }
+                    else
+                    {
+                        properties = InspectGeneralAndCancel(session!, driver, row, selectedService, out screenshotPath, out propertiesError);
+                    }
+
+                    return;
+                }
+            }
+
+            scanTimer.Start();
             try
             {
                 scroll.SetScrollPercent(-1, 0);
-                int maximumScrollSteps = checked(reportedRows * 3 + 100);
-                for (int step = 0; step < maximumScrollSteps && scanTimer.Elapsed < ScanTimeout; step++)
+                Thread.Sleep(15);
+                previousViewportIndices = CaptureRealizedGridRows(
+                    list,
+                    reportedRows,
+                    observedByIndex,
+                    rowRealizations,
+                    rejectedCellReads,
+                    indexConflicts,
+                    unindexedRows);
+                gridScan.ViewportCaptures++;
+                InspectPropertiesInViewport(previousViewportIndices);
+
+                int initialViewportRows = previousViewportIndices.Count;
+                double measuredViewSizePercent = initialViewportRows > 0
+                    ? 100.0 * initialViewportRows / reportedRows
+                    : 100.0 / reportedRows;
+                double patternViewSizePercent = scroll.VerticalViewSize.ValueOrDefault;
+                gridScan.PatternViewSizePercent = double.IsFinite(patternViewSizePercent)
+                    && patternViewSizePercent > 0
+                    && patternViewSizePercent <= 100
+                    ? patternViewSizePercent
+                    : 0;
+                double effectiveViewSizePercent = gridScan.PatternViewSizePercent > 0
+                    ? Math.Min(gridScan.PatternViewSizePercent, measuredViewSizePercent)
+                    : measuredViewSizePercent;
+                if (!double.IsFinite(effectiveViewSizePercent) || effectiveViewSizePercent <= 0)
                 {
-                    CaptureRealizedGridRows(list, reportedRows, observedByIndex, rowRealizations, rejectedCellReads, indexConflicts, unindexedRows);
+                    effectiveViewSizePercent = Math.Max(0.25, 100.0 / reportedRows);
+                }
 
-                    if (!propertiesAttempted
-                        && observedByIndex.Any(pair => pair.Value == selectedService.DisplayName))
-                    {
-                        KeyValuePair<int, string> target = observedByIndex.First(
-                            pair => string.Equals(pair.Value, selectedService.DisplayName, StringComparison.Ordinal));
-                        AutomationElement? row = FindRow(session, target.Key);
-                        propertiesAttempted = true;
-                        if (row is null)
-                        {
-                            propertiesError = $"UIA realized target row {target.Key}, but it could not be reacquired for the General-page inspection.";
-                        }
-                        else
-                        {
-                            properties = InspectGeneralAndCancel(session, driver, row, selectedService, out screenshotPath, out propertiesError);
-                        }
-                    }
+                gridScan.EffectiveViewSizePercent = effectiveViewSizePercent;
+                gridScan.ViewportStepPercent = Math.Max(0.25, effectiveViewSizePercent * 0.5);
+                const int maximumViewportSteps = 512;
+                int consecutiveStagnantMoves = 0;
 
+                for (int step = 0; step < maximumViewportSteps && scanTimer.Elapsed < ScanTimeout; step++)
+                {
                     if (observedByIndex.Count == reportedRows)
                     {
                         break;
                     }
 
                     double before = scroll.VerticalScrollPercent.ValueOrDefault;
+                    if (!double.IsFinite(before))
+                    {
+                        before = 0;
+                    }
+
+                    before = Math.Clamp(before, 0, 100);
                     if (before >= 99.99)
                     {
-                        CaptureRealizedGridRows(list, reportedRows, observedByIndex, rowRealizations, rejectedCellReads, indexConflicts, unindexedRows);
                         break;
                     }
 
-                    scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
+                    double requestedPercent = Math.Min(100, before + gridScan.ViewportStepPercent);
+                    if (requestedPercent <= before + 0.01)
+                    {
+                        gridScan.StagnantMoves++;
+                        break;
+                    }
+
+                    int coverageBefore = observedByIndex.Count;
+                    scroll.SetScrollPercent(-1, requestedPercent);
                     Thread.Sleep(15);
+                    double after = scroll.VerticalScrollPercent.ValueOrDefault;
+                    if (!double.IsFinite(after))
+                    {
+                        after = before;
+                    }
+
+                    HashSet<int> currentViewportIndices = CaptureRealizedGridRows(
+                        list,
+                        reportedRows,
+                        observedByIndex,
+                        rowRealizations,
+                        rejectedCellReads,
+                        indexConflicts,
+                        unindexedRows);
+                    gridScan.ViewportCaptures++;
+                    InspectPropertiesInViewport(currentViewportIndices);
+
+                    int overlapRows = CountOverlap(previousViewportIndices, currentViewportIndices);
+                    gridScan.ViewportOverlapRows.Add(overlapRows);
+                    if (overlapRows == 0
+                        && previousViewportIndices.Count > 0
+                        && currentViewportIndices.Count > 0
+                        && after < 99.99)
+                    {
+                        gridScan.OverlapRecoveryAttempts++;
+                        double midpoint = before + ((after - before) / 2.0);
+                        if (midpoint > before + 0.01 && midpoint < after - 0.01)
+                        {
+                            scroll.SetScrollPercent(-1, midpoint);
+                            Thread.Sleep(15);
+                            HashSet<int> midpointIndices = CaptureRealizedGridRows(
+                                list,
+                                reportedRows,
+                                observedByIndex,
+                                rowRealizations,
+                                rejectedCellReads,
+                                indexConflicts,
+                                unindexedRows);
+                            gridScan.ViewportCaptures++;
+                            InspectPropertiesInViewport(midpointIndices);
+                            int midpointOverlap = CountOverlap(previousViewportIndices, midpointIndices);
+                            gridScan.ViewportOverlapRows.Add(midpointOverlap);
+                            currentViewportIndices = midpointIndices;
+                            after = scroll.VerticalScrollPercent.ValueOrDefault;
+                            if (midpointOverlap > 0)
+                            {
+                                gridScan.OverlapRecoverySuccesses++;
+                            }
+                            else
+                            {
+                                gridScan.NonoverlappingTransitions++;
+                            }
+                        }
+                        else
+                        {
+                            gridScan.NonoverlappingTransitions++;
+                        }
+
+                        gridScan.ViewportStepPercent = Math.Max(0.25, gridScan.ViewportStepPercent * 0.5);
+                    }
+
+                    bool gainedRows = observedByIndex.Count > coverageBefore;
+                    bool changedViewport = !previousViewportIndices.SetEquals(currentViewportIndices);
+                    bool advancedScroll = after > before + 0.01;
+                    if (!gainedRows && !changedViewport && !advancedScroll)
+                    {
+                        gridScan.StagnationRecoveryAttempts++;
+                        for (int recovery = 0; recovery < 3 && !gainedRows && scanTimer.Elapsed < ScanTimeout; recovery++)
+                        {
+                            double currentPercent = scroll.VerticalScrollPercent.ValueOrDefault;
+                            if (double.IsFinite(currentPercent) && currentPercent >= 99.99)
+                            {
+                                break;
+                            }
+
+                            int recoveryCoverageBefore = observedByIndex.Count;
+                            scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
+                            Thread.Sleep(15);
+                            currentViewportIndices = CaptureRealizedGridRows(
+                                list,
+                                reportedRows,
+                                observedByIndex,
+                                rowRealizations,
+                                rejectedCellReads,
+                                indexConflicts,
+                                unindexedRows);
+                            gridScan.ViewportCaptures++;
+                            InspectPropertiesInViewport(currentViewportIndices);
+                            gridScan.StagnationSmallMoves++;
+                            gridScan.ViewportOverlapRows.Add(CountOverlap(previousViewportIndices, currentViewportIndices));
+                            gainedRows = observedByIndex.Count > recoveryCoverageBefore;
+                            changedViewport = !previousViewportIndices.SetEquals(currentViewportIndices);
+                        }
+
+                        if (!gainedRows && !changedViewport)
+                        {
+                            consecutiveStagnantMoves++;
+                            gridScan.StagnantMoves++;
+                        }
+                        else
+                        {
+                            consecutiveStagnantMoves = 0;
+                        }
+                    }
+                    else
+                    {
+                        consecutiveStagnantMoves = 0;
+                    }
+
+                    previousViewportIndices = currentViewportIndices;
+                    if (consecutiveStagnantMoves >= 2 || observedByIndex.Count == reportedRows)
+                    {
+                        break;
+                    }
+
+                    double finalPercent = scroll.VerticalScrollPercent.ValueOrDefault;
+                    if (double.IsFinite(finalPercent) && finalPercent >= 99.99)
+                    {
+                        break;
+                    }
+                }
+
+                int viewportRowEstimate = Math.Max(1, initialViewportRows);
+                int maximumTopIndex = Math.Max(0, reportedRows - viewportRowEstimate);
+                int[] missingBeforeRepair = Enumerable.Range(0, reportedRows)
+                    .Where(index => !observedByIndex.ContainsKey(index))
+                    .ToArray();
+                foreach (int missingIndex in missingBeforeRepair)
+                {
+                    if (scanTimer.Elapsed >= ScanTimeout)
+                    {
+                        break;
+                    }
+
+                    if (observedByIndex.ContainsKey(missingIndex))
+                    {
+                        continue;
+                    }
+
+                    int targetTopIndex = Math.Clamp(missingIndex - (viewportRowEstimate / 2), 0, maximumTopIndex);
+                    double targetPercent = maximumTopIndex == 0
+                        ? 0
+                        : 100.0 * targetTopIndex / maximumTopIndex;
+                    scroll.SetScrollPercent(-1, Math.Clamp(targetPercent, 0, 100));
+                    Thread.Sleep(15);
+                    gridScan.GapRepairTargets++;
+
+                    for (int attempt = 0; attempt < 4
+                        && !observedByIndex.ContainsKey(missingIndex)
+                        && scanTimer.Elapsed < ScanTimeout;
+                        attempt++)
+                    {
+                        HashSet<int> repairViewportIndices = CaptureRealizedGridRows(
+                            list,
+                            reportedRows,
+                            observedByIndex,
+                            rowRealizations,
+                            rejectedCellReads,
+                            indexConflicts,
+                            unindexedRows);
+                        gridScan.GapRepairCaptures++;
+                        InspectPropertiesInViewport(repairViewportIndices);
+                        if (observedByIndex.ContainsKey(missingIndex))
+                        {
+                            break;
+                        }
+
+                        if (attempt < 3)
+                        {
+                            scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
+                            Thread.Sleep(15);
+                        }
+                    }
+
+                    if (observedByIndex.ContainsKey(missingIndex))
+                    {
+                        gridScan.GapRowsRecovered++;
+                    }
                 }
             }
             catch (Exception ex) when (ex is not AssertFailedException)
@@ -250,6 +490,7 @@ public sealed class ServicesShipReadOnlyTests
             }
 
             scanTimer.Stop();
+            gridScan.ElapsedMilliseconds = scanTimer.ElapsedMilliseconds;
             actualRows = observedByIndex.Select(pair => new IndexedName(pair.Key, pair.Value)).ToList();
             int[] missingIndices = Enumerable.Range(0, reportedRows)
                 .Where(index => !observedByIndex.ContainsKey(index))
@@ -262,7 +503,7 @@ public sealed class ServicesShipReadOnlyTests
             E2EResults.Record(
                 "services.ship.readonly.all-grid-rows",
                 allRowsCaptured,
-                $"UIA grid count={reportedRows}, unique indexed rows={observedByIndex.Count}, missing indices=[{string.Join(",", missingIndices)}], index conflicts={indexConflicts.Count}, rejected cell reads={rejectedCellReads.Values.Sum()}, unindexed realizations={unindexedRows.Count}, realized row observations={rowRealizations.Values.Sum()}, elapsed={scanTimer.ElapsedMilliseconds} ms.");
+                $"UIA grid count={reportedRows}, unique indexed rows={observedByIndex.Count}, missing indices=[{string.Join(",", missingIndices)}], index conflicts={indexConflicts.Count}, rejected cell reads={rejectedCellReads.Values.Sum()}, unindexed realizations={unindexedRows.Count}, realized row observations={rowRealizations.Values.Sum()}, viewport captures={gridScan.ViewportCaptures}, overlap rows=[{string.Join(",", gridScan.ViewportOverlapRows)}], view size={gridScan.EffectiveViewSizePercent:F2}%, step={gridScan.ViewportStepPercent:F2}%, gap repair targets={gridScan.GapRepairTargets}, recovered gaps={gridScan.GapRowsRecovered}, stagnation small moves={gridScan.StagnationSmallMoves}, elapsed={scanTimer.ElapsedMilliseconds} ms.");
 
             bool exactCount = reportedRows == query.Services.Length && observedByIndex.Count == reportedRows;
             E2EResults.Record(
@@ -333,6 +574,7 @@ public sealed class ServicesShipReadOnlyTests
                     queryElapsedMilliseconds,
                     queryError,
                     gridRowCount,
+                    gridScan,
                     actualRows,
                     rowRealizations,
                     rejectedCellReads,
@@ -499,7 +741,10 @@ public sealed class ServicesShipReadOnlyTests
         return ready ? rows : 0;
     }
 
-    private static void CaptureRealizedGridRows(
+    private static int CountOverlap(HashSet<int> first, HashSet<int> second) =>
+        first.Count(second.Contains);
+
+    private static HashSet<int> CaptureRealizedGridRows(
         AutomationElement list,
         int reportedRows,
         SortedDictionary<int, string> namesByIndex,
@@ -508,6 +753,7 @@ public sealed class ServicesShipReadOnlyTests
         List<IndexConflict> conflicts,
         List<string> unindexedRows)
     {
+        var visibleIndices = new HashSet<int>();
         AutomationElement[] realizedRows = list.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem));
         var gridPattern = list.Patterns.Grid.Pattern;
         foreach (AutomationElement row in realizedRows)
@@ -545,6 +791,7 @@ public sealed class ServicesShipReadOnlyTests
                 continue;
             }
 
+            visibleIndices.Add(rowIndex);
             realizationCounts[rowIndex] = realizationCounts.GetValueOrDefault(rowIndex) + 1;
             string rowName = row.Name ?? string.Empty;
             if (namesByIndex.TryGetValue(rowIndex, out string? previous))
@@ -584,6 +831,8 @@ public sealed class ServicesShipReadOnlyTests
 
             namesByIndex.Add(rowIndex, displayName);
         }
+
+        return visibleIndices;
     }
 
     private static PropertiesObservation InspectGeneralAndCancel(
@@ -754,6 +1003,7 @@ public sealed class ServicesShipReadOnlyTests
         long queryElapsedMilliseconds,
         string? queryError,
         int gridRowCount,
+        GridScanMetrics gridScan,
         IReadOnlyList<IndexedName> rows,
         IReadOnlyDictionary<int, int> rowRealizations,
         IReadOnlyDictionary<int, int> rejectedCellReads,
@@ -799,6 +1049,24 @@ public sealed class ServicesShipReadOnlyTests
             ui = new
             {
                 gridRowCount,
+                gridScan = new
+                {
+                    elapsedMilliseconds = gridScan.ElapsedMilliseconds,
+                    patternViewSizePercent = gridScan.PatternViewSizePercent,
+                    effectiveViewSizePercent = gridScan.EffectiveViewSizePercent,
+                    viewportStepPercent = gridScan.ViewportStepPercent,
+                    viewportCaptures = gridScan.ViewportCaptures,
+                    viewportOverlapRows = gridScan.ViewportOverlapRows,
+                    overlapRecoveryAttempts = gridScan.OverlapRecoveryAttempts,
+                    overlapRecoverySuccesses = gridScan.OverlapRecoverySuccesses,
+                    nonoverlappingTransitions = gridScan.NonoverlappingTransitions,
+                    gapRepairTargets = gridScan.GapRepairTargets,
+                    gapRepairCaptures = gridScan.GapRepairCaptures,
+                    gapRowsRecovered = gridScan.GapRowsRecovered,
+                    stagnationRecoveryAttempts = gridScan.StagnationRecoveryAttempts,
+                    stagnationSmallMoves = gridScan.StagnationSmallMoves,
+                    stagnantMoves = gridScan.StagnantMoves,
+                },
                 indexedRows = rows,
                 gridRowRealizationCounts = rowRealizations.OrderBy(pair => pair.Key)
                     .Select(pair => new { index = pair.Key, count = pair.Value }),
@@ -855,6 +1123,39 @@ public sealed class ServicesShipReadOnlyTests
     private sealed record IndexConflict(int Index, string FirstName, string LaterName);
 
     private sealed record NameDifference(string DisplayName, int ExpectedCount, int ActualCount);
+
+    private sealed class GridScanMetrics
+    {
+        public long ElapsedMilliseconds { get; set; }
+
+        public double PatternViewSizePercent { get; set; }
+
+        public double EffectiveViewSizePercent { get; set; }
+
+        public double ViewportStepPercent { get; set; }
+
+        public int ViewportCaptures { get; set; }
+
+        public List<int> ViewportOverlapRows { get; } = [];
+
+        public int OverlapRecoveryAttempts { get; set; }
+
+        public int OverlapRecoverySuccesses { get; set; }
+
+        public int NonoverlappingTransitions { get; set; }
+
+        public int GapRepairTargets { get; set; }
+
+        public int GapRepairCaptures { get; set; }
+
+        public int GapRowsRecovered { get; set; }
+
+        public int StagnationRecoveryAttempts { get; set; }
+
+        public int StagnationSmallMoves { get; set; }
+
+        public int StagnantMoves { get; set; }
+    }
 
     private sealed record PropertiesObservation(
         bool Invoked,
