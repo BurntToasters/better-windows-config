@@ -91,6 +91,7 @@ internal sealed class ClassicHostedControl
 internal static class ClassicControlFactory
 {
     internal const string DefaultRadioGroupName = "BwcClassicGroup";
+    private const string TextControlThemeMinHeight = "TextControlThemeMinHeight";
 
     internal static ClassicHostedControl Create(
         ClassicControlDefinition definition,
@@ -137,16 +138,16 @@ internal static class ClassicControlFactory
 
             case ClassicControlKind.PasswordEdit:
                 ArgumentException.ThrowIfNullOrEmpty(definition.Text);
-                element = new PasswordBox
-                {
-                    Style = StyleOf(styles, "BwcClassicPasswordBoxStyle"),
-                    Background = BwcBrushes.Window,
-                    FontFamily = new FontFamily(font.Face),
-                    FontSize = font.DipSize,
-                    PasswordChar = "\u25CF",
-                    PasswordRevealMode = PasswordRevealMode.Hidden,
-                    IsTabStop = definition.TabStop,
-                };
+                var password = new PasswordBox();
+                SetClassicSingleLineHeight(password);
+                password.Style = StyleOf(styles, "BwcClassicPasswordBoxStyle");
+                password.Background = BwcBrushes.Window;
+                password.FontFamily = new FontFamily(font.Face);
+                password.FontSize = font.DipSize;
+                password.PasswordChar = "\u25CF";
+                password.PasswordRevealMode = PasswordRevealMode.Hidden;
+                password.IsTabStop = definition.TabStop;
+                element = password;
                 break;
 
             case ClassicControlKind.CheckBox:
@@ -331,20 +332,24 @@ internal static class ClassicControlFactory
 
     private static TextBox CreateEdit(ClassicControlDefinition definition, ClassicFontSpec font, ResourceDictionary styles)
     {
-        var box = new TextBox
+        var box = new TextBox();
+
+        if (!definition.Multiline)
         {
-            Style = StyleOf(styles, "BwcClassicTextBoxStyle"),
-            // A classic edit is painted in COLOR_WINDOW (the window color), not in the dialog face.
-            Background = BwcBrushes.Window,
-            FontFamily = new FontFamily(font.Face),
-            FontSize = font.DipSize,
-            AcceptsReturn = definition.Multiline,
-            TextWrapping = definition.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-            IsReadOnly = definition.ReadOnly,
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-            IsTabStop = definition.TabStop,
-        };
+            SetClassicSingleLineHeight(box);
+        }
+
+        box.Style = StyleOf(styles, "BwcClassicTextBoxStyle");
+        // A classic edit is painted in COLOR_WINDOW (the window color), not in the dialog face.
+        box.Background = BwcBrushes.Window;
+        box.FontFamily = new FontFamily(font.Face);
+        box.FontSize = font.DipSize;
+        box.AcceptsReturn = definition.Multiline;
+        box.TextWrapping = definition.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        box.IsReadOnly = definition.ReadOnly;
+        box.IsSpellCheckEnabled = false;
+        box.IsTextPredictionEnabled = false;
+        box.IsTabStop = definition.TabStop;
 
         if (definition.Multiline)
         {
@@ -355,6 +360,14 @@ internal static class ClassicControlFactory
         Bwc.UI.Menu.TextEditMenu.Attach(box);
         return box;
     }
+
+    /// <summary>
+    /// The stock WinUI text templates give their inner border a 32-DIP minimum even when the classic dialog has
+    /// supplied a shorter DLU rectangle. Override that theme resource on the individual classic control so its native
+    /// TextBox or PasswordBox template keeps its editing and accessibility behavior inside the assigned rectangle.
+    /// </summary>
+    private static void SetClassicSingleLineHeight(Control control) =>
+        control.Resources[TextControlThemeMinHeight] = 0d;
 
     /// <summary>Fills a static text field. Its UI Automation Name follows the text, so the field reads as filled.</summary>
     internal static void SetStaticText(FrameworkElement element, string text)

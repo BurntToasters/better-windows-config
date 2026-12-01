@@ -196,6 +196,10 @@ public sealed class ServicesAppearanceTests
         {
             CheckDependencyTreeSurfaces(run, driver, variant, checkId, windowHandle, screenshotPath);
         }
+        else
+        {
+            ServicesAppearanceEditClipping.CheckPage(checkId, page.Id, driver, screenshotPath, windowHandle);
+        }
     }
 
     private static void CheckDependencyTreeSurfaces(
