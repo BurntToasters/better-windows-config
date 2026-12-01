@@ -19,7 +19,14 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 
 ## Changes in `v0.3.0:`
 
-- **Services** work begins with a service-engine contract and an inventory of classic console behavior.
+This version is in development.
+
+- **Services** lists local Win32 services and reads their status and configuration. The console saves its window placement. See the [parity audit](docs/parity/services-audit.md) for the checks completed so far.
+- The test runner reports when all selected tests were skipped. Release verification also checks the source commit and working tree at the start and end of the gate.
+
+### Known differences from the classic console
+
+Services uses font glyphs for toolbar commands and native controls for the Extended pane. Taskpads, Favorites, the action pane, and New Window from Here are outside the 0.3.0 scope.
 
 ## Changes in `v0.2.3:`
 

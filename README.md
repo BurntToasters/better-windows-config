@@ -3,7 +3,7 @@
 
   <h1>Better Windows Config</h1>
 
-  <p>Faithful, modern re-implementations of the classic Windows tools: the Registry Editor and the Local Group Policy Editor.</p>
+  <p>Modern versions of the classic Windows Registry Editor, Local Group Policy Editor, and Services console.</p>
 
   <p>
     <a href="https://github.com/BurntToasters/better-windows-config/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/BurntToasters/better-windows-config?label=release" /></a>
@@ -28,9 +28,8 @@ don't like is that they look and feel stuck in 2001 next to the rest of Windows 
 Config keeps the classic layout and behavior and rebuilds the tools on .NET 10 and WinUI 3, with
 proper light, dark, and high contrast themes.
 
-The first tool is the **Registry Editor**, and 0.2.0 adds the **Local Group Policy Editor**. The
-classic tools (`regedit.exe` and `gpedit.msc`) are the reference: if one of these behaves differently
-from the original, that's a bug.
+The **Registry Editor** and **Local Group Policy Editor** follow `regedit.exe` and `gpedit.msc`.
+The 0.3.0 development branch adds **Services**, with `services.msc` as its reference.
 
 > [!WARNING]
 > Better Windows Config is early and unstable. Keep a backup (`File` > `Export`) before you change
@@ -69,10 +68,18 @@ from the original, that's a bug.
       classic <code>gpedit.msc</code> on purpose.
     </td>
   </tr>
+  <tr>
+    <td width="96" align="center" valign="top"><img src="resources/bwc-services.png" alt="Services icon" width="64" /></td>
+    <td valign="top">
+      <b>Services</b> (0.3.0 development branch)<br />
+      Lists local Windows services through the Service Control Manager. The
+      <a href="docs/parity/services-audit.md">parity audit</a> records which console features have been verified.
+    </td>
+  </tr>
 </table>
 
 The Local Group Policy Editor has not been verified on a real Windows Home machine or on a
-non-English Windows. Services is planned for 0.3.0 and Local Security Policy for 0.4.0.
+non-English Windows. Local Security Policy is planned for 0.4.0.
 
 ## Install
 
@@ -102,8 +109,7 @@ those with [my public key](https://tuxedo.rosie.run/GPG/BurntToasters_0xF2FBC20F
 
 - Open **Better Windows Config** from the Start menu to get the Hub, or open
   **Registry Editor (BWC)** or **Local Group Policy Editor (BWC)** directly.
-- The Hub lists the Local Group Policy Editor next to the Registry Editor. Choose it there, or open
-  **Local Group Policy Editor (BWC)** from the Start menu.
+- On the 0.3.0 development branch, run `npm run run:services` from the repository root to open Services.
 - To change a policy, start the Local Group Policy Editor as an administrator. Saving needs
   administrator rights, and the policy files are written only then.
 - Without administrator rights, or on Windows Home, the editor opens read-only. It shows the current

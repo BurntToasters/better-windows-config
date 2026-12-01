@@ -8,7 +8,7 @@ The shipping engine enumerated the same 298 Win32 service names as `Win32_Servic
 | CTX-001 | No live capture yet. | Compare root and selected-service context menus. |
 | TOOL-001 | The snap-in supplies five command labels and descriptions. | Measure actual enablement for each service state. |
 | DLG-001 | The static resources identify all four pages, including Dependencies in `ServDeps.dll.mui`. | Compare the rendered pages and Apply behavior. |
-| DLG-002 | The resource index identifies templates 215 and 219. | Exercise stop-dependents confirmation and progress against the classic console. |
+| DLG-002 | The resource index identifies templates 215 and 219. In `filemgmt.dll.mui`, strings 133 and 134 distinguish stopping dependents from restarting them with the selected service. | Exercise both confirmations and verify the resulting state of every dependent. |
 | DLG-003 | The static inventory records two candidate computer selectors. | Identify the dialog actually opened and compare the connection outcomes. |
 | ACC-001 | Shared property-sheet E2E covers tab navigation, Apply, masked password input and hidden pages. | Verify navigation and accessible names on the actual Services pages. |
 | MSG-001 | The inventory identifies three distinct logon-right messages. | Match UI text and error codes to the captured paths. |
