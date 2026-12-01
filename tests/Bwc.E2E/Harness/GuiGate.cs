@@ -37,8 +37,9 @@ public sealed class GuiGate
         _resultsStarted = true;
         _runStartedUtc = DateTime.UtcNow;
 
-        // Before any test can run: the hash of the real Local Group Policy folder (read only, never throws).
+        // Before any test can run: read-only baselines of the real GPO folder and SCM configuration.
         GpoGuard.Begin();
+        ScmGuard.Begin();
 
         _sandbox = new SandboxRegistry(_config);
         try
@@ -108,6 +109,7 @@ public sealed class GuiGate
         {
             // After the last test and before the artifact is written (never throws).
             GpoGuard.Finish();
+            ScmGuard.Finish();
         }
 
         try

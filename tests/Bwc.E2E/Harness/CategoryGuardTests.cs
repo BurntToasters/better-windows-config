@@ -5,21 +5,21 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Bwc.E2E.Harness;
 
 /// <summary>
-/// Keeps every Gpedit and Console test out of the ship step of the full gate, because those tests drive seams that only
-/// the E2E flavor has (docs/failure-modes/e2e-harness.md, section 45). A test belongs to the group when its class lives
-/// in the Gpedit or Console folder of this project (by source file, by namespace) or carries the category Gpedit or
-/// Console, or when a class in any other file of this project calls ListRun.Open, ShellRun.Open or GpeditRun.Open. A
-/// new file in those folders cannot be missed. Source files are read from the repository, nothing is started.
+/// Keeps every Gpedit, Services, and Console test out of the ship step of the full gate, because those tests drive seams
+/// that only the E2E flavor has (docs/failure-modes/e2e-harness.md, section 45). A test belongs to the group when its
+/// class lives in one of the corresponding folders, carries its category or namespace, or when a class in any other
+/// project file calls one of the tool run helpers. A new file in those folders cannot be missed. Source files are read
+/// from the repository, nothing is started.
 /// </summary>
 [TestClass]
 public sealed class CategoryGuardTests
 {
     private const string E2EOnly = "E2EOnly";
-    private static readonly Regex SeamOpenCall = new(@"\b(?:ListRun|ShellRun|GpeditRun)\.Open\(", RegexOptions.CultureInvariant);
+    private static readonly Regex SeamOpenCall = new(@"\b(?:ListRun|ShellRun|GpeditRun|ServicesRun)\.Open\(", RegexOptions.CultureInvariant);
     private const string GuardCall = "E2EGuards.RequireE2EOnlyFlavor(";
-    private static readonly string[] GroupFolders = ["Gpedit", "Console"];
-    private static readonly string[] GroupCategories = ["Gpedit", "Console"];
-    private static readonly string[] GroupNamespaces = ["Bwc.E2E.Gpedit", "Bwc.E2E.ConsoleFrame", "Bwc.E2E.Console"];
+    private static readonly string[] GroupFolders = ["Gpedit", "Services", "Console"];
+    private static readonly string[] GroupCategories = ["Gpedit", "Services", "Console"];
+    private static readonly string[] GroupNamespaces = ["Bwc.E2E.Gpedit", "Bwc.E2E.Services", "Bwc.E2E.ConsoleFrame", "Bwc.E2E.Console"];
 
     // Tests that were run in the ship flavor and pass there. A test that needs a seam is E2EOnly and not listed here.
     private static readonly string[] ShipAllowlist =

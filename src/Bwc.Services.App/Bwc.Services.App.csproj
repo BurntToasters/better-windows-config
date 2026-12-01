@@ -1,5 +1,27 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\..\build\Bwc.WinUIApp.props" />
+
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Bwc.Services.App</RootNamespace>
+    <AssemblyName>BwcServices</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\resources\bwc-services.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\resources\bwc-services.ico" Link="bwc-services.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <PropertyGroup Condition="'$(BwcFlavor)' == 'E2E'">
+    <ApplicationManifest>app.e2e.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bwc.Core\Bwc.Core.csproj" />
+    <ProjectReference Include="..\Bwc.Services\Bwc.Services.csproj" />
+  </ItemGroup>
 </Project>

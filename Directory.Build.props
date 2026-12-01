@@ -24,7 +24,7 @@
     These apphosts embed different manifests per flavor. Split both intermediate and output roots before SDK path
     resolution so concurrent or incremental ship/E2E builds cannot reuse or copy the other flavor's apphost.
   -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bwc.Gpedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Regedit.App'">
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bwc.Gpedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Regedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Services.App'">
     <BaseIntermediateOutputPath>obj\$(BwcFlavor)\</BaseIntermediateOutputPath>
     <BaseOutputPath>bin\$(BwcFlavor)\</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>

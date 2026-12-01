@@ -58,6 +58,18 @@ const TOOL_ROWS = [
     executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
     flavorIsolated: true,
   },
+  {
+    id: "services",
+    project: "Bwc.Services.App",
+    projectFile: "src/Bwc.Services.App/Bwc.Services.App.csproj",
+    projectDir: "src/Bwc.Services.App",
+    exe: "BwcServices.exe",
+    assembly: "BwcServices.dll",
+    sourceManifest: "src/Bwc.Services.App/app.manifest",
+    icon: { png: "resources/bwc-services.png", ico: "resources/bwc-services.ico" },
+    executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
+    flavorIsolated: true,
+  },
 ];
 
 const UPDATE_ROW = {

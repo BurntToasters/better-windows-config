@@ -14,6 +14,7 @@ public sealed class E2EConfig
     public const string HubExeName = "BetterWindowsConfig.exe";
     public const string RegeditExeName = "BwcRegedit.exe";
     public const string GpeditExeName = "BwcGpedit.exe";
+    public const string ServicesExeName = "BwcServices.exe";
     public const string DataRootEnvironmentVariable = "BWC_DATA_ROOT";
 
     /// <summary>Set by scripts/test-e2e.js: "full" when the run has no user filter, otherwise "filtered".</summary>
@@ -78,6 +79,8 @@ public sealed class E2EConfig
     public string RegeditExePath => Path.Combine(PublishDir, RegeditExeName);
 
     public string GpeditExePath => Path.Combine(PublishDir, GpeditExeName);
+
+    public string ServicesExePath => Path.Combine(PublishDir, ServicesExeName);
 
     public string PublishCommand => $"node scripts/dotnet-build.js --rid {Rid} --flavor {Flavor}";
 
@@ -169,6 +172,19 @@ public sealed class E2EConfig
             $"Publish folder '{PublishDir}' is missing {string.Join(", ", missing)}. " +
             $"Build it with: {PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.",
             missing[0]);
+    }
+
+    /// <summary>Verifies the Services executable exists and names the publish command when it does not.</summary>
+    public void EnsureServicesExecutableExists()
+    {
+        if (File.Exists(ServicesExePath))
+        {
+            return;
+        }
+
+        throw new FileNotFoundException(
+            $"Publish folder '{PublishDir}' is missing {ServicesExeName}. Build it with: {PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.",
+            ServicesExeName);
     }
 
     private static string FindRepoRoot()
