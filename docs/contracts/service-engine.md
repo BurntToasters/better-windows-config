@@ -42,7 +42,8 @@ action.
 
 The E2E flavor reads a fake service database from `BWC_E2E_SCM_FAKE` and records calls
 in the JSON-lines file selected by `BWC_E2E_SCM_JOURNAL`. A malformed seed opens an empty,
-deny-all fake. Ship excludes both seams. The fake and elevated test service run the same
-contract cases. Elevated fixtures must verify ownership and cleanup. Ship GUI checks read
-the real service list and cancel Properties. The parity inventory records what the classic
-console proves and which observations are still open.
+deny-all fake. Ship excludes both seams. The fake-backed GUI tests record the order of service
+operations, including a restart across several dependents. On failure or cancellation, the UI
+reports that some services may remain stopped. The elevated test fixture verifies ownership
+before cleanup. Its live contract run and the shipping GUI comparison still need evidence.
+The [parity audit](../parity/services-audit.md) links the checks to the classic console behaviors.

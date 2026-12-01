@@ -93,12 +93,12 @@ The UI owns presentation, confirmation, and display strings.
 `scripts/check-scm-writer.js` scans production and test source under `src/`, `tests/`, `tools/`, and
 `scripts/`. It skips generated `bin/`, `obj/`, and `node_modules/` trees. The only production source
 allowed to name or issue SCM mutations is `src/Bwc.Scm/Native/ScmWriter.cs`, which must require a
-ticket creatable only by `ServiceManager`. The only existing test exception is the exact file
-`tests/Bwc.Scm.TestService/Program.cs`, with two `SetServiceStatus` calls and one matching
-`EntryPoint`, because the test service reports its own running state to the SCM. Any extra call or
-other native write in that file is reported. No service creation, control, configuration, or deletion
-fixture allowance exists yet. A later real-service fixture may receive a narrow path-specific
-allowance only when the fixture exists and its ownership and cleanup checks are implemented.
+ticket creatable only by `ServiceManager`. Three test files have counted exceptions. In
+`tests/Bwc.Scm.TestService/Program.cs` the test service reports its own state through one
+`SetServiceStatus` call and its native declaration. In `tests/Bwc.E2E/Services/RealScmSandbox.cs`,
+the owned-service creation and verified cleanup methods each have one permitted native call.
+`RealScmNativeMethods.cs` in the same folder contains the matching create and delete declarations.
+The scanner checks the containing method and count for each exception.
 
 - **D1. Managed SCM write bypass.** ServiceController mutation methods, service install/uninstall
   methods, or other managed service mutation APIs appear outside the writer. The guard reports the
@@ -112,8 +112,8 @@ allowance only when the fixture exists and its ownership and cleanup checks are 
   `scripts/check-registry-writer.js`; that checker owns universal native registry API detection.
   Service configuration is never edited by writing the SCM's registry keys directly.
 - **D4. Alternative native interface bypass.** LSA account-right grant APIs, WMI service mutations,
-  and command-line service management writes appear outside the single writer or an implemented,
-  narrowly allowlisted test fixture. The current guard has no fixture exception.
+  and command-line service management writes appear outside the single writer. The fixture
+  allowances cover only the status, create and delete calls and declarations described above.
 - **D5. Source hides an operation in comments or prose.** Comments and non-code string contents are
   stripped before code matching; exact native EntryPoint literals and native method list entries
   remain detectable.
@@ -133,8 +133,9 @@ The guard is a source scan, not a proof against reflection, dynamically assemble
 code in third-party binaries, generated code outside the scanned roots, or an unrecognized wrapper
 around a native API. The access boundary is also enforced in code: one internal native writer,
 private construction ticket, and policy evaluation in the sole `ServiceManager`. The checker
-self-test and source review cover the known API families; the future fake and elevated contract
-suite verify behavior without granting logon rights or touching arbitrary services.
+self-test and source review cover the known API families. The fake contract checks write policy
+and service operations using seeded data. A separate elevated contract exercises an owned fixture.
+Its execution status is tracked in the [Services parity audit](../parity/services-audit.md).
 
 ## F. E2E fake and operation evidence
 

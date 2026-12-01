@@ -72,8 +72,9 @@ The 0.3.0 development branch adds **Services**, with `services.msc` as its refer
     <td width="96" align="center" valign="top"><img src="resources/bwc-services.png" alt="Services icon" width="64" /></td>
     <td valign="top">
       <b>Services</b> (0.3.0 development branch)<br />
-      Lists local Windows services through the Service Control Manager. The
-      <a href="docs/parity/services-audit.md">parity audit</a> records which console features have been verified.
+      Browse local Windows services in Extended or Standard view. Select a service to see
+      its description and available Start, Stop, Pause, Resume, and Restart commands.
+      See the <a href="docs/parity/services-audit.md">parity audit</a> for verification details.
     </td>
   </tr>
 </table>
