@@ -38,3 +38,9 @@ docs/parity/oracle/gpedit/gpedit-resources.json
 docs/parity/oracle/gpedit/gpedit-resources.md
 docs/parity/oracle/gpedit/gpedit-forms.json
 docs/parity/oracle/gpedit/gpedit-msc.json
+
+# Microsoft Services content (resource dumps and parsed console file). Regenerated locally by `npm run oracle -- --tool services --only resources`.
+docs/parity/oracle/services/services-resources.json
+docs/parity/oracle/services/services-resources.md
+docs/parity/oracle/services/services-msc.json
+docs/parity/oracle/services/services-html/

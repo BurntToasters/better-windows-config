@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regenerates the classic oracle on this Windows desktop, for one tool at a time (--tool regedit, the default,
- * or --tool gpedit).
+ * --tool gpedit, or --tool services).
  *
  * Tool regedit. Steps, in order:
  *   1. Build tools/Bwc.Oracle.Resources and tools/Bwc.Oracle.Capture (Release, host platform).
@@ -18,12 +18,18 @@
  *     from an administrator terminal (see docs/failure-modes/oracle-gpedit-static.md).
  *   Only the projects that the chosen steps need are built. The run record goes to artifacts/oracle/gpedit/last-run.json.
  *
+ * Tool services. Steps, in order:
+ *   resources: dump filemgmt.dll, the MMC modules and their en-US MUI, and services.msc into
+ *     docs/parity/oracle/services. Microsoft text is ignored locally; only services-resource-index.json is tracked.
+ *   The run record goes to artifacts/oracle/services/last-run.json.
+ *
  * Usage:
  *   npm run oracle
  *   npm run oracle -- --only dialogs
  *   npm run oracle -- --only metrics,menus --skip-build
  *   npm run oracle -- --list
  *   npm run oracle -- --tool gpedit --only resources
+ *   npm run oracle -- --tool services --only resources
  *   npm run oracle -- --tool gpedit --list
  *
  * Safety rules, enforced by the tools this script runs (see docs/failure-modes/oracle.md):
@@ -77,6 +83,11 @@ const TOOLS = {
     steps: ["resources", "probe"],
     runRecord: path.join(ROOT, "artifacts", "oracle", "gpedit", "last-run.json"),
     resourcesOut: "docs/parity/oracle/gpedit",
+  },
+  services: {
+    steps: ["resources"],
+    runRecord: path.join(ROOT, "artifacts", "oracle", "services", "last-run.json"),
+    resourcesOut: "docs/parity/oracle/services",
   },
 };
 

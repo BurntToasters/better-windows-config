@@ -19,5 +19,25 @@ in local artifacts. Track identifiers and observations in the inventory.
 | SCM-001 | Enumeration, per-service errors and configuration | Fake and native contract runs | Open |
 | SCM-002 | Dependency traversal and writes | Owned-service contract runs | Open |
 
+## Static findings
+
+The local extraction identifies eight modules and parses all eight without a resource error.
+The tracked resource index preserves the identifiers and control order for this Windows build.
+
+- MENU-001 and TOOL-001. The MMC executable contains menu templates 128, 129, 157, 162,
+  192 and 194. The snap-in defines the five service command labels and descriptions in
+  `filemgmt.dll.mui` strings 32875 through 32884. Their visible order and availability
+  still require a running console.
+- DLG-001. In `filemgmt.dll.mui`, templates 211, 212 and 213 describe General, Log On and
+  Recovery. Template 214 contains restart options and 220 is a second Recovery layout.
+  The source of the Dependencies page remains open.
+- DLG-002. Templates 215 and 219 describe the dependent-services confirmation and progress
+  dialogs respectively. DLG-003 has two candidate computer selectors, 970 and 5000.
+  Live captures must identify the one Services opens.
+- MSG-001. Strings 32887 through 32889 distinguish failure to determine a logon right,
+  failure to grant it, and a successful grant.
+- VIEW-001. The snap-in contains no RT_HTML. Shared MMC modules contain RT_HTML type 23,
+  including `VIEWS.HTM`. The static evidence does not identify the active Extended template.
+
 The design uses font glyphs in the toolbar and native controls for the Extended pane.
 Taskpads, Favorites, the action pane, and New Window from Here fall outside the Services scope.
