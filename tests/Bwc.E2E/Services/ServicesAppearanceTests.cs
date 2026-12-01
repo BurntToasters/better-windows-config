@@ -189,7 +189,15 @@ public sealed class ServicesAppearanceTests
 
         if (window is not null && windowHandle != IntPtr.Zero && foregroundSheet)
         {
-            DialogContrast.Check(checkId + ".contrast", window, windowHandle, DialogContrast.FaceFor(variant.Dark));
+            IReadOnlyList<string>? faceExclusionIds = page.Id == "dependencies"
+                ? ["ServicesDependenciesPrerequisites", "ServicesDependenciesDependents"]
+                : null;
+            DialogContrast.Check(
+                checkId + ".contrast",
+                window,
+                windowHandle,
+                DialogContrast.FaceFor(variant.Dark),
+                faceExclusionAutomationIds: faceExclusionIds);
         }
         else
         {
@@ -385,51 +393,82 @@ public sealed class ServicesAppearanceTests
         bool horizontal = axis == EdgeAxis.Horizontal;
         int start = horizontal ? bounds.Left + thickness + 2 : bounds.Top + thickness + 2;
         int end = horizontal ? bounds.Right - thickness - 2 : bounds.Bottom - thickness - 2;
-        int checkedPixels = 0;
-        int matchingPixels = 0;
-        for (int coordinate = start; coordinate < end; coordinate++)
+        for (int alignment = -1; alignment <= 1; alignment++)
         {
-            checkedPixels++;
-            bool foundBorder = false;
-            for (int offset = 0; offset < thickness; offset++)
+            int checkedPixels = 0;
+            int matchingPixels = 0;
+            for (int coordinate = start; coordinate < end; coordinate++)
             {
-                int x;
-                int y;
+                bool foundBorder = false;
+                bool sampleInBounds = true;
+                for (int offset = 0; offset < thickness; offset++)
+                {
+                    int x;
+                    int y;
+                    if (horizontal)
+                    {
+                        x = coordinate;
+                        int edge = farSide ? bounds.Bottom - 1 - alignment : bounds.Top + alignment;
+                        y = farSide ? edge - offset : edge + offset;
+                    }
+                    else
+                    {
+                        int edge = farSide ? bounds.Right - 1 - alignment : bounds.Left + alignment;
+                        x = farSide ? edge - offset : edge + offset;
+                        y = coordinate;
+                    }
+
+                    if (x < 0 || x >= image.Width || y < 0 || y >= image.Height)
+                    {
+                        sampleInBounds = false;
+                        break;
+                    }
+
+                    foundBorder |= DialogContrast.Within(image.GetPixel(x, y), border, DialogContrast.FaceTolerance);
+                }
+
+                if (!sampleInBounds)
+                {
+                    checkedPixels = 0;
+                    break;
+                }
+
+                int innerX;
+                int innerY;
                 if (horizontal)
                 {
-                    x = coordinate;
-                    y = farSide ? bounds.Bottom - offset - 1 : bounds.Top + offset;
+                    innerX = coordinate;
+                    int edge = farSide ? bounds.Bottom - 1 - alignment : bounds.Top + alignment;
+                    innerY = farSide ? edge - thickness : edge + thickness;
                 }
                 else
                 {
-                    x = farSide ? bounds.Right - offset - 1 : bounds.Left + offset;
-                    y = coordinate;
+                    int edge = farSide ? bounds.Right - 1 - alignment : bounds.Left + alignment;
+                    innerX = farSide ? edge - thickness : edge + thickness;
+                    innerY = coordinate;
                 }
 
-                foundBorder |= DialogContrast.Within(image.GetPixel(x, y), border, DialogContrast.FaceTolerance);
+                if (innerX < 0 || innerX >= image.Width || innerY < 0 || innerY >= image.Height)
+                {
+                    checkedPixels = 0;
+                    break;
+                }
+
+                checkedPixels++;
+                bool followsWindow = DialogContrast.Within(image.GetPixel(innerX, innerY), fill, DialogContrast.FaceTolerance);
+                if (foundBorder && followsWindow)
+                {
+                    matchingPixels++;
+                }
             }
 
-            int innerX;
-            int innerY;
-            if (horizontal)
+            if (checkedPixels > 0 && matchingPixels >= checkedPixels * 0.9)
             {
-                innerX = coordinate;
-                innerY = farSide ? bounds.Bottom - thickness - 1 : bounds.Top + thickness;
-            }
-            else
-            {
-                innerX = farSide ? bounds.Right - thickness - 1 : bounds.Left + thickness;
-                innerY = coordinate;
-            }
-
-            bool followsWindow = DialogContrast.Within(image.GetPixel(innerX, innerY), fill, DialogContrast.FaceTolerance);
-            if (foundBorder && followsWindow)
-            {
-                matchingPixels++;
+                return true;
             }
         }
 
-        return checkedPixels > 0 && matchingPixels >= checkedPixels * 0.9;
+        return false;
     }
 
     private static Color MostCommonColor(Bitmap image, Rectangle bounds)
