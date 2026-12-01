@@ -37,4 +37,6 @@ At `f10cafa`, repeating the Services GUI filter passed all 22 tests and 186 chec
 
 Shipping run `20261201T155754Z-40f7d77f` compared exact `Win32_Service` membership with localized display names from `Get-Service`. Four raw WMI labels differed from their localized names. Every Windows service joined by its internal name, all 298 UI rows matched, and all 799 configuration hashes stayed unchanged. The run opened Windows Event Log Properties, checked its caption and controls, saved a screenshot and closed with Cancel. All three tests and 23 checks passed.
 
+The repeat run `20261201T161339Z-422ce80b` read all 298 indexed rows in 5.5 seconds using 11 overlapping viewports. The previous one-row scroll took 51.4 seconds on the same desktop. Both runs checked every row and its localized display name.
+
 The General-page checkpoint's [static string comparison](oracle/services/string-parity.json) covers 2,212 module-qualified IDs. It found 174 text matches, 50 format templates, and 1,988 absent IDs. These totals include shared MMC resources for other snap-ins. A text match alone cannot establish where or when a string appears on screen. Regenerate the report with `node scripts/check-regedit-strings.js --tool services` after generating the Services resources above.

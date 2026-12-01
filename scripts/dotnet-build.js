@@ -46,7 +46,7 @@ function printHelp() {
   console.log(`Usage:
   node ${SCRIPT} --rid win-x64|win-arm64 [--flavor ship|e2e]
 
-Publishes Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App, then Bwc.Update into
+Publishes Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App, Bwc.Services.App, then Bwc.Update into
 publish/<rid> (ship) or publish/<rid>-e2e (e2e). Bwc.Update is NativeAOT: it is published
 into publish/<rid>[-e2e]-bwcupdate-aot, and only BwcUpdate.exe is copied into the shared
 folder (a publish with -o set to the shared folder deleted the Hub's runtime files).
