@@ -14,7 +14,8 @@ namespace Bwc.E2E.Accessibility;
 /// Computer:" and Disconnect Network Registry's list (dialog 107) is named "Computer name:", the label above each.
 /// Both dialogs open only while a remote computer is connected, so the loopback connect needs the RemoteRegistry
 /// service running. When the service is stopped the connect is refused and the test is inconclusive, as the remote
-/// tests are. Both dialogs are cancelled, so nothing is imported or disconnected. Failure modes:
+/// tests are. The connect uses the BWC_E2E_CONNECT_TARGET seam, which only the e2e flavor reads, so both tests are
+/// E2EOnly. Both dialogs are cancelled, so nothing is imported or disconnected. Failure modes:
 /// docs/failure-modes/accessibility.md section 7 (7.3 and 7.4).
 /// </summary>
 [TestClass]
@@ -50,8 +51,10 @@ public sealed class ComputerListAccessibilityTests
     [TestMethod]
     [TestCategory("Accessibility")]
     [TestCategory("Remote")]
+    [TestCategory("E2EOnly")]
     public void ImportComputerList_IsNamedByItsLabel()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         _checkStart = E2EResults.CheckCount;
         E2EConfig config = GuiGate.Config;
         config.EnsureExecutablesExist();
@@ -77,8 +80,10 @@ public sealed class ComputerListAccessibilityTests
     [TestMethod]
     [TestCategory("Accessibility")]
     [TestCategory("Remote")]
+    [TestCategory("E2EOnly")]
     public void RemoteComputerList_IsNamedByItsLabel()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         _checkStart = E2EResults.CheckCount;
         E2EConfig config = GuiGate.Config;
         config.EnsureExecutablesExist();

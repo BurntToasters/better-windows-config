@@ -68,9 +68,9 @@ public sealed class TextScaleTests
     [TestCategory("E2EOnly")]
     public void TextScale_E2EOnly_RegistryEditorHeightsAndFindFollowTheFactor()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int checkStart = E2EResults.CheckCount;
         E2EConfig config = GuiGate.Config;
-        E2EGuards.RequireE2EOnlyFlavor(config);
         config.EnsureExecutablesExist();
         string visualDir = PrepareVisualDir(config);
 
@@ -104,9 +104,9 @@ public sealed class TextScaleTests
     [TestCategory("E2EOnly")]
     public void TextScale_E2EOnly_OutOfRangeValueIsIgnored()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int checkStart = E2EResults.CheckCount;
         E2EConfig config = GuiGate.Config;
-        E2EGuards.RequireE2EOnlyFlavor(config);
         config.EnsureExecutablesExist();
 
         RegistryMeasure invalid = MeasureRegistry(config, "text-scale-invalid", InvalidValue, visualDir: null);
@@ -122,9 +122,9 @@ public sealed class TextScaleTests
     [TestCategory("E2EOnly")]
     public void TextScale_E2EOnly_GroupPolicyEditorListRowFollowsTheFactor()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int checkStart = E2EResults.CheckCount;
         E2EConfig config = GuiGate.Config;
-        E2EGuards.RequireE2EOnlyFlavor(config);
         config.EnsureExecutablesExist();
         string visualDir = PrepareVisualDir(config);
 
