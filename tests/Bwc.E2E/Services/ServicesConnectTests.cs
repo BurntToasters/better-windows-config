@@ -3,6 +3,7 @@ using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Services;
@@ -326,40 +327,156 @@ public sealed class ServicesConnectTests
             ServicesRun.LocalRootName);
         bool rootFound = root is not null;
         bool selectionPattern = root?.Patterns.SelectionItem.IsSupported == true;
-        if (!selectionPattern)
+        bool selected = false;
+        bool foreground = false;
+        bool geometrySettled = false;
+        bool rootStillSelected = false;
+        bool clickablePoint = false;
+        bool pointInBounds = false;
+        bool pointHitsServices = false;
+        bool rightClickSent = false;
+        bool commandVisible = false;
+        bool ownedMenu = false;
+
+        if (selectionPattern)
         {
-            stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected=False, keyboard focus=False, menu requested=False, command visible=False, owned=False.";
-            return false;
+            try
+            {
+                root!.Patterns.SelectionItem.Pattern.Select();
+                selected = ControlTestSupport.WaitForTreeSelection(
+                    run.Session,
+                    ServicesRun.LocalRootName,
+                    TimeSpan.FromSeconds(3));
+            }
+            catch (Exception)
+            {
+                selected = false;
+            }
         }
 
-        try
+        if (selected)
         {
-            root!.Patterns.SelectionItem.Pattern.Select();
-        }
-        catch (Exception)
-        {
-            stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected=False, keyboard focus=False, menu requested=False, command visible=False, owned=False.";
-            return false;
+            foreground = run.Session.EnsureForeground(TimeSpan.FromSeconds(3)) && IsServicesMainForeground(run);
         }
 
-        bool selected = ControlTestSupport.WaitForTreeSelection(
-            run.Session,
-            ServicesRun.LocalRootName,
-            TimeSpan.FromSeconds(3));
-        bool rootFocused = selected
-            && ControlTestSupport.WaitForTreeKeyboardFocus(run.Session, ServicesRun.LocalRootName, TimeSpan.FromSeconds(3))
-            && ControlTestSupport.IsTreeKeyboardFocused(run.Session, ServicesRun.LocalRootName);
-        bool contextRequested = rootFocused && driver.TypeKeys("SHIFT+F10");
+        System.Drawing.Rectangle? priorRootBounds = null;
+        System.Drawing.Rectangle? priorVisibleBounds = null;
+        int stableSamples = 0;
+        if (foreground)
+        {
+            geometrySettled = ControlTestSupport.WaitUntil(() =>
+            {
+                if (!IsServicesMainForeground(run)
+                    || !TryGetVisibleRootBounds(run, out AutomationElement? currentRoot, out System.Drawing.Rectangle rootBounds, out System.Drawing.Rectangle visibleBounds)
+                    || !ControlTestSupport.IsSelected(currentRoot))
+                {
+                    stableSamples = 0;
+                    return false;
+                }
+
+                if (priorRootBounds == rootBounds && priorVisibleBounds == visibleBounds)
+                {
+                    stableSamples++;
+                }
+                else
+                {
+                    priorRootBounds = rootBounds;
+                    priorVisibleBounds = visibleBounds;
+                    stableSamples = 1;
+                }
+
+                return stableSamples >= 2;
+            }, TimeSpan.FromSeconds(3));
+        }
+
+        System.Drawing.Rectangle finalRootBounds = System.Drawing.Rectangle.Empty;
+        System.Drawing.Rectangle finalVisibleBounds = System.Drawing.Rectangle.Empty;
+        if (geometrySettled
+            && TryGetVisibleRootBounds(run, out root, out finalRootBounds, out finalVisibleBounds))
+        {
+            rootStillSelected = ControlTestSupport.IsSelected(root);
+            bool sameSettledGeometry = priorRootBounds == finalRootBounds && priorVisibleBounds == finalVisibleBounds;
+            System.Drawing.Point point = default;
+            if (rootStillSelected && sameSettledGeometry)
+            {
+                try
+                {
+                    clickablePoint = root!.TryGetClickablePoint(out point);
+                }
+                catch (Exception)
+                {
+                    clickablePoint = false;
+                }
+
+                pointInBounds = clickablePoint
+                    && finalRootBounds.Contains(point)
+                    && finalVisibleBounds.Contains(point);
+            }
+
+            foreground = foreground && IsServicesMainForeground(run);
+            if (rootStillSelected && sameSettledGeometry && clickablePoint && pointInBounds && foreground)
+            {
+                IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
+                IntPtr hitRoot = Win32.RootWindowOf(hit);
+                pointHitsServices = hit != IntPtr.Zero
+                    && Win32.ProcessIdOf(hit) == unchecked((uint)run.Session.ProcessId)
+                    && hitRoot == run.Session.MainHwnd
+                    && Win32.ProcessIdOf(hitRoot) == unchecked((uint)run.Session.ProcessId);
+                if (pointHitsServices && IsServicesMainForeground(run))
+                {
+                    try
+                    {
+                        Mouse.RightClick(point);
+                        rightClickSent = true;
+                    }
+                    catch (Exception)
+                    {
+                        rightClickSent = false;
+                    }
+                }
+            }
+        }
+
         string commandId = "ContextMenuCommand_" + ConnectCommandId;
-        bool commandVisible = contextRequested && driver.WaitForElement(commandId, TimeSpan.FromSeconds(3)) is not null;
-        bool ownedMenu = commandVisible && IsOwnedServicesForeground(run);
-        stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected={selected}, keyboard focus={rootFocused}, menu requested={contextRequested}, command visible={commandVisible}, owned={ownedMenu}.";
+        commandVisible = rightClickSent && driver.WaitForElement(commandId, TimeSpan.FromSeconds(3)) is not null;
+        ownedMenu = commandVisible && IsOwnedServicesForeground(run);
+        bool stableGeometry = geometrySettled && priorRootBounds == finalRootBounds && priorVisibleBounds == finalVisibleBounds;
+        stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected={selected}, foreground={foreground}, stable geometry={stableGeometry}, root still selected={rootStillSelected}, clickable point={clickablePoint}, in bounds={pointInBounds}, point hits Services main={pointHitsServices}, right-click sent={rightClickSent}, command visible={commandVisible}, owned={ownedMenu}.";
         if (ownedMenu)
         {
             DismissOwnedServicesMenu(run, driver, commandId);
         }
 
         return ownedMenu;
+    }
+
+    private static bool TryGetVisibleRootBounds(
+        ServicesRun run,
+        out AutomationElement? root,
+        out System.Drawing.Rectangle rootBounds,
+        out System.Drawing.Rectangle visibleBounds)
+    {
+        root = ControlTestSupport.FindRowByName(
+            run.Session,
+            ControlTestSupport.TreeControl,
+            ControlType.TreeItem,
+            ServicesRun.LocalRootName);
+        rootBounds = System.Drawing.Rectangle.Empty;
+        visibleBounds = System.Drawing.Rectangle.Empty;
+        AutomationElement? tree = run.Session.Find(ControlTestSupport.TreeControl);
+        if (root is null || tree is null || !Win32.GetWindowRect(run.Session.MainHwnd, out Win32.NativeRect window))
+        {
+            return false;
+        }
+
+        rootBounds = root.BoundingRectangle;
+        System.Drawing.Rectangle windowBounds = System.Drawing.Rectangle.FromLTRB(window.Left, window.Top, window.Right, window.Bottom);
+        visibleBounds = System.Drawing.Rectangle.Intersect(rootBounds, tree.BoundingRectangle);
+        visibleBounds = System.Drawing.Rectangle.Intersect(visibleBounds, windowBounds);
+        return rootBounds.Width >= 8
+            && rootBounds.Height >= 6
+            && visibleBounds.Width >= 8
+            && visibleBounds.Height >= 6;
     }
 
     private static IntPtr OwnedConnectDialogWindow(EditingDriver driver)
