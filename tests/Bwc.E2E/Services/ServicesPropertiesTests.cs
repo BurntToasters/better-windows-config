@@ -522,18 +522,26 @@ public sealed class ServicesPropertiesTests
 
             bool validRecovery = driver.SetText("ServicesRecoveryResetPeriod.Text", "120");
             bool retry = validRecovery && driver.Invoke("ServicesPropertySheetApply");
-            int finalConfigWrites = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
-            int finalRecoveryWrites = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceFailureActions");
-            bool applyCleared = retry && WaitUntil(
-                    () => driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false,
-                    TimeSpan.FromSeconds(5));
+            bool applyCompleted = retry && WaitUntil(
+                () => driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromMilliseconds(100))?.IsEnabled == true
+                    && driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromMilliseconds(100))?.IsEnabled == true
+                    && driver.WaitForElement("ClassicDialogTab_2", TimeSpan.FromMilliseconds(100))?.IsEnabled == true
+                    && driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false
+                    && driver.WaitForElement("ServicesPropertiesErrorText", TimeSpan.FromMilliseconds(100)) is null
+                    && sandbox.JournalOperations().Count(operation => operation == "ChangeServiceFailureActions") == 1,
+                TimeSpan.FromSeconds(20));
+            IReadOnlyList<ServicesJournalCall> finalJournal = sandbox.JournalCalls();
+            int finalConfigWrites = finalJournal.Count(call => call.Operation == "ChangeServiceConfig");
+            int finalRecoveryWrites = finalJournal.Count(call => call.Operation == "ChangeServiceFailureActions");
+            bool applyCleared = applyCompleted
+                && driver.WaitForElement("ServicesPropertySheetApply", TimeSpan.FromMilliseconds(100))?.IsEnabled == false;
             E2EResults.Record(
                 "services.properties.multipage-apply-failure-and-retry",
                 recoverySelected && applyStarted && dispatcherResponsiveAndGuarded && validationShown
                     && firstConfigWrites == 1 && recoveryWritesAfterFailure == 0 && failedPageRetained
                     && errorDismissed && validRecovery && retry && applyCallsCompleted
-                    && finalConfigWrites == 1 && finalRecoveryWrites == 1 && applyCleared,
-                $"Dispatcher responsive with Cancel/tabs guarded={dispatcherResponsiveAndGuarded}, General writes before Recovery validation failure={firstConfigWrites}, recovery writes before retry={recoveryWritesAfterFailure}, failed page stayed dirty={failedPageRetained}, Apply calls completed={applyCallsCompleted}, final writes config/recovery={finalConfigWrites}/{finalRecoveryWrites}, Apply cleared={applyCleared}.");
+                    && applyCompleted && finalConfigWrites == 1 && finalRecoveryWrites == 1 && applyCleared,
+                $"Dispatcher responsive with Cancel/tabs guarded={dispatcherResponsiveAndGuarded}, General writes before Recovery validation failure={firstConfigWrites}, recovery writes before retry={recoveryWritesAfterFailure}, failed page stayed dirty={failedPageRetained}, Apply calls completed={applyCallsCompleted}, retry settled with Cancel/tabs enabled, Apply cleared, no error, and Recovery write={applyCompleted}, final writes config/recovery={finalConfigWrites}/{finalRecoveryWrites} from one journal snapshot, Apply cleared={applyCleared}.");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
