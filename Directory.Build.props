@@ -21,10 +21,11 @@
   </PropertyGroup>
 
   <!--
-    These apphosts embed different manifests per flavor. Split both intermediate and output roots before SDK path
-    resolution so concurrent or incremental ship/E2E builds cannot reuse or copy the other flavor's apphost.
+    Every product project under src participates in ship and E2E publishes. Separate both roots before SDK path
+    resolution so concurrent builds cannot share generated assets, manifests, PRI data, apphosts, or dependencies.
+    Tools and tests live outside src and retain their existing output paths.
   -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bwc.Gpedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Regedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Services.App'">
+  <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)src\', System.StringComparison.OrdinalIgnoreCase))">
     <BaseIntermediateOutputPath>obj\$(BwcFlavor)\</BaseIntermediateOutputPath>
     <BaseOutputPath>bin\$(BwcFlavor)\</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>

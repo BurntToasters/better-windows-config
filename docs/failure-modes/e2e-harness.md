@@ -563,16 +563,16 @@ publish it compares every file with the earlier publishes, and it fails the buil
 `file collision: Bwc.UI.dll differs between Bwc.Hub and Regedit.App` when two copies differ.
 
 Cause (verified on the build tree): Bwc.UI.dll is copied into each app's bin folder by copy-local, and copy-local
-skips a file whose size and timestamp match. A Bwc.UI.dll from an earlier ship build (`BwcFlavor` ship) can
-therefore survive in `src/Bwc.Hub/bin/<platform>/Release/<tfm>/<rid>` while the E2E build of the same
-source carries `BwcFlavor` E2E. The stale ReadyToRun intermediates were already removed before each publish,
-but the copy-local output was not, so the two apps could disagree on the shared file.
+skips a file whose size and timestamp match. Before the flavor roots were expanded to every product project, a
+Bwc.UI.dll from an earlier ship build (`BwcFlavor` ship) could survive in `src/Bwc.Hub/bin/<platform>/Release/<tfm>/<rid>`
+while the E2E build of the same source carried `BwcFlavor` E2E. The stale ReadyToRun intermediates were already
+removed before each publish, but the copy-local output was not, so app publishes could disagree on a shared file.
 
-Guard: before each project publishes, `dotnet-build.js` also deletes that project's rid-specific copy-local
-folder (`bin/<platform>/Release/<tfm>/<rid>`) and logs it. The publish copies every referenced assembly again,
-and the result records `staleCopyLocalRemoved` for each project. The shared-folder check and the flavor check
-are unchanged. The exact timing that produced the collision was not reproduced; the guard removes the input
-that the verified tree shows to be stale.
+Guard: every product project under `src/` now has flavor-specific `obj` and `bin` roots from the start of MSBuild
+path resolution. Before each direct project publishes, `dotnet-build.js` also deletes that flavor's RID-specific
+copy-local folder (`bin/<flavor>/<platform>/Release/<tfm>/<rid>`) and logs it. The publish copies every referenced
+assembly again, and the result records `staleCopyLocalRemoved` for each project. The shared-folder check and flavor
+check are unchanged. The optional concurrent publish-flavor proof exercises the shared-dependency race directly.
 
 ## 44. The real Local Group Policy store changed during a run (G0b)
 

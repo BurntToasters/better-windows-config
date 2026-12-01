@@ -14,13 +14,17 @@ export function updateStagingDir(outDir) {
 }
 
 /**
- * Deletes this project's FileListAbsolute.txt (the list IncrementalClean reads) for one platform and rid, from the
- * project's own obj folder, and nothing else. Returns the removed paths. A list left by an earlier build can name files
- * of a folder that this publish does not write to.
+ * Deletes this project's FileListAbsolute.txt (the list IncrementalClean reads) for one flavor, platform, and rid,
+ * from that flavor's obj folder only. Legacy roots and the other flavor stay untouched. Returns the removed paths. A
+ * list left by an earlier build can name files of a folder that this publish does not write to.
  */
-export function removeStaleFileLists({ projectDir, projectFile, platform, rid }) {
+export function removeStaleFileLists({ projectDir, projectFile, platform, rid, flavor }) {
+  if (flavor !== "ship" && flavor !== "e2e") {
+    throw new Error(`flavor must be ship or e2e; received ${flavor ?? "(none)"}`);
+  }
   const listName = `${projectFile}.FileListAbsolute.txt`;
-  const roots = [path.join(projectDir, "obj", platform, "Release"), path.join(projectDir, "obj", "Release")];
+  const flavorRoot = path.join(projectDir, "obj", flavor === "e2e" ? "E2E" : "ship");
+  const roots = [path.join(flavorRoot, platform, "Release"), path.join(flavorRoot, "Release")];
   const removed = [];
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;

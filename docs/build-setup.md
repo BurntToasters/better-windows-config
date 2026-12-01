@@ -188,15 +188,15 @@ The E2E flavor must not raise UAC when an agent or developer starts an exe direc
 `app.e2e.manifest` (asInvoker) instead of their ship manifest when `BwcFlavor` is `E2E`. The NativeAOT
 linker copies the manifest from the managed build output into `BwcUpdate.exe`, and the manifest check
 below reads it back from the exe.
-`src/Bwc.Hub` needs no override because its ship manifest is already asInvoker. Services, Regedit, and Gpedit app hosts
-have separate intermediate and output roots per flavor. The flavor
-check above enforces these levels.
+`src/Bwc.Hub` needs no override because its ship manifest is already asInvoker. Every product project under `src/`
+uses separate intermediate and output roots per flavor, including the Hub, all three app hosts, shared libraries,
+and the updater. This keeps compiled dependencies, apphosts, merged manifests, and PRI output in the selected
+flavor's tree. The flavor check above enforces the published levels.
 
-The SDK may reuse the apphost and merged manifest in `obj` when only the manifest selection changes. Regedit, Gpedit, and
-Services use separate intermediate roots per flavor in `Directory.Build.props`. Update shares its intermediate root, so
-`BwcDropFlavorManifestOutputs` records the last flavor in `obj/.../bwc-flavor.txt` and deletes the `Manifests` folder and
-`apphost.exe` before `PrepareForBuild` when the flavor changes. Without that cleanup, a ship publish kept `asInvoker` after
-an E2E build.
+The SDK may reuse the apphost and merged manifest in `obj` when only the manifest selection changes. The flavor roots
+are assigned early by `Directory.Build.props`; build cleanup reads and removes files only inside the selected flavor,
+platform, configuration, TFM, and RID path. The updater's `BwcDropFlavorManifestOutputs` stamp and manifest files are
+also under its selected root. Legacy `obj/<platform>` and `bin/<platform>` outputs are left untouched.
 
 Adding a new exe head or changing a manifest level: set the ship level in its source
 manifest, and add an `app.e2e.manifest` with `asInvoker` if the level differs. Then add the

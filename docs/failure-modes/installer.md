@@ -106,8 +106,8 @@ cache, or a package has no license expression and no license file.
   declares a license expression but ships no license file is listed with its expression and
   URL, and the summary counts it.
 - `build-installer.js` and `test-installer-e2e.js` pass the selected flavor and exact publish directory to the generator.
-  Flavor-isolated app assets come from `obj/ship` for ship builds and `obj/E2E` for E2E builds; shared project assets
-  stay in their configured shared path. The runtime package version comes from the chosen publish directory. If a
+  Every product project's assets come from `obj/ship` for ship builds or `obj/E2E` for E2E builds. The runtime package
+  version comes from the chosen publish directory. If a
   selected E2E asset or runtimeconfig is missing while a ship counterpart exists, the build fails naming the missing
   E2E path instead of mixing flavors. Running the notice generator directly keeps the ship default and reads both RID
   targets and the corresponding `publish/<rid>` runtimeconfigs.
@@ -788,7 +788,7 @@ names), so a fourth tool is one row in each table and not a hunt through the fil
 | M56 | `BwcGpedit.exe` is running from the install folder during an update or uninstall | The close step names it like the other tools: `ProcessCommands.ProcessNames` is `BetterWindowsConfig` plus every `ToolCatalog` exe, so the process is found by name and by image path (HC3) and closed (exit 0), or blocks with exit 3. The setup texts name "Registry Editor (BWC) or Local Group Policy Editor (BWC)". A copy of the name that runs from another folder never blocks (`RunningImageRule`) | Update tests (`CloseRunning_*` for each tool of the catalog), E2E (the Hub refusal names both open tools) |
 | M57 | Signing | `BwcGpedit.exe` and `BwcGpedit.dll` are signed with the other BWC root binaries. The match list is built from `BWC_ROOT_APPS` (`BetterWindowsConfig`, `BwcRegedit`, `BwcGpedit`, `BwcUpdate`) plus `Bwc.*.dll`; nothing else gets a signature. `--dry-run` and the verify step list the new files | Selftest (`artifact-signing-selftest.js`: the target list of the fixture folder) |
 | M58 | A publish folder without `BwcGpedit.exe` | The required-file check (`REQUIRED_PUBLISH_FILES`, built from `BWC_ROOT_APPS`) exits `1` and names the file, exactly as for `BwcRegedit.exe`. The installer E2E publish builds `Bwc.Gpedit.App` too, so its installers carry the exe | Build, E2E (`test-installer-e2e.js` publish) |
-| M59 | Notices include NuGet packages or a runtime version from another build flavor | Installer builds and E2E fixture builds pass the selected flavor and exact publish directory to `scripts/generate-nuget-licenses.js`. Flavor-isolated app assets use only `obj/ship` or `obj/E2E`; the runtime version uses the selected publish folder. A missing selected file fails even if the other flavor exists. Standalone notice generation defaults to ship and retains its both-RID mode | Build; `artifact-signing-selftest.js` flavor fixture |
+| M59 | Notices include NuGet packages or a runtime version from another build flavor | Installer builds and E2E fixture builds pass the selected flavor and exact publish directory to `scripts/generate-nuget-licenses.js`. All product project assets use only `obj/ship` or `obj/E2E`; the runtime version uses the selected publish folder. A missing selected file fails even if the other flavor or a legacy unflavored file exists. Standalone notice generation defaults to ship and retains its both-RID mode | Build; `artifact-signing-selftest.js` flavor fixture |
 
 ## Audit fixes (0.2.0): first-install rollback and template cleanup on uninstall
 

@@ -2,8 +2,8 @@
 /**
  * Writes THIRD-PARTY-NOTICES.txt for the NuGet packages that ship in the published apps.
  *
- * Inputs: each app project's project.assets.json and Bwc.Update's shared assets file (written by restore or build).
- * Flavor-isolated app projects use only the assets for the selected flavor. A package ships when its target for
+ * Inputs: each product exe project's project.assets.json (written by restore or build).
+ * Every product project under src uses only the assets for the selected flavor. A package ships when its target for
  * the chosen RID has runtime, native, resource, or runtimeTargets assets. Build-only and compile-only packages are left out.
  *
  * License text: read from the local NuGet package cache (NUGET_PACKAGES if set, otherwise
@@ -28,7 +28,7 @@ const RID_VALUES = ["win-x64", "win-arm64"];
 const FLAVOR_VALUES = ["ship", "e2e"];
 const PROJECTS = [
   ...TOOLS.map((tool) => ({ name: tool.project, dir: tool.projectDir, flavorIsolated: tool.flavorIsolated })),
-  { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir },
+  { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir, flavorIsolated: BWC_UPDATE.flavorIsolated },
 ];
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice|third[-_ ]?party)/i;
 const RULE = "-".repeat(80);
@@ -45,7 +45,8 @@ Options:
   --out <file>    Output file. Default: artifacts/notices/THIRD-PARTY-NOTICES.txt.
   --help          Show this help.
 
-Standalone use selects the ship build assets and publish folders. The installer supplies its selected flavor and publish directory.
+Standalone use selects the ship build assets and publish folders. The installer and E2E installer fixture supply
+their selected flavor and publish directory.
 
 Exit codes: 0 written, 1 missing assets or license data, 2 argument error.`);
 }
@@ -288,7 +289,7 @@ export function publishedRuntimeVersion(root, rid, publishDir = null, flavor = "
 }
 
 /**
- * Collects the shipped packages across the app projects, reads their licenses, and writes the
+ * Collects the shipped packages across the product app projects, reads their licenses, and writes the
  * notices file. Returns the summary. Throws with a message a user can act on.
  */
 export function generateNugetNotices({

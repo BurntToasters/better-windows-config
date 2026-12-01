@@ -388,20 +388,25 @@ function listProblem(label, expected, actual) {
   return parts.length > 0 ? `${label} disagrees with scripts/lib/tools.js (${parts.join("; ")})` : null;
 }
 
-/** The flavor-isolated project names of the PropertyGroup in Directory.Build.props that names the most of them. */
-function flavorIsolatedConditionNames() {
-  const expected = TOOLS.filter((tool) => tool.flavorIsolated).map((tool) => tool.project);
+/** The early src-root flavor output group. A trailing separator keeps tools/ and tests/ outside the product root. */
+function flavorIsolationConfigMatches() {
   const props = readRepoFile("Directory.Build.props");
-  const groups = [...props.matchAll(/<PropertyGroup[^>]*\bCondition="([^"]*)"/g)]
-    .map((match) => [...match[1].matchAll(/MSBuildProjectName\)'\s*==\s*'([^']+)'/g)].map((named) => named[1]))
-    .filter((names) => names.length > 0);
-  const overlap = (names) => names.filter((name) => expected.includes(name)).length;
-  return groups.reduce((best, names) => (overlap(names) > overlap(best) ? names : best), []);
+  const groups = [...props.matchAll(/<PropertyGroup[^>]*\bCondition="([^"]*)"[^>]*>([\s\S]*?)<\/PropertyGroup>/g)];
+  return groups.some(([, condition, body]) =>
+    /MSBuildProjectDirectory/.test(condition) &&
+    /MSBuildThisFileDirectory/.test(condition) &&
+    /src[\\/]/i.test(condition) &&
+    /StartsWith\(/i.test(condition) &&
+    /StringComparison\.OrdinalIgnoreCase/.test(condition) &&
+    /<BaseIntermediateOutputPath>obj\\\$\(BwcFlavor\)\\<\/BaseIntermediateOutputPath>/.test(body) &&
+    /<BaseOutputPath>bin\\\$\(BwcFlavor\)\\<\/BaseOutputPath>/.test(body) &&
+    /<DefaultItemExcludes>\$\(DefaultItemExcludes\);obj\/\*\*;bin\/\*\*<\/DefaultItemExcludes>/.test(body),
+  );
 }
 
 /**
  * The tool lists must agree with scripts/lib/tools.js: the catalog rows in ToolCatalog.cs (ids, exe names, icon
- * files), the flavor-isolated condition in Directory.Build.props, the exe constants in the E2E harness, BWC_ROOT_APPS
+ * files), the src-root flavor-isolated condition in Directory.Build.props, the exe constants in the E2E harness, BWC_ROOT_APPS
  * in release-policy.js, and the NSIS BWC_*_EXE defines. Every icon the catalog names must exist under resources/.
  */
 function checkToolLists() {
@@ -423,7 +428,6 @@ function checkToolLists() {
     ["src/Bwc.Core/ToolCatalog.cs ids", toolRows.map((tool) => tool.id), catalogRows.map((row) => row.id)],
     ["src/Bwc.Core/ToolCatalog.cs exe names", toolRows.map((tool) => tool.exe), catalogRows.map((row) => row.exe)],
     ["src/Bwc.Core/ToolCatalog.cs icon files", toolRows.map((tool) => path.basename(tool.icon.ico)), catalogRows.map((row) => row.icon)],
-    ["Directory.Build.props flavor-isolated condition", TOOLS.filter((tool) => tool.flavorIsolated).map((tool) => tool.project), flavorIsolatedConditionNames()],
     ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
     ["scripts/release-policy.js BWC_ROOT_APPS", rootExes, BWC_ROOT_APPS.map((app) => `${app}.exe`)],
     ["installer/include/bwc-common.nsh BWC_*_EXE defines", rootExes, [...readRepoFile("installer", "include", "bwc-common.nsh").matchAll(/^!define BWC_[A-Z]+_EXE "([^"]+)"/gm)].map((match) => match[1])],
@@ -431,6 +435,12 @@ function checkToolLists() {
   for (const [label, expected, actual] of comparisons) {
     const problem = listProblem(label, expected, actual);
     if (problem !== null) problems.push(problem);
+  }
+  if (!flavorIsolationConfigMatches()) {
+    problems.push("Directory.Build.props must isolate obj and bin under the case-insensitive src project root, while leaving tools/ and tests/ outside it");
+  }
+  if ([...TOOLS, BWC_UPDATE].some((project) => !project.flavorIsolated)) {
+    problems.push("every product exe project in scripts/lib/tools.js must use flavor-isolated outputs");
   }
   for (const row of catalogRows) {
     if (!fs.existsSync(path.join(REPO_ROOT, "resources", row.icon))) {

@@ -78,9 +78,9 @@ node scripts/build-installer.js --rid win-arm64 --dry-run
 
 ## Third-party notices
 
-`scripts/generate-nuget-licenses.js` reads `obj/project.assets.json` for `Bwc.Hub` and `Bwc.Update`, and the
-available flavor-specific `obj/<flavor>/project.assets.json` for `Bwc.Regedit.App`, `Bwc.Gpedit.App`, and
-`Bwc.Services.App`. It keeps
+`scripts/generate-nuget-licenses.js` reads the selected flavor's `obj/<flavor>/project.assets.json` for `Bwc.Hub`,
+`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, and `Bwc.Update`. Every product project under `src/` uses
+flavor-specific intermediate and output roots; the legacy unflavored `obj/project.assets.json` files are not read. It keeps
 the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
 cache. Two shipped components are not library entries in the assets, so they are added explicitly:

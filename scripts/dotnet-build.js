@@ -29,7 +29,12 @@ const FLAVORS = new Set(["ship", "e2e"]);
 const PROJECTS = [
   ...TOOLS.map((tool) => ({ name: tool.project, project: tool.projectFile, flavorIsolated: tool.flavorIsolated })),
   // NativeAOT: published into its own folder, never the shared one (update-elevation.md HN25).
-  { name: BWC_UPDATE.project, project: BWC_UPDATE.projectFile, staged: BWC_UPDATE.staged },
+  {
+    name: BWC_UPDATE.project,
+    project: BWC_UPDATE.projectFile,
+    staged: BWC_UPDATE.staged,
+    flavorIsolated: BWC_UPDATE.flavorIsolated,
+  },
 ];
 
 const WARNING_LINE = /\bwarning\b/i;
@@ -49,9 +54,9 @@ After every project the folder must still hold hostfxr.dll, hostpolicy.dll, core
 System.Private.CoreLib.dll and BetterWindowsConfig.runtimeconfig.json, or the build fails.
 
 Before each project publishes, its stale ReadyToRun intermediates and rid-specific copy-local output are deleted
-and logged. The two app projects use flavor-specific roots (obj/<flavor>/<platform>/Release and
-bin/<flavor>/<platform>/Release); other projects keep the standard obj/<platform>/Release and bin/<platform>/Release
-roots. The untouched legacy app output is not read or cleaned.
+under the selected flavor root and logged. Every product project under src/ uses flavor-specific roots
+(obj/<flavor>/<platform>/Release and bin/<flavor>/<platform>/Release), including the Hub, all three apphosts,
+shared libraries and the NativeAOT updater. Legacy obj/<platform> and bin/<platform> roots are not read or cleaned.
 
 After the publish, every managed Bwc* and BetterWindowsConfig* assembly in the
 folder root must carry BwcFlavor=ship (ship) or BwcFlavor=E2E (e2e). A missing or
@@ -262,8 +267,9 @@ function removeStaleReadyToRun({ project, rid, platform, flavor }) {
 
 /**
  * Deletes the rid-specific copy-local output in the requested project's output root. Copy-local skips a file whose
- * size and timestamp match, so a Bwc.UI.dll left by a ship build could survive in Bwc.Hub's shared bin and differ
- * from the E2E copy in either app. The app heads themselves use flavor-specific bin roots. Returns removed folders.
+ * size and timestamp match, so a Bwc.UI.dll left by one flavor could survive in a shared bin and differ from the
+ * selected flavor. All product projects now use flavor-specific bin roots; this cleanup still removes stale
+ * RID-specific copy-local output from the selected root before publish. Returns removed folders.
  */
 function removeStaleCopyLocalOutput({ project, rid, platform, flavor }) {
   const releaseDir = projectReleaseDir(project, "bin", platform, flavor);
@@ -445,6 +451,7 @@ function main(argv = process.argv) {
             projectFile: path.basename(project.project),
             platform,
             rid,
+            flavor,
           });
           for (const list of lists) {
             console.log(`  removed ${path.relative(REPO_ROOT, list).split(path.sep).join("/")}`);

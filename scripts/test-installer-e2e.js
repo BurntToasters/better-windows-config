@@ -298,6 +298,7 @@ function publishB(rid, version, outDir) {
         projectFile: path.basename(project),
         platform,
         rid,
+        flavor: "e2e",
       });
     }
     runOrFail(

@@ -1025,10 +1025,12 @@ async function runHardeningCases(temp, fixture, cases) {
   const projectDir = path.join(publishTemp, "project");
   const listName = "Bwc.Update.csproj.FileListAbsolute.txt";
   const listFolders = [
+    path.join(projectDir, "obj", "ship", "x64", "Release", "net10.0-windows", "win-x64"),
+    path.join(projectDir, "obj", "ship", "Release", "net10.0-windows", "win-x64"),
+    path.join(projectDir, "obj", "ship", "x64", "Release", "net10.0-windows", "win-arm64"),
+    path.join(projectDir, "obj", "E2E", "x64", "Release", "net10.0-windows", "win-x64"),
     path.join(projectDir, "obj", "x64", "Release", "net10.0-windows", "win-x64"),
     path.join(projectDir, "obj", "Release", "net10.0-windows", "win-x64"),
-    path.join(projectDir, "obj", "x64", "Release", "net10.0-windows", "win-arm64"),
-    path.join(projectDir, "obj", "ARM64", "Release", "net10.0-windows", "win-arm64"),
   ];
   for (const folder of listFolders) {
     fs.mkdirSync(folder, { recursive: true });
@@ -1036,7 +1038,7 @@ async function runHardeningCases(temp, fixture, cases) {
     fs.writeFileSync(path.join(folder, "Other.csproj.FileListAbsolute.txt"), "x");
     fs.writeFileSync(path.join(folder, "BwcUpdate.dll"), "x");
   }
-  const removedLists = removeStaleFileLists({ projectDir, projectFile: "Bwc.Update.csproj", platform: "x64", rid: "win-x64" });
+  const removedLists = removeStaleFileLists({ projectDir, projectFile: "Bwc.Update.csproj", platform: "x64", rid: "win-x64", flavor: "ship" });
   const exists = (folder, name) => fs.existsSync(path.join(folder, name));
   expectCheck(
     "update_publish_stale_list",
@@ -1045,10 +1047,12 @@ async function runHardeningCases(temp, fixture, cases) {
       !exists(listFolders[1], listName) &&
       exists(listFolders[2], listName) &&
       exists(listFolders[3], listName) &&
+      exists(listFolders[4], listName) &&
+      exists(listFolders[5], listName) &&
       listFolders.every((folder) => exists(folder, "Other.csproj.FileListAbsolute.txt") && exists(folder, "BwcUpdate.dll")) &&
-      removeStaleFileLists({ projectDir: path.join(publishTemp, "none"), projectFile: "Bwc.Update.csproj", platform: "x64", rid: "win-x64" })
+      removeStaleFileLists({ projectDir: path.join(publishTemp, "none"), projectFile: "Bwc.Update.csproj", platform: "x64", rid: "win-x64", flavor: "ship" })
         .length === 0,
-    "only this project's file list for this platform and rid is removed, from the project's own obj folder",
+    "only this project's selected flavor file list for this platform and rid is removed; the other flavor and legacy obj roots are untouched",
     cases,
   );
 }
