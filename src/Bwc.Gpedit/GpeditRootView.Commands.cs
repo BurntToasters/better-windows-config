@@ -3,6 +3,7 @@ using Bwc.Gpedit.List;
 using Bwc.Gpedit.Tree;
 using Bwc.Gpo.Store;
 using Bwc.Policy.Admx;
+using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
@@ -11,9 +12,7 @@ using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI.Core;
@@ -32,7 +31,6 @@ public sealed partial class GpeditRootView
     private const int RefreshCommand = 2002;
     private const int HelpCommand = 2003;
 
-    private const string ContextPrefix = "ContextMenuCommand_";
     private const string CommandEdit = "Edit";
     private const string CommandRefresh = "Refresh";
     private const string CommandHelp = "Help";
@@ -47,7 +45,7 @@ public sealed partial class GpeditRootView
 #if !BWC_E2E
     private bool _helpOpen;
 #endif
-    private MenuFlyout? _contextFlyout;
+    private readonly ConsoleContextMenu _contextMenu = new();
 
     private void RecordCommand(string command) => _lastCommand = command;
 
@@ -109,7 +107,7 @@ public sealed partial class GpeditRootView
 #if !BWC_E2E
     private void ShowHelp()
     {
-        if (_helpOpen || !_modalBusy || _closed || XamlRoot?.ContentIslandEnvironment is not { } environment)
+        if (_helpOpen || !_modalSlot.IsReserved || _closed || XamlRoot?.ContentIslandEnvironment is not { } environment)
         {
             return;
         }
@@ -168,50 +166,6 @@ public sealed partial class GpeditRootView
         UpdateFilterUi();
     }
 
-    private void ApplyPopupWidth(IList<MenuFlyoutItemBase> items)
-    {
-        ApplyPopupWidth(items, XamlRoot?.RasterizationScale ?? 1.0);
-    }
-
-    private static void ApplyPopupWidth(IList<MenuFlyoutItemBase> items, double scale)
-    {
-        var labels = new List<string>();
-        var accelerators = new List<string>();
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is MenuFlyoutItem leaf)
-            {
-                labels.Add(leaf.Text ?? string.Empty);
-                accelerators.Add(leaf.KeyboardAcceleratorTextOverride ?? string.Empty);
-            }
-            else if (entry is MenuFlyoutSubItem sub)
-            {
-                labels.Add(sub.Text ?? string.Empty);
-                accelerators.Add(string.Empty);
-            }
-        }
-
-        double width = ClassicMenuMetrics.PopupItemWidthDip(labels, accelerators, scale);
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is MenuFlyoutItem or MenuFlyoutSubItem)
-            {
-                var element = (FrameworkElement)entry;
-                if (width > 0)
-                {
-                    element.MinWidth = width;
-                }
-
-                ClassicMenuMetrics.ApplyPopupItemHeight(element, scale);
-            }
-        }
-
-        foreach (MenuFlyoutSubItem sub in items.OfType<MenuFlyoutSubItem>())
-        {
-            ApplyPopupWidth(sub.Items, scale);
-        }
-    }
-
     // ---- context menus ------------------------------------------------------------------------------
 
     private void OnEditorListContext(object? sender, ConsoleListContextEventArgs e)
@@ -260,39 +214,23 @@ public sealed partial class GpeditRootView
 
     private void ShowContextMenu(IReadOnlyList<ClassicCommandItem> items, FrameworkElement target, Point point)
     {
-        if (_policyDialog is not null || XamlRoot is null || !target.IsLoaded)
+        if (_policyDialog is not null)
         {
             return;
         }
 
-        _contextFlyout?.Hide();
-        var flyout = new MenuFlyout();
-        foreach (ClassicCommandItem item in items)
-        {
-            flyout.Items.Add(ClassicMenuBuilder.BuildFlyoutItem(item, ContextPrefix));
-        }
-
-        FinishItems(flyout.Items);
-        SetFilterChecks(flyout.Items, _filter.IsOn);
-        SetContextStates(flyout.Items);
-        ApplyPopupWidth(flyout.Items);
-        flyout.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_contextFlyout, flyout))
+        _ = _contextMenu.Show(
+            items,
+            target,
+            point,
+            XamlRoot,
+            flyoutItems =>
             {
-                _contextFlyout = null;
-            }
-        };
-        _contextFlyout = flyout;
-        try
-        {
-            flyout.ShowAt(target, point);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            _contextFlyout = null;
-            Log.Warn("The context menu could not be shown: " + ex.Message);
-        }
+                FinishItems(flyoutItems);
+                SetFilterChecks(flyoutItems, _filter.IsOn);
+                SetContextStates(flyoutItems);
+            },
+            message => Log.Warn(message));
     }
 
     // ---- keys ---------------------------------------------------------------------------------------
@@ -307,7 +245,7 @@ public sealed partial class GpeditRootView
     /// </summary>
     private void OnViewPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Handled || !IsEditorHost || _policyDialog is not null || MenuIsOpen())
+        if (e.Handled || !IsEditorHost || _policyDialog is not null || _contextMenu.IsAnyMenuOpen(XamlRoot))
         {
             return;
         }
@@ -359,24 +297,5 @@ public sealed partial class GpeditRootView
 
                 break;
         }
-    }
-
-    /// <summary>True while a menu popup (the menu bar's or a context menu) is open. A tool tip does not count.</summary>
-    private bool MenuIsOpen()
-    {
-        if (XamlRoot is not { } root)
-        {
-            return false;
-        }
-
-        foreach (Popup popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
-        {
-            if (popup.Child is not ToolTip)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

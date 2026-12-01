@@ -126,6 +126,14 @@ with `CopyToOutputDirectory`; a build that forgets it leaves the default icon. T
 `normalize-icons.js --check`, and the exe icon comes from `ApplicationIcon` at build time.
 Persisted window placement is not part of this piece.
 
+### Shared saved placement value
+
+The head and the view pass the saved window rectangle through `ConsoleSavedPlacement`. If a field is dropped, renamed, or
+changes from physical pixels, or the maximized flag is lost, the window opens at a different size or position. The record
+keeps the same X, Y, Width, Height and Maximized values; `GpeditSettings` keeps the same JSON property names and the head
+still applies placement before the first show. `Gpedit_Window_PlacementBeforeShow` and `Gpedit_Persistence_Restart` remain
+the detectors.
+
 ## Icon
 
 ### Missing sizes or a stale icon

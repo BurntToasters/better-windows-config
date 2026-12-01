@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Bwc.Core;
+using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
@@ -23,24 +24,15 @@ public sealed partial class GpeditRootView : UserControl
 {
     // Menu ids of the view's own entries, outside the frame's ids (ConsoleCommandIds). The editor commands are in
     // GpeditRootView.Commands.cs.
-    private const int ViewLargeIconsCommand = 1004;
-    private const int ViewSmallIconsCommand = 1005;
-    private const int ViewListCommand = 1006;
-    private const int ViewDetailCommand = 1007;
     private const int ExtraFileCommand = 1100;
+    private const int ViewListCommand = ConsoleViewStateBinder.ListCommandId;
     private const int SaveStateCommand = 1200;
     private const int RestoreStateCommand = 1201;
     private const int WrapperGcCommand = 1202;
     private const int FileSmallIconsCommand = 1210;
-    private const string ViewModeGroup = "ConsoleViewMode";
-
     private const uint WmClose = 0x0010;
 
-    private const int HistoryLimit = 100;
-
-    private readonly List<TreeNode> _history = [];
-    private int _historyIndex = -1;
-    private bool _navigating;
+    private readonly ConsoleNavigationHistory<TreeNode> _history = new();
     private readonly ConsoleList _list = new();
     private readonly Bwc.UI.Console.Extended.ConsoleExtendedView _extended = new();
 
@@ -51,6 +43,7 @@ public sealed partial class GpeditRootView : UserControl
     public GpeditRootView()
     {
         InitializeComponent();
+        _frameCommands = new ConsoleFrameCommands(this);
 
         // The palette is pinned on RootGrid, as the other tools do, so this UserControl root keeps no
         // RequestedTheme and its ActualTheme follows Windows. A change of the effective Windows theme
@@ -209,52 +202,27 @@ public sealed partial class GpeditRootView : UserControl
     }
 
     /// <summary>The four view mode entries, radio items of one group, for the View menu and the list menu.</summary>
-    private List<ClassicCommandItem> ViewModeItems() =>
-    [
-        ClassicMenuBuilder.Command(GpeditStrings.Commands("GpeditCommandViewLargeIcons"), ViewLargeIconsCommand, true, invoke: () => SetViewMode(ConsoleListViewMode.LargeIcons), kind: ClassicCommandKind.Radio, radioGroup: ViewModeGroup),
-        ClassicMenuBuilder.Command(GpeditStrings.Commands("GpeditCommandViewSmallIcons"), ViewSmallIconsCommand, true, invoke: () => SetViewMode(ConsoleListViewMode.SmallIcons), kind: ClassicCommandKind.Radio, radioGroup: ViewModeGroup),
-        ClassicMenuBuilder.Command(GpeditStrings.Commands("GpeditCommandViewList"), ViewListCommand, true, invoke: () => SetViewMode(ConsoleListViewMode.List), kind: ClassicCommandKind.Radio, radioGroup: ViewModeGroup),
-        ClassicMenuBuilder.Command(GpeditStrings.Commands("GpeditCommandViewDetail"), ViewDetailCommand, true, invoke: () => SetViewMode(ConsoleListViewMode.Detail), kind: ClassicCommandKind.Radio, radioGroup: ViewModeGroup),
-    ];
+    private List<ClassicCommandItem> ViewModeItems() => ConsoleViewStateBinder.CreateViewModeItems(
+        mode => GpeditStrings.Commands(mode switch
+        {
+            ConsoleListViewMode.LargeIcons => "GpeditCommandViewLargeIcons",
+            ConsoleListViewMode.SmallIcons => "GpeditCommandViewSmallIcons",
+            ConsoleListViewMode.List => "GpeditCommandViewList",
+            _ => "GpeditCommandViewDetail",
+        }),
+        SetViewMode);
 
-    /// <summary>The command id of the view mode entry that stands for the mode the list is in.</summary>
-    private int CurrentViewModeCommand() => _list.ViewMode switch
-    {
-        ConsoleListViewMode.LargeIcons => ViewLargeIconsCommand,
-        ConsoleListViewMode.SmallIcons => ViewSmallIconsCommand,
-        ConsoleListViewMode.List => ViewListCommand,
-        _ => ViewDetailCommand,
-    };
-
-    /// <summary>Sets the view mode. The menu keyboard returns the focus to where it was before the menu was entered.</summary>
+    /// <summary>Sets the view mode. The menu keyboard returns focus to where it was before the menu was entered.</summary>
     private void SetViewMode(ConsoleListViewMode mode)
     {
         _list.ViewMode = mode;
     }
 
-    private void SyncViewChecks()
-    {
-        ClassicMenuBuilder.SetRadioChecked(Shell.MenuBar, ViewModeGroup, CurrentViewModeCommand());
-    }
+    private void SyncViewChecks() => ConsoleViewStateBinder.SyncViewModeChecks(Shell.MenuBar, _list.ViewMode);
 
     private void OnTreeSelectionChanged(object? sender, TreeNodeEventArgs e)
     {
-        if (!_navigating)
-        {
-            // A new selection ends the forward part of the history, as in a browser.
-            if (_historyIndex < _history.Count - 1)
-            {
-                _history.RemoveRange(_historyIndex + 1, _history.Count - _historyIndex - 1);
-            }
-
-            _history.Add(e.Node);
-            if (_history.Count > HistoryLimit)
-            {
-                _history.RemoveRange(0, _history.Count - HistoryLimit);
-            }
-
-            _historyIndex = _history.Count - 1;
-        }
+        _history.RecordSelection(e.Node);
 
 #if BWC_E2E
         if (_frameMode)
@@ -272,8 +240,8 @@ public sealed partial class GpeditRootView : UserControl
     private void UpdateToolbarStates()
     {
         ConsoleToolbar toolbar = Shell.Toolbar;
-        toolbar.SetButtonEnabled(ConsoleToolbarIds.Back, _historyIndex > 0);
-        toolbar.SetButtonEnabled(ConsoleToolbarIds.Forward, _historyIndex >= 0 && _historyIndex < _history.Count - 1);
+        toolbar.SetButtonEnabled(ConsoleToolbarIds.Back, _history.CanGoBack);
+        toolbar.SetButtonEnabled(ConsoleToolbarIds.Forward, _history.CanGoForward);
         toolbar.SetButtonEnabled(ConsoleToolbarIds.UpOneLevel, Shell.TreeContent.SelectedNode?.Parent is not null);
         toolbar.SetButtonEnabled(ConsoleToolbarIds.Refresh, true);
         if (IsEditorHost)
@@ -328,11 +296,11 @@ public sealed partial class GpeditRootView : UserControl
 #if BWC_E2E
         switch (e.Id)
         {
-            case ConsoleToolbarIds.Back when _historyIndex > 0:
-                Navigate(_historyIndex - 1);
+            case ConsoleToolbarIds.Back when _history.CanGoBack:
+                Navigate(_history.Index - 1);
                 break;
-            case ConsoleToolbarIds.Forward when _historyIndex < _history.Count - 1:
-                Navigate(_historyIndex + 1);
+            case ConsoleToolbarIds.Forward when _history.CanGoForward:
+                Navigate(_history.Index + 1);
                 break;
             case ConsoleToolbarIds.Refresh:
                 RefreshE2ERows();
@@ -345,19 +313,19 @@ public sealed partial class GpeditRootView : UserControl
 
     private void RunBack()
     {
-        if (_historyIndex > 0)
+        if (_history.CanGoBack)
         {
             RecordCommand(CommandBack);
-            Navigate(_historyIndex - 1);
+            Navigate(_history.Index - 1);
         }
     }
 
     private void RunForward()
     {
-        if (_historyIndex < _history.Count - 1)
+        if (_history.CanGoForward)
         {
             RecordCommand(CommandForward);
-            Navigate(_historyIndex + 1);
+            Navigate(_history.Index + 1);
         }
     }
 
@@ -376,28 +344,11 @@ public sealed partial class GpeditRootView : UserControl
     /// </summary>
     private void Navigate(int index)
     {
-        TreeNode target = _history[index];
-        TreeNode? before = Shell.TreeContent.SelectedNode;
-        _navigating = true;
-        try
-        {
-            Shell.TreeContent.SelectNode(target);
-        }
-        finally
-        {
-            _navigating = false;
-        }
-
-        if (ReferenceEquals(Shell.TreeContent.SelectedNode, target))
-        {
-            _historyIndex = index;
-        }
-        else
-        {
-            _history.RemoveAt(index);
-            _historyIndex = index < _historyIndex ? _historyIndex - 1 : Math.Min(_historyIndex, _history.Count - 1);
-            Log.Warn($"The history entry '{target.Name}' could not be shown and was dropped (selected: {before?.Name}).");
-        }
+        _ = _history.Navigate(
+            index,
+            () => Shell.TreeContent.SelectedNode,
+            node => Shell.TreeContent.SelectNode(node),
+            (target, before) => Log.Warn($"The history entry '{target.Name}' could not be shown and was dropped (selected: {before?.Name})."));
 
         UpdateToolbarStates();
     }

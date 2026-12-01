@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Bwc.Core;
 using Bwc.Gpedit.Tree;
-using Bwc.UI.Console.Options;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
 
@@ -23,65 +22,16 @@ public sealed partial class GpeditRootView
     /// </summary>
     internal const string ProjectWebSite = "https://github.com/BurntToasters/better-windows-config";
 
-    private ConsoleOptions _options = ConsoleOptions.Default;
     private int _webSiteRequests;
     private string _webSiteUrl = string.Empty;
     private bool? _snapInAboutShown;
 
     /// <summary>Applies the saved options when the editor starts.</summary>
-    private void ApplySavedOptions()
-    {
-        _options = new ConsoleOptions(_settings.AllowCustomizeViews);
-        ApplyOptionEffects();
-    }
-
-    /// <summary>View > Customize View is enabled exactly when the options allow it. File > Options is never disabled.</summary>
-    private void ApplyOptionEffects() =>
-        ClassicMenuBuilder.SetCommandEnabled(Shell.MenuBar, ConsoleCommandIds.CustomizeView, _options.AllowCustomizeViews);
+    private void ApplySavedOptions() => ViewStateBinder.ApplySavedOptions(_settings);
 
     // ---- File > Options ------------------------------------------------------------------------------
 
-    private void RunOptions()
-    {
-        if (!FrameDialogAllowed || !TryGetOwnerHandle(out nint owner) || !TryReserveModal())
-        {
-            return;
-        }
-
-        _frameDialogOpen = true;
-        _ = RunOptionsAsync(owner);
-    }
-
-    private async Task RunOptionsAsync(nint owner)
-    {
-        try
-        {
-            if (_closed)
-            {
-                return;
-            }
-
-            var dialog = new ConsoleOptionsDialog(_options, GpeditStrings.Get("GpeditTitle"));
-            if (await dialog.ShowAsync(owner) && dialog.Result is { } result && !_closed)
-            {
-                _options = result;
-                ApplyOptionEffects();
-                if (IsEditorHost)
-                {
-                    ScheduleSettingsSave();
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.Warn("The Options dialog failed: " + ex.Message);
-        }
-        finally
-        {
-            _frameDialogOpen = false;
-            ReleaseModal();
-        }
-    }
+    private void RunOptions() => _frameCommands.RunOptions();
 
     // ---- Help > web site -----------------------------------------------------------------------------
 
@@ -131,49 +81,10 @@ public sealed partial class GpeditRootView
     // ---- Help > About and the snap-in About ----------------------------------------------------------
 
     /// <summary>Help > About: the native box of the tool, in both flavors. It is not the Help command.</summary>
-    private void RunAbout() => ShowAboutBox(GpeditStrings.Get("GpeditTitle"));
+    private void RunAbout() => _frameCommands.ShowAboutBox(GpeditStrings.Get("GpeditTitle"));
 
     /// <summary>Help > snap-in About: the same box, titled with the name of the snap-in.</summary>
-    private void RunSnapInAbout() => ShowAboutBox(GpeditStrings.Commands("GpeditSnapInName"));
-
-    /// <summary>
-    /// The command returns first and the modal box opens from the dispatcher, so a UI Automation Invoke of the menu entry is
-    /// not held until the box closes (the way Export List opens its dialog).
-    /// </summary>
-    private void ShowAboutBox(string applicationName)
-    {
-        if (!FrameDialogAllowed || !TryGetOwnerHandle(out nint owner) || !TryReserveModal())
-        {
-            return;
-        }
-
-        _frameDialogOpen = true;
-        if (!DispatcherQueue.TryEnqueue(() => RunAboutBox(owner, applicationName)))
-        {
-            _frameDialogOpen = false;
-            ReleaseModal();
-        }
-    }
-
-    private void RunAboutBox(nint owner, string applicationName)
-    {
-        try
-        {
-            if (!_closed)
-            {
-                _ = GpeditAbout.Show(owner, applicationName, Environment.ProcessPath ?? string.Empty);
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Log.Warn("The About box failed: " + ex.Message);
-        }
-        finally
-        {
-            _frameDialogOpen = false;
-            ReleaseModal();
-        }
-    }
+    private void RunSnapInAbout() => _frameCommands.ShowAboutBox(GpeditStrings.Commands("GpeditSnapInName"));
 
     /// <summary>
     /// The snap-in About entry shows at the two configuration nodes and the placeholder nodes, and nowhere else: not at the

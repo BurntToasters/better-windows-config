@@ -5,6 +5,7 @@ using Bwc.Gpedit.List;
 using Bwc.Gpedit.Policy;
 using Bwc.Gpedit.Tree;
 using Bwc.Policy.Filter;
+using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
@@ -50,8 +51,7 @@ public sealed partial class GpeditRootView
     private const string CommandReApplyFilter = "ReApplyFilter";
 
     private readonly GpeditFilterState _filter = new();
-    private readonly Dictionary<string, List<ConsoleListSortKey>> _sortStacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<ConsoleListSortKey>> _legacySortStacks = new(StringComparer.Ordinal);
+    private readonly ConsoleSortStacks _sortStacks = new();
     private GpeditFilterOptionsDialog? _filterDialog;
     private (bool HasFilter, bool Ready, bool On, bool HasTemplates)? _filterUiState;
     private string? _sortNodeKey;
@@ -293,7 +293,7 @@ public sealed partial class GpeditRootView
             items.Add(ClassicCommandItem.Separator);
         }
 
-        items.Add(ClassicMenuBuilder.Command(ConsoleStrings.Get("ConsoleMenuViewCustomize"), ConsoleCommandIds.CustomizeView, _options.AllowCustomizeViews, invoke: RunCustomize));
+        items.Add(ClassicMenuBuilder.Command(ConsoleStrings.Get("ConsoleMenuViewCustomize"), ConsoleCommandIds.CustomizeView, _frameCommands.Options.AllowCustomizeViews, invoke: RunCustomize));
         return items;
     }
 
@@ -325,12 +325,12 @@ public sealed partial class GpeditRootView
     /// <summary>Sets the view mode radio items and the Auto Arrange item of a new menu to the state they show.</summary>
     private void SetContextStates(IList<MenuFlyoutItemBase> items)
     {
-        int mode = CurrentViewModeCommand();
+        int mode = ConsoleViewStateBinder.CommandIdForViewMode(_list.ViewMode);
         foreach (MenuFlyoutItemBase item in items)
         {
             switch (item)
             {
-                case RadioMenuFlyoutItem { Tag: int id } radio when radio.GroupName == ViewModeGroup:
+                case RadioMenuFlyoutItem { Tag: int id } radio when radio.GroupName == ConsoleViewStateBinder.ViewModeRadioGroupName:
                     radio.IsChecked = id == mode;
                     break;
                 case FilterToggleMenuItem { Tag: int id } toggle when id == AutoArrangeCommand:
@@ -483,34 +483,9 @@ public sealed partial class GpeditRootView
     /// to resolve safely.</summary>
     private void LoadSortStacks()
     {
-        foreach (KeyValuePair<string, List<string>> pair in _settings.Sorts ?? [])
-        {
-            var stack = new List<ConsoleListSortKey>();
-            foreach (string entry in pair.Value ?? [])
-            {
-                int at = entry.LastIndexOf(':');
-                if (at > 0
-                    && Enum.TryParse(entry[(at + 1)..], ignoreCase: false, out ConsoleListSortDirection direction)
-                    && direction != ConsoleListSortDirection.None
-                    && Enum.IsDefined(direction))
-                {
-                    stack.Add(new ConsoleListSortKey(entry[..at], direction));
-                }
-            }
-
-            if (stack.Count > 0)
-            {
-                Dictionary<string, List<ConsoleListSortKey>> destination = pair.Key.StartsWith(GpeditTreeSource.IdentityKeyPrefix, StringComparison.Ordinal)
-                    ? _sortStacks
-                    : _legacySortStacks;
-                destination[pair.Key] = stack;
-                if (!pair.Key.StartsWith(GpeditTreeSource.IdentityKeyPrefix, StringComparison.Ordinal))
-                {
-                    // Keep an unresolved legacy entry round-trippable until the model shows whether it is unique.
-                    _sortStacks[pair.Key] = stack;
-                }
-            }
-        }
+        _sortStacks.Load(
+            _settings.Sorts,
+            key => key.StartsWith(GpeditTreeSource.IdentityKeyPrefix, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -519,28 +494,25 @@ public sealed partial class GpeditRootView
     /// </summary>
     private void UpgradeLegacySortKeys(GpeditModel model)
     {
-        if (_legacySortStacks.Count == 0)
+        if (_sortStacks.LegacyEntries.Count == 0)
         {
             return;
         }
 
         var source = new GpeditTreeSource(Task.FromResult(model));
-        IReadOnlyDictionary<string, IReadOnlyList<TreeNode>> matches = source.FindLegacyPaths(_legacySortStacks.Keys, model);
-        foreach (KeyValuePair<string, List<ConsoleListSortKey>> pair in _legacySortStacks.ToArray())
+        IReadOnlyDictionary<string, IReadOnlyList<TreeNode>> matches = source.FindLegacyPaths(_sortStacks.LegacyEntries.Keys, model);
+        foreach (KeyValuePair<string, List<ConsoleListSortKey>> pair in _sortStacks.LegacyEntries.ToArray())
         {
             if (matches.TryGetValue(pair.Key, out IReadOnlyList<TreeNode>? nodes))
             {
                 if (nodes.Count == 1)
                 {
                     string key = GpeditTreeSource.IdentityKeyOf(nodes[0]);
-                    _sortStacks.TryAdd(key, pair.Value);
-                    _ = _sortStacks.Remove(pair.Key);
-                    _ = _legacySortStacks.Remove(pair.Key);
+                    _sortStacks.ResolveLegacy(pair.Key, key);
                 }
                 else if (nodes.Count > 1)
                 {
-                    _ = _sortStacks.Remove(pair.Key);
-                    _ = _legacySortStacks.Remove(pair.Key);
+                    _sortStacks.ResolveLegacy(pair.Key, newKey: null);
                 }
             }
         }
@@ -550,7 +522,7 @@ public sealed partial class GpeditRootView
     private void ApplySortOf(TreeNode node)
     {
         _sortNodeKey = GpeditTreeSource.IdentityKeyOf(node);
-        _list.SetSortStack(_sortStacks.TryGetValue(_sortNodeKey, out List<ConsoleListSortKey>? stack) ? stack : []);
+        _sortStacks.ApplyTo(_list, _sortNodeKey);
     }
 
     /// <summary>A click on a header: the node keeps the new stack, and the settings are saved shortly.</summary>
@@ -568,7 +540,7 @@ public sealed partial class GpeditRootView
         }
         else
         {
-            _sortStacks[key] = stack;
+            _sortStacks.Set(key, stack);
         }
 
         ScheduleSettingsSave();

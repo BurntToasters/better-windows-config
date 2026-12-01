@@ -1,4 +1,5 @@
 using Bwc.Gpedit;
+using Bwc.UI.Console.Host;
 using Bwc.UI.Shell;
 using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
@@ -45,7 +46,7 @@ public sealed partial class MainWindow : Window
     /// Moves and sizes the window from the saved rectangle, fitted into the work area of the display it overlaps (or the
     /// nearest one). Returns false when no usable rectangle was saved, which keeps the default size.
     /// </summary>
-    private bool ApplySavedPlacement(GpeditSavedPlacement? placement)
+    private bool ApplySavedPlacement(ConsoleSavedPlacement? placement)
     {
         if (placement is not { } saved)
         {

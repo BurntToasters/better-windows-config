@@ -56,6 +56,11 @@ the user's word before it counts as settled (the plan rule: a difference from cl
   `ViewStatusBar`, `ViewDescriptionBar` (true when shown; absent means shown). The choice is one for the list, not one per
   node: a node whose layout has other columns applies the named ones in the saved order, and the unnamed ones follow shown.
   The first column cannot be hidden or moved by the file.
+- **Shared view-state binding.** The console host reads and writes these fields through `IConsoleViewSettings`; it does not
+  add or rename a persisted field. A bad view-mode or tab name is ignored, an absent switch remains shown, and an invalid
+  tree width is ignored, so a partial settings file cannot prevent the frame from opening. The original enum strings and
+  column id lists remain the saved values. The saved column choice is loaded before the list captures any column layout, so
+  an initial layout event cannot overwrite the user's saved order or hidden columns.
 - **Export List exports the list as shown now:** every row (a selection does not narrow it), in the sort order shown, the
   filtered rows while Filter On is on, and only the displayed columns in display order. The first line holds the displayed
   column headers. Every line, the last too, ends with CR LF. Tab types join cells with a tab; a tab, CR or LF inside a cell
