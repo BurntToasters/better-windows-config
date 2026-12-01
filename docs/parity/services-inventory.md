@@ -21,7 +21,7 @@ in local artifacts. Track identifiers and observations in the inventory.
 
 ## Static findings
 
-The local extraction identifies eight modules and parses all eight without a resource error.
+The local extraction identifies ten modules and parses all ten without a resource error.
 The tracked resource index preserves the identifiers and control order for this Windows build.
 
 - MENU-001 and TOOL-001. The MMC executable contains menu templates 128, 129, 157, 162,
@@ -32,7 +32,7 @@ The tracked resource index preserves the identifiers and control order for this 
   Recovery. Template 214 contains restart options and 220 is a second Recovery layout.
   The Service Dependencies extension in `services.msc` uses CLSID
   `{BD95BA60-2E26-AAD1-AD99-00AA00B8E05A}`. Its registered in-process server is
-  `wbem/servdeps.dll`. The English `wbem/en-US/servdeps.dll.mui` contains the
+  `System32/wbem/ServDeps.dll`. The English `System32/wbem/en-US/ServDeps.dll.mui` contains the
   Dependencies page at template 101 with controls 1006, 1003, 1005, 1004, 1007 and
   1009 in that order. The live page layout and lazy tree behavior still need capture.
 - DLG-002. Templates 215 and 219 describe the dependent-services confirmation and progress
@@ -45,3 +45,11 @@ The tracked resource index preserves the identifiers and control order for this 
 
 The design uses font glyphs in the toolbar and native controls for the Extended pane.
 Taskpads, Favorites, the action pane, and New Window from Here fall outside the Services scope.
+
+## Live oracle session
+
+The safe observation boundary is tracked in `docs/failure-modes/oracle-services-session.md`. Its
+executable selftest uses a sandbox backend and does not claim live parity. Group L reads one already
+open Services console and records its five UI Automation headers, Win32 list/header counts and UIA
+list tree without starting or controlling MMC. Group E remains blocked until it is bound through the
+protected C5 fixture adapter. `capture --list` reports that status and does not count E as measured.
