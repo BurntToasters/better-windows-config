@@ -90,6 +90,8 @@ public sealed partial class ClassicWindowShell : UserControl
         AutomationProperties.SetName(TreePaneBorder, BwcStrings.Get("ShellTreePaneName"));
         AutomationProperties.SetName(ListPaneBorder, BwcStrings.Get("ShellListPaneName"));
         AutomationProperties.SetName(SplitterThumb, BwcStrings.Get("ShellSplitterName"));
+        AutomationProperties.SetName(MenuBarRoot, BwcStrings.Get("ShellMenuBarName"));
+        AutomationProperties.SetName(AddressSuggestList, BwcStrings.Get("ShellAddressSuggestionsName"));
         _currentPath = AddressBox.Text;
         ApplyAddressBarPalette();
         ApplyMetrics();

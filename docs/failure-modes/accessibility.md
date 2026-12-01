@@ -143,6 +143,22 @@ ResourceViewers check closes each nested owner with Escape, so it covers this fa
 These were the hypotheses before the cause was found. The cause is in `classic-dialog.md` section 3.10: Escape had no
 handler on the Resource Lists and Requirements List viewers (no Cancel and no default button), with or without a child.
 
+## 7. Shell and computer list names
+
+Each control below has no UI Automation Name, so a screen reader announces it without a label. Each check reads the
+Name through UI Automation and requires a non-empty value that matches the text the user sees.
+
+- 7.1 The Registry Editor menu bar (`MenuBarRoot`, a `MenuBar`) has an empty Name. The Group Policy console names its
+  menu bar. The Registry Editor shell must name its menu bar with the console's wording ("Menu Bar"). Check
+  `a11y.shell.menubar`.
+- 7.2 The address suggestion list (`AddressSuggestList`, automation id `AddressSuggestions`) has an empty Name. The
+  list is found after F4 opens it. Check `a11y.shell.suggestions`.
+- 7.3 The Import Registry File computer list (`ImportComputerList`, dialog 115) has an empty Name. Its Name must be
+  the label above it, "Select Computer:". Check `a11y.import-computer.list`. The dialog opens only when a remote
+  computer is connected, so the check needs the RemoteRegistry service running.
+- 7.4 The Disconnect Network Registry computer list (`RemoteComputerList`, dialog 107) has an empty Name. Its Name must
+  be the label above it, "Computer name:". Check `a11y.disconnect-computer.list`. The same connection is needed.
+
 ## Test map
 
 | Check | Test file | Category |
@@ -153,6 +169,7 @@ handler on the Resource Lists and Requirements List viewers (no Cancel and no de
 | 4.x dialog names and tab order | `tests/Bwc.E2E/Accessibility/DialogAccessibilityTests.cs` | Accessibility |
 | 5.x high contrast | `tests/Bwc.E2E/Accessibility/HighContrastTests.cs` | Accessibility |
 | 6.x nested focus | `tests/Bwc.E2E/Dialogs/ResourceViewerTests.cs` | Dialogs |
+| 7.x shell and computer list names | `tests/Bwc.E2E/Accessibility/ShellNameAccessibilityTests.cs`, `tests/Bwc.E2E/Accessibility/ComputerListAccessibilityTests.cs` | Accessibility |
 
 ## Status
 

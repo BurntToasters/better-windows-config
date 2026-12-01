@@ -107,6 +107,9 @@ internal sealed class UpdateAvailableDialog : ClassicDialog
     private const int InstallId = 1;
     private const int LaterId = 2;
 
+    // The paragraph wraps at this width in DIP, so the window grows in height instead of in width.
+    private const double TextMaxWidth = 420;
+
     private readonly Button _install;
 
     public UpdateAvailableDialog(string currentVersion, string newVersion, string? notesUrl)
@@ -116,6 +119,7 @@ internal sealed class UpdateAvailableDialog : ClassicDialog
         {
             Text = HubStrings.Format("UpdateAvailableText", newVersion, currentVersion),
             TextWrapping = TextWrapping.Wrap,
+            MaxWidth = TextMaxWidth,
             FontFamily = new FontFamily(ClassicFontSpec.MessageFont.Face),
             FontSize = ClassicFontSpec.MessageFont.DipSize,
             Foreground = HubBrushes.WindowText,

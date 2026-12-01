@@ -17,6 +17,9 @@ internal sealed class AboutDialog : ClassicDialog
     private const int OkId = 1;
     private const int NoticesId = 3;
 
+    // The paragraph wraps at this width in DIP, so the window grows in height instead of in width.
+    private const double TextMaxWidth = 420;
+
     public AboutDialog(string text, bool noticesPresent)
         : base(HubStrings.Get("AboutTitle"), ClassicFontSpec.MessageFont)
     {
@@ -26,6 +29,7 @@ internal sealed class AboutDialog : ClassicDialog
         {
             Text = text,
             TextWrapping = TextWrapping.Wrap,
+            MaxWidth = TextMaxWidth,
             IsTextSelectionEnabled = true,
             FontFamily = new FontFamily(ClassicFontSpec.MessageFont.Face),
             FontSize = ClassicFontSpec.MessageFont.DipSize,
