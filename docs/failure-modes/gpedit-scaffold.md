@@ -194,3 +194,20 @@ Evidence that the scaffold works:
   a clean `flavorCheck`.
 - `artifacts/e2e/result-win-arm64-e2e.json` holds the checks `gpedit.title`, `gpedit.aumid`, `hub.rows.order` and
   `hub.rows.gpedit.name`.
+
+## Shared startup and window services in the Local Group Policy Editor head
+
+These rows cover the Group Policy head and its view after the move to `ToolAppStartup`, `ToolWindowPlacement`,
+`DebouncedAction` and the shared `WindowPlacement` in `Bwc.UI.Shell`. The head has no single-instance gate, so no
+foreground grant row applies. Detection is named per row, or "not detected".
+
+| Way the move could break | What the user would see | Detector |
+| --- | --- | --- |
+| Crash handler installed late, after a window path can fail | An exception before the handler is up shows no crash box and no crash report | Not detected. `CrashHandlerTests` in `tests/Bwc.Core.Tests` covers the handler itself |
+| AUMID set after the first window | The taskbar splits the shortcut and the running window | Partly detected. `GpeditSmokeTests.Gpedit_Smoke_WindowOpens` reads the logged `AppUserModelID` read-back (`gpedit.aumid`), so a wrong id fails. The order of the set and the window is not checked |
+| Placement applied after the window is shown | The window appears at the default place and then jumps | `GpeditWindowTests.Gpedit_Window_PlacementBeforeShow` traces the rectangles from the first show |
+| DIP rescale of the default size lost | On a 200 percent display the default window is 1000 by 700 physical pixels | Not detected |
+| Maximized state lost on restart | A window closed maximized opens restored | Not detected |
+| Debounce lost, so the file is written on each move or change | More writes than one per burst; no user-visible symptom | Not detected |
+| Save skipped at close, or the view's tracking not started | The placement is not kept after a restart | `GpeditPersistenceTests.Gpedit_Persistence_Restart` |
+| Log text changed (`Local Group Policy Editor starting.`, the AUMID line, the crash report name) | Log readers and support notes no longer match | Partly detected. The AUMID line is read by `GpeditSmokeTests`. The startup line and the crash report name are not checked |

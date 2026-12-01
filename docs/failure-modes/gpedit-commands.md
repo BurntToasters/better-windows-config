@@ -301,8 +301,8 @@ keys have no meaning in BWC's single-window frame).
   popup entry stays in the popup's visual tree, so hiding is used). The context menus are built new for each request.
 - Help in the ship flavor shows the native About box (DIFF-006, the Registry Editor's Help); in the E2E flavor it only counts.
 - Alt+Up goes up one level while the console tree holds the focus; with the focus in the result pane it does nothing (ACC-032).
-- The window placement is applied by the head before the first show with the Registry Editor's `WindowPlacement` source file,
-  which the head compiles by link. It lives in `Bwc.Regedit`, not in `Bwc.UI`; moving it to `Bwc.UI` is a later cleanup.
+- The window placement is applied by the head before the first show with the shared `ToolWindowPlacement` in
+  `Bwc.UI` (`src/Bwc.UI/Shell`), the same code the Registry Editor head uses.
 
 ## Safety and repeatability
 

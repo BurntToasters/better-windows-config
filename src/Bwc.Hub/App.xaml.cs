@@ -1,6 +1,5 @@
-using System.Globalization;
-using System.Runtime.InteropServices;
 using Bwc.Core;
+using Bwc.UI.Shell;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 
@@ -14,6 +13,7 @@ public partial class App : Application
     private Window? _window;
     private SingleInstance? _instance;
     private bool _shutdown;
+    private IDisposable? _crashReporting;
 
     public App()
     {
@@ -22,8 +22,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        CrashHandler.Install(ToolId, showDialog: true);
-        UnhandledException += OnUnhandledException;
+        _crashReporting = ToolAppStartup.InstallCrashReporting(this, ToolId, "Hub");
 
         // Must run before the first window is created.
         AppIdentity.SetCurrentProcessAppUserModelId(AppIdentity.HubAppUserModelId);
@@ -34,15 +33,14 @@ public partial class App : Application
             // The log is not opened here: a second instance must not write the running instance's daily file.
             // Its messages go to Trace until a log is initialized.
             Log.Info("Another Hub instance is running. Requesting activation.");
-            AllowForegroundForRunningInstance();
+            ForegroundGrant.AllowRunningInstance("Hub instance");
             SendActivate();
             Shutdown();
             Exit();
             return;
         }
 
-        Log.Initialize(ToolId);
-        Bwc.UI.UiDiagnostics.Warn = Log.Warn;
+        ToolAppStartup.OpenLog(ToolId);
         Log.Info("Hub starting.");
         _instance.MessageReceived += OnMessageReceived;
         var window = new MainWindow();
@@ -85,7 +83,8 @@ public partial class App : Application
         }
 
         _shutdown = true;
-        UnhandledException -= OnUnhandledException;
+        _crashReporting?.Dispose();
+        _crashReporting = null;
 
         if (_instance is not null)
         {
@@ -102,34 +101,6 @@ public partial class App : Application
     {
         Shutdown();
     }
-
-    /// <summary>
-    /// Lets the running instance take the foreground for the activation that follows. The process the user just
-    /// started holds the right to grant it. A failed call is logged, and the handoff still runs.
-    /// </summary>
-    private static void AllowForegroundForRunningInstance()
-    {
-        try
-        {
-            if (!AllowSetForegroundWindow(AllowAnyProcess))
-            {
-                Log.Warn("The running Hub instance was not given foreground rights. Win32 error " +
-                    Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ".");
-            }
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-        {
-            Log.Warn("AllowSetForegroundWindow is unavailable: " + ex.Message);
-        }
-    }
-
-#pragma warning disable SYSLIB1054 // A single user32 call does not justify LibraryImport plumbing.
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool AllowSetForegroundWindow(uint processId);
-#pragma warning restore SYSLIB1054
-
-    /// <summary>ASFW_ANY: any process may take the foreground next.</summary>
-    private const uint AllowAnyProcess = unchecked((uint)-1);
 
     private void SendActivate()
     {
@@ -168,12 +139,5 @@ public partial class App : Application
                 presenter.Restore();
             }
         });
-    }
-
-    private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        CrashHandler.Report(e.Exception, "Hub.UnhandledException");
-
-        // Intentionally not handled: a fatal error still terminates after it is reported.
     }
 }

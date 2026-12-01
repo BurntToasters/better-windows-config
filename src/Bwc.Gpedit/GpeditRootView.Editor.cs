@@ -11,13 +11,13 @@ using Bwc.Policy.Admx;
 using Bwc.UI.Console.Extended;
 using Bwc.UI.Console.Frame;
 using Bwc.UI.Console.List;
+using Bwc.UI.Shell;
 using Bwc.UI.Tree;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Windows.Graphics;
 
 namespace Bwc.Gpedit;
 
@@ -31,7 +31,6 @@ namespace Bwc.Gpedit;
 public sealed partial class GpeditRootView
 {
     private const string ToolId = "gpedit";
-    private const int SettingsSaveDelayMs = 500;
     private const double SettingColumnWidth = 350;
     private const double StateColumnWidth = 100;
     private const double CommentColumnWidth = 139;
@@ -54,9 +53,9 @@ public sealed partial class GpeditRootView
     private GpeditListLayout? _layout;
     private ConsoleDescriptionModel _nodeDescription = new(string.Empty);
     private bool _placeholderShown;
-    private DispatcherQueueTimer? _saveTimer;
+    private DebouncedAction? _settingsSave;
     private AppWindow? _appWindow;
-    private RectInt32? _normalBounds;
+    private ToolWindowPlacement? _placement;
     private int _editRequests;
     private string _lastEdit = string.Empty;
     private int _linkInvocations;
@@ -78,8 +77,11 @@ public sealed partial class GpeditRootView
             ? new GpeditSavedPlacement(x, y, width, height, _settings.WindowMaximized)
             : null;
 
-    /// <summary>Tells the view the normal (not maximized) rectangle the head gave the window; it is saved at close.</summary>
-    public void NoteNormalBounds(int x, int y, int width, int height) => _normalBounds = new RectInt32(x, y, width, height);
+    /// <summary>
+    /// Takes the window placement from the head. The view keeps the rectangle current while the window is loaded and
+    /// saves it at close, through the same placement the head applied.
+    /// </summary>
+    public void AttachPlacement(ToolWindowPlacement placement) => _placement = placement;
 
     private void InitializeEditor()
     {
@@ -603,38 +605,24 @@ public sealed partial class GpeditRootView
             snapshot.Sorts[pair.Key] = pair.Value.Select(key => $"{key.ColumnId}:{key.Direction}").ToList();
         }
 
-        if (_appWindow is { } window)
+        if (_appWindow is not null && _placement is { } placement)
         {
-            bool restored = window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored };
-            RectInt32 bounds = restored
-                ? new RectInt32(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height)
-                : _normalBounds ?? new RectInt32(window.Position.X, window.Position.Y, window.Size.Width, window.Size.Height);
+            WindowBounds bounds = placement.Capture(out bool maximized);
             snapshot.WindowX = bounds.X;
             snapshot.WindowY = bounds.Y;
             snapshot.WindowWidth = bounds.Width;
             snapshot.WindowHeight = bounds.Height;
-            snapshot.WindowMaximized = window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
+            snapshot.WindowMaximized = maximized;
         }
 
         return snapshot;
     }
 
-    /// <summary>Saves a short time after the last change, so a drag writes the file once. Closing saves at once.</summary>
-    private void ScheduleSettingsSave()
-    {
-        _saveTimer ??= CreateSaveTimer();
-        _saveTimer.Stop();
-        _saveTimer.Start();
-    }
+    /// <summary>The debounced save. Created on first use, so an early change cannot find it missing.</summary>
+    private DebouncedAction SettingsSave => _settingsSave ??= new DebouncedAction(SaveSettings);
 
-    private DispatcherQueueTimer CreateSaveTimer()
-    {
-        DispatcherQueueTimer timer = DispatcherQueue.CreateTimer();
-        timer.Interval = TimeSpan.FromMilliseconds(SettingsSaveDelayMs);
-        timer.IsRepeating = false;
-        timer.Tick += (_, _) => SaveSettings();
-        return timer;
-    }
+    /// <summary>Saves a short time after the last change, so a drag writes the file once. Closing saves at once.</summary>
+    private void ScheduleSettingsSave() => SettingsSave.Schedule();
 
     private void SaveSettings()
     {
@@ -666,7 +654,7 @@ public sealed partial class GpeditRootView
             }
 
             _appWindow.Closing += OnAppWindowClosing;
-            _appWindow.Changed += OnAppWindowChanged;
+            _placement?.StartTracking();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -676,7 +664,7 @@ public sealed partial class GpeditRootView
 
     private void OnEditorUnloaded(object sender, RoutedEventArgs e)
     {
-        _saveTimer?.Stop();
+        SettingsSave.Cancel();
         CloseLoads();
         DetachWindow();
     }
@@ -686,23 +674,14 @@ public sealed partial class GpeditRootView
         if (_appWindow is { } window)
         {
             window.Closing -= OnAppWindowClosing;
-            window.Changed -= OnAppWindowChanged;
+            _placement?.StopTracking();
             _appWindow = null;
-        }
-    }
-
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
-    {
-        if ((args.DidPositionChange || args.DidSizeChange) && sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
-        {
-            _normalBounds = new RectInt32(sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height);
         }
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        _saveTimer?.Stop();
-        SaveSettings();
+        SettingsSave.Flush();
         CloseLoads();
         DetachWindow();
     }

@@ -414,3 +414,23 @@ first save creates `settings.json`.
   10 minute wait (the sandbox export helper kills after 10 seconds), checks the file is a version 5 `.reg` and
   that no other file is left beside it. Then it holds the target open with `FileShare.None`, runs the export
   again, and checks the run fails, the old content is kept, and no temp file is left.
+
+## Shared startup and window services (ToolAppStartup, ToolWindowPlacement, DebouncedAction, ForegroundGrant)
+
+These rows cover the move of the startup wiring, the saved placement, the 500 ms settings save and the foreground
+grant out of `Bwc.Regedit.App` into `Bwc.UI.Shell` and `Bwc.Core`. The Registry Editor head is the only head here that
+uses `ToolWindowPlacement` for its window. A failure is detected only by the check named in its row. "Not detected"
+means no E2E check in the suite would fail for it today.
+
+| Way the move could break | What the user would see | Detector |
+| --- | --- | --- |
+| Crash handler installed late, after a window path can fail | An exception before the handler is up shows no crash box and no crash report | Not detected. `CrashHandlerTests` in `tests/Bwc.Core.Tests` covers the handler itself, not its position in startup |
+| AUMID set after the first window | The taskbar splits the pinned shortcut and the running window into two buttons | Not detected for the Registry Editor. The AUMID value is checked only for Local Group Policy Editor (`GpeditSmokeTests`, see gpedit-scaffold.md) |
+| Placement applied after the window is shown | The window appears at the default place and then jumps | Not detected for the Registry Editor. `AppServicesTests.AppServices_OffScreenSavedPlacementIsFitted` checks the final rectangle only |
+| DIP rescale of the default size lost | On a 200 percent display the default window is 1000 by 700 physical pixels | Not detected. No check opens a scaled display without a saved placement |
+| Maximized state lost on restart | A window closed maximized opens restored | Not detected for the Registry Editor. `HubTests.Hub_WindowBounds_RestoresMaximizedNormalRect` covers the Hub only |
+| Debounce lost, so the file is written on each move or change | More writes than one per burst; no user-visible symptom | Not detected. The save path has no timing check |
+| Save skipped at close | Placement or font is not kept after a restart | `AppServicesTests.AppServices_PlacementSplitAndColumnsPersistAcrossRestart` and `FontPersistenceTests.Font_FaceStyleAndSizePersistAcrossRestart` |
+| Foreground grant lost, so a second launch does not raise the window | The running window stays behind the dialog or Explorer | `RegFileForwardTests.AppServices_SecondLaunchBringsFirstWindowToForeground` and `AppServicesTests.AppServices_SecondLaunchActivatesFirstWindowAndMultipleSwitchOpensAnother` |
+| Foreground grant lost in the Hub | The Hub does not come to the front on a second launch | Not detected. `HubTests` uses the foreground helper but does not assert a second launch takes the foreground |
+| Log text changed (startup line, `Warn` text, grant text, crash report name) | Log readers and support notes no longer match | Partly detected. `AppServicesTests.AppServices_StartupCreatesLogFile` checks the log file and the word "starting". Other texts are not checked |

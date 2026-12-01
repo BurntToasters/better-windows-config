@@ -1,4 +1,4 @@
-namespace Bwc.Regedit.Controllers;
+namespace Bwc.UI.Shell;
 
 /// <summary>A window rectangle in physical pixels: the unit <c>AppWindow</c> uses.</summary>
 public readonly record struct WindowBounds(int X, int Y, int Width, int Height);
