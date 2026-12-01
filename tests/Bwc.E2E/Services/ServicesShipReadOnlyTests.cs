@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -24,6 +27,13 @@ public sealed class ServicesShipReadOnlyTests
     private static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ScanTimeout = TimeSpan.FromSeconds(60);
+    private static readonly PropertyPageDefinition[] PropertyPages =
+    [
+        new("general", 0, "General", "ServicesGeneralServiceNameLabel", "Service name:"),
+        new("logon", 1, "Log On", "ServicesLogOnAsLabel", "Log on as:"),
+        new("recovery", 2, "Recovery", "ServicesRecoveryHelp", "Select the computer's response if this service fails."),
+        new("dependencies", 3, "Dependencies", "ServicesDependenciesPrerequisitesLabel", "This service depends on the following system components:"),
+    ];
     private static readonly JsonSerializerOptions ArtifactJsonOptions = new()
     {
         WriteIndented = true,
@@ -229,19 +239,16 @@ public sealed class ServicesShipReadOnlyTests
                     }
                     else
                     {
-                        properties = InspectGeneralAndCancel(session!, driver, row, selectedService, out screenshotPath, out propertiesError);
+                        properties = InspectPropertiesPagesAndCancel(config, session!, driver, row, selectedService, out screenshotPath, out propertiesError);
                     }
 
                     return;
                 }
             }
 
-            scanTimer.Start();
-            try
+            HashSet<int> CaptureViewport()
             {
-                scroll.SetScrollPercent(-1, 0);
-                Thread.Sleep(15);
-                previousViewportIndices = CaptureRealizedGridRows(
+                HashSet<int> visibleIndices = CaptureRealizedGridRows(
                     list,
                     reportedRows,
                     observedByIndex,
@@ -250,7 +257,16 @@ public sealed class ServicesShipReadOnlyTests
                     indexConflicts,
                     unindexedRows);
                 gridScan.ViewportCaptures++;
-                InspectPropertiesInViewport(previousViewportIndices);
+                InspectPropertiesInViewport(visibleIndices);
+                return visibleIndices;
+            }
+
+            scanTimer.Start();
+            try
+            {
+                scroll.SetScrollPercent(-1, 0);
+                Thread.Sleep(15);
+                previousViewportIndices = CaptureViewport();
 
                 int initialViewportRows = previousViewportIndices.Count;
                 double measuredViewSizePercent = initialViewportRows > 0
@@ -310,16 +326,7 @@ public sealed class ServicesShipReadOnlyTests
                         after = before;
                     }
 
-                    HashSet<int> currentViewportIndices = CaptureRealizedGridRows(
-                        list,
-                        reportedRows,
-                        observedByIndex,
-                        rowRealizations,
-                        rejectedCellReads,
-                        indexConflicts,
-                        unindexedRows);
-                    gridScan.ViewportCaptures++;
-                    InspectPropertiesInViewport(currentViewportIndices);
+                    HashSet<int> currentViewportIndices = CaptureViewport();
 
                     int overlapRows = CountOverlap(previousViewportIndices, currentViewportIndices);
                     gridScan.ViewportOverlapRows.Add(overlapRows);
@@ -334,16 +341,7 @@ public sealed class ServicesShipReadOnlyTests
                         {
                             scroll.SetScrollPercent(-1, midpoint);
                             Thread.Sleep(15);
-                            HashSet<int> midpointIndices = CaptureRealizedGridRows(
-                                list,
-                                reportedRows,
-                                observedByIndex,
-                                rowRealizations,
-                                rejectedCellReads,
-                                indexConflicts,
-                                unindexedRows);
-                            gridScan.ViewportCaptures++;
-                            InspectPropertiesInViewport(midpointIndices);
+                            HashSet<int> midpointIndices = CaptureViewport();
                             int midpointOverlap = CountOverlap(previousViewportIndices, midpointIndices);
                             gridScan.ViewportOverlapRows.Add(midpointOverlap);
                             currentViewportIndices = midpointIndices;
@@ -382,16 +380,7 @@ public sealed class ServicesShipReadOnlyTests
                             int recoveryCoverageBefore = observedByIndex.Count;
                             scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
                             Thread.Sleep(15);
-                            currentViewportIndices = CaptureRealizedGridRows(
-                                list,
-                                reportedRows,
-                                observedByIndex,
-                                rowRealizations,
-                                rejectedCellReads,
-                                indexConflicts,
-                                unindexedRows);
-                            gridScan.ViewportCaptures++;
-                            InspectPropertiesInViewport(currentViewportIndices);
+                            currentViewportIndices = CaptureViewport();
                             gridScan.StagnationSmallMoves++;
                             gridScan.ViewportOverlapRows.Add(CountOverlap(previousViewportIndices, currentViewportIndices));
                             gainedRows = observedByIndex.Count > recoveryCoverageBefore;
@@ -456,16 +445,8 @@ public sealed class ServicesShipReadOnlyTests
                         && scanTimer.Elapsed < ScanTimeout;
                         attempt++)
                     {
-                        HashSet<int> repairViewportIndices = CaptureRealizedGridRows(
-                            list,
-                            reportedRows,
-                            observedByIndex,
-                            rowRealizations,
-                            rejectedCellReads,
-                            indexConflicts,
-                            unindexedRows);
+                        _ = CaptureViewport();
                         gridScan.GapRepairCaptures++;
-                        InspectPropertiesInViewport(repairViewportIndices);
                         if (observedByIndex.ContainsKey(missingIndex))
                         {
                             break;
@@ -835,7 +816,8 @@ public sealed class ServicesShipReadOnlyTests
         return visibleIndices;
     }
 
-    private static PropertiesObservation InspectGeneralAndCancel(
+    private static PropertiesObservation InspectPropertiesPagesAndCancel(
+        E2EConfig config,
         AppSession session,
         EditingDriver driver,
         AutomationElement row,
@@ -849,67 +831,94 @@ public sealed class ServicesShipReadOnlyTests
         bool opened = false;
         bool identityMatches = false;
         bool readable = false;
+        bool returnedToGeneral = false;
         bool cancelEnabled = false;
         bool cancelInvoked = false;
         bool closed = false;
         bool localizedLabelsMatch = false;
-        string observedServiceName = string.Empty;
-        string observedDisplayName = string.Empty;
-        string observedStatus = string.Empty;
+        string serviceName = string.Empty;
+        string displayName = string.Empty;
+        string status = string.Empty;
         string observedCaption = string.Empty;
-        string observedTabName = string.Empty;
-        string observedCancelLabel = string.Empty;
-        string observedStartLabel = string.Empty;
+        string cancelLabel = string.Empty;
+        string startLabel = string.Empty;
+        var pages = new List<PropertyPageObservation>();
 
         try
         {
             if (!session.EnsureForeground(TimeSpan.FromSeconds(3)))
             {
                 error = "The Services window could not be foregrounded before activating the selected local service row.";
-                return new PropertiesObservation(false, false, false, false, false, false, false, false, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, error);
             }
-
-            invoked = row.Patterns.Invoke.IsSupported && driver.Invoke(row.AutomationId ?? string.Empty);
-            opened = invoked && driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(10)) is not null;
-            if (!opened || !driver.IsForegroundOwnedDialog())
+            else
             {
-                error = $"General Properties did not open as an owned foreground sheet; Invoke={invoked}, opened={opened}.";
-                return new PropertiesObservation(invoked, opened, false, false, false, false, false, false, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, error);
-            }
+                invoked = row.Patterns.Invoke.IsSupported && driver.Invoke(row.AutomationId ?? string.Empty);
+                opened = invoked && driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(10)) is not null;
+                if (!opened || !driver.IsForegroundOwnedDialog())
+                {
+                    error = $"Properties did not open as an owned foreground sheet; Invoke={invoked}, opened={opened}.";
+                }
+                else
+                {
+                    observedCaption = Win32.TitleOf(Win32.GetForegroundWindow());
+                    serviceName = driver.TextOf("ServicesGeneralServiceName");
+                    displayName = driver.TextOf("ServicesGeneralDisplayName");
+                    status = driver.WaitForElement("ServicesGeneralStatus", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+                    cancelLabel = driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+                    startLabel = driver.WaitForElement("ServicesGeneralStart", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+                    AutomationElement? binaryPath = driver.WaitForElement("ServicesGeneralBinaryPath", TimeSpan.FromSeconds(3));
+                    AutomationElement? startupType = driver.WaitForElement("ServicesGeneralStartupType", TimeSpan.FromSeconds(3));
+                    bool generalValuesReadable = serviceName.Length > 0
+                        && displayName.Length > 0
+                        && status.Length > 0
+                        && binaryPath is not null
+                        && startupType is not null;
+                    identityMatches = string.Equals(serviceName, expected.Name, StringComparison.Ordinal)
+                        && string.Equals(displayName, expected.DisplayName, StringComparison.Ordinal)
+                        && string.Equals(row.Name, expected.DisplayName, StringComparison.Ordinal)
+                        && string.Equals(observedCaption, $"Properties: {expected.DisplayName}", StringComparison.Ordinal);
 
-            observedServiceName = driver.TextOf("ServicesGeneralServiceName");
-            observedDisplayName = driver.TextOf("ServicesGeneralDisplayName");
-            observedStatus = driver.WaitForElement("ServicesGeneralStatus", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
-            observedCaption = Win32.TitleOf(Win32.GetForegroundWindow());
-            observedTabName = driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
-            observedCancelLabel = driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
-            observedStartLabel = driver.WaitForElement("ServicesGeneralStart", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
-            AutomationElement? path = driver.WaitForElement("ServicesGeneralBinaryPath", TimeSpan.FromSeconds(3));
-            AutomationElement? startup = driver.WaitForElement("ServicesGeneralStartupType", TimeSpan.FromSeconds(3));
-            bool serviceNameReadable = driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromMilliseconds(300)) is not null;
-            bool displayNameReadable = driver.WaitForElement("ServicesGeneralDisplayName", TimeSpan.FromMilliseconds(300)) is not null;
-            bool statusReadable = observedStatus.Length > 0;
-            readable = serviceNameReadable && displayNameReadable && path is not null && startup is not null && statusReadable;
-            identityMatches = string.Equals(observedServiceName, expected.Name, StringComparison.Ordinal)
-                && string.Equals(observedDisplayName, expected.DisplayName, StringComparison.Ordinal);
-            localizedLabelsMatch = string.Equals(observedCaption, $"Properties: {expected.DisplayName}", StringComparison.Ordinal)
-                && string.Equals(observedTabName, "General", StringComparison.Ordinal)
-                && string.Equals(observedCancelLabel, "Cancel", StringComparison.Ordinal)
-                && string.Equals(observedStartLabel, "Start", StringComparison.Ordinal)
-                && string.Equals(observedStatus, expected.Status, StringComparison.Ordinal);
+                    foreach (PropertyPageDefinition page in PropertyPages)
+                    {
+                        pages.Add(InspectPropertyPage(config, session, driver, page));
+                    }
 
-            try
-            {
-                screenshotPath = E2EResults.CaptureScreenshot("services-ship-readonly-general", session);
-            }
-            catch (Exception ex)
-            {
-                error = $"The General-page screenshot failed ({ex.GetType().Name}): {ex.Message}";
+                    returnedToGeneral = SelectPropertyPage(driver, 0);
+                    AutomationElement? generalTab = driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(3));
+                    returnedToGeneral = returnedToGeneral
+                        && string.Equals(generalTab?.Name, "General", StringComparison.Ordinal)
+                        && generalTab?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true;
+                    bool allPagesReadable = pages.Count == PropertyPages.Length && pages.All(page => page.Matches);
+                    readable = generalValuesReadable && allPagesReadable && returnedToGeneral;
+                    localizedLabelsMatch = identityMatches
+                        && allPagesReadable
+                        && returnedToGeneral
+                        && string.Equals(status, expected.Status, StringComparison.Ordinal)
+                        && string.Equals(cancelLabel, "Cancel", StringComparison.Ordinal)
+                        && string.Equals(startLabel, "Start", StringComparison.Ordinal);
+                    screenshotPath = pages.FirstOrDefault(page => page.Key == "general")?.ScreenshotPath ?? string.Empty;
+
+                    string[] pageErrors = pages
+                        .Where(page => page.Error is not null)
+                        .Select(page => $"{page.Key}: {page.Error}")
+                        .ToArray();
+                    if (pageErrors.Length > 0)
+                    {
+                        error = string.Join(" ", pageErrors);
+                    }
+
+                    if (!returnedToGeneral)
+                    {
+                        error = string.IsNullOrEmpty(error)
+                            ? "The Properties sheet could not return to the selected General tab."
+                            : error + " The sheet could not return to the selected General tab.";
+                    }
+                }
             }
         }
         catch (Exception ex) when (ex is not AssertFailedException)
         {
-            error = $"General-page inspection failed ({ex.GetType().Name}): {ex.Message}";
+            error ??= $"Properties-page inspection failed ({ex.GetType().Name}): {ex.Message}";
         }
         finally
         {
@@ -925,7 +934,7 @@ public sealed class ServicesShipReadOnlyTests
             }
             catch (Exception ex) when (ex is not AssertFailedException)
             {
-                error ??= $"The General sheet could not be dismissed with Cancel ({ex.GetType().Name}): {ex.Message}";
+                error ??= $"The Properties sheet could not be dismissed with Cancel ({ex.GetType().Name}): {ex.Message}";
             }
         }
 
@@ -940,17 +949,133 @@ public sealed class ServicesShipReadOnlyTests
             identityMatches,
             readable,
             localizedLabelsMatch,
+            returnedToGeneral,
             cancelEnabled,
             cancelInvoked,
             closed,
-            observedServiceName,
-            observedDisplayName,
-            observedStatus,
+            serviceName,
+            displayName,
+            status,
             observedCaption,
-            observedTabName,
-            observedCancelLabel,
-            observedStartLabel,
+            cancelLabel,
+            startLabel,
+            pages,
             error);
+    }
+
+    private static PropertyPageObservation InspectPropertyPage(
+        E2EConfig config,
+        AppSession session,
+        EditingDriver driver,
+        PropertyPageDefinition page)
+    {
+        bool selected = false;
+        string tabName = string.Empty;
+        string controlName = string.Empty;
+        string screenshotPath = string.Empty;
+        bool controlMatches = false;
+        string? error = null;
+
+        try
+        {
+            selected = SelectPropertyPage(driver, page.TabIndex);
+            AutomationElement? tab = driver.WaitForElement("ClassicDialogTab_" + page.TabIndex, TimeSpan.FromSeconds(3));
+            tabName = tab?.Name ?? string.Empty;
+            AutomationElement? control = driver.WaitForElement(page.StableControlAutomationId, TimeSpan.FromSeconds(3));
+            controlName = control?.Name ?? string.Empty;
+            controlMatches = string.Equals(controlName, page.ExpectedControlName, StringComparison.Ordinal);
+            if (selected && tab is not null && control is not null && controlMatches)
+            {
+                screenshotPath = page.Key == "general"
+                    ? E2EResults.CaptureScreenshot("services-ship-readonly-general", session)
+                    : CapturePropertyLabelRegion(config, session, control, page.Key);
+            }
+        }
+        catch (Exception ex) when (ex is not AssertFailedException)
+        {
+            error = $"{page.ExpectedTabName} page inspection failed ({ex.GetType().Name}): {ex.Message}";
+        }
+        bool screenshotSaved = screenshotPath.Length > 0 && File.Exists(screenshotPath);
+        var observation = new PropertyPageObservation(
+            page.Key,
+            page.TabIndex,
+            page.ExpectedTabName,
+            tabName,
+            page.StableControlAutomationId,
+            page.ExpectedControlName,
+            controlName,
+            selected && string.Equals(tabName, page.ExpectedTabName, StringComparison.Ordinal),
+            controlMatches,
+            screenshotPath,
+            error);
+        E2EResults.Record(
+            "services.ship.readonly.properties.page." + page.Key,
+            observation.Matches && screenshotSaved,
+            $"{page.ExpectedTabName} selected={observation.Selected}, tab='{tabName}', trusted label id='{page.StableControlAutomationId}' name='{controlName}' matches={controlMatches}, settled focused screenshot saved={screenshotSaved}, error='{error}'.");
+        return observation;
+    }
+
+    private static bool SelectPropertyPage(EditingDriver driver, int index)
+    {
+        AutomationElement? tab = driver.WaitForElement("ClassicDialogTab_" + index, TimeSpan.FromSeconds(3));
+        if (tab?.Patterns.SelectionItem.IsSupported != true)
+        {
+            return false;
+        }
+
+        try
+        {
+            tab.Patterns.SelectionItem.Pattern.Select();
+            return WaitUntil(
+                () => driver.WaitForElement("ClassicDialogTab_" + index, TimeSpan.FromMilliseconds(100))?
+                    .Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true,
+                TimeSpan.FromSeconds(3));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static string CapturePropertyLabelRegion(
+        E2EConfig config,
+        AppSession session,
+        AutomationElement trustedLabel,
+        string pageKey)
+    {
+        IntPtr window = Win32.GetForegroundWindow();
+        if (window == IntPtr.Zero || Win32.ProcessIdOf(window) != (uint)session.ProcessId)
+        {
+            throw new InvalidOperationException("The Properties page was not the owned foreground window for its focused screenshot.");
+        }
+
+        if (!Win32.GetWindowRect(window, out Win32.NativeRect nativeBounds))
+        {
+            throw new InvalidOperationException("Could not get the Properties window bounds for its focused screenshot.");
+        }
+
+        var windowBounds = Rectangle.FromLTRB(nativeBounds.Left, nativeBounds.Top, nativeBounds.Right, nativeBounds.Bottom);
+        Rectangle captureBounds = Rectangle.Intersect(trustedLabel.BoundingRectangle, windowBounds);
+        if (captureBounds.Width <= 0 || captureBounds.Height <= 0)
+        {
+            throw new InvalidOperationException($"The {pageKey} trusted label had no screenshot bounds inside the Properties window.");
+        }
+
+        Directory.CreateDirectory(config.ScreenshotsDir);
+        string stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
+        string path = Path.Combine(config.ScreenshotsDir, $"services-ship-readonly-properties-{pageKey}-{stamp}.png");
+        using Bitmap image = WindowCapture.CaptureRegion(
+            window,
+            captureBounds.Location,
+            captureBounds.Width,
+            captureBounds.Height);
+        image.Save(path, ImageFormat.Png);
+        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+        {
+            throw new InvalidOperationException($"The focused {pageKey} Properties screenshot was not written to '{path}'.");
+        }
+
+        return path;
     }
 
     private static AutomationElement? FindRow(AppSession session, int index) =>
@@ -1124,6 +1249,34 @@ public sealed class ServicesShipReadOnlyTests
 
     private sealed record NameDifference(string DisplayName, int ExpectedCount, int ActualCount);
 
+    private sealed record PropertyPageDefinition(
+        string Key,
+        int TabIndex,
+        string ExpectedTabName,
+        string StableControlAutomationId,
+        string ExpectedControlName);
+
+    private sealed record PropertyPageObservation(
+        string Key,
+        int TabIndex,
+        string ExpectedTabName,
+        string TabName,
+        string StableControlAutomationId,
+        string ExpectedControlName,
+        string ControlName,
+        bool Selected,
+        bool ControlMatches,
+        string ScreenshotPath,
+        string? Error)
+    {
+        public bool Matches => Selected
+            && string.Equals(TabName, ExpectedTabName, StringComparison.Ordinal)
+            && ControlMatches;
+
+        public string Summary =>
+            $"{ExpectedTabName}: selected={Selected}, tab='{TabName}', fixed label id='{StableControlAutomationId}', label='{ControlName}', screenshot='{ScreenshotPath}', error='{Error}'.";
+    }
+
     private sealed class GridScanMetrics
     {
         public long ElapsedMilliseconds { get; set; }
@@ -1163,6 +1316,7 @@ public sealed class ServicesShipReadOnlyTests
         bool IdentityMatches,
         bool Readable,
         bool LocalizedLabelsMatch,
+        bool ReturnedToGeneral,
         bool CancelEnabled,
         bool CancelInvoked,
         bool Closed,
@@ -1170,16 +1324,15 @@ public sealed class ServicesShipReadOnlyTests
         string DisplayName,
         string Status,
         string Caption,
-        string TabName,
         string CancelLabel,
         string StartLabel,
+        IReadOnlyList<PropertyPageObservation> Pages,
         string? Error)
     {
         public string Summary =>
-            $"General opened={Opened} via Invoke={Invoked}, identity match={IdentityMatches}, fields readable={Readable}, " +
-            $"service='{ServiceName}', display='{DisplayName}', status='{Status}', error='{Error}'.";
+            $"Properties opened={Opened} via Invoke={Invoked}, selected row/title identity match={IdentityMatches}, four pages accessible={Readable}, service='{ServiceName}', display='{DisplayName}', status='{Status}', returned to General={ReturnedToGeneral}, Cancel closed sheet={Closed}, error='{Error}'.";
 
         public string LocalizedLabelsSummary =>
-            $"caption='{Caption}', tab='{TabName}', Cancel='{CancelLabel}', Start='{StartLabel}', status='{Status}', localized labels match={LocalizedLabelsMatch}.";
+            $"caption='{Caption}', General service='{ServiceName}', display='{DisplayName}', status='{Status}', Cancel='{CancelLabel}', Start='{StartLabel}', pages=[{string.Join(" | ", Pages.Select(page => page.Summary))}], localized labels match={LocalizedLabelsMatch}.";
     }
 }
