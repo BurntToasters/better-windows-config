@@ -35,7 +35,8 @@ public sealed partial class ConsoleShell : UserControl
     public const double MinResultPaneWidth = 48;
 
     private const double MaxTreePaneWidth = 4096;
-    private const double MenuBarHeight = 22;
+    /// <summary>The menu bar height in DIPs: 22 at text scale 1.0, times the Windows text size, rounded once.</summary>
+    private static double MenuBarHeight => Math.Round(22 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
 
     private double _preferredTreeWidth = DefaultTreePaneWidth;
     private double _effectiveTreeWidth = DefaultTreePaneWidth;

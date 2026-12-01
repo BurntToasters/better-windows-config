@@ -14,8 +14,8 @@ namespace Bwc.UI.Console.Shell;
 /// </summary>
 public sealed class ConsoleStatusBar : UserControl
 {
-    /// <summary>The height in DIPs (46 px at 192 DPI in the probe).</summary>
-    public const double BarHeight = 23;
+    /// <summary>The height in DIPs (46 px at 192 DPI in the probe), times the Windows text size, rounded once.</summary>
+    public static double BarHeight => Math.Round(23 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
 
     private readonly Border _frame = new();
     private readonly TextBlock _pane = new();
@@ -137,6 +137,7 @@ public sealed class ConsoleStatusBar : UserControl
     /// <summary>Takes the font from the dense metrics.</summary>
     public void ApplyMetrics()
     {
+        Height = BarHeight;
         _pane.FontSize = DenseMetrics.FontSize;
         _pane.FontFamily = DenseMetrics.FontFamily;
         _flag.FontSize = DenseMetrics.FontSize;

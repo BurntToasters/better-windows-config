@@ -21,8 +21,11 @@ internal static class ConsoleExtendedMetrics
     /// <summary>The longest run of text one TextBlock holds; longer help is split over several blocks.</summary>
     internal const int MaxParagraphLength = 4000;
 
+    /// <summary>The tab strip height: the oracle height at the font size, times the Windows text scale, rounded once.</summary>
     internal static double TabHeight =>
-        Math.Round(OracleTabHeight * DenseMetrics.FontSize / DenseMetrics.BaseFontSize, MidpointRounding.AwayFromZero);
+        Math.Round(
+            OracleTabHeight * DenseMetrics.FontSize / DenseMetrics.BaseFontSize * BwcTextScale.Factor,
+            MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// The width of the description pane in a view of this width: the ratio of the width, at least the minimum pane

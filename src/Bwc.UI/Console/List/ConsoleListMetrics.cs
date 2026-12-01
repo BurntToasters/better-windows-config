@@ -28,5 +28,5 @@ internal static class ConsoleListMetrics
     internal static double HeaderHeight => Scaled(OracleHeaderHeight);
 
     private static double Scaled(double oracle) =>
-        Math.Round(oracle * DenseMetrics.FontSize / DenseMetrics.BaseFontSize, MidpointRounding.AwayFromZero);
+        Math.Round(oracle * DenseMetrics.FontSize / DenseMetrics.BaseFontSize * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
 }

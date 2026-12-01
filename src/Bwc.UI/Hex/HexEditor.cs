@@ -2,6 +2,7 @@ using System.Collections;
 using System.Globalization;
 using System.Text;
 using Bwc.Core;
+using Bwc.UI.Theme;
 using Bwc.UI.Tree;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
@@ -29,8 +30,11 @@ public sealed partial class HexEditor : UserControl
     /// <summary>The fewest offset digits, as classic shows them (0000).</summary>
     public const int MinimumOffsetDigits = 4;
 
-    /// <summary>Fixed row height in DIP.</summary>
-    public const double RowHeight = 16;
+    /// <summary>
+    /// The row height in DIPs: 16 at text scale 1.0, times the Windows text size, rounded once. The glyph size is
+    /// fixed in code, so only the row follows the scale.
+    /// </summary>
+    public static double RowHeight => Math.Round(16 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
 
     private const double FontSizeDip = 12;
     private const double ColumnGap = 8;
@@ -61,6 +65,8 @@ public sealed partial class HexEditor : UserControl
     private bool _insertMode;
     private bool _isReadOnly = true;
     private string? _clipboardIssue;
+    private bool _textScaleSubscribed;
+    private double _builtRowHeight;
 
     public HexEditor()
     {
@@ -109,6 +115,8 @@ public sealed partial class HexEditor : UserControl
         RightTapped += OnHexRightTapped;
         CharacterReceived += OnCharacterReceived;
         ActualThemeChanged += OnActualThemeChanged;
+        Loaded += OnHexLoaded;
+        Unloaded += OnHexUnloaded;
     }
 
     /// <summary>
@@ -972,6 +980,7 @@ public sealed partial class HexEditor : UserControl
     private void ResetRows()
     {
         UpdateColumns();
+        _builtRowHeight = RowHeight;
         _repeater.ItemsSource = null;
         foreach (HexRowElement row in _realized)
         {
@@ -1130,6 +1139,33 @@ public sealed partial class HexEditor : UserControl
         DenseTheme.Reset();
         ApplySelectionToRealized();
     }
+
+    private void OnHexLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_textScaleSubscribed)
+        {
+            BwcTextScale.Changed += OnTextScaleChanged;
+            _textScaleSubscribed = true;
+        }
+
+        // A change while the editor was out of the tree was not seen, so the rows are rebuilt once here.
+        if (_builtRowHeight > 0 && _builtRowHeight != RowHeight)
+        {
+            ResetRows();
+        }
+    }
+
+    private void OnHexUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_textScaleSubscribed)
+        {
+            BwcTextScale.Changed -= OnTextScaleChanged;
+            _textScaleSubscribed = false;
+        }
+    }
+
+    /// <summary>Rows are measured with <see cref="RowHeight"/>, so a new height needs new row elements.</summary>
+    private void OnTextScaleChanged(object? sender, EventArgs e) => ResetRows();
 
     private static bool IsDown(VirtualKey key) =>
         (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down)
