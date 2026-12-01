@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Text.Json.Nodes;
 using System.Windows.Automation;
+using Bwc.Oracle.Capture.Mmc;
 using Bwc.Oracle.Capture.Gpedit.Probe;
 using Bwc.Oracle.Capture.Gpedit.Session;
 
@@ -26,7 +27,7 @@ internal sealed partial class GpeditDriver
     internal const string ShowContentsDialogId = "ListBoxDialog";
     internal const int FilterManagedComboId = 3501;
 
-    private readonly GpeditContext ctx;
+    private readonly IMmcContext ctx;
     private readonly Process mmc;
     private readonly string shotDir;
     private readonly List<string> notes = new();
@@ -35,7 +36,7 @@ internal sealed partial class GpeditDriver
     private IntPtr lastListHwnd;
     private bool allowStartRefusal;
 
-    private GpeditDriver(GpeditContext ctx, Process mmc, string shotDir)
+    private GpeditDriver(IMmcContext ctx, Process mmc, string shotDir)
     {
         this.ctx = ctx;
         this.mmc = mmc;
@@ -43,7 +44,8 @@ internal sealed partial class GpeditDriver
         ProbeClickGuard.TargetPid = mmc.Id;
     }
 
-    internal GpeditContext Context => ctx;
+    internal GpeditContext Context => ctx as GpeditContext
+        ?? throw new InvalidOperationException("This operation requires a gpedit session context.");
 
     internal int Pid => mmc.Id;
 
@@ -86,7 +88,13 @@ internal sealed partial class GpeditDriver
 
     // Takes over an mmc.exe that the session started (the Process returned by GpeditContext.StartMmc). The stopwatch, when given, started
     // before the process did.
-    internal static GpeditDriver Attach(GpeditContext ctx, Process process, string shotDir, Stopwatch? sinceStart = null, bool allowStartRefusal = false)
+    internal static GpeditDriver Attach(GpeditContext ctx, Process process, string shotDir, Stopwatch? sinceStart = null, bool allowStartRefusal = false) =>
+        AttachCore(ctx, process, shotDir, sinceStart, allowStartRefusal);
+
+    internal static GpeditDriver Attach(IMmcContext ctx, Process process, string shotDir, Stopwatch? sinceStart = null) =>
+        AttachCore(ctx, process, shotDir, sinceStart, allowStartRefusal: false);
+
+    private static GpeditDriver AttachCore(IMmcContext ctx, Process process, string shotDir, Stopwatch? sinceStart, bool allowStartRefusal)
     {
         Directory.CreateDirectory(shotDir);
         sinceStart ??= Stopwatch.StartNew();
@@ -161,6 +169,7 @@ internal sealed partial class GpeditDriver
         AutomationElement? tree = ProbeUia.Wait(
             () =>
             {
+                ctx.ThrowIfCancelled();
                 AutomationElement? found = TryFindTree(out string via);
                 TreeReadyVia = via;
                 return found;
@@ -182,6 +191,7 @@ internal sealed partial class GpeditDriver
         List<AutomationElement>? items = ProbeUia.Wait(
             () =>
             {
+                ctx.ThrowIfCancelled();
                 List<AutomationElement> found = ProbeUia.OfType(tree, ControlType.TreeItem);
                 return found.Count > 0 ? found : null;
             },

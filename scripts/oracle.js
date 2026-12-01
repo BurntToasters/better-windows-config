@@ -96,7 +96,7 @@ const CAPTURE_PROJECT = "tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj";
 
 function printHelp() {
   const stepLines = Object.entries(TOOLS).map(([name, tool]) => `  ${name}: ${tool.steps.join(", ")}`);
-  console.log(`Usage: node ${SCRIPT} [--tool regedit|gpedit] [--only <step>[,<step>...]] [--skip-build] [--list]
+  console.log(`Usage: node ${SCRIPT} [--tool ${Object.keys(TOOLS).join("|")}] [--only <step>[,<step>...]] [--skip-build] [--list]
 
 Tools: ${Object.keys(TOOLS).join(", ")} (default regedit)
 Steps:
