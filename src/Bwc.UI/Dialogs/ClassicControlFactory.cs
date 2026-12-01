@@ -85,7 +85,7 @@ internal sealed class ClassicHostedControl
 
 /// <summary>
 /// Creates the WinUI control for one template row. Each control gets the classic style for its
-/// kind, the template font, an automation id, and its name. Radio buttons in one dialog share one
+/// kind, the template font, an automation id, and its name. Radio buttons in one surface share one
 /// group, and check and radio buttons carry their mnemonic text.
 /// </summary>
 internal static class ClassicControlFactory
@@ -132,6 +132,20 @@ internal static class ClassicControlFactory
 
             case ClassicControlKind.Edit:
                 element = CreateEdit(definition, font, styles);
+                break;
+
+            case ClassicControlKind.PasswordEdit:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = new PasswordBox
+                {
+                    Style = StyleOf(styles, "BwcClassicPasswordBoxStyle"),
+                    Background = BwcBrushes.Window,
+                    FontFamily = new FontFamily(font.Face),
+                    FontSize = font.DipSize,
+                    PasswordChar = "\u25CF",
+                    PasswordRevealMode = PasswordRevealMode.Hidden,
+                    IsTabStop = definition.TabStop,
+                };
                 break;
 
             case ClassicControlKind.CheckBox:
@@ -232,6 +246,30 @@ internal static class ClassicControlFactory
                 element = grid;
                 break;
 
+            case ClassicControlKind.Tree:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = ClassicTreeHost.Create(definition, font, styles);
+                break;
+
+            case ClassicControlKind.ProgressBar:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                ValidateProgress(definition);
+                element = new ProgressBar
+                {
+                    Style = StyleOf(styles, "BwcClassicProgressBarStyle"),
+                    Minimum = definition.ProgressMinimum,
+                    Maximum = definition.ProgressMaximum,
+                    Value = definition.ProgressValue,
+                    IsIndeterminate = definition.ProgressIsIndeterminate,
+                    IsTabStop = definition.TabStop,
+                };
+                break;
+
+            case ClassicControlKind.Icon:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = new ClassicIconControl(definition.IconKind, styles, font);
+                break;
+
             case ClassicControlKind.ComboBox:
                 element = new ComboBox
                 {
@@ -258,6 +296,19 @@ internal static class ClassicControlFactory
 
     private static ClassicMnemonicText RequireText(ClassicMnemonicText? mnemonic, ClassicControlDefinition definition) =>
         mnemonic ?? throw new InvalidOperationException($"Control '{definition.AutomationId}' needs parsed text.");
+
+    private static void ValidateProgress(ClassicControlDefinition definition)
+    {
+        if (!double.IsFinite(definition.ProgressMinimum) ||
+            !double.IsFinite(definition.ProgressMaximum) ||
+            !double.IsFinite(definition.ProgressValue) ||
+            definition.ProgressMaximum <= definition.ProgressMinimum ||
+            definition.ProgressValue < definition.ProgressMinimum ||
+            definition.ProgressValue > definition.ProgressMaximum)
+        {
+            throw new ArgumentOutOfRangeException(nameof(definition), "A progress bar needs a finite value within a positive range.");
+        }
+    }
 
     private static TextBlock TextFor(ClassicMnemonicText text, ClassicFontSpec font, ResourceDictionary styles, string? styleKey)
     {

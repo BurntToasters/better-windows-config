@@ -31,12 +31,16 @@ namespace Bwc.UI.Dialogs;
 public class ClassicDialog : ModalDialogWindow
 {
     private const string StylesSource = "ms-appx:///Bwc.UI/Dialogs/ClassicDialogStyles.xaml";
+    private const int TabStripHeightDlu = 18;
 
     private readonly ResourceDictionary _styles;
     private readonly ClassicDialogSurface _surface;
     private readonly DialogRootControl _root;
     private readonly ClassicDialogSurface? _canvas;
     private readonly ClassicDialogDefinition? _template;
+    private readonly List<ClassicDialogPage> _pages = [];
+    private ClassicTabStrip? _tabStrip;
+    private int _activePageIndex = -1;
     private ClassicFontSpec _font;
     private ClassicDialogMetrics _metrics;
     private bool _metricsReady;
@@ -44,6 +48,9 @@ public class ClassicDialog : ModalDialogWindow
     private FrameworkElement? _initialFocus;
     private bool _windowActive;
     private bool _cueVisible;
+
+    private ClassicDialogSurface? ActivePageSurface =>
+        _activePageIndex >= 0 && _activePageIndex < _pages.Count ? _pages[_activePageIndex].Surface : null;
 
     /// <summary>Template mode: the controls are placed at the template rectangles.</summary>
     protected ClassicDialog(ClassicDialogDefinition template)
@@ -180,6 +187,69 @@ public class ClassicDialog : ModalDialogWindow
     /// <summary>The template this dialog was built from, or null in flow mode.</summary>
     protected ClassicDialogDefinition? Template => _template;
 
+    /// <summary>The active property-sheet page index, or -1 before a page has been added.</summary>
+    protected int ActivePageIndex
+    {
+        get => _activePageIndex;
+        set => SetActivePage(value);
+    }
+
+    /// <summary>Adds a page with its own control, mnemonic, order, and radio-button scope.</summary>
+    protected void AddPage(ClassicDialogDefinition template, int xDlu, int yDlu, string title)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentException.ThrowIfNullOrEmpty(title);
+        if (_template is null || _canvas is null)
+        {
+            throw new InvalidOperationException("A flow dialog cannot host property-sheet pages.");
+        }
+
+        if (xDlu < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(xDlu), "A page needs a non-negative left edge.");
+        }
+
+        if (yDlu < TabStripHeightDlu)
+        {
+            throw new ArgumentOutOfRangeException(nameof(yDlu), "A page needs room for its tab strip.");
+        }
+
+        ValidateTemplate(template);
+        ValidatePageAutomationIds(template);
+
+        string radioGroup = $"BwcClassicGroup_P{_pages.Count + 1}";
+        var pageSurface = new ClassicDialogSurface(_styles, _font, OnCommand, radioGroup)
+        {
+            Visibility = _pages.Count == 0 ? Visibility.Visible : Visibility.Collapsed,
+        };
+        foreach (ClassicControlDefinition definition in template.Controls)
+        {
+            ClassicHostedControl hosted = pageSurface.AddHosted(definition);
+            if (hosted.Mnemonic?.Mnemonic is char letter && _surface.ContainsMnemonic(letter))
+            {
+                throw new InvalidOperationException(
+                    $"The page mnemonic '{letter}' for '{definition.AutomationId}' collides with a frame control.");
+            }
+
+            pageSurface.Children.Add(hosted.Element);
+        }
+
+        _pages.Add(new ClassicDialogPage(template, xDlu, yDlu, pageSurface));
+        if (_tabStrip is null)
+        {
+            _tabStrip = new ClassicTabStrip();
+            _tabStrip.SelectedIndexChanged += OnTabStripSelectionChanged;
+            _canvas.Children.Add(_tabStrip);
+        }
+
+        _tabStrip.AddPage(title);
+        _canvas.Children.Add(pageSurface);
+        if (_activePageIndex < 0)
+        {
+            _activePageIndex = 0;
+        }
+    }
+
     /// <summary>
     /// Creates a control from a definition and registers it for tab order, mnemonics, and automation.
     /// In template mode the control is placed by the constructor. In flow mode the caller places it.
@@ -187,7 +257,19 @@ public class ClassicDialog : ModalDialogWindow
     protected FrameworkElement CreateControl(ClassicControlDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        return _surface.AddHosted(definition).Element;
+        if (_pages.Count > 0)
+        {
+            ValidateFrameAutomationId(definition.AutomationId);
+        }
+
+        ClassicHostedControl hosted = _surface.AddHosted(definition);
+        if (_pages.Count > 0 && hosted.Mnemonic?.Mnemonic is char letter &&
+            _pages.Any(page => page.Surface.ContainsMnemonic(letter)))
+        {
+            throw new InvalidOperationException($"The frame mnemonic '{letter}' collides with a page control.");
+        }
+
+        return hosted.Element;
     }
 
     /// <summary>Sets the content of the dialog in flow mode. Template mode sets it in the constructor.</summary>
@@ -286,8 +368,25 @@ public class ClassicDialog : ModalDialogWindow
 
     /// <summary>Returns the control with this automation id, or null when the dialog has none.</summary>
     protected T? FindControl<T>(string automationId)
-        where T : class =>
-        _surface.FindControl<T>(automationId);
+        where T : class
+    {
+        T? control = _surface.FindControl<T>(automationId);
+        if (control is not null)
+        {
+            return control;
+        }
+
+        foreach (ClassicDialogPage page in _pages)
+        {
+            control = page.Surface.FindControl<T>(automationId);
+            if (control is not null)
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Returns the control with this automation id, or throws when the dialog has none.</summary>
     protected T RequireControl<T>(string automationId)
@@ -351,6 +450,7 @@ public class ClassicDialog : ModalDialogWindow
             clientWidth = _metrics.ToPixelsX(_template.WidthDlu);
             clientHeight = _metrics.ToPixelsY(_template.HeightDlu);
             _surface.LayoutTemplate(_metrics);
+            LayoutPages(_metrics);
             _canvas.Width = clientWidth / scale;
             _canvas.Height = clientHeight / scale;
         }
@@ -369,9 +469,18 @@ public class ClassicDialog : ModalDialogWindow
         PlaceOnOwner(ownerHwnd, workArea);
     }
 
+    /// <summary>Hook for dialog-specific keys before the shared Enter, Escape, Tab, and mnemonic handling.</summary>
+    protected virtual bool OnDialogKey(VirtualKey key, bool control, bool shift) => false;
+
     /// <summary>Enter, Escape, Tab, and Alt+letter. Other keys reach the focused control.</summary>
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (OnDialogKey(e.Key, IsControlDown(), IsShiftDown()))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // A control that handled the key owns it, except Enter on a focused button: a button marks Enter handled
         // without raising Click, so the dialog still answers it (the case below).
         if (e.Handled && e.Key != VirtualKey.Enter)
@@ -469,7 +578,7 @@ public class ClassicDialog : ModalDialogWindow
     private void PublishGlyphGeometry()
     {
         double scale = _metricsReady ? _metrics.Scale : 1.0;
-        foreach (ClassicHostedControl hosted in _surface.Controls)
+        foreach (ClassicHostedControl hosted in AllHostedControls())
         {
             try
             {
@@ -510,6 +619,151 @@ public class ClassicDialog : ModalDialogWindow
         if (defaults > 1)
         {
             throw new InvalidOperationException($"'{template.SourceTemplate}' declares {defaults} default buttons.");
+        }
+    }
+
+    private void ValidatePageAutomationIds(ClassicDialogDefinition template)
+    {
+        HashSet<string> ids = ExistingAutomationIds(reservePageTabs: _pages.Count + 1);
+        foreach (ClassicControlDefinition definition in template.Controls)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(definition.AutomationId);
+            if (!ids.Add(definition.AutomationId))
+            {
+                throw DuplicateAutomationId(definition.AutomationId);
+            }
+
+            if (MnemonicFor(definition) is char letter && _surface.ContainsMnemonic(letter))
+            {
+                throw new InvalidOperationException(
+                    $"The page mnemonic '{letter}' for '{definition.AutomationId}' collides with a frame control.");
+            }
+        }
+    }
+
+    private void ValidateFrameAutomationId(string automationId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(automationId);
+        HashSet<string> ids = ExistingAutomationIds(reservePageTabs: _pages.Count);
+        if (!ids.Add(automationId))
+        {
+            throw DuplicateAutomationId(automationId);
+        }
+    }
+
+    private HashSet<string> ExistingAutomationIds(int reservePageTabs)
+    {
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ClassicHostedControl hosted in AllHostedControls())
+        {
+            if (!ids.Add(hosted.Definition.AutomationId))
+            {
+                throw DuplicateAutomationId(hosted.Definition.AutomationId);
+            }
+        }
+
+        if (reservePageTabs > 0)
+        {
+            if (!ids.Add(ClassicTabStrip.AutomationId))
+            {
+                throw DuplicateAutomationId(ClassicTabStrip.AutomationId);
+            }
+
+            for (int index = 0; index < reservePageTabs; index++)
+            {
+                string automationId = ClassicTabStrip.TabAutomationId(index);
+                if (!ids.Add(automationId))
+                {
+                    throw DuplicateAutomationId(automationId);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    private static InvalidOperationException DuplicateAutomationId(string automationId) =>
+        new($"Duplicate automation id '{automationId}' in the classic property sheet.");
+
+    private static char? MnemonicFor(ClassicControlDefinition definition)
+    {
+        if (definition.LiteralText || definition.Kind is not (
+                ClassicControlKind.Label or ClassicControlKind.Button or ClassicControlKind.CheckBox or ClassicControlKind.RadioButton))
+        {
+            return null;
+        }
+
+        return new ClassicMnemonicText(definition.Text).Mnemonic;
+    }
+
+    private IEnumerable<ClassicHostedControl> AllHostedControls() =>
+        _surface.Controls.Concat(_pages.SelectMany(page => page.Surface.Controls));
+
+    private void LayoutPages(ClassicDialogMetrics metrics)
+    {
+        if (_pages.Count == 0 || _tabStrip is null)
+        {
+            return;
+        }
+
+        ClassicDialogPage stripPlacement = _pages[0];
+        double tabHeightDip = metrics.ToDipY(TabStripHeightDlu);
+        double stripWidthDip = metrics.ToDipX(_pages.Max(page => page.Template.WidthDlu));
+        _tabStrip.SetGeometry(stripWidthDip, tabHeightDip, _font);
+        Canvas.SetLeft(_tabStrip, metrics.ToDipX(stripPlacement.XDlu));
+        Canvas.SetTop(_tabStrip, metrics.ToDipY(stripPlacement.YDlu - TabStripHeightDlu));
+
+        foreach (ClassicDialogPage page in _pages)
+        {
+            page.Surface.Width = metrics.ToDipX(page.Template.WidthDlu);
+            page.Surface.Height = metrics.ToDipY(page.Template.HeightDlu);
+            Canvas.SetLeft(page.Surface, metrics.ToDipX(page.XDlu));
+            Canvas.SetTop(page.Surface, metrics.ToDipY(page.YDlu));
+            page.Surface.LayoutTemplate(metrics);
+        }
+    }
+
+    private void OnTabStripSelectionChanged(object? sender, EventArgs e)
+    {
+        if (_tabStrip is not null)
+        {
+            SetActivePage(_tabStrip.SelectedIndex, updateTabStrip: false);
+        }
+    }
+
+    private void SetActivePage(int index, bool updateTabStrip = true)
+    {
+        if (index < 0 || index >= _pages.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        if (_activePageIndex == index)
+        {
+            return;
+        }
+
+        if (ActivePageSurface is { } previous)
+        {
+            previous.Visibility = Visibility.Collapsed;
+        }
+
+        _activePageIndex = index;
+        ClassicDialogSurface active = _pages[index].Surface;
+        active.Visibility = Visibility.Visible;
+        if (_cueVisible)
+        {
+            active.RenderMnemonics(true);
+        }
+
+        if (updateTabStrip && _tabStrip is not null && _tabStrip.SelectedIndex != index)
+        {
+            _tabStrip.SelectedIndex = index;
+        }
+
+        if (_root.XamlRoot is not null)
+        {
+            _ = _root.DispatcherQueue.TryEnqueue(() => FocusFirstTabStop());
         }
     }
 
@@ -577,7 +831,9 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         char letter = (char)('A' + ((int)key - (int)VirtualKey.A));
-        if (!_surface.TryGetMnemonic(letter, out ClassicHostedControl? hosted))
+        ClassicHostedControl? hosted;
+        if (ActivePageSurface?.TryGetMnemonic(letter, out hosted) != true &&
+            !_surface.TryGetMnemonic(letter, out hosted))
         {
             return false;
         }
@@ -592,7 +848,10 @@ public class ClassicDialog : ModalDialogWindow
         {
             case ClassicControlKind.Label:
                 // Win32 gives a static label's mnemonic to the next tab stop after the label.
-                FocusNextTabStopAfter(hosted.Index);
+                ClassicDialogSurface scope = ActivePageSurface is { } activePage && activePage.Controls.Contains(hosted)
+                    ? activePage
+                    : _surface;
+                FocusNextTabStopAfter(scope, hosted.Index);
                 return;
 
             case ClassicControlKind.Button:
@@ -639,7 +898,8 @@ public class ClassicDialog : ModalDialogWindow
             return;
         }
 
-        ClassicHostedControl? fallback = _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
+        ClassicHostedControl? fallback = ActivePageSurface?.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault)
+            ?? _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
         if (fallback is not null)
         {
             OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
@@ -648,7 +908,9 @@ public class ClassicDialog : ModalDialogWindow
 
     private void InvokeEscapeButton()
     {
-        ClassicHostedControl? cancel = _surface.Controls.FirstOrDefault(hosted =>
+        ClassicHostedControl? cancel = ActivePageSurface?.Controls.FirstOrDefault(hosted =>
+            hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == 2)
+            ?? _surface.Controls.FirstOrDefault(hosted =>
             hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == 2);
         if (cancel is not null)
         {
@@ -657,7 +919,8 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         // A dialog without a cancel button, such as an OK-only message, treats Escape as OK.
-        ClassicHostedControl? fallback = _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
+        ClassicHostedControl? fallback = ActivePageSurface?.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault)
+            ?? _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
         if (fallback is not null)
         {
             OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
@@ -666,7 +929,8 @@ public class ClassicDialog : ModalDialogWindow
 
         // No cancel and no default button (the Resource Lists and Requirements List viewers have only OK). Classic
         // DefDlgProc ends the dialog on IDCANCEL, so Escape closes it with no result. Without this the key did nothing.
-        if (_surface.Controls.Any(hosted => hosted.Definition.Kind == ClassicControlKind.Button))
+        if ((ActivePageSurface?.Controls.Any(hosted => hosted.Definition.Kind == ClassicControlKind.Button) ?? false) ||
+            _surface.Controls.Any(hosted => hosted.Definition.Kind == ClassicControlKind.Button))
         {
             Cancel();
         }
@@ -678,12 +942,12 @@ public class ClassicDialog : ModalDialogWindow
     private ClassicHostedControl? FocusedHosted()
     {
         object? focused = FocusManager.GetFocusedElement(_root.XamlRoot);
-        return _surface.FindFocused(focused);
+        return ActivePageSurface?.FindFocused(focused) ?? _surface.FindFocused(focused);
     }
 
     private void MoveFocus(bool backward)
     {
-        List<ClassicHostedControl> stops = _surface.TabStops();
+        List<ClassicHostedControl> stops = TabStops();
         if (stops.Count == 0)
         {
             return;
@@ -697,9 +961,14 @@ public class ClassicDialog : ModalDialogWindow
         _ = stops[next].FocusTarget.Focus(FocusState.Keyboard);
     }
 
-    private void FocusNextTabStopAfter(int index)
+    private void FocusNextTabStopAfter(ClassicDialogSurface scope, int index)
     {
-        List<ClassicHostedControl> stops = _surface.TabStops();
+        List<ClassicHostedControl> stops = scope.TabStops();
+        if (stops.Count == 0 && !ReferenceEquals(scope, _surface))
+        {
+            stops = _surface.TabStops();
+        }
+
         if (stops.Count == 0)
         {
             return;
@@ -711,11 +980,23 @@ public class ClassicDialog : ModalDialogWindow
 
     private void FocusFirstTabStop()
     {
-        List<ClassicHostedControl> stops = _surface.TabStops();
+        List<ClassicHostedControl> stops = TabStops();
         if (stops.Count > 0)
         {
             _ = stops[0].FocusTarget.Focus(FocusState.Programmatic);
         }
+    }
+
+    private List<ClassicHostedControl> TabStops()
+    {
+        var stops = new List<ClassicHostedControl>();
+        if (ActivePageSurface is { } activePage)
+        {
+            stops.AddRange(activePage.TabStops());
+        }
+
+        stops.AddRange(_surface.TabStops());
+        return stops;
     }
 
     private void SetCueVisible(bool visible)
@@ -727,6 +1008,7 @@ public class ClassicDialog : ModalDialogWindow
 
         _cueVisible = visible;
         _surface.RenderMnemonics(visible);
+        ActivePageSurface?.RenderMnemonics(visible);
     }
 
     private static bool IsShiftDown() =>
@@ -734,6 +1016,15 @@ public class ClassicDialog : ModalDialogWindow
 
     private static bool IsAltDown() =>
         InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    private static bool IsControlDown() =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    private sealed record ClassicDialogPage(
+        ClassicDialogDefinition Template,
+        int XDlu,
+        int YDlu,
+        ClassicDialogSurface Surface);
 
     private Style? StyleFor(string key) =>
         _styles.TryGetValue(key, out object? value) ? value as Style : null;

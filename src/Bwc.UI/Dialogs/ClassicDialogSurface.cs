@@ -1,3 +1,4 @@
+using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -34,10 +35,15 @@ internal sealed class ClassicDialogSurface : Canvas
         _font = font;
         _onCommand = onCommand;
         _radioGroup = radioGroup;
+        Background = BwcBrushes.Face;
     }
 
     /// <summary>Controls in their template order.</summary>
     internal IReadOnlyList<ClassicHostedControl> Controls => _controls;
+
+    internal bool ContainsAutomationId(string automationId) => _byAutomationId.ContainsKey(automationId);
+
+    internal bool ContainsMnemonic(char letter) => _mnemonics.ContainsKey(letter);
 
     /// <summary>Creates and registers a control; the caller chooses where to place its element.</summary>
     internal ClassicHostedControl AddHosted(ClassicControlDefinition definition)
