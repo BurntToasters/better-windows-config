@@ -368,7 +368,8 @@ internal sealed class ServicePropertiesLogOnPage
         int cy,
         bool disabled = false) => new(ClassicControlKind.PasswordEdit, id, automationId, name, x, y, cx, cy)
     {
-        TabStop = !disabled,
+        // Tab eligibility belongs to the template; live enablement can change after a radio selection.
+        TabStop = true,
         Disabled = disabled,
     };
 }

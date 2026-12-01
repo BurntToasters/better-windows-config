@@ -406,7 +406,11 @@ public sealed class ServicesPropertiesTests
                 "ServicesLogOnRestartText",
                 TimeSpan.FromSeconds(5));
             string restartDismissal = restartMessage ? string.Empty : DescribeOwnedPopupAttempt(driver, "ServicesLogOnRestartText");
-            bool restartDismissed = restartMessage && DismissNestedMessage(driver, "ServicesLogOnRestartText", out restartDismissal);
+            bool restartDismissed = restartMessage && DismissNestedMessage(
+                driver,
+                "ServicesLogOnRestartText",
+                out restartDismissal,
+                nextAutomationId: "ServicesLogOnRightErrorText");
             bool logonRightMessage = restartDismissed && WaitForOwnedForegroundMessage(
                 driver,
                 "ServicesLogOnRightErrorText",
@@ -415,9 +419,14 @@ public sealed class ServicesPropertiesTests
             bool rightMessageDismissed = logonRightMessage && DismissNestedMessage(driver, "ServicesLogOnRightErrorText", out rightDismissal);
             int configurationWrites = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
             int rightGrantAttempts = sandbox.JournalOperations().Count(operation => operation == "GrantLogonRight");
-            string rightPopupEvidence = rightGrantAttempts == 0
-                ? "the right-grant request was skipped"
-                : $"the right-grant request ran; popup presented/dismissed={logonRightMessage}/{rightMessageDismissed}; {rightDismissal}";
+            string rightErrorText = logonRightMessage
+                ? driver.FindElementInWindow(Win32.GetForegroundWindow(), "ServicesLogOnRightErrorText")?.Name ?? string.Empty
+                : string.Empty;
+            bool rightErrorHasNoCredential = !rightErrorText.Contains(password, StringComparison.Ordinal)
+                && !rightErrorText.Contains(accountName, StringComparison.Ordinal);
+            string rightPopupEvidence = logonRightMessage && rightGrantAttempts == 0
+                ? "the owned error popup followed the sandbox policy refusal before backend dispatch"
+                : $"logon-right popup/policy evidence={logonRightMessage}/{rightGrantAttempts == 0}";
             string journal = File.ReadAllText(sandbox.JournalPath);
             bool noCredentialData = !journal.Contains(password, StringComparison.Ordinal)
                 && !journal.Contains(accountName, StringComparison.Ordinal);
@@ -431,8 +440,8 @@ public sealed class ServicesPropertiesTests
                     && thisAccountSelected && accountEntered && passwordEntered && passwordMasked && confirmationIsPassword
                     && mismatchApply && mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty && mismatchDismissed
                     && passwordReentered && confirmationEntered && accountApply && restartMessage && restartDismissed && logonRightMessage && rightMessageDismissed
-                    && configurationWrites == 2 && rightGrantAttempts == 1 && noCredentialData,
-                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} ({rightPopupEvidence}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config/right attempts={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
+                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightErrorHasNoCredential && noCredentialData,
+                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} ({rightPopupEvidence}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
 
             bool browsed = rightMessageDismissed && driver.Invoke("ServicesLogOnBrowse");
             bool browsePrompt = browsed && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
@@ -1167,27 +1176,21 @@ public sealed class ServicesPropertiesTests
     private static bool TypePassword(EditingDriver driver, string automationId, string password, out string evidence)
     {
         AutomationElement? element = driver.WaitForElement(automationId);
-        if (element is null || element.IsEnabled != true)
+        if (element is null || element.IsEnabled != true || !driver.IsForegroundOwnedDialog())
         {
-            evidence = "the password control was unavailable or disabled";
+            evidence = "the password control or its owned foreground sheet was unavailable or disabled";
             return false;
         }
 
         try
         {
             IntPtr elementWindow = Win32.RootWindowOf(Win32.GetForegroundWindow());
-            if (elementWindow == IntPtr.Zero
-                || !driver.IsForegroundOwnedDialog()
-                || driver.FindElementInWindow(elementWindow, automationId) is null)
+            if (elementWindow == IntPtr.Zero || driver.FindElementInWindow(elementWindow, automationId) is null)
             {
-                evidence = $"the password control was not in the foreground owned sheet; root=0x{elementWindow.ToInt64():X}, owned={driver.IsForegroundOwnedDialog()}";
+                evidence = $"the password control was not in the foreground sheet; root=0x{elementWindow.ToInt64():X}";
                 return false;
             }
 
-            element.Focus();
-            bool focused = WaitUntil(
-                () => driver.FocusedAutomationId() == automationId || driver.HasKeyboardFocus(automationId),
-                TimeSpan.FromSeconds(1));
             System.Drawing.Rectangle bounds = element.BoundingRectangle;
             if (bounds.Width <= 0 || bounds.Height <= 0)
             {
@@ -1195,41 +1198,22 @@ public sealed class ServicesPropertiesTests
                 return false;
             }
 
-            System.Drawing.Point point = new(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
-            IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
-            bool clickIsOnSheet = Win32.RootWindowOf(hit) == elementWindow;
-            bool mnemonicFocused = false;
-            if (!focused)
+            bool focused;
+            if (automationId == "ServicesLogOnConfirmPassword")
             {
-                VirtualKeyShort mnemonic = automationId == "ServicesLogOnConfirmPassword"
-                    ? VirtualKeyShort.KEY_F
-                    : VirtualKeyShort.KEY_P;
-                Keyboard.TypeSimultaneously(VirtualKeyShort.ALT, mnemonic);
-                mnemonicFocused = WaitUntil(
-                    () => driver.FocusedAutomationId() == automationId || driver.HasKeyboardFocus(automationId),
-                    TimeSpan.FromSeconds(1));
-                focused = mnemonicFocused;
-            }
-
-            if (!focused && clickIsOnSheet)
-            {
-                Mouse.Click(point);
+                Keyboard.TypeSimultaneously(VirtualKeyShort.ALT, VirtualKeyShort.KEY_F);
                 focused = WaitUntil(
                     () => driver.FocusedAutomationId() == automationId || driver.HasKeyboardFocus(automationId),
                     TimeSpan.FromSeconds(1));
             }
-
-            if (!focused)
+            else
             {
-                string predecessorId = automationId == "ServicesLogOnConfirmPassword"
-                    ? "ServicesLogOnPassword"
-                    : "ServicesLogOnBrowse";
-                AutomationElement? predecessor = driver.WaitForElement(predecessorId);
-                predecessor?.Focus();
-                bool predecessorFocused = WaitUntil(
-                    () => driver.FocusedAutomationId() == predecessorId || driver.HasKeyboardFocus(predecessorId),
+                AutomationElement? browse = driver.WaitForElement("ServicesLogOnBrowse");
+                browse?.Focus();
+                bool browseFocused = WaitUntil(
+                    () => driver.FocusedAutomationId() == "ServicesLogOnBrowse" || driver.HasKeyboardFocus("ServicesLogOnBrowse"),
                     TimeSpan.FromSeconds(1));
-                if (predecessorFocused)
+                if (browseFocused)
                 {
                     Keyboard.Type(VirtualKeyShort.TAB);
                 }
@@ -1239,14 +1223,14 @@ public sealed class ServicesPropertiesTests
                     TimeSpan.FromSeconds(2));
                 if (!focused)
                 {
-                    evidence = $"keyboard focus did not reach the password control; mnemonic={mnemonicFocused}, predecessor={predecessorId}/{predecessorFocused}, focused={driver.FocusedAutomationId()}, predecessor bounds={predecessor?.BoundingRectangle}, target bounds={bounds}, target hit=0x{hit.ToInt64():X} '{Win32.TitleOf(hit)}' class='{Win32.ClassNameOf(hit)}', click on sheet={clickIsOnSheet}, root=0x{elementWindow.ToInt64():X}";
+                    evidence = $"Tab from Browse did not reach Password; browse focused={browseFocused}, focused={driver.FocusedAutomationId()}, target bounds={bounds}, root=0x{elementWindow.ToInt64():X}";
                     return false;
                 }
             }
 
             if (!focused)
             {
-                evidence = $"the password control did not own keyboard focus; focused={driver.FocusedAutomationId()}, target hit=0x{hit.ToInt64():X} '{Win32.TitleOf(hit)}' class='{Win32.ClassNameOf(hit)}', click on sheet={clickIsOnSheet}, bounds={bounds}, root=0x{elementWindow.ToInt64():X}";
+                evidence = $"Alt+F did not reach Confirm password; focused={driver.FocusedAutomationId()}, bounds={bounds}, root=0x{elementWindow.ToInt64():X}";
                 return false;
             }
 
@@ -1254,7 +1238,7 @@ public sealed class ServicesPropertiesTests
             bool entered = WaitUntil(
                 () => PasswordIsMasked(driver.WaitForElement(automationId, TimeSpan.FromMilliseconds(100)), password, out _),
                 TimeSpan.FromSeconds(2));
-            evidence = $"focused and typed in {bounds}; click on sheet={clickIsOnSheet}, post-type masked UIA check={entered}, focused={driver.FocusedAutomationId()}, root=0x{elementWindow.ToInt64():X}";
+            evidence = $"focused and typed in {bounds}; post-type masked UIA check={entered}, focused={driver.FocusedAutomationId()}, root=0x{elementWindow.ToInt64():X}";
             return entered;
         }
         catch (Exception)
@@ -1311,7 +1295,11 @@ public sealed class ServicesPropertiesTests
     private static bool DismissNestedMessage(EditingDriver driver, string automationId) =>
         DismissNestedMessage(driver, automationId, out _);
 
-    private static bool DismissNestedMessage(EditingDriver driver, string automationId, out string diagnostic)
+    private static bool DismissNestedMessage(
+        EditingDriver driver,
+        string automationId,
+        out string diagnostic,
+        string? nextAutomationId = null)
     {
         IntPtr foreground = Win32.GetForegroundWindow();
         IntPtr dialogWindow = Win32.RootWindowOf(foreground);
@@ -1339,8 +1327,13 @@ public sealed class ServicesPropertiesTests
             () => Win32.IsWindowEnabled(ownerWindow)
                 && driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromMilliseconds(100))?.IsEnabled == true,
             TimeSpan.FromSeconds(3));
-        diagnostic = $"popup closed/parent reenabled={childClosed}/{parentReenabled}; {window}";
-        return childClosed && parentReenabled;
+        bool nextPopupOwned = nextAutomationId is not null && childClosed
+            && WaitForOwnedForegroundMessage(driver, nextAutomationId, TimeSpan.FromSeconds(3));
+        bool transitionComplete = nextAutomationId is null ? parentReenabled : nextPopupOwned;
+        diagnostic = nextAutomationId is null
+            ? $"popup closed/parent reenabled={childClosed}/{parentReenabled}; {window}"
+            : $"popup closed/exact next owned popup '{nextAutomationId}' appeared/parent reenabled={childClosed}/{nextPopupOwned}/{parentReenabled}; {window}";
+        return childClosed && transitionComplete;
     }
 
     private static AutomationElement? FindTreeItem(AutomationElement? tree, string name) =>
