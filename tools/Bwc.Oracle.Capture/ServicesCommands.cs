@@ -1,6 +1,5 @@
 using Bwc.Oracle.Capture.Services;
 using Bwc.Oracle.Capture.Services.Session;
-using SessionGuards = Bwc.Oracle.Capture.Gpedit.Session.SessionGuards;
 
 namespace Bwc.Oracle.Capture;
 
@@ -8,14 +7,19 @@ internal static class ServicesCommands
 {
     internal const string Usage =
         "usage: Bwc.Oracle.Capture services <subcommand>\n" +
-        "  selftest                       sandboxed session acceptance, no SCM writes or MMC\n" +
-        "  status                         inspect the backup manifest without trusting it for writes\n" +
-        "  restore                        refuse live restoration; manual review is required\n" +
-        "  capture --list                 list L read-only observation and blocked E status\n" +
-        "  capture --groups L             observe one already-open Services console read-only\n" +
-        "  capture --groups E             refused until protected C5 fixture integration";
+        "  selftest                       sandboxed observation and artifact acceptance\n" +
+        "  status                         show observer capabilities and fixed legacy manifest presence\n" +
+        "  restore                        refuse automatic recovery and direct manual review\n" +
+        "  capture --list                 list measured observations and unmeasured effects\n" +
+        "  capture --groups L             read one already-open Services console\n" +
+        "  capture --groups E,P,M,A,C     inspect already-open UI; no service or MMC control";
 
-    internal static int Run(RepoPaths repo, string[] args)
+    internal static int Run(RepoPaths repo, string[] args) => RunCore(repo, args, sandboxSelfTest: false);
+
+    internal static int RunSandboxedSelfTest(RepoPaths repo, params string[] args) =>
+        RunCore(repo, args, sandboxSelfTest: true);
+
+    private static int RunCore(RepoPaths repo, string[] args, bool sandboxSelfTest)
     {
         string[] rest = args.SkipWhile(a => !string.Equals(a, "services", StringComparison.Ordinal)).Skip(1).ToArray();
         string sub = rest.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal)) ?? string.Empty;
@@ -24,9 +28,9 @@ internal static class ServicesCommands
             return sub switch
             {
                 "selftest" => ServicesSelfTest.Run(repo),
-                "status" => Status(repo),
-                "restore" => Restore(repo),
-                "capture" => Capture(repo, rest),
+                "status" when rest.Length == 1 => Status(repo, sandboxSelfTest),
+                "restore" when rest.Length == 1 => Restore(repo, sandboxSelfTest),
+                "capture" => Capture(repo, rest, sandboxSelfTest),
                 _ => UsageError(),
             };
         }
@@ -40,9 +44,9 @@ internal static class ServicesCommands
             Console.Error.WriteLine(failure.Message);
             return 1;
         }
-        catch (Exception ex)
+        catch (Exception error)
         {
-            Console.Error.WriteLine($"FAILED (services {sub}): {ex}");
+            Console.Error.WriteLine($"FAILED (services {sub}): {error.GetType().Name}");
             return 1;
         }
     }
@@ -53,75 +57,75 @@ internal static class ServicesCommands
         return 2;
     }
 
-    private static int Status(RepoPaths repo)
+    private static int Status(RepoPaths repo, bool sandboxSelfTest)
     {
-        ServicesPaths paths = ServicesPaths.Real(repo);
-        Console.WriteLine($"elevated: {(SessionGuards.IsElevated() ? "yes" : "no")}");
-        Console.WriteLine($"manifest: {paths.ManifestPath}");
-        if (!File.Exists(paths.ManifestPath))
-        {
-            Console.WriteLine("backup: none (no manifest). Read-only L observation may run.");
-            return 0;
-        }
-
-        try
-        {
-            ServicesManifest manifest = ServicesManifest.Read(paths.ManifestPath);
-            manifest.ValidateFor(paths);
-            Console.WriteLine("backup: EXISTS; automatic live restoration is disabled and the manifest is not trusted for elevated writes.");
-            Console.WriteLine($"  written by: services {manifest.Command} at {manifest.CreatedUtc}");
-            Console.WriteLine($"  MMC state backup: {paths.MmcBackupDir} ({manifest.MmcState.Kind}, {manifest.MmcState.FileCount} files)");
-            Console.WriteLine($"  redacted service records: {manifest.Services.Count}");
-            Console.WriteLine("  review the fixed MMC state and backup manually; no service command lines are displayed");
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"backup: manifest EXISTS but cannot be trusted: {ex.GetType().Name}: {ex.Message}");
-            Console.WriteLine("  automatic live restoration is disabled; inspect the fixed MMC state and backup manually");
-            return 1;
-        }
+        ServicesPaths paths = CompatibilityPaths(repo, sandboxSelfTest);
+        bool manifestPresent = File.Exists(paths.ManifestPath);
+        Console.WriteLine("services oracle mode: read-only observation");
+        Console.WriteLine("fixture lifecycle: disabled; this standalone tool does not create, start, stop, delete, or restore services");
+        Console.WriteLine("MMC control: disabled; observe only one already-open local Services console");
+        Console.WriteLine("protected C5 recovery state: not inspected by this tool");
+        Console.WriteLine($"legacy backup manifest: {(manifestPresent ? "present" : "absent")} at fixed path; contents not read");
+        return 0;
     }
 
-    private static int Restore(RepoPaths repo)
+    private static int Restore(RepoPaths repo, bool sandboxSelfTest)
     {
-        ServicesPaths paths = ServicesPaths.Real(repo);
+        ServicesPaths paths = CompatibilityPaths(repo, sandboxSelfTest);
         if (!File.Exists(paths.ManifestPath))
         {
-            Console.WriteLine($"restore: nothing to restore (no manifest at {paths.ManifestPath})");
+            Console.WriteLine("restore: no legacy manifest at the fixed path; no operation performed");
             return 0;
         }
 
-        Console.Error.WriteLine("refused: automatic live restoration is disabled until protected C5 fixture ownership is integrated.");
-        Console.Error.WriteLine($"  Inspect the manifest and verified backup at {paths.BackupDir}.");
-        Console.Error.WriteLine($"  Manually review only the fixed Services MMC state at {paths.MmcStatePath}; do not use manifest data to control services or processes.");
+        Console.Error.WriteLine("refused: automatic legacy recovery is disabled; review the fixed backup and MMC state manually");
+        Console.Error.WriteLine("manifest contents were not read or trusted; no SCM, process, or MMC state was changed");
         return 2;
     }
 
-    private static int Capture(RepoPaths repo, string[] args)
+    private static ServicesPaths CompatibilityPaths(RepoPaths repo, bool sandboxSelfTest) =>
+        sandboxSelfTest ? ServicesPaths.ForSandbox(repo, "compatibility") : ServicesPaths.Real(repo);
+
+    private static int Capture(RepoPaths repo, string[] args, bool sandboxSelfTest)
     {
-        if (args.Contains("--list", StringComparer.Ordinal))
+        if (args.Length == 2 && args[1] == "--list")
         {
-            Console.WriteLine("Services capture cases (read only; no backup, service changes, MMC launch/close, or artifact):");
+            Console.WriteLine("Services observations (no SCM or MMC action is triggered by --list):");
             foreach (string line in ServicesCasesLE.ListCases) Console.WriteLine("  " + line);
+            foreach (string line in ServicesCasesPMAC.ListCases) Console.WriteLine("  " + line);
             return 0;
         }
 
-        int groupsIndex = Array.IndexOf(args, "--groups");
-        if (groupsIndex < 0 || groupsIndex + 1 >= args.Length) return UsageError();
-        string[] groups = args[groupsIndex + 1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        if (args.Length != 3 || args[1] != "--groups") return UsageError();
+        string[] groups = args[2].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(group => group.ToUpperInvariant()).Distinct(StringComparer.Ordinal).ToArray();
-        if (groups.Length == 0 || groups.Any(group => group is not ("L" or "E"))) return UsageError();
-        if (groups.Contains("E", StringComparer.Ordinal))
+        if (groups.Length == 0 || groups.Any(group => group is not ("L" or "E" or "P" or "M" or "A" or "C"))) return UsageError();
+        string captureId = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture)
+            + "-" + Guid.NewGuid().ToString("N")[..8];
+        string outputRoot = sandboxSelfTest
+            ? Path.Combine(repo.Root, "artifacts", "oracle", "services", "selftest", "command")
+            : Path.Combine(repo.Root, "artifacts", "oracle", "services", "live");
+        string output = Path.Combine(outputRoot, captureId + ".json");
+        if (sandboxSelfTest && groups.Contains("L", StringComparer.Ordinal))
         {
-            Console.Error.WriteLine("refused: E requires the protected C5 fixture adapter; this build performs no live service mutations and records no E cases.");
-            return 2;
+            if (groups.Length != 1)
+            {
+                Console.Error.WriteLine("sandbox L shape case accepts only the L group");
+                return 2;
+            }
+            ServicesDriver.CaptureSandboxedListShape(output);
+            return 0;
         }
-        if (!groups.Contains("L", StringComparer.Ordinal)) return UsageError();
 
-        string run = DateTime.UtcNow.ToString("yyyyMMddTHHmmssZ") + "-" + Guid.NewGuid().ToString("N")[..8];
-        string output = Path.Combine(ServicesPaths.Real(repo).OutputDir, "live", run + ".json");
-        ServicesDriver.CaptureReadOnly(output);
+        if (groups.Contains("L", StringComparer.Ordinal))
+        {
+            ServicesDriver.CaptureReadOnly(output, groups);
+        }
+        else
+        {
+            ServicesDriver.CaptureUnmeasuredGroups(output, groups, sandboxSelfTest);
+        }
+
         return 0;
     }
 }

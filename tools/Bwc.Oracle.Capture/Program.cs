@@ -28,7 +28,7 @@ internal static class Program
         "  cleanup   delete HKCU\\Software\\BWC-Oracle\n" +
         "  gpedit probe [--dry-run]  classic gpedit.msc UI Automation and Registry.pol order probe; needs an elevated terminal (artifacts/oracle/gpedit/probe.json)\n" +
         "  gpedit restore | status | selftest  undo an unfinished gpedit capture, show its backup manifest, check the session code in a sandbox\n" +
-        "  services selftest | status | restore | capture --list | capture --groups L,E  Services oracle session and live list/enablement capture\n" +
+        "  services selftest | status | restore | capture --list | capture --groups L,E,P,M,A,C  read-only local Services observations\n" +
         "  --allow-dpi  record UI captures at a DPI other than 96 (the DPI is written into each output)";
 
     private static int Main(string[] args)
