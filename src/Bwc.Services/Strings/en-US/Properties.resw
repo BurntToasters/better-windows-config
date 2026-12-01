@@ -65,6 +65,8 @@
   <data name="LogOnPasswordsMismatch" xml:space="preserve"><value>The passwords do not match.</value></data>
   <data name="LogOnRestartRequired" xml:space="preserve"><value>You must stop and restart the service before the new logon settings take effect.</value></data>
   <data name="LogOnRightGrantFailed" xml:space="preserve"><value>The account could not be granted the Log On As A Service right. The service may not run correctly under this account.</value></data>
+  <data name="LogOnRightAccountLookupFailed" xml:space="preserve"><value>The selected account could not be identified, so its Log On As A Service right was not changed.</value></data>
+  <data name="LogOnRightGrantSucceeded" xml:space="preserve"><value>The account has the Log On As A Service right.</value></data>
   <data name="LogOnBrowseTitle" xml:space="preserve"><value>Select Service Account</value></data>
   <data name="LogOnBrowsePrompt" xml:space="preserve"><value>Enter the account name:</value></data>
   <data name="RecoveryHelp" xml:space="preserve"><value>Select the computer's response if this service fails.</value></data>

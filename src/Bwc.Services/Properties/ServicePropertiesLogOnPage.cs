@@ -207,14 +207,19 @@ internal sealed class ServicePropertiesLogOnPage
                 isError: false);
             if (!IsBuiltInAccount(accountName))
             {
+                bool grantSucceeded = false;
                 try
                 {
                     await Task.Run(() => _sheet.ServiceManager.GrantLogonRight(_data.Service.ServiceName, accountName));
+                    grantSucceeded = true;
                 }
                 catch (ScmException exception)
                 {
+                    string messageKey = string.Equals(exception.Operation, "LookupAccountName", StringComparison.Ordinal)
+                        ? "LogOnRightAccountLookupFailed"
+                        : "LogOnRightGrantFailed";
                     await _sheet.ShowPropertiesMessageAsync(
-                        ServicePropertiesStrings.Get("LogOnRightGrantFailed") + " " + ServicePropertiesData.ErrorText(exception),
+                        ServicePropertiesStrings.Get(messageKey) + " " + ServicePropertiesData.ErrorText(exception),
                         "ServicesLogOnRightErrorText");
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -223,6 +228,14 @@ internal sealed class ServicePropertiesLogOnPage
                     await _sheet.ShowPropertiesMessageAsync(
                         ServicePropertiesStrings.Get("LogOnRightGrantFailed"),
                         "ServicesLogOnRightErrorText");
+                }
+
+                if (grantSucceeded)
+                {
+                    await _sheet.ShowPropertiesMessageAsync(
+                        ServicePropertiesStrings.Get("LogOnRightGrantSucceeded"),
+                        "ServicesLogOnRightSuccessText",
+                        isError: false);
                 }
             }
         }
@@ -264,6 +277,19 @@ internal sealed class ServicePropertiesLogOnPage
     {
         if (_isRemoteReadOnly || _data.Configuration is null || _localSystem.IsChecked == true)
         {
+            return;
+        }
+
+        ServiceAccountPicker.Outcome outcome = ServiceAccountPicker.Show(_sheet.WindowHandle, out string? accountName);
+        if (outcome == ServiceAccountPicker.Outcome.Cancelled)
+        {
+            return;
+        }
+
+        if (outcome == ServiceAccountPicker.Outcome.Selected && !string.IsNullOrWhiteSpace(accountName))
+        {
+            _account.Text = accountName;
+            _ = _account.Focus(Microsoft.UI.Xaml.FocusState.Keyboard);
             return;
         }
 

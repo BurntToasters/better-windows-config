@@ -53,6 +53,8 @@ internal sealed record ServicesJournalCall(string Operation, string? ComputerNam
 /// <summary>The isolated seed and journal for one Services GUI run.</summary>
 internal sealed class ServicesSandbox
 {
+    internal const string AccountPickerModeEnvironmentVariable = "BWC_E2E_SERVICE_ACCOUNT_PICKER_MODE";
+
     private ServicesSandbox(
         string scope,
         IReadOnlyList<ServicesFixture> fixtures,
@@ -306,7 +308,8 @@ internal sealed class ServicesRun : IDisposable
         ServicesSandbox sandbox,
         string? connectTarget = null,
         string? theme = null,
-        string? textScale = null)
+        string? textScale = null,
+        string? accountPickerMode = null)
     {
         ControlTestSupport.PrepareDpi();
         E2EConfig config = GuiGate.Config;
@@ -320,6 +323,11 @@ internal sealed class ServicesRun : IDisposable
         if (textScale is not null)
         {
             environment["BWC_E2E_TEXT_SCALE"] = textScale;
+        }
+
+        if (accountPickerMode is not null)
+        {
+            environment[ServicesSandbox.AccountPickerModeEnvironmentVariable] = accountPickerMode;
         }
 
         var session = new AppSession(config, config.ServicesExePath, environment: environment);

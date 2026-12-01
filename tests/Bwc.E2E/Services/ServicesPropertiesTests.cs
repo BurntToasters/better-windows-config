@@ -359,6 +359,128 @@ public sealed class ServicesPropertiesTests
     [TestMethod]
     [TestCategory("Services")]
     [TestCategory("E2EOnly")]
+    public void ServicesProperties_LogOnBrowsePickerCancellationKeepsDraft()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "properties-logon-picker-cancel",
+            new ServicesFixture("Picker Cancel Fixture"));
+        const string initialAccount = "NT AUTHORITY\\LocalService";
+        WritePropertiesSeed(sandbox, account: initialAccount);
+
+        using (ServicesRun run = ServicesRun.Open(
+                   "properties-logon-picker-cancel",
+                   sandbox,
+                   accountPickerMode: "cancel"))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool opened = OpenProperties(run, driver, "Picker Cancel Fixture");
+            bool selectedPage = opened && SelectPropertyPage(driver, 1);
+            int writesBefore = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+            bool browseInvoked = selectedPage && driver.Invoke("ServicesLogOnBrowse");
+            bool fallbackStayedClosed = browseInvoked
+                && WaitUntil(
+                    () => driver.WaitForElement("DialogTextInput", TimeSpan.FromMilliseconds(100)) is null,
+                    TimeSpan.FromSeconds(2));
+            bool accountUnchanged = driver.TextOf("ServicesLogOnAccount") == initialAccount;
+            bool applyRemainsDisabled = driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false;
+            int writesAfterBrowse = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+            bool canceled = driver.Invoke("ServicesPropertySheetCancel") && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            int writesAfterClose = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+            E2EResults.Record(
+                "services.properties.logon-picker-cancel-no-fallback",
+                opened && selectedPage && browseInvoked && fallbackStayedClosed && accountUnchanged && applyRemainsDisabled
+                    && writesBefore == 0 && writesAfterBrowse == 0 && canceled && writesAfterClose == 0,
+                $"Picker cancel returned to the same sheet without fallback or draft: open/page/browse={opened}/{selectedPage}/{browseInvoked}, prompt stayed closed={fallbackStayedClosed}, account/Apply unchanged={accountUnchanged}/{applyRemainsDisabled}, writes before/after/close={writesBefore}/{writesAfterBrowse}/{writesAfterClose}.");
+        }
+
+        _ = sandbox.PublishEvidence("properties-logon-picker-cancel");
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services Properties account picker cancellation failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesProperties_LogOnBrowseFallbackIsDraftUntilApply()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "properties-logon-picker-fallback",
+            new ServicesFixture("Picker Fallback Fixture"));
+        const string initialAccount = "NT AUTHORITY\\LocalService";
+        WritePropertiesSeed(sandbox, account: initialAccount);
+
+        using (ServicesRun run = ServicesRun.Open(
+                   "properties-logon-picker-fallback",
+                   sandbox,
+                   accountPickerMode: "unavailable"))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool opened = OpenProperties(run, driver, "Picker Fallback Fixture");
+            bool selectedPage = opened && SelectPropertyPage(driver, 1);
+            int writesBefore = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+
+            bool canceledPromptOpened = selectedPage && driver.Invoke("ServicesLogOnBrowse")
+                && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
+            bool canceledPromptTyped = canceledPromptOpened
+                && driver.SetText("DialogTextInput", "BWC\\cancelled-picker-account");
+            bool promptCanceled = canceledPromptTyped && driver.Invoke("DialogSecondary")
+                && WaitUntil(() => driver.WaitForElement("DialogTextInput", TimeSpan.FromMilliseconds(100)) is null, TimeSpan.FromSeconds(5));
+            bool promptCancelUnchanged = driver.TextOf("ServicesLogOnAccount") == initialAccount
+                && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false
+                && sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBefore;
+
+            bool draftPromptOpened = driver.Invoke("ServicesLogOnBrowse")
+                && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
+            bool draftPromptTyped = draftPromptOpened
+                && driver.SetText("DialogTextInput", "BWC\\draft-only-account");
+            bool draftPromptAccepted = draftPromptTyped && driver.Invoke("DialogPrimary")
+                && WaitUntil(() => driver.WaitForElement("DialogTextInput", TimeSpan.FromMilliseconds(100)) is null, TimeSpan.FromSeconds(5));
+            bool draftNotWritten = driver.TextOf("ServicesLogOnAccount") == "BWC\\draft-only-account"
+                && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == true
+                && sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBefore;
+            bool canceledDraft = draftPromptAccepted && driver.Invoke("ServicesPropertySheetCancel")
+                && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            bool noWriteAfterCancel = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBefore;
+
+            bool reopened = OpenProperties(run, driver, "Picker Fallback Fixture");
+            bool secondPageSelected = reopened && SelectPropertyPage(driver, 1);
+            bool applyPromptOpened = secondPageSelected && driver.Invoke("ServicesLogOnBrowse")
+                && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
+            bool applyPromptTyped = applyPromptOpened
+                && driver.SetText("DialogTextInput", "NT AUTHORITY\\NetworkService");
+            bool applyPromptAccepted = applyPromptTyped && driver.Invoke("DialogPrimary")
+                && WaitUntil(() => driver.WaitForElement("DialogTextInput", TimeSpan.FromMilliseconds(100)) is null, TimeSpan.FromSeconds(5));
+            bool explicitApply = applyPromptAccepted && driver.Invoke("ServicesPropertySheetApply");
+            bool oneWrite = explicitApply && WaitUntil(
+                () => sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBefore + 1,
+                TimeSpan.FromSeconds(5));
+            bool restartMessage = oneWrite && WaitForOwnedForegroundMessage(driver, "ServicesLogOnRestartText", TimeSpan.FromSeconds(5));
+            bool restartDismissed = restartMessage && DismissNestedMessage(driver, "ServicesLogOnRestartText");
+            bool closed = restartDismissed && driver.Invoke("ServicesPropertySheetCancel")
+                && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            int finalWrites = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
+
+            E2EResults.Record(
+                "services.properties.logon-picker-fallback-is-explicit-draft",
+                opened && selectedPage && canceledPromptOpened && canceledPromptTyped && promptCanceled && promptCancelUnchanged
+                    && draftPromptOpened && draftPromptTyped && draftPromptAccepted && draftNotWritten && canceledDraft && noWriteAfterCancel
+                    && reopened && secondPageSelected && applyPromptOpened && applyPromptTyped && applyPromptAccepted && explicitApply
+                    && oneWrite && restartMessage && restartDismissed && closed && finalWrites == writesBefore + 1,
+                $"Unavailable picker prompted; prompt cancel preserved account/Apply/writes={promptCancelUnchanged}; accepted draft had no write and sheet Cancel discarded it={draftNotWritten && canceledDraft && noWriteAfterCancel}; a separate accepted draft wrote only after explicit Apply={explicitApply && oneWrite}, restart message dismissed={restartDismissed}, final write count={finalWrites}.");
+        }
+
+        _ = sandbox.PublishEvidence("properties-logon-picker-fallback");
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services Properties account picker fallback failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
     public void ServicesProperties_LogOnValidatesAndMasksCredentials()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -370,7 +492,7 @@ public sealed class ServicesPropertiesTests
         const string password = "e2e-property-secret-19";
         WritePropertiesSeed(sandbox, account: "LocalSystem");
 
-        using (ServicesRun run = ServicesRun.Open("properties-logon", sandbox))
+        using (ServicesRun run = ServicesRun.Open("properties-logon", sandbox, accountPickerMode: "unavailable"))
         using (var driver = new EditingDriver(run.Session))
         {
             bool opened = OpenProperties(run, driver, "Log On Fixture");
@@ -422,6 +544,10 @@ public sealed class ServicesPropertiesTests
             string rightErrorText = logonRightMessage
                 ? driver.FindElementInWindow(Win32.GetForegroundWindow(), "ServicesLogOnRightErrorText")?.Name ?? string.Empty
                 : string.Empty;
+            bool rightFailureIsSpecific = rightErrorText.Contains("could not be granted", StringComparison.OrdinalIgnoreCase)
+                && rightErrorText.Contains("Error 5:", StringComparison.Ordinal)
+                && !rightErrorText.Contains("could not be identified", StringComparison.OrdinalIgnoreCase);
+            bool rightSuccessNotShown = driver.WaitForElement("ServicesLogOnRightSuccessText", TimeSpan.FromMilliseconds(100)) is null;
             bool rightErrorHasNoCredential = !rightErrorText.Contains(password, StringComparison.Ordinal)
                 && !rightErrorText.Contains(accountName, StringComparison.Ordinal);
             string rightPopupEvidence = logonRightMessage && rightGrantAttempts == 0
@@ -440,8 +566,9 @@ public sealed class ServicesPropertiesTests
                     && thisAccountSelected && accountEntered && passwordEntered && passwordMasked && confirmationIsPassword
                     && mismatchApply && mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty && mismatchDismissed
                     && passwordReentered && confirmationEntered && accountApply && restartMessage && restartDismissed && logonRightMessage && rightMessageDismissed
-                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightErrorHasNoCredential && noCredentialData,
-                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} ({rightPopupEvidence}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
+                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightFailureIsSpecific && rightSuccessNotShown
+                    && rightErrorHasNoCredential && noCredentialData,
+                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} ({rightPopupEvidence}; refusal text/code={rightFailureIsSpecific}; success popup absent={rightSuccessNotShown}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
 
             bool browsed = rightMessageDismissed && driver.Invoke("ServicesLogOnBrowse");
             bool browsePrompt = browsed && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
