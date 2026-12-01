@@ -7,7 +7,7 @@ The shipping engine enumerated the same 298 Win32 service names as `Win32_Servic
 | MENU-001 | The static index identifies the classic command strings. GUI tests open the Action menu for five seeded service configurations, open File → Options, and verify the Help entries. | Compare the frame and Action menus with a running classic console. |
 | CTX-001 | GUI tests open the root and selected-service context menus and inspect All Tasks. | Compare their contents and ordering with the classic console. |
 | TOOL-001 | GUI tests check all five toolbar buttons across stopped, disabled, running, running without accepted controls, and paused fixtures. | Measure classic enablement for each service state, including transitions. |
-| DLG-001 | The static resources identify all four pages, including Dependencies in `ServDeps.dll.mui`. | Compare the rendered pages and Apply behavior. |
+| DLG-001 | The static resources identify all four pages, including Dependencies in `ServDeps.dll.mui`. GUI tests open General by double-click, toolbar, and context menu. They check local startup-type Apply, discard on Cancel, service controls, and remote read-only display. | Compare each rendered page and its Apply behavior with the classic console. |
 | DLG-002 | The static index identifies templates 215 and 219. Fake-backed GUI tests exercise both confirmations. A restart restores previously active dependents in dependency order and leaves an originally stopped dependent alone. Failure and cancellation report partial completion. | Compare classic dialog captions, body text and layout. The BWC confirmation captions at `8d1b71b` both read “Services.” |
 | DLG-003 | The BWC dialog handles a seeded remote computer, loopback, an invalid name, an unreachable target, cancellation and return to Local. Switching targets clears the previous selection and binds reads to the accepted computer. Remote targets are read-only. | Identify the classic selector and compare real connection outcomes on a second machine. |
 | ACC-001 | Shared property-sheet E2E covers tab navigation, Apply, masked password input and hidden pages. | Verify navigation and accessible names on the actual Services pages. |
@@ -30,3 +30,5 @@ node scripts/test-e2e.js --rid win-x64 --flavor e2e --filter 'TestCategory=Servi
 ```
 
 The [parity inventory](services-inventory.md) records module names, template identifiers and the limits of the static extraction. The [engine contract](../contracts/service-engine.md) describes the fake and native configuration paths.
+
+At `f10cafa`, repeating the Services GUI filter passed all 22 tests and 186 checks. The test opened a local and a remote fixture with the same internal service name. Only the local fixture received a configuration change. All 799 real service configuration hashes matched before and after run `20261201T144533Z-ed2dca0a`.

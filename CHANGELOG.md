@@ -24,6 +24,7 @@ This version is in development.
 - **Services** adds a sortable local service list, Extended and Standard views, and Start, Stop, Pause, Resume, and Restart commands. Before stopping or restarting a service with active dependents, the console asks for confirmation. A restart brings those dependents back in dependency order. The console saves its window placement, selected view, column widths, and sort order. See the [parity audit](docs/parity/services-audit.md) for verification details.
 - The Hub and installer include Services. The upgrade from 0.2.x keeps saved settings and adds the Services shortcut.
 - Services can browse another computer's service list. The title and root node show the connected computer. A failed connection keeps the previous service list available.
+- Double-click a service or choose Properties to open its General page. On a local service, you can change its startup type, specify parameters for the next manual start, and use the service controls. A remote service's General page shows its current configuration and status.
 - The test runner reports when all selected tests were skipped. Release verification also checks the source commit and working tree at the start and end of the gate.
 
 ### Known differences from the classic console

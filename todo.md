@@ -13,7 +13,7 @@ candidate notes when one is done, then remove its line here.
   `BWC_E2E_HIGH_CONTRAST` override).
 - The Windows "Text size" setting at 150% and above with every app open (the E2E only uses the
   `BWC_E2E_TEXT_SCALE` override).
-- Services on a second Windows computer with known read and control permissions. Record which operations succeed and which return access denied.
+- Browse Services on a second Windows computer. Check the displayed target, service list, read-only Properties, and the message returned when the Windows account lacks read permission.
 - A service account change on an owned test service, including the logon-right prompt and the next start under that account.
 - Services error reporting on a machine where Defender or Windows Defender Application Control blocks the test service.
 - The Services icon at Start menu and taskbar sizes. Record the approved icon with the release candidate.
