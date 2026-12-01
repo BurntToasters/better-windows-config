@@ -141,10 +141,16 @@ successful artifact from masking a crashed run.
 
 ## 13. Screenshot failure
 
-Failed checks try to capture the application window, falling back to the full screen. A capture
-can fail because the window closed, the desktop is locked, or the screenshot folder cannot be
-written. Screenshot errors are appended to the check notes and never replace the original
-failure message. The test still fails for the original reason.
+Failed checks capture only a live window verified to belong to the current `AppSession`. A missing,
+disposed, closed, or mismatched session means no screen sampling and no PNG; the check note says
+that the screenshot was unavailable and why. If the screenshot folder cannot be written, that
+error is appended beside the original failure. Screenshot handling never replaces the original
+failure message, and the test still fails for the original reason.
+
+| Failure | Guard |
+| --- | --- |
+| A test fails after its `AppSession` has been disposed, and an automatic screenshot would otherwise capture the unrelated foreground desktop | Automatic failure capture requires a current session and a live main HWND whose process id matches that session. A foreground window is selected only when it belongs to that process and is the main window or owned by it; otherwise the verified main window is used. With no verified target, the harness neither samples the screen nor creates a PNG and appends an unavailable reason beside the original failure. The harness E2E requests an explicit screenshot without a session and verifies refusal with no file, while the existing owned-window test verifies the positive path. |
+| An HWND closes or is reused between session creation and failure recording | The capture path rechecks `IsWindow` and the owning process id immediately before selecting the target. A stale or foreign HWND is refused before the screenshot directory or PNG path is created. |
 
 Captures come from `WindowCapture` (`Harness/WindowCapture.cs`). `PrintWindow` was tried first and
 does not paint WinUI 3 content reliably on this host (it returned false for the main window, and

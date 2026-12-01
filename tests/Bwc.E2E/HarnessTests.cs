@@ -116,6 +116,44 @@ public sealed class HarnessTests
 
     [TestMethod]
     [TestCategory("Harness")]
+    public void ScreenshotWithoutSessionIsRefusedWithoutWritingPng()
+    {
+        Run("harness.screenshot.no-session", () =>
+        {
+            var config = GuiGate.Config;
+            string id = $"harness.no-session.{Guid.NewGuid():N}";
+            bool screenshotsDirectoryExisted = Directory.Exists(config.ScreenshotsDir);
+            string[] filesBefore = screenshotsDirectoryExisted
+                ? Directory.GetFiles(config.ScreenshotsDir, $"{id}-*.png")
+                : [];
+            Assert.AreEqual(0, filesBefore.Length, "The unique screenshot id unexpectedly already exists.");
+
+            AppSession? previousSession = E2EResults.CurrentSession;
+            try
+            {
+                E2EResults.CurrentSession = null;
+                var error = Assert.Throws<InvalidOperationException>(
+                    () => E2EResults.CaptureScreenshot(id, null!));
+                StringAssert.Contains(error.Message, "No current AppSession is available.");
+
+                Assert.AreEqual(
+                    screenshotsDirectoryExisted,
+                    Directory.Exists(config.ScreenshotsDir),
+                    "Refusing a screenshot without an owned window changed the screenshot directory.");
+                string[] filesAfter = Directory.Exists(config.ScreenshotsDir)
+                    ? Directory.GetFiles(config.ScreenshotsDir, $"{id}-*.png")
+                    : [];
+                CollectionAssert.AreEqual(filesBefore, filesAfter, "A screenshot was written without an owned window.");
+            }
+            finally
+            {
+                E2EResults.CurrentSession = previousSession;
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("Harness")]
     public void ScreenshotHelperWritesAPng()
     {
         Run("harness.screenshot", () =>

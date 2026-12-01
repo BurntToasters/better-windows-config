@@ -3,14 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using FlaUI.Core.Capturing;
 
 namespace Bwc.E2E.Harness;
 
 /// <summary>
 /// Collects checks, notes, and known gaps from one test assembly and writes
 /// artifacts/e2e/result-&lt;rid&gt;-&lt;flavor&gt;.json during cleanup.
-/// A failed check captures the current application window when one is available.
+/// A failed check captures only a live, verified window owned by its application session.
 /// A check is a pass or fail claim. A note is information only. A known gap is a documented
 /// difference from the classic Registry Editor oracle, tied to one parity work package. It never
 /// counts as a pass and never fails the run.
@@ -59,10 +58,18 @@ public static class E2EResults
         var finalNotes = notes;
         if (!pass)
         {
+            AppSession? session = CurrentSession;
             try
             {
-                var screenshot = CaptureScreenshot(id, CurrentSession);
-                finalNotes = Append(notes, $"screenshot: {screenshot}");
+                if (!TryGetCaptureTarget(session, out _, out string unavailableReason))
+                {
+                    finalNotes = Append(notes, $"screenshot unavailable: {unavailableReason}");
+                }
+                else
+                {
+                    var screenshot = CaptureScreenshot(id, session!);
+                    finalNotes = Append(notes, $"screenshot: {screenshot}");
+                }
             }
             catch (Exception ex)
             {
@@ -131,12 +138,16 @@ public static class E2EResults
     }
 
     /// <summary>
-    /// Captures a window of the session, or the full screen when no session is available. The picture is a
-    /// verified, settled screen copy (WindowCapture), so nothing is raised. Throws when the PNG cannot be written so
-    /// the caller can record a screenshot failure.
+    /// Captures a verified, settled screen copy of a live window owned by <paramref name="session"/>.
+    /// Throws before sampling the screen or creating a file when the session has no live owned target.
     /// </summary>
-    public static string CaptureScreenshot(string id, AppSession? session = null)
+    public static string CaptureScreenshot(string id, AppSession session)
     {
+        if (!TryGetCaptureTarget(session, out IntPtr target, out string unavailableReason))
+        {
+            throw new InvalidOperationException(unavailableReason);
+        }
+
         var config = _config ?? throw new InvalidOperationException("E2EResults.Begin was not called.");
         Directory.CreateDirectory(config.ScreenshotsDir);
 
@@ -144,35 +155,76 @@ public static class E2EResults
         var stamp = DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffZ", CultureInfo.InvariantCulture);
         var path = Path.Combine(config.ScreenshotsDir, $"{safeId}-{stamp}.png");
 
-        if (session is null)
-        {
-            using var image = Capture.Screen();
-            image.ToFile(path);
-            if (!File.Exists(path) || new FileInfo(path).Length == 0)
-            {
-                throw new InvalidOperationException($"Screenshot was not written to '{path}'.");
-            }
-
-            return path;
-        }
-
-        return WindowCapture.Save(CaptureTargetOf(session), path);
+        return WindowCapture.Save(target, path);
     }
 
     /// <summary>
-    /// The window a failure screenshot shows: the app's foreground window when the app holds the foreground (the
-    /// dialog that had focus), otherwise the main window.
+    /// Resolves an app-owned capture target without sampling the screen. The foreground window is used only when it
+    /// is owned by the session's verified main window; otherwise the main window is used.
     /// </summary>
-    private static IntPtr CaptureTargetOf(AppSession session)
+    private static bool TryGetCaptureTarget(AppSession? session, out IntPtr target, out string unavailableReason)
     {
-        IntPtr foreground = Win32.GetForegroundWindow();
-        if (foreground != IntPtr.Zero && Win32.ProcessIdOf(foreground) == (uint)session.ProcessId)
+        target = IntPtr.Zero;
+        if (session is null)
         {
-            return foreground;
+            unavailableReason = "No current AppSession is available.";
+            return false;
         }
 
-        return session.MainHwnd;
+        IntPtr main = session.MainHwnd;
+        if (!IsLiveWindowOfProcess(main, session.ProcessId))
+        {
+            unavailableReason = "The AppSession main window is not live or no longer belongs to its process.";
+            return false;
+        }
+
+        IntPtr foreground = Win32.GetForegroundWindow();
+        if (IsOwnedWindowOfSession(foreground, main, session.ProcessId))
+        {
+            target = foreground;
+            unavailableReason = string.Empty;
+            return true;
+        }
+
+        target = main;
+        unavailableReason = string.Empty;
+        return true;
     }
+
+    private static bool IsOwnedWindowOfSession(IntPtr hwnd, IntPtr main, int processId)
+    {
+        if (!IsLiveWindowOfProcess(hwnd, processId))
+        {
+            return false;
+        }
+
+        if (hwnd == main)
+        {
+            return true;
+        }
+
+        var visited = new HashSet<IntPtr>();
+        IntPtr owner = Win32.GetWindow(hwnd, Win32.GvOwner);
+        for (int depth = 0; owner != IntPtr.Zero && depth < 32 && visited.Add(owner); depth++)
+        {
+            if (owner == main)
+            {
+                return true;
+            }
+
+            if (!IsLiveWindowOfProcess(owner, processId))
+            {
+                return false;
+            }
+
+            owner = Win32.GetWindow(owner, Win32.GvOwner);
+        }
+
+        return false;
+    }
+
+    private static bool IsLiveWindowOfProcess(IntPtr hwnd, int processId) =>
+        hwnd != IntPtr.Zero && processId > 0 && Win32.IsWindow(hwnd) && Win32.ProcessIdOf(hwnd) == (uint)processId;
 
     public static bool AllPassed()
     {
