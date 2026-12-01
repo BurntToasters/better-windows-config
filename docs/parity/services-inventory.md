@@ -30,7 +30,11 @@ The tracked resource index preserves the identifiers and control order for this 
   still require a running console.
 - DLG-001. In `filemgmt.dll.mui`, templates 211, 212 and 213 describe General, Log On and
   Recovery. Template 214 contains restart options and 220 is a second Recovery layout.
-  The source of the Dependencies page remains open.
+  The Service Dependencies extension in `services.msc` uses CLSID
+  `{BD95BA60-2E26-AAD1-AD99-00AA00B8E05A}`. Its registered in-process server is
+  `wbem/servdeps.dll`. The English `wbem/en-US/servdeps.dll.mui` contains the
+  Dependencies page at template 101 with controls 1006, 1003, 1005, 1004, 1007 and
+  1009 in that order. The live page layout and lazy tree behavior still need capture.
 - DLG-002. Templates 215 and 219 describe the dependent-services confirmation and progress
   dialogs respectively. DLG-003 has two candidate computer selectors, 970 and 5000.
   Live captures must identify the one Services opens.
