@@ -14,6 +14,17 @@ public sealed class ServicesConnectTests
     private const int ActionMenuId = 59002;
     private const int ConnectCommandId = 62008;
     private const string RemoteComputer = "bwc-e2e-services-host";
+    private static readonly string[] ConnectDialogControlIds =
+    [
+        "DialogRoot",
+        "ServicesConnectPrompt",
+        "ServicesConnectLocal",
+        "ServicesConnectAnother",
+        "ServicesConnectComputer",
+        "ServicesConnectBrowse",
+        "DialogPrimary",
+        "DialogSecondary",
+    ];
 
     [TestMethod]
     [TestCategory("Services")]
@@ -37,20 +48,33 @@ public sealed class ServicesConnectTests
             E2EResults.Record("services.connect.initial-local-target", localLoaded, "The app starts on the local SCM before any connection is accepted.");
 
             bool localSelected = run.SelectService("Local only service");
-            bool rootContext = HasRootContextCommand(run, driver);
-            E2EResults.Record("services.connect.root-context-command", rootContext, "The root context menu exposes Connect to Another Computer.");
+            bool rootContext = HasRootContextCommand(run, driver, out string rootContextStages);
+            E2EResults.Record("services.connect.root-context-command", rootContext, rootContextStages);
 
-            bool actionCommand = HasActionCommand(driver);
+            bool actionCommand = HasActionCommand(run, driver);
             E2EResults.Record("services.connect.action-command", actionCommand, "Action exposes Connect to Another Computer.");
 
-            bool dialogOpened = actionCommand && OpenConnectDialog(driver);
-            bool browsePresent = dialogOpened && driver.WaitForElement("ServicesConnectBrowse", TimeSpan.FromSeconds(3)) is not null;
-            bool injectedTargetReady = dialogOpened
-                && driver.Invoke("ServicesConnectAnother")
-                && string.Equals(driver.TextOf("ServicesConnectComputer"), RemoteComputer, StringComparison.Ordinal);
-            bool remoteAccepted = injectedTargetReady
-                && driver.Invoke("DialogPrimary")
+            bool dialogOpened = actionCommand && OpenConnectDialog(run, driver);
+            IntPtr remoteDialogWindow = dialogOpened ? OwnedConnectDialogWindow(driver) : IntPtr.Zero;
+            bool remoteDialogOwned = remoteDialogWindow != IntPtr.Zero;
+            bool browsePresent = remoteDialogOwned
+                && driver.FindElementInWindow(remoteDialogWindow, "ServicesConnectBrowse") is not null;
+            bool remoteChoiceSelected = remoteDialogOwned && SelectConnectChoice(driver, "ServicesConnectAnother");
+            bool remoteChoiceState = remoteChoiceSelected && WaitForConnectChoiceState(driver, anotherSelected: true);
+            bool remoteTargetReady = remoteChoiceState && ControlTestSupport.WaitUntil(
+                () => string.Equals(ConnectDialogText(driver, "ServicesConnectComputer"), RemoteComputer, StringComparison.Ordinal),
+                TimeSpan.FromSeconds(3));
+            E2EResults.Record(
+                "services.connect.remote-dialog-selection",
+                remoteTargetReady,
+                $"opened={dialogOpened}, owned exact dialog={remoteDialogOwned}, Another selected={remoteChoiceSelected}, field enabled={remoteChoiceState}, seeded target exact={remoteTargetReady}.");
+            bool remoteAccepted = remoteTargetReady
+                && InvokeConnectDialogAccept(driver)
                 && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "services.connect.remote-dialog-accepted",
+                remoteAccepted,
+                $"Dialog state ready={remoteTargetReady}, accepted and closed={remoteAccepted}.");
             bool remoteLoaded = remoteAccepted && ControlTestSupport.WaitUntil(
                 () => HasNames(run, "Remote only service") && HasRoot(run, @"Services (\\" + RemoteComputer + ")"),
                 TimeSpan.FromSeconds(10));
@@ -66,17 +90,39 @@ public sealed class ServicesConnectTests
                 $"The accepted target is shown in the root and window title, stale selection is cleared, and remote controls stay disabled; root='{remoteRoot}', title='{run.Session.Window.Name}'.");
             E2EResults.Record("services.connect.browse-control", browsePresent, "Browse is available in the connection dialog; E2E target injection avoids the machine's domain picker.");
 
-            bool localDialog = OpenConnectDialog(driver)
-                && driver.Invoke("ServicesConnectLocal")
-                && driver.Invoke("DialogPrimary")
-                && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
-            bool localRestored = localDialog && ControlTestSupport.WaitUntil(
-                () => HasNames(run, "Local only service") && HasRoot(run, ServicesRun.LocalRootName),
+            int localEnumerationsBeforeRestore = CountLocalEnumerations(sandbox);
+            bool localDialogOpened = OpenConnectDialog(run, driver);
+            IntPtr localDialogWindow = localDialogOpened ? OwnedConnectDialogWindow(driver) : IntPtr.Zero;
+            bool localDialogOwned = localDialogWindow != IntPtr.Zero;
+            bool localChoiceSelected = localDialogOwned && SelectConnectChoice(driver, "ServicesConnectLocal");
+            bool localDialogState = localChoiceSelected && WaitForConnectChoiceState(driver, anotherSelected: false);
+            E2EResults.Record(
+                "services.connect.local-dialog-selection",
+                localDialogState,
+                $"opened={localDialogOpened}, owned exact dialog={localDialogOwned}, Local selected={localChoiceSelected}, computer field disabled={localDialogState}.");
+            bool localAcceptInvoked = localDialogState && InvokeConnectDialogAccept(driver);
+            bool localDialogClosed = localAcceptInvoked && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "services.connect.local-dialog-accepted",
+                localDialogClosed,
+                $"state ready={localDialogState}, UIA Invoke succeeded or started={localAcceptInvoked}, closed={localDialogClosed}.");
+            bool localReenumerated = localDialogClosed && ControlTestSupport.WaitUntil(
+                () => CountLocalEnumerations(sandbox) > localEnumerationsBeforeRestore,
+                TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "services.connect.local-fresh-enumeration",
+                localReenumerated,
+                $"dialog closed={localDialogClosed}, local EnumerateServices count before={localEnumerationsBeforeRestore}, after={CountLocalEnumerations(sandbox)}.");
+            bool localRestored = localReenumerated && ControlTestSupport.WaitUntil(
+                () => HasNames(run, "Local only service")
+                    && HasRoot(run, ServicesRun.LocalRootName)
+                    && run.SelectedServiceName().Length == 0
+                    && string.Equals(run.Session.Window.Name, "Services", StringComparison.Ordinal),
                 TimeSpan.FromSeconds(10));
             E2EResults.Record(
                 "services.connect.local-selection-restores-target",
-                localRestored && run.SelectedServiceName().Length == 0 && run.Session.Window.Name == "Services",
-                $"Selecting Local restores the local SCM, title, rows, and empty selection; title='{run.Session.Window.Name}'.");
+                localRestored,
+                $"local rows/root/empty selection/title settled together={localRestored}.");
             E2EResults.Record("services.connect.local-selection-was-made", localSelected, "The local service could be selected before connecting.");
         }
 
@@ -111,7 +157,7 @@ public sealed class ServicesConnectTests
         {
             bool selected = run.SelectService("Local service");
             int beforeCancel = sandbox.JournalCalls().Count;
-            bool canceled = OpenConnectDialog(driver)
+            bool canceled = OpenConnectDialog(run, driver)
                 && driver.Invoke("DialogSecondary")
                 && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
             bool cancelKeptView = canceled
@@ -124,7 +170,7 @@ public sealed class ServicesConnectTests
                 selected && cancelKeptView,
                 $"Cancel kept the local root, row selection, and journal unchanged; calls before={beforeCancel}, after={sandbox.JournalCalls().Count}.");
 
-            bool invalidDialog = OpenConnectDialog(driver)
+            bool invalidDialog = OpenConnectDialog(run, driver)
                 && driver.Invoke("ServicesConnectAnother")
                 && driver.SetText("ServicesConnectComputer", "bad/name")
                 && driver.Invoke("DialogPrimary");
@@ -139,7 +185,7 @@ public sealed class ServicesConnectTests
             _ = driver.Invoke("DialogSecondary");
             _ = driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
 
-            bool retryDialog = OpenConnectDialog(driver)
+            bool retryDialog = OpenConnectDialog(run, driver)
                 && driver.Invoke("ServicesConnectAnother")
                 && string.Equals(driver.TextOf("ServicesConnectComputer"), "bwc-e2e-unreachable.invalid", StringComparison.Ordinal);
             bool attempted = retryDialog && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
@@ -182,7 +228,7 @@ public sealed class ServicesConnectTests
         using (ServicesRun run = ServicesRun.Open("connect-loopback", sandbox, "127.0.0.1"))
         using (var driver = new EditingDriver(run.Session))
         {
-            bool dialog = OpenConnectDialog(driver)
+            bool dialog = OpenConnectDialog(run, driver)
                 && driver.Invoke("ServicesConnectAnother")
                 && string.Equals(driver.TextOf("ServicesConnectComputer"), "127.0.0.1", StringComparison.Ordinal);
             bool accepted = dialog && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
@@ -219,26 +265,44 @@ public sealed class ServicesConnectTests
         AssertNoFailures(checkStart, "Services loopback checks failed");
     }
 
-    private static bool OpenConnectDialog(EditingDriver driver)
+    private static bool OpenConnectDialog(ServicesRun run, EditingDriver driver)
     {
+        if (!run.Session.EnsureForeground(TimeSpan.FromSeconds(3)) || !IsServicesMainForeground(run))
+        {
+            return false;
+        }
+
         try
         {
             driver.OpenMenu(ActionMenuId, ConnectCommandId);
-            return driver.WaitForElement("ServicesConnectAnother", TimeSpan.FromSeconds(5)) is not null;
+            bool opened = driver.WaitForElement("DialogRoot", TimeSpan.FromSeconds(5)) is not null;
+            if (!opened)
+            {
+                DismissOwnedServicesMenu(run, driver, "MenuCommand_" + ConnectCommandId);
+            }
+
+            return opened;
         }
         catch (InvalidOperationException)
         {
-            _ = driver.TypeKeys("ESCAPE");
+            DismissOwnedServicesMenu(run, driver, "MenuCommand_" + ConnectCommandId);
             return false;
         }
     }
 
-    private static bool HasActionCommand(EditingDriver driver)
+    private static bool HasActionCommand(ServicesRun run, EditingDriver driver)
     {
+        if (!run.Session.EnsureForeground(TimeSpan.FromSeconds(3)) || !IsServicesMainForeground(run))
+        {
+            return false;
+        }
+
+        bool commandVisible = false;
         try
         {
             driver.OpenMenu(ActionMenuId);
-            return driver.WaitForElement("MenuCommand_" + ConnectCommandId, TimeSpan.FromSeconds(3)) is not null;
+            commandVisible = driver.WaitForElement("MenuCommand_" + ConnectCommandId, TimeSpan.FromSeconds(3)) is not null;
+            return commandVisible && IsOwnedServicesForeground(run);
         }
         catch (InvalidOperationException)
         {
@@ -246,34 +310,196 @@ public sealed class ServicesConnectTests
         }
         finally
         {
-            _ = driver.TypeKeys("ESCAPE");
+            if (commandVisible)
+            {
+                DismissOwnedServicesMenu(run, driver, "MenuCommand_" + ConnectCommandId);
+            }
         }
     }
 
-    private static bool HasRootContextCommand(ServicesRun run, EditingDriver driver)
+    private static bool HasRootContextCommand(ServicesRun run, EditingDriver driver, out string stageBooleans)
     {
         AutomationElement? root = ControlTestSupport.FindRowByName(
             run.Session,
             ControlTestSupport.TreeControl,
             ControlType.TreeItem,
             ServicesRun.LocalRootName);
-        if (root is null)
+        bool rootFound = root is not null;
+        bool selectionPattern = root?.Patterns.SelectionItem.IsSupported == true;
+        if (!selectionPattern)
+        {
+            stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected=False, keyboard focus=False, menu requested=False, command visible=False, owned=False.";
+            return false;
+        }
+
+        try
+        {
+            root!.Patterns.SelectionItem.Pattern.Select();
+        }
+        catch (Exception)
+        {
+            stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected=False, keyboard focus=False, menu requested=False, command visible=False, owned=False.";
+            return false;
+        }
+
+        bool selected = ControlTestSupport.WaitForTreeSelection(
+            run.Session,
+            ServicesRun.LocalRootName,
+            TimeSpan.FromSeconds(3));
+        bool rootFocused = selected
+            && ControlTestSupport.WaitForTreeKeyboardFocus(run.Session, ServicesRun.LocalRootName, TimeSpan.FromSeconds(3))
+            && ControlTestSupport.IsTreeKeyboardFocused(run.Session, ServicesRun.LocalRootName);
+        bool contextRequested = rootFocused && driver.TypeKeys("SHIFT+F10");
+        string commandId = "ContextMenuCommand_" + ConnectCommandId;
+        bool commandVisible = contextRequested && driver.WaitForElement(commandId, TimeSpan.FromSeconds(3)) is not null;
+        bool ownedMenu = commandVisible && IsOwnedServicesForeground(run);
+        stageBooleans = $"root found={rootFound}, SelectionItem={selectionPattern}, selected={selected}, keyboard focus={rootFocused}, menu requested={contextRequested}, command visible={commandVisible}, owned={ownedMenu}.";
+        if (ownedMenu)
+        {
+            DismissOwnedServicesMenu(run, driver, commandId);
+        }
+
+        return ownedMenu;
+    }
+
+    private static IntPtr OwnedConnectDialogWindow(EditingDriver driver)
+    {
+        if (!driver.IsForegroundOwnedDialog())
+        {
+            return IntPtr.Zero;
+        }
+
+        IntPtr dialogWindow = Win32.RootWindowOf(Win32.GetForegroundWindow());
+        if (dialogWindow == IntPtr.Zero
+            || ConnectDialogControlIds.Any(id => driver.FindElementInWindow(dialogWindow, id) is null))
+        {
+            return IntPtr.Zero;
+        }
+
+        return dialogWindow;
+    }
+
+    private static bool SelectConnectChoice(EditingDriver driver, string automationId)
+    {
+        IntPtr dialogWindow = OwnedConnectDialogWindow(driver);
+        AutomationElement? choice = dialogWindow == IntPtr.Zero
+            ? null
+            : driver.FindElementInWindow(dialogWindow, automationId);
+        if (choice?.Patterns.SelectionItem.IsSupported != true)
         {
             return false;
         }
 
         try
         {
-            root.RightClick();
-            return driver.WaitForElement("ContextMenuCommand_" + ConnectCommandId, TimeSpan.FromSeconds(3)) is not null;
+            choice.Patterns.SelectionItem.Pattern.Select();
         }
         catch (Exception)
         {
             return false;
         }
-        finally
+
+        return WaitForConnectChoiceState(driver, string.Equals(automationId, "ServicesConnectAnother", StringComparison.Ordinal));
+    }
+
+    private static bool WaitForConnectChoiceState(EditingDriver driver, bool anotherSelected)
+    {
+        return ControlTestSupport.WaitUntil(() =>
         {
-            _ = driver.TypeKeys("ESCAPE");
+            IntPtr dialogWindow = OwnedConnectDialogWindow(driver);
+            if (dialogWindow == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            AutomationElement? local = driver.FindElementInWindow(dialogWindow, "ServicesConnectLocal");
+            AutomationElement? another = driver.FindElementInWindow(dialogWindow, "ServicesConnectAnother");
+            AutomationElement? computer = driver.FindElementInWindow(dialogWindow, "ServicesConnectComputer");
+            AutomationElement? browse = driver.FindElementInWindow(dialogWindow, "ServicesConnectBrowse");
+            return IsSelected(local, expected: !anotherSelected)
+                && IsSelected(another, expected: anotherSelected)
+                && computer?.IsEnabled == anotherSelected
+                && browse?.IsEnabled == anotherSelected;
+        }, TimeSpan.FromSeconds(3));
+    }
+
+    private static bool IsSelected(AutomationElement? element, bool expected) =>
+        element?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == expected;
+
+    private static string ConnectDialogText(EditingDriver driver, string automationId)
+    {
+        IntPtr dialogWindow = OwnedConnectDialogWindow(driver);
+        AutomationElement? element = dialogWindow == IntPtr.Zero
+            ? null
+            : driver.FindElementInWindow(dialogWindow, automationId);
+        try
+        {
+            return element?.AsTextBox().Text ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    private static bool InvokeConnectDialogAccept(EditingDriver driver)
+    {
+        IntPtr dialogWindow = OwnedConnectDialogWindow(driver);
+        AutomationElement? accept = dialogWindow == IntPtr.Zero
+            ? null
+            : driver.FindElementInWindow(dialogWindow, "DialogPrimary");
+        if (accept?.Patterns.Invoke.IsSupported != true)
+        {
+            return false;
+        }
+
+        try
+        {
+            Task invocation = Task.Run(() => accept.Patterns.Invoke.Pattern.Invoke());
+            if (invocation.Wait(TimeSpan.FromSeconds(5)))
+            {
+                return invocation.Status == TaskStatus.RanToCompletion;
+            }
+
+            _ = invocation.ContinueWith(static finished => _ = finished.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsOwnedServicesForeground(ServicesRun run)
+    {
+        IntPtr foreground = Win32.GetForegroundWindow();
+        IntPtr foregroundRoot = Win32.RootWindowOf(foreground);
+        return foreground != IntPtr.Zero
+            && Win32.ProcessIdOf(foreground) == unchecked((uint)run.Session.ProcessId)
+            && (foregroundRoot == run.Session.MainHwnd || Win32.HasOwner(foregroundRoot, run.Session.MainHwnd));
+    }
+
+    private static bool IsServicesMainForeground(ServicesRun run)
+    {
+        IntPtr foreground = Win32.GetForegroundWindow();
+        return foreground != IntPtr.Zero
+            && Win32.ProcessIdOf(foreground) == unchecked((uint)run.Session.ProcessId)
+            && Win32.RootWindowOf(foreground) == run.Session.MainHwnd;
+    }
+
+    private static void DismissOwnedServicesMenu(ServicesRun run, EditingDriver driver, string commandAutomationId)
+    {
+        bool commandVisible = driver.WaitForElement(commandAutomationId, TimeSpan.FromMilliseconds(250)) is not null;
+        if (!commandVisible || !IsOwnedServicesForeground(run))
+        {
+            return;
+        }
+
+        if (driver.TypeKeys("ESCAPE"))
+        {
+            _ = ControlTestSupport.WaitUntil(
+                () => driver.WaitForElement(commandAutomationId, TimeSpan.FromMilliseconds(100)) is null,
+                TimeSpan.FromSeconds(2));
         }
     }
 
@@ -285,6 +511,9 @@ public sealed class ServicesConnectTests
 
     private static bool IsReadOperation(string operation) =>
         operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus";
+
+    private static int CountLocalEnumerations(ServicesSandbox sandbox) =>
+        sandbox.JournalCalls().Count(call => call.ComputerName is null && call.Operation == "EnumerateServices");
 
     private static void AssertNoFailures(int checkStart, string message)
     {
