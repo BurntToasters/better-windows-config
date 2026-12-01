@@ -6,7 +6,8 @@ The live Services capture is a separate tool and is not invoked by this run.
 
 ## 1. A required module, MUI, or console file is missing
 
-- The fixed inputs are `filemgmt.dll`, `mmc.exe`, `mmcndmgr.dll`, `mmcbase.dll`, their `en-US` MUI files, and
+- The fixed inputs are `filemgmt.dll`, `mmc.exe`, `mmcndmgr.dll`, `mmcbase.dll`, their `en-US` MUI files,
+  `%SystemRoot%\System32\wbem\ServDeps.dll`, `%SystemRoot%\System32\wbem\en-US\ServDeps.dll.mui`, and
   `%SystemRoot%\System32\services.msc`.
 - The tool resolves all inputs before writing. It reports every missing path and fails without leaving a partial dump
   or replacing the numeric index.

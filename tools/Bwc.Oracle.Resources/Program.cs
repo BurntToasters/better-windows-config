@@ -15,7 +15,7 @@ namespace Bwc.Oracle.Resources;
 ///   --tool gpedit: gpedit.dll, admtmpl.dll, mmc.exe, mmcndmgr.dll, mmcbase.dll and their en-US MUI, the managed WinForms
 ///   resources of the policy-setting dialog, and gpedit.msc, into docs/parity/oracle/gpedit (see
 ///   docs/failure-modes/oracle-gpedit-static.md).
-///   --tool services: filemgmt.dll, the MMC modules and their en-US MUI, and services.msc into
+///   --tool services: filemgmt.dll, the MMC modules and their en-US MUI, ServDeps.dll and its en-US MUI, and services.msc into
 ///   docs/parity/oracle/services (see docs/failure-modes/oracle-services.md).
 internal static class Program
 {
@@ -230,6 +230,8 @@ internal static class Program
             sources.Add((name, Path.Combine(systemDir, name)));
             sources.Add((name + ".mui", Path.Combine(systemDir, "en-US", name + ".mui")));
         }
+        sources.Add(("ServDeps.dll", Path.Combine(systemDir, "wbem", "ServDeps.dll")));
+        sources.Add(("ServDeps.dll.mui", Path.Combine(systemDir, "wbem", "en-US", "ServDeps.dll.mui")));
 
         var problems = new List<string>();
         problems.AddRange(sources.Where(s => !File.Exists(s.Path)).Select(s => $"required module not found: {s.Path}"));
@@ -270,7 +272,7 @@ internal static class Program
             GoldenMarkdown.Render(
                 golden,
                 title: "Classic Services resource oracle",
-                source: "classic `filemgmt.dll`, MMC modules and their `en-US` MUI resource files",
+                source: "classic `filemgmt.dll`, MMC modules and their `en-US` MUI resource files, and the Services Dependencies extension",
                 regenerate: "npm run oracle -- --tool services --only resources"));
         WriteAtomic(written[2], GoldenJson.Serialize(msc));
         WriteAtomic(written[3], indexText);
