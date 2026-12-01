@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Bwc.UI;
+using Bwc.UI.Theme;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -26,6 +27,7 @@ public partial class ModalDialogWindow : Window
     private double _preferredWidthDip = 420;
     private double _preferredHeightDip = 220;
     private DialogMinimumSize? _minimumSize;
+    private IDisposable? _caption;
 
     public ModalDialogWindow()
         : this(fluentLayout: true)
@@ -112,6 +114,9 @@ public partial class ModalDialogWindow : Window
             nint dialogHwnd = WindowNative.GetWindowHandle(this);
             _ = Win32Dialog.SetWindowLongPtr(dialogHwnd, Win32Dialog.GWLP_HWNDPARENT, ownerHwnd);
 
+            // The caption follows the palette from before the first show: the window is not activated until below.
+            _caption = BwcCaption.Attach(dialogHwnd);
+
             var presenter = OverlappedPresenter.CreateForDialog();
             presenter.IsModal = true;
             presenter.IsResizable = IsResizableDialog;
@@ -156,6 +161,7 @@ public partial class ModalDialogWindow : Window
     {
         RestoreOwner();
         ReleaseMinimumSize();
+        ReleaseCaption();
         _completion?.TrySetResult(false);
         OnShowAbandoned();
         try
@@ -391,6 +397,7 @@ public partial class ModalDialogWindow : Window
 
         RestoreOwner();
         ReleaseMinimumSize();
+        ReleaseCaption();
         _completion?.TrySetResult(_accepted);
     }
 
@@ -399,6 +406,13 @@ public partial class ModalDialogWindow : Window
     {
         _minimumSize?.Dispose();
         _minimumSize = null;
+    }
+
+    /// <summary>Removes the palette subscription of the caption. Idempotent.</summary>
+    private void ReleaseCaption()
+    {
+        _caption?.Dispose();
+        _caption = null;
     }
 
     /// <summary>

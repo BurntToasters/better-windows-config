@@ -1,4 +1,5 @@
 using Bwc.Core;
+using Bwc.UI.Shell;
 using Microsoft.UI.Xaml;
 
 namespace Bwc.Gpedit.App;
@@ -15,10 +16,7 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         // Logging and crash reporting start before anything else in the window path can fail.
-        Log.Initialize(ToolId);
-        Bwc.UI.UiDiagnostics.Warn = Log.Warn;
-        CrashHandler.Install(ToolId, showDialog: true);
-        UnhandledException += OnUnhandledException;
+        _ = ToolAppStartup.Begin(this, ToolId, "Local Group Policy Editor");
         Log.Info("Local Group Policy Editor starting.");
 
         // Must run before the first window is created.
@@ -29,15 +27,4 @@ public partial class App : Application
     }
 
     private const string ToolId = "gpedit";
-
-    /// <summary>
-    /// Reports an exception thrown by a window handler. CrashHandler logs it first and shows the classic error
-    /// box. The exception is not marked handled, so the process ends after the report, as in the other tools.
-    /// </summary>
-    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        CrashHandler.Report(e.Exception, "Local Group Policy Editor.UnhandledException");
-
-        // Intentionally not handled: a fatal error still terminates after it is reported.
-    }
 }

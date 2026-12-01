@@ -462,6 +462,20 @@ The E2E test generates the key pair, the signed manifests, and the signed instal
 temporary folder at run time, serves them from a loopback listener in the test process, and
 removes the folder afterwards. No private key is committed.
 
+## Dialog text width
+
+The Update Available and About dialogs put their paragraph in a wrapping `TextBlock`. With no maximum width the
+paragraph is measured at its full length, so it stays on one line and the window grows to match (1827 px wide at 150%
+scale before the fix). The paragraph is bounded at 420 DIP. The window stays between the 380 DIP minimum and the bound
+plus padding and frame, and the paragraph grows in height instead.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| HW1 | The paragraph has no maximum width, so the window is wider than its text needs | A dialog wider than the screen, the text on one line | `hub.update.available.width`: the Update Available window is no wider than 420 DIP plus padding and frame, at the window's DPI |
+| HW2 | The bound is set, but the paragraph is clipped or overlaps the controls below it instead of growing | Cut-off text, or text drawn over the notes link | `hub.update.available.wrap`: the paragraph is taller than its explicit lines at one notes-link height each (the notes link is one line of the same font), so a wrapped line adds height. `hub.update.available.fits`: the paragraph lies inside the window and ends above the notes link |
+| HW3 | The About paragraph has no maximum width | A wide About window | `hub.about.width`: the About window is no wider than 420 DIP plus padding and frame, at the window's DPI |
+| HW4 | A saved window height from a smaller Windows text size is restored at a larger one, so the list shows a clipped header and part of one row | Header text cut at the top, the second tool hidden | `ApplyDefaultSizeIfNone` grows a restored, not maximized window to the header plus every row; it never shrinks it or changes its width. Checked by hand at the real 150% setting (`artifacts/e2e/visual/text-scale-real/BetterWindowsConfig-150.png`); the E2E text-scale override starts the Hub without saved bounds |
+
 ## Verification
 
 `Hub_UpdateResult_UnexpectedSaysNotInstalled` covers MS8 (`hub.updateResult.unexpected`), the same way as MS5.

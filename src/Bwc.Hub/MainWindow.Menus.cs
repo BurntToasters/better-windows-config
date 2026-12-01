@@ -61,9 +61,12 @@ public sealed partial class MainWindow
     private void ApplyMenuBarMetrics()
     {
         double scale = HubRoot.XamlRoot?.RasterizationScale ?? 1.0;
+        // The bar keeps the style height (19 DIP) unless it is set here, so the grown items would overflow it.
+        HubMenuBar.Height = DenseMetrics.MenuBarHeight;
         foreach (MenuBarItem item in HubMenuBar.Items.OfType<MenuBarItem>())
         {
             item.Height = DenseMetrics.MenuBarHeight;
+            ClassicMenuMetrics.FitBarItemContent(item);
             item.FontSize = DenseMetrics.FontSize;
             item.FontFamily = DenseMetrics.FontFamily;
             double width = ClassicMenuMetrics.BarItemWidthDip(item.Title, scale);

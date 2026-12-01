@@ -1,10 +1,9 @@
-using System.Globalization;
-using System.Runtime.InteropServices;
 using Bwc.Core;
 using Bwc.Regedit.CommandLine;
 using Bwc.Regedit.Controllers;
 using Bwc.Regedit.Dialogs;
 using Bwc.Regedit.Registry;
+using Bwc.UI.Shell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 
@@ -32,12 +31,9 @@ public partial class App : Application
         }
 
         // Logging and crash reporting start before anything else in the window path can fail.
-        Log.Initialize("regedit");
-        Bwc.UI.UiDiagnostics.Warn = Log.Warn;
+        _ = ToolAppStartup.Begin(this, "regedit", "Registry Editor");
         Bwc.Registry.Privileges.PrivilegeDiagnostics.RestoreFailed = (name, error) => Log.Warn(
             $"The privilege {name} could not be restored on dispose (Win32 error {error}). The process token may keep it enabled.");
-        CrashHandler.Install("regedit", showDialog: true);
-        UnhandledException += OnUnhandledException;
         Log.Info("Registry Editor " + AboutBox.VersionText(System.Reflection.Assembly.GetEntryAssembly() ?? typeof(App).Assembly) + " starting.");
 
         // An administrator can disable registry editing. The window is not created then.
@@ -80,7 +76,7 @@ public partial class App : Application
         }
 
         // The process the user just started holds the right to grant foreground. The grant comes before the message.
-        AllowForegroundForRunningInstance();
+        ForegroundGrant.AllowRunningInstance("Registry Editor");
         bool delivered = gate.SendMessage(RegeditActivation.Encode(AbsoluteRegFile(regFile)));
         gate.Dispose();
         if (delivered)
@@ -114,34 +110,6 @@ public partial class App : Application
         }
     }
 
-    /// <summary>
-    /// Lets the running instance take the foreground for the activation that follows. A failed call is logged, and
-    /// the handoff still runs.
-    /// </summary>
-    private static void AllowForegroundForRunningInstance()
-    {
-        try
-        {
-            if (!AllowSetForegroundWindow(AllowAnyProcess))
-            {
-                Log.Warn("The running Registry Editor was not given foreground rights. Win32 error " +
-                    Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ".");
-            }
-        }
-        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
-        {
-            Log.Warn("AllowSetForegroundWindow is unavailable: " + ex.Message);
-        }
-    }
-
-#pragma warning disable SYSLIB1054 // A single user32 call does not justify LibraryImport plumbing.
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool AllowSetForegroundWindow(uint processId);
-#pragma warning restore SYSLIB1054
-
-    /// <summary>ASFW_ANY: any process may take the foreground next.</summary>
-    private const uint AllowAnyProcess = unchecked((uint)-1);
-
     private void OnActivationMessage(string message)
     {
         if (_window is not MainWindow window)
@@ -150,17 +118,6 @@ public partial class App : Application
         }
 
         window.HandleActivation(RegeditActivation.TryDecode(message, out string? regFile) ? regFile : null);
-    }
-
-    /// <summary>
-    /// Reports an exception thrown by a window handler. CrashHandler logs it first and shows the classic error
-    /// box. The exception is not marked handled, so the process ends after the report, as the Hub does.
-    /// </summary>
-    private static void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
-    {
-        CrashHandler.Report(e.Exception, "Registry Editor.UnhandledException");
-
-        // Intentionally not handled: a fatal error still terminates after it is reported.
     }
 
     /// <summary>

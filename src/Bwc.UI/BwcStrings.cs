@@ -1,5 +1,3 @@
-using Microsoft.Windows.ApplicationModel.Resources;
-
 namespace Bwc.UI;
 
 /// <summary>Strings from this library's Strings/en-US/Resources.resw.</summary>
@@ -10,9 +8,5 @@ public static class BwcStrings
 
     public static string ProductName => Get("BwcProductName");
 
-    public static string Get(string key)
-    {
-        var loader = new ResourceLoader(ResourceLoader.GetDefaultResourceFilePath(), ResourceMap);
-        return loader.GetString(key);
-    }
+    public static string Get(string key) => ResourceStrings.Get(ResourceMap, key);
 }

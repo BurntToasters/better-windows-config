@@ -3,8 +3,9 @@
  * Offline self-test for Authenticode signing. It needs no network, no Azure account, no certificate,
  * and it changes no certificate store. The PowerShell checks run only on Windows.
  *
- * Checks the signing policy, the variable list, the signing target list, the NSIS defines, the dry
- * run, and the refusals of the PowerShell scripts (missing variables, tool overrides, verification).
+ * Checks the signing policy, the variable list, the signing target list, the tool lists (scripts/lib/tools.js
+ * against the catalog and the other copies), the NSIS defines, the dry run, and the refusals of the PowerShell
+ * scripts (missing variables, tool overrides, verification).
  *
  * Run: node scripts/artifact-signing-selftest.js
  * Writes artifacts/signing-selftest.json. Exit 0 when no check fails (skips are printed), 1 otherwise.
@@ -24,12 +25,14 @@ import {
   signingPathProblem,
 } from "./build-installer.js";
 import {
+  BWC_ROOT_APPS,
   bwcSigningTargets,
   isBwcSigningTarget,
   missingSigningVariables,
   signingPolicy,
   SIGNING_REQUIRED_VARIABLES,
 } from "./release-policy.js";
+import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SCRIPTS = path.join(REPO_ROOT, "scripts");
@@ -190,7 +193,7 @@ function findUnsignedPublishExe() {
   const publishRoot = path.join(REPO_ROOT, "publish");
   if (!fs.existsSync(publishRoot)) return null;
   for (const rid of fs.readdirSync(publishRoot)) {
-    for (const name of ["BwcUpdate.exe", "BwcRegedit.exe", "BwcGpedit.exe", "BetterWindowsConfig.exe"]) {
+    for (const name of [BWC_UPDATE, ...TOOLS].map((tool) => tool.exe)) {
       const candidate = path.join(publishRoot, rid, name);
       if (!fs.existsSync(candidate)) continue;
       if (hasCertificateTable(fs.readFileSync(candidate)) === false) return candidate;
@@ -315,6 +318,79 @@ function checkToolCatalog() {
   }
   if (problems.length) fail(name, problems.join("; "));
   else pass(name, `${exes.length} exes, ${shortcuts.length} shortcuts, each with an AUMID in AppIdentity and ShortcutAumidRules`);
+}
+
+// A catalog row: new("id", "Display name", "Exe.exe", "Description", "icon.ico"). The guard reads the id, exe, and icon.
+const CATALOG_ROW = /new\(\s*"([^"]*)",\s*"[^"]*",\s*"([^"]*)",\s*"[^"]*",\s*"([^"]*)"\s*\)/g;
+
+/**
+ * The problem text when a list is not the expected set, or repeats a name; null when it agrees. The label names the
+ * list, so a failure says which copy disagrees with scripts/lib/tools.js.
+ */
+function listProblem(label, expected, actual) {
+  const missing = expected.filter((item) => !actual.includes(item));
+  const extra = [...new Set(actual)].filter((item) => !expected.includes(item));
+  const repeated = [...new Set(actual.filter((item, index) => actual.indexOf(item) !== index))];
+  const parts = [
+    missing.length > 0 ? `missing ${missing.join(", ")}` : null,
+    extra.length > 0 ? `extra ${extra.join(", ")}` : null,
+    repeated.length > 0 ? `repeated ${repeated.join(", ")}` : null,
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? `${label} disagrees with scripts/lib/tools.js (${parts.join("; ")})` : null;
+}
+
+/** The flavor-isolated project names of the PropertyGroup in Directory.Build.props that names the most of them. */
+function flavorIsolatedConditionNames() {
+  const expected = TOOLS.filter((tool) => tool.flavorIsolated).map((tool) => tool.project);
+  const props = readRepoFile("Directory.Build.props");
+  const groups = [...props.matchAll(/<PropertyGroup[^>]*\bCondition="([^"]*)"/g)]
+    .map((match) => [...match[1].matchAll(/MSBuildProjectName\)'\s*==\s*'([^']+)'/g)].map((named) => named[1]))
+    .filter((names) => names.length > 0);
+  const overlap = (names) => names.filter((name) => expected.includes(name)).length;
+  return groups.reduce((best, names) => (overlap(names) > overlap(best) ? names : best), []);
+}
+
+/**
+ * The tool lists must agree with scripts/lib/tools.js: the catalog rows in ToolCatalog.cs (ids, exe names, icon
+ * files), the flavor-isolated condition in Directory.Build.props, the exe constants in the E2E harness, BWC_ROOT_APPS
+ * in release-policy.js, and the NSIS BWC_*_EXE defines. Every icon the catalog names must exist under resources/.
+ */
+function checkToolLists() {
+  const name = "tools: the tool lists agree";
+  const toolRows = TOOLS.filter((tool) => tool.icon !== null);
+  const rootExes = [...TOOLS, BWC_UPDATE].map((tool) => tool.exe);
+  const catalogSource = readRepoFile("src", "Bwc.Core", "ToolCatalog.cs");
+  const catalogRows = [...catalogSource.matchAll(CATALOG_ROW)].map((match) => ({ id: match[1], exe: match[2], icon: match[3] }));
+  const problems = [];
+  const rowCount = (catalogSource.match(/\bnew\(/g) ?? []).length;
+  if (rowCount !== catalogRows.length) {
+    problems.push(`src/Bwc.Core/ToolCatalog.cs: ${rowCount - catalogRows.length} row(s) do not have the shape the guard reads`);
+  }
+  const comparisons = [
+    ["src/Bwc.Core/ToolCatalog.cs ids", toolRows.map((tool) => tool.id), catalogRows.map((row) => row.id)],
+    ["src/Bwc.Core/ToolCatalog.cs exe names", toolRows.map((tool) => tool.exe), catalogRows.map((row) => row.exe)],
+    ["src/Bwc.Core/ToolCatalog.cs icon files", toolRows.map((tool) => path.basename(tool.icon.ico)), catalogRows.map((row) => row.icon)],
+    ["Directory.Build.props flavor-isolated condition", TOOLS.filter((tool) => tool.flavorIsolated).map((tool) => tool.project), flavorIsolatedConditionNames()],
+    ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
+    ["scripts/release-policy.js BWC_ROOT_APPS", rootExes, BWC_ROOT_APPS.map((app) => `${app}.exe`)],
+    ["installer/include/bwc-common.nsh BWC_*_EXE defines", rootExes, [...readRepoFile("installer", "include", "bwc-common.nsh").matchAll(/^!define BWC_[A-Z]+_EXE "([^"]+)"/gm)].map((match) => match[1])],
+  ];
+  for (const [label, expected, actual] of comparisons) {
+    const problem = listProblem(label, expected, actual);
+    if (problem !== null) problems.push(problem);
+  }
+  for (const row of catalogRows) {
+    if (!fs.existsSync(path.join(REPO_ROOT, "resources", row.icon))) {
+      problems.push(`src/Bwc.Core/ToolCatalog.cs: ${row.exe} names icon ${row.icon}, which is not under resources/`);
+    }
+  }
+  for (const tool of toolRows) {
+    for (const file of [tool.icon.png, tool.icon.ico]) {
+      if (!fs.existsSync(path.join(REPO_ROOT, file))) problems.push(`scripts/lib/tools.js: ${tool.exe} names ${file}, which does not exist`);
+    }
+  }
+  if (problems.length) fail(name, problems.join("; "));
+  else pass(name, `${TOOLS.length} exe heads and BwcUpdate agree with the catalog, Directory.Build.props, E2EConfig.cs, BWC_ROOT_APPS, and the NSIS defines`);
 }
 
 function checkDefines() {
@@ -545,6 +621,7 @@ function main() {
       checkMissingVariables,
       () => checkTargets(publishDir),
       checkToolCatalog,
+      checkToolLists,
       checkDefines,
       checkPathGuard,
       () => checkNsisSource(publishDir),

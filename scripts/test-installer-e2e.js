@@ -44,6 +44,7 @@ import {
 import { generateNugetNotices } from "./generate-nuget-licenses.js";
 import { checkPublishFlavor, checkSetupManifestLevel, formatFlavorReport } from "./flavor-metadata.js";
 import { buildEnvironment } from "./lib/build-environment.js";
+import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
 import { parsePackageVersion } from "./sync-version-helpers.js";
 
@@ -57,13 +58,8 @@ const RID_ARCH = new Map([
   ["win-x64", "x64"],
   ["win-arm64", "arm64"],
 ]);
-const PUBLISH_PROJECTS = [
-  "src/Bwc.Hub/Bwc.Hub.csproj",
-  "src/Bwc.Regedit.App/Bwc.Regedit.App.csproj",
-  "src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj",
-  "src/Bwc.Update/Bwc.Update.csproj",
-];
-const UPDATE_PROJECT = "src/Bwc.Update/Bwc.Update.csproj";
+const PUBLISH_PROJECTS = [...TOOLS, BWC_UPDATE].map((tool) => tool.projectFile);
+const UPDATE_PROJECT = BWC_UPDATE.projectFile;
 const REQUIRED_PUBLISH_FILES = ["BetterWindowsConfig.dll", ...BUILD_REQUIRED_PUBLISH_FILES];
 const NSIS_SCRIPT = path.join(REPO_ROOT, "installer", "bwc.nsi");
 // The old layout (R1): a fixed version below every 0.2.x, and the files it leaves out of the payload list.

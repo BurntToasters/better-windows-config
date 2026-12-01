@@ -125,7 +125,7 @@ public class ClassicDialog : ModalDialogWindow
     /// <summary>
     /// The smallest client size of a resizable template dialog: <see cref="ClassicDialogDefinition.MinWidthDlu"/> and
     /// <see cref="ClassicDialogDefinition.MinHeightDlu"/> (the template size when 0) converted at this DPI. The metrics are
-    /// cached for the last DPI, because the system asks for the minimum on every step of a drag.
+    /// cached for the last DPI and text scale, because the system asks for the minimum on every step of a drag.
     /// </summary>
     protected override (int Width, int Height) MinimumClientSize(uint dpi)
     {
@@ -134,7 +134,10 @@ public class ClassicDialog : ModalDialogWindow
             return base.MinimumClientSize(dpi);
         }
 
-        if (_minimumMetrics is not { } metrics || metrics.Dpi != (dpi == 0 ? 96u : dpi))
+        // The cache is keyed by DPI and by the text scale, so a change of the Windows text size is picked up on the next drag.
+        if (_minimumMetrics is not { } metrics
+            || metrics.Dpi != (dpi == 0 ? 96u : dpi)
+            || metrics.TextScale != BwcTextScale.Factor)
         {
             metrics = ClassicDialogMetrics.Create(_font.Face, _font.PointSize, dpi);
             _minimumMetrics = metrics;

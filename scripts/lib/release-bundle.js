@@ -202,19 +202,35 @@ export async function verifyUploadInventory(bundle, inventory, options) {
     entry.name === actual[index].name && entry.size === actual[index].size && entry.sha256 === actual[index].sha256,
   );
   if (!valid || inventory.assemblySha256 !== current.inventory.assemblySha256) {
-    const file = uploadInventoryPath(bundle);
-    return inventoryError(
-      "asset-inventory-changed",
-      `a frozen release asset or assembly record changed after the upload inventory ${file} was written. ` +
-        `If the rebuild or re-sign was intended, delete ${file} to freeze the new bytes. ` +
-        "If a draft release already holds the old assets, also rerun the draft with --replace-assets.",
-    );
+    return inventoryError("asset-inventory-changed", inventoryChangedDetail(uploadInventoryPath(bundle), options));
   }
   return { ok: true, inventory, errors: [] };
 }
 
+/**
+ * The asset-inventory-changed detail with the remedy for the channel. A stable release never replaces an uploaded
+ * asset, so its remedy is --discard-draft, which deletes the draft and this inventory file. A beta keeps the
+ * --replace-assets advice for a draft that holds the old assets.
+ */
+export function inventoryChangedDetail(file, { version, channel }) {
+  const changed = `a frozen release asset or assembly record changed after the upload inventory ${file} was written.`;
+  if (channel === "stable") {
+    return `${changed} If the rebuild or re-sign was intended and no draft holds the old assets, delete ${file} ` +
+      "to freeze the new bytes. If a draft release already holds the old assets, run " +
+      `node scripts/release-draft.js --version ${version} --discard-draft --apply ` +
+      `(it deletes that draft and ${file}), then run the draft step again.`;
+  }
+  return `${changed} If the rebuild or re-sign was intended, delete ${file} to freeze the new bytes. ` +
+    "If a draft release already holds the old assets, also rerun the draft with --replace-assets.";
+}
+
+/** The upload inventory beside an artifact folder: <channel>-upload-inventory.json for artifacts/release/<version>/<channel>. */
+export function uploadInventoryPathForDir(artifactDir) {
+  return path.join(path.dirname(artifactDir), `${path.basename(artifactDir)}-upload-inventory.json`);
+}
+
 export function uploadInventoryPath(bundle) {
-  return path.join(path.dirname(bundle.artifactDir), `${path.basename(bundle.artifactDir)}-upload-inventory.json`);
+  return uploadInventoryPathForDir(bundle.artifactDir);
 }
 
 export function readUploadInventory(bundle) {

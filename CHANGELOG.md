@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.2/BetterWindowsConfig-0.2.2-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.2/BetterWindowsConfig-0.2.2-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.3/BetterWindowsConfig-0.2.3-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.3/BetterWindowsConfig-0.2.3-win-arm64-setup.exe) | | |
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -16,6 +16,14 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.2.3:`
+
+- **Dark theme:** Title bars of the main windows, dialogs, message boxes, and the Hub now follow the dark palette.
+- **Accessibility:** Rows, headers, menu and status bars, tabs, and classic dialogs grow with the Windows Text size setting instead of clipping text. The Registry Editor menu bar, address suggestions, and the Import and Remote computer lists now have screen reader names.
+- **Hub:** Update and About text wraps at a readable width instead of stretching the dialog across the screen.
+- **Release:** `release-draft.js --discard-draft --apply` removes an unpublished draft and its local inventory, so a stable release whose files changed can be drafted again.
+- **Internal:** One list of tools drives the build scripts and is checked against the catalog, installer, and test harness; the tool heads share startup, window placement, the About box, and the string loader. The permissions propagation tests now prove that a DACL change continues past a child key that refuses it.
 
 ## Changes in `v0.2.2:`
 

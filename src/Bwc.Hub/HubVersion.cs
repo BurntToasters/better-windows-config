@@ -1,5 +1,5 @@
-using System.Globalization;
 using System.Reflection;
+using Bwc.UI.Dialogs;
 
 namespace Bwc.Hub;
 
@@ -26,15 +26,8 @@ internal sealed record HubVersion(string SemVer, string? Commit)
             return Parse(informational);
         }
 
-        Version? version = assembly.GetName().Version;
-        if (version is null)
-        {
-            return new HubVersion("unknown", null);
-        }
-
-        return new HubVersion(version.Major.ToString(CultureInfo.InvariantCulture) + "." +
-            version.Minor.ToString(CultureInfo.InvariantCulture) + "." +
-            version.Build.ToString(CultureInfo.InvariantCulture), null);
+        // No informational version: the shared routine gives major.minor.build, or "unknown" with no assembly version.
+        return new HubVersion(ShellAboutBox.VersionText(assembly, () => "unknown"), null);
     }
 
     /// <summary>Splits "0.1.0-beta.1+&lt;commit&gt;" into the core and a short commit.</summary>

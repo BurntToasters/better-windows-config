@@ -1313,6 +1313,8 @@ public sealed class HubTests
                 "hub.update.available.notes",
                 notes is not null,
                 notes is null ? "The release notes link is missing." : "The release notes link is shown.");
+            CheckDialogWidth(hub, available, "hub.update.available.width");
+            CheckUpdateAvailableParagraph(available, notes, text);
 
             AutomationElement? install = HubUi.WaitWithin(available, "UpdateInstall", DialogTimeout);
             E2EResults.Record(
@@ -1686,6 +1688,8 @@ public sealed class HubTests
             return;
         }
 
+        CheckDialogWidth(hub, window, checkPrefix + ".width");
+
         string text = HubUi.TextOf(HubUi.WaitWithin(window, "AboutText", DialogTimeout) ?? window);
         E2EResults.Record(
             checkPrefix + ".version",
@@ -1718,6 +1722,62 @@ public sealed class HubTests
             checkPrefix + ".closed",
             HubUi.WaitForWindowGone(automation, hub.ProcessId, AboutTitle, DialogTimeout),
             "About closed.");
+    }
+
+    /// <summary>The paragraph bound of the Hub dialogs, in DIP. It matches UpdateDialogs.cs and AboutDialog.cs.</summary>
+    private const double DialogTextMaxWidthDip = 420;
+
+    /// <summary>The client padding of a Hub dialog (12 DIP on each side), plus an allowance for the frame, in DIP.</summary>
+    private const double DialogPaddingAndFrameDip = 24 + 16;
+
+    /// <summary>
+    /// The dialog window is no wider than the paragraph bound plus padding and frame, at the Hub's DPI. A window that
+    /// sizes itself to an unwrapped paragraph fails here.
+    /// </summary>
+    private static void CheckDialogWidth(AppSession hub, AutomationElement window, string checkId)
+    {
+        uint dpi = ControlTestSupport.WindowDpi(hub);
+        double scale = (dpi == 0 ? 96 : dpi) / 96.0;
+        double limit = (DialogTextMaxWidthDip + DialogPaddingAndFrameDip) * scale;
+        int width = window.BoundingRectangle.Width;
+        E2EResults.Record(
+            checkId,
+            width > 0 && width <= limit,
+            $"Dialog width is {width} px; the limit is {limit:F0} px at {scale * 100:F0}% scale.");
+    }
+
+    /// <summary>
+    /// The Update Available paragraph wraps and fits. The text has explicit line breaks, so the unwrapped paragraph is
+    /// one visual line per explicit line. A wrapped line adds visual lines, so the paragraph must be taller than its
+    /// explicit lines at one line height each. The notes link is one line of the same font and is a little taller
+    /// than the text line, so it is a bound that an unwrapped paragraph never reaches. The paragraph must also lie
+    /// inside the window and end above the notes link, so it is not clipped or drawn over the controls below.
+    /// </summary>
+    private static void CheckUpdateAvailableParagraph(AutomationElement window, AutomationElement? notes, string paragraphText)
+    {
+        AutomationElement? text = HubUi.WaitWithin(window, "UpdateAvailableText", DialogTimeout);
+        if (text is null || notes is null)
+        {
+            E2EResults.Record("hub.update.available.wrap", false, "The paragraph or the notes link is missing, so the wrap cannot be read.");
+            E2EResults.Record("hub.update.available.fits", false, "The paragraph or the notes link is missing, so the fit cannot be read.");
+            return;
+        }
+
+        Rectangle paragraph = text.BoundingRectangle;
+        Rectangle link = notes.BoundingRectangle;
+        Rectangle frame = window.BoundingRectangle;
+        int oneLine = link.Height;
+        int explicitLines = paragraphText.Split('\n').Length;
+        E2EResults.Record(
+            "hub.update.available.wrap",
+            oneLine > 0 && paragraph.Height > explicitLines * oneLine,
+            $"Paragraph height is {paragraph.Height} px for {explicitLines} explicit lines; the notes link, one line of the same font, is {oneLine} px.");
+        bool inside = paragraph.Left >= frame.Left && paragraph.Right <= frame.Right &&
+            paragraph.Top >= frame.Top && paragraph.Bottom <= frame.Bottom;
+        E2EResults.Record(
+            "hub.update.available.fits",
+            inside && paragraph.Bottom <= link.Top,
+            $"Paragraph {paragraph}, notes link {link}, window {frame}.");
     }
 
     private static void CheckUpdateSettings(AppSession hub, UIA3Automation automation, E2EConfig config, string scope, string? theme)

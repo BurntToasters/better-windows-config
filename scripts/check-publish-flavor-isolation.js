@@ -6,30 +6,26 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPublishFlavor, readRequestedLevels } from "./flavor-metadata.js";
+import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/check-publish-flavor-isolation.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const TFM = "net10.0-windows10.0.26100.0";
+// Every exe head, the Hub and BwcUpdate included, sorted by exe name. The published-folder report and the level map
+// have always been in this order, so the sort keeps their output the same.
+const HEADS = [...TOOLS, BWC_UPDATE].sort((a, b) => (a.exe < b.exe ? -1 : a.exe > b.exe ? 1 : 0));
+// The flavor-isolated projects, sorted by project name (the order of the legacy shared apphost check).
+const FLAVOR_ISOLATED = TOOLS.filter((tool) => tool.flavorIsolated).sort((a, b) =>
+  a.project < b.project ? -1 : a.project > b.project ? 1 : 0,
+);
+// The requested execution level per flavor, keyed by the exe name without ".exe" (the manifest name).
+const manifestNames = (flavor) =>
+  Object.fromEntries(HEADS.map((tool) => [tool.exe.replace(/\.exe$/i, ""), tool.executionLevel[flavor]]));
 const MANIFEST_EXPECTATIONS = {
-  e2e: {
-    BetterWindowsConfig: "asInvoker",
-    BwcGpedit: "asInvoker",
-    BwcRegedit: "asInvoker",
-    BwcUpdate: "asInvoker",
-  },
-  ship: {
-    BetterWindowsConfig: "asInvoker",
-    BwcGpedit: "highestAvailable",
-    BwcRegedit: "highestAvailable",
-    BwcUpdate: "asInvoker",
-  },
+  e2e: manifestNames("e2e"),
+  ship: manifestNames("ship"),
 };
-const EXECUTABLES = [
-  "BetterWindowsConfig.exe",
-  "BwcGpedit.exe",
-  "BwcRegedit.exe",
-  "BwcUpdate.exe",
-];
+const EXECUTABLES = HEADS.map((tool) => tool.exe);
 
 function parseArgs(argv) {
   const options = { rid: "win-x64", help: false };
@@ -63,15 +59,14 @@ function inspectExecutable(filePath) {
 
 function legacyState(rid) {
   const platform = rid === "win-x64" ? "x64" : "ARM64";
-  const projects = ["Bwc.Gpedit.App", "Bwc.Regedit.App"];
   return Object.fromEntries(
-    projects.map((project) => {
-      const projectDir = path.join(REPO_ROOT, "src", project);
+    FLAVOR_ISOLATED.map((tool) => {
+      const projectDir = path.join(REPO_ROOT, tool.projectDir);
       const intermediateDir = path.join(projectDir, "obj", platform, "Release", TFM, rid);
       const apphostPath = path.join(intermediateDir, "apphost.exe");
       const stampPath = path.join(intermediateDir, "bwc-flavor.txt");
       return [
-        project,
+        tool.project,
         {
           apphost: inspectExecutable(apphostPath),
           stamp: fs.existsSync(stampPath) ? fs.readFileSync(stampPath, "utf8").trim() : null,

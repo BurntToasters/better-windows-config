@@ -29,7 +29,8 @@ public sealed partial class MainWindow : Window
     private const string ToolId = "hub";
     private const int DefaultWidthDip = 600;
     private const int MinimumWidth = 420;
-    private const int MinimumHeight = 160;
+    /// <summary>The smallest window height in pixels: 160 at text scale 1.0, times the Windows text size.</summary>
+    private static int MinimumHeight => (int)Math.Round(160 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
     private const double ListFrameBorderDip = 2;
     private const double ListHeaderDividerDip = 1;
     private const int MaxSizingAttempts = 20;
@@ -43,6 +44,7 @@ public sealed partial class MainWindow : Window
     private readonly UpdateService _updates = new();
     private readonly Dictionary<string, RowParts> _rows = new(StringComparer.Ordinal);
     private readonly nint _hwnd;
+    private readonly IDisposable _caption;
     private HubSettings _settings = new();
     private HubVersion _version = new("unknown", null);
     private ClassicMenuKeyboard? _menuKeyboard;
@@ -67,6 +69,7 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         _hwnd = WindowNative.GetWindowHandle(this);
+        _caption = BwcCaption.Attach(_hwnd);
         CrashHandler.SetOwnerWindow(_hwnd);
 
         Title = HubStrings.Get("ProductName");
@@ -148,6 +151,8 @@ public sealed partial class MainWindow : Window
             Height = DenseMetrics.HeaderHeight,
         };
         AutomationProperties.SetAutomationId(header, "ToolListHeader");
+        // A name makes the grid a UI Automation element, so the header height can be read from outside.
+        AutomationProperties.SetName(header, HubStrings.Get("ToolListHeaderName"));
         ConfigureColumns(header);
 
         header.Children.Add(HeaderCell(HubStrings.Get("ColumnName"), 1, showDivider: true));
@@ -482,10 +487,13 @@ public sealed partial class MainWindow : Window
     /// Sizes a first-run window so the tool list is exactly as tall as its rows, with no empty band
     /// under the last row. The height the list needs is computed from the dense metrics; the rest of
     /// the client area (menu bar, Launch row, status line) keeps the height it was laid out with.
+    /// A restored window keeps its saved size unless it is too short for the header and every row,
+    /// for example one saved at a smaller Windows text size; then only its height grows to fit.
     /// </summary>
     private void ApplyDefaultSizeIfNone(int attempt = 0)
     {
-        if (_settings.WindowBounds is not null)
+        bool restored = _settings.WindowBounds is not null;
+        if (restored && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
         {
             return;
         }
@@ -505,9 +513,15 @@ public sealed partial class MainWindow : Window
         double listDip = ListFrameBorderDip + DenseMetrics.HeaderHeight + ListHeaderDividerDip +
             ToolList.Items.Count * DenseMetrics.ListRowHeight;
         double scale = WindowScale();
-        AppWindow.ResizeClient(new SizeInt32(
-            (int)Math.Round(DefaultWidthDip * scale),
-            (int)Math.Round((chromeDip + listDip) * scale)));
+        int neededHeight = (int)Math.Round((chromeDip + listDip) * scale);
+        if (!restored)
+        {
+            AppWindow.ResizeClient(new SizeInt32((int)Math.Round(DefaultWidthDip * scale), neededHeight));
+        }
+        else if (AppWindow.ClientSize.Height < neededHeight)
+        {
+            AppWindow.ResizeClient(new SizeInt32(AppWindow.ClientSize.Width, neededHeight));
+        }
     }
 
     private void ApplyTheme()
@@ -528,6 +542,7 @@ public sealed partial class MainWindow : Window
         MarkClosedAndCancelUpdateWork();
         CrashHandler.SetOwnerWindow(0);
         BwcTheme.Changed -= OnThemeChanged;
+        _caption.Dispose();
         _menuKeyboard?.Dispose();
         _menuKeyboard = null;
         AppWindow.Closing -= OnAppWindowClosing;

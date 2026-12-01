@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Bwc.UI.Theme;
 using Microsoft.Win32;
 
 namespace Bwc.UI.Dialogs;
@@ -8,7 +9,9 @@ namespace Bwc.UI.Dialogs;
 /// dialog templates (<c>MapDialogRect</c>): x = MulDiv(dlu, baseX, 4), y = MulDiv(dlu, baseY, 8).
 /// The base units come from the font: baseX is the average character width of the 52 ASCII
 /// letters, and baseY is the font height. The font is created at the requested DPI, so the
-/// result matches what a dialog created on a window of that DPI would use.
+/// result matches what a dialog created on a window of that DPI would use. The measured base
+/// units are then multiplied by the Windows text scale (<see cref="BwcTextScale"/>) and rounded
+/// to whole pixels, so DLU sizes grow with the text. At text scale 1.0 they are unchanged.
 /// </summary>
 public readonly record struct ClassicDialogMetrics
 {
@@ -18,18 +21,19 @@ public readonly record struct ClassicDialogMetrics
     private const string FallbackFace = "Microsoft Sans Serif";
     private const string LetterSample = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-    private ClassicDialogMetrics(int baseX, int baseY, uint dpi, string faceName)
+    private ClassicDialogMetrics(int baseX, int baseY, uint dpi, string faceName, double textScale)
     {
         BaseX = baseX;
         BaseY = baseY;
         Dpi = dpi;
         FaceName = faceName;
+        TextScale = textScale;
     }
 
-    /// <summary>Average character width in pixels (the x unit of a DLU is baseX / 4).</summary>
+    /// <summary>Average character width in pixels, scaled by the text scale (the x unit of a DLU is baseX / 4).</summary>
     public int BaseX { get; }
 
-    /// <summary>Font height in pixels (the y unit of a DLU is baseY / 8).</summary>
+    /// <summary>Font height in pixels, scaled by the text scale (the y unit of a DLU is baseY / 8).</summary>
     public int BaseY { get; }
 
     /// <summary>The DPI the base units were measured at.</summary>
@@ -38,10 +42,16 @@ public readonly record struct ClassicDialogMetrics
     /// <summary>The face the font was created with after substitution.</summary>
     public string FaceName { get; }
 
+    /// <summary>The Windows text scale the base units were multiplied by, 1.0 to 2.25. Caches compare it.</summary>
+    public double TextScale { get; }
+
     /// <summary>Scale relative to 96 DPI: 1.0 at 100 %, 2.0 at 200 %.</summary>
     public double Scale => Dpi == 0 ? 1.0 : Dpi / 96.0;
 
-    /// <summary>Creates the metrics for a font at a DPI. A zero DPI is treated as 96.</summary>
+    /// <summary>
+    /// Creates the metrics for a font at a DPI. A zero DPI is treated as 96. The measured base units are multiplied by
+    /// <see cref="BwcTextScale.Factor"/> and rounded to whole pixels, so a text scale of 1.0 keeps them unchanged.
+    /// </summary>
     public static ClassicDialogMetrics Create(string faceName, int pointSize, uint dpi)
     {
         ArgumentException.ThrowIfNullOrEmpty(faceName);
@@ -49,8 +59,11 @@ public readonly record struct ClassicDialogMetrics
 
         uint effectiveDpi = dpi == 0 ? 96u : dpi;
         string resolved = ResolveFaceName(faceName);
-        (int baseX, int baseY) = Measure(resolved, pointSize, effectiveDpi);
-        return new ClassicDialogMetrics(baseX, baseY, effectiveDpi, resolved);
+        (int measuredX, int measuredY) = Measure(resolved, pointSize, effectiveDpi);
+        double textScale = BwcTextScale.Factor;
+        int baseX = (int)Math.Round(measuredX * textScale, MidpointRounding.AwayFromZero);
+        int baseY = (int)Math.Round(measuredY * textScale, MidpointRounding.AwayFromZero);
+        return new ClassicDialogMetrics(baseX, baseY, effectiveDpi, resolved, textScale);
     }
 
     /// <summary>Converts a horizontal DLU value to pixels, rounded as Windows rounds it.</summary>

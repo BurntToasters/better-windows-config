@@ -19,16 +19,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
+import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/generate-nuget-licenses.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_OUTPUT = path.join(REPO_ROOT, "artifacts", "notices", "THIRD-PARTY-NOTICES.txt");
 const RID_VALUES = ["win-x64", "win-arm64"];
 const PROJECTS = [
-  { name: "Bwc.Hub", dir: "src/Bwc.Hub" },
-  { name: "Bwc.Regedit.App", dir: "src/Bwc.Regedit.App", flavorIsolated: true },
-  { name: "Bwc.Gpedit.App", dir: "src/Bwc.Gpedit.App", flavorIsolated: true },
-  { name: "Bwc.Update", dir: "src/Bwc.Update" },
+  ...TOOLS.map((tool) => ({ name: tool.project, dir: tool.projectDir, flavorIsolated: tool.flavorIsolated })),
+  { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir },
 ];
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice|third[-_ ]?party)/i;
 const RULE = "-".repeat(80);

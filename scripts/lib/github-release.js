@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { formatCommand, writeJson } from "./cli.js";
+import { EXIT, describeError, formatCommand, writeJson } from "./cli.js";
 
 export const DEFAULT_REPO_OWNER = "BurntToasters";
 export const DEFAULT_REPO_NAME = "better-windows-config";
@@ -100,6 +100,11 @@ export function ghUploadAssetArgs(repo, release, filePath) {
 
 export function ghDeleteAssetArgs(repo, assetId) {
   return ["api", "--method", "DELETE", `${repo.api}/releases/assets/${assetId}`];
+}
+
+/** Deletes one release by id. The tag is not part of the request, so the git tag is never deleted. */
+export function ghDeleteReleaseArgs(repo, releaseId) {
+  return ["api", "--method", "DELETE", `${repo.api}/releases/${releaseId}`];
 }
 
 export function ghDownloadAssetArgs(repo, assetId) {
@@ -214,6 +219,77 @@ export function listReleases(repo, { cwd } = {}) {
 
 export function getRelease(repo, releaseId, { cwd } = {}) {
   return runGhJson(ghGetReleaseArgs(repo, releaseId), { cwd });
+}
+
+export function deleteRelease(repo, releaseId, { cwd } = {}) {
+  return runGhJson(ghDeleteReleaseArgs(repo, releaseId), { cwd });
+}
+
+function discardFailure(error, detail) {
+  return {
+    ok: false,
+    reason: error?.reason ?? "gh-failed",
+    detail: `${detail}: ${describeError(error)}`,
+    exitCode: error?.exitCode ?? EXIT.EXTERNAL,
+  };
+}
+
+/**
+ * The --discard-draft decision for one tag. A published release is refused (draft-published) and nothing is touched.
+ * A single draft is deleted by id. With no release for the tag, nothing is deleted. The local files are removed only
+ * after the draft delete succeeds, so a failed delete keeps them. A missing local file is reported as absent. The tag
+ * is never read for deletion. deps.listReleases and deps.deleteRelease replace gh in the self-test.
+ */
+export function discardDraftRelease({ repo, tag, localFiles, cwd }, deps = {}) {
+  const fetchReleases = deps.listReleases ?? listReleases;
+  const removeRelease = deps.deleteRelease ?? deleteRelease;
+  let selected;
+  try {
+    selected = selectRelease(fetchReleases(repo, { cwd }), tag);
+  } catch (error) {
+    return discardFailure(error, `could not list the releases for ${tag}; nothing was deleted`);
+  }
+  if (!selected.ok) {
+    return { ok: false, reason: selected.reason, detail: selected.detail, exitCode: EXIT.REFUSED };
+  }
+  if (selected.kind === "published") {
+    return {
+      ok: false,
+      reason: "draft-published",
+      detail: `${tag} is published; --discard-draft deletes only a draft, and no local file was removed`,
+      exitCode: EXIT.REFUSED,
+    };
+  }
+  let deletedReleaseId = null;
+  if (selected.kind === "draft") {
+    try {
+      removeRelease(repo, selected.release.id, { cwd });
+    } catch (error) {
+      return discardFailure(error, `draft ${selected.release.id} was not deleted, so no local file was removed`);
+    }
+    deletedReleaseId = selected.release.id;
+  }
+  const removed = [];
+  const absent = [];
+  for (const file of localFiles) {
+    if (!fs.existsSync(file)) {
+      absent.push(file);
+      continue;
+    }
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (error) {
+      const draftNote = deletedReleaseId === null ? "" : ` The draft ${deletedReleaseId} was already deleted.`;
+      return {
+        ok: false,
+        reason: "local-remove-failed",
+        detail: `could not remove ${file}: ${describeError(error)}.${draftNote}`,
+        exitCode: EXIT.REFUSED,
+      };
+    }
+    removed.push(file);
+  }
+  return { ok: true, deletedReleaseId, removed, absent };
 }
 
 export async function downloadAssetToFile(args, destination) {

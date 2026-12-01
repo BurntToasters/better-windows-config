@@ -401,7 +401,7 @@ Guard: `NativeProgressDialog` reads `BwcTheme.Current` when it is shown and when
 
 | Way it could fail | Expected behavior |
 | --- | --- |
-| Dark caption stays light | `DWMWA_USE_IMMERSIVE_DARK_MODE` is set in `WM_INITDIALOG`, before the template makes the window visible |
+| Dark caption stays light (every window: main windows, classic dialogs, message boxes, Hub, and this native progress window) | `BwcCaption` sets `DWMWA_USE_IMMERSIVE_DARK_MODE` from `BwcTheme.Current` before the window is first shown: the progress window in `WM_INITDIALOG`, the modal dialogs in `ModalDialogWindow.ShowAsync` before `Activate()`, and the main windows when they are constructed. Each window reports 1 on the dark palette and 0 otherwise. Detectors and the other caption cases are in `theme.md`, "Window captions" |
 | Dark client or static text stays white or black | `WM_CTLCOLORDLG` and `WM_CTLCOLORSTATIC` return a brush from `BwcPalette.Face` and set `WindowText` as the text color; light and high contrast keep the system colors |
 | Progress bar stays light in dark mode | `SetWindowTheme(bar, "DarkMode_Explorer")` is applied; a failure falls back silently |
 | Brushes leak | The brush for the previous palette is deleted on a palette change, and both are deleted on destroy |

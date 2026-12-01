@@ -15,14 +15,25 @@ internal static class ConsoleExtendedMetrics
     internal const double MinPaneWidth = 48;
     internal const double MinContentWidth = 48;
     internal const double OracleTabHeight = 19;
-    internal const double ExtendedTabWidth = 69;
-    internal const double StandardTabWidth = 68;
+    private const double OracleExtendedTabWidth = 69;
+    private const double OracleStandardTabWidth = 68;
+
+    /// <summary>The Extended tab width: 69 DIP at text scale 1.0, times the Windows text size, rounded once.</summary>
+    internal static double ExtendedTabWidth =>
+        Math.Round(OracleExtendedTabWidth * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
+
+    /// <summary>The Standard tab width: 68 DIP at text scale 1.0, times the Windows text size, rounded once.</summary>
+    internal static double StandardTabWidth =>
+        Math.Round(OracleStandardTabWidth * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
 
     /// <summary>The longest run of text one TextBlock holds; longer help is split over several blocks.</summary>
     internal const int MaxParagraphLength = 4000;
 
+    /// <summary>The tab strip height: the oracle height at the font size, times the Windows text scale, rounded once.</summary>
     internal static double TabHeight =>
-        Math.Round(OracleTabHeight * DenseMetrics.FontSize / DenseMetrics.BaseFontSize, MidpointRounding.AwayFromZero);
+        Math.Round(
+            OracleTabHeight * DenseMetrics.FontSize / DenseMetrics.BaseFontSize * BwcTextScale.Factor,
+            MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// The width of the description pane in a view of this width: the ratio of the width, at least the minimum pane

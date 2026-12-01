@@ -71,6 +71,9 @@
   <data name="ColumnName" xml:space="preserve">
     <value>Name</value>
   </data>
+  <data name="ToolListHeaderName" xml:space="preserve">
+    <value>Tool list header</value>
+  </data>
   <data name="ColumnDescription" xml:space="preserve">
     <value>Description</value>
   </data>

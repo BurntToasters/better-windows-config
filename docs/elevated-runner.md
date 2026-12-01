@@ -215,7 +215,7 @@ them yourself from an elevated shell, for example
 
 - `RegistryHiveTests.cs`: `ElevatedSaveAndRestoreRoundTripStaysInsideTheSandbox`.
 - `RegistryExportHiveTests.cs`: `ElevatedHiveExportReloadsInsideTheSandbox`.
-- `RegistrySecurityPropagationTests.cs`: `PropagationContinuesPastAChildOwnedByAdministrators`.
+- `RegistrySecurityPropagationTests.cs`: `PropagationOverAnAdministratorsOwnedChild`.
 
 Until the user runs the E2E Elevated tests through the runner, their rows in `docs/parity/regedit-audit.md` (MENU-005,
 MENU-006, DLG-007, DLG-008) stay `gap` with the reason "pending the user's elevated run".

@@ -110,6 +110,24 @@ after a draft exists: re-signed bytes do not match the draft, and a stable draft
 A wrong `--from` step is refused with exit 2 and the valid names, before any step runs. `--from`
 without `--continue` is refused with exit 2.
 
+### Discard a draft
+
+When the public bytes change after the draft was made (`asset-inventory-changed`), a stable draft
+cannot be repaired with `--replace-assets`, so discard it and draft again. The discard works for
+stable and beta:
+
+```powershell
+node scripts/release-draft.js --discard-draft            # dry run: prints the plan, changes nothing
+node scripts/release-draft.js --discard-draft --apply    # deletes the draft, then the local upload inventory and draft-result.json
+```
+
+With `--apply`, the draft release for the tag is deleted, then `<channel>-upload-inventory.json` and
+`draft-result.json` in the release folder are removed (a missing file is not an error). The discard
+never deletes a published release (`draft-published`), never deletes the git tag, and refuses to
+run with `--replace-assets` or another upload flag (`discard-draft-combined`). If the delete fails,
+the local files are kept. After the discard, run the draft step again with
+`npm run release:win:continue -- --from release:draft`, or with `node scripts/release-draft.js --apply`.
+
 ### 4. Packaged-artifact QA
 
 On a clean x64 VM, install the signed setup EXE from `artifacts/release/<version>/stable/`, then test
@@ -552,6 +570,12 @@ Patch an existing draft:
 gh api --method PATCH /repos/<owner>/<repo>/releases/<draft-id> --input artifacts/release/<version>/gh/edit-draft.json
 ```
 
+Delete a draft (only `--discard-draft` does this, and only for a draft, never a published release; the tag is not touched):
+
+```
+gh api --method DELETE /repos/<owner>/<repo>/releases/<draft-id>
+```
+
 Upload an asset:
 
 ```
@@ -617,7 +641,10 @@ A dry run that finds a refusal still prints the plan and exits 1.
 | `key-missing`, `key-unreadable`, `key-malformed` | No key source, a key given as text on the command line, or an environment value that is neither minisign key text, a key path, nor base64 of one. The value is never printed. |
 | `stable-override` | A stable release set a beta override (`SKIP_WIN_CODESIGN`, `FORCE_UPLOAD`, `SKIP_RELEASE_MIRROR`, `ALLOW_ASSET_REPLACE`, `SKIP_E2E`) or a non-canonical GitHub target. Exit 1. |
 | `asset-replace-stable` | `--replace-assets` was given for a stable release. Exit 1. |
-| `asset-inventory-changed` | A public file or the assembly record changed after `<channel>-upload-inventory.json` was written, so draft, verify, and publish refuse. A resume with `release:win:continue --from` (for example from `release:sign:gpg`) does this, because it re-signs the `.asc` files. The message names the inventory file. If the rebuild or re-sign was intended, delete that file to freeze the new bytes, then resume at the draft step. If a draft release already holds the old assets, also rerun the draft with `--replace-assets`, which is refused for a stable release (`asset-replace-stable`). Exit 1. |
+| `asset-inventory-changed` | A public file or the assembly record changed after `<channel>-upload-inventory.json` was written, so draft, verify, and publish refuse. A resume with `release:win:continue --from` (for example from `release:sign:gpg`) does this, because it re-signs the `.asc` files. The message names the inventory file and the remedy for the channel. On stable: if a draft holds the old assets, run `node scripts/release-draft.js --discard-draft --apply`, then run the draft step again (see "Discard a draft" above); otherwise delete the inventory file to freeze the new bytes. On beta: delete that file to freeze the new bytes, then resume at the draft step, and if a draft holds the old assets, also rerun the draft with `--replace-assets`. Exit 1. |
+| `draft-published` | `--discard-draft` found a published release for the tag. A published release is never deleted, and no local file is removed. Exit 1. |
+| `discard-draft-combined` | `--discard-draft` was given with `--replace-assets` or another upload-only flag (`--commit`, `--trusted-key`, `--allow-detached`, `--skip-preflight`, `--skip-session`, `--allow-test-key`, `--max-age-hours`). Nothing is contacted or removed. Exit 1. |
+| `local-remove-failed` | `--discard-draft` deleted the draft, but a local file (the upload inventory or draft-result.json) could not be removed. The message names the file. Exit 1. |
 | `gate-missing`, `gate-failed`, `gate-commit-mismatch`, `gate-dirty-tree`, `gate-quick`, `gate-rid-missing`, `gate-e2e-not-run`, `gate-release-step-not-run` | `release-session.js create` found no passing quality gate for HEAD: none, a failed step, another commit, a dirty tree, missing `quick` boolean, a full run missing a rid or E2E step, or a missing/failed `test-policy-release-gate` step. The gate is required by default. Exit 1, no session written. |
 | `missing-quality-gate` | `release-session.js verify` (and the draft, verify, and publish checks) found a session with no recorded gate. Exit 1. |
 | `asset-incomplete` | A draft asset is not in the `uploaded` state. Pass `--replace-assets` to delete and re-upload it. Exit 1. |

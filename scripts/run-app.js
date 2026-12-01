@@ -4,15 +4,12 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/run-app.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-const APPS = new Map([
-  ["hub", "BetterWindowsConfig.exe"],
-  ["regedit", "BwcRegedit.exe"],
-  ["gpedit", "BwcGpedit.exe"],
-]);
+const APPS = new Map(TOOLS.map((tool) => [tool.id, tool.exe]));
 const RIDS = new Set(["win-x64", "win-arm64"]);
 const FLAVORS = new Set(["ship", "e2e"]);
 

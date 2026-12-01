@@ -1,22 +1,22 @@
 using Bwc.Gpedit;
-using Bwc.Regedit.Controllers;
-using Microsoft.UI.Windowing;
+using Bwc.UI.Shell;
+using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
-using Windows.Graphics;
+using WinRT.Interop;
 
 namespace Bwc.Gpedit.App;
 
 public sealed partial class MainWindow : Window
 {
-    private const int DefaultWidthDip = 1000;
-    private const int DefaultHeightDip = 700;
-
-    private readonly bool _placementApplied;
-    private bool _initialSizeApplied;
+    private readonly ToolWindowPlacement _placement;
+    private readonly IDisposable _caption;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // The caption follows the palette from the first show, and the subscription ends in OnClosed.
+        _caption = BwcCaption.Attach(WindowNative.GetWindowHandle(this));
 
         Title = GpeditStrings.Get("GpeditTitle");
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc-gpo.ico"));
@@ -24,39 +24,21 @@ public sealed partial class MainWindow : Window
         // The saved place is applied here, before App activates the window, so the window is first shown where it will
         // stay. The view saves the rectangle again at close. Without a saved place the DIP default is scaled once the
         // XamlRoot knows the monitor scale.
-        _placementApplied = ApplySavedPlacement(RootView.SavedPlacement);
-        if (!_placementApplied)
+        _placement = new ToolWindowPlacement(AppWindow);
+        if (!ApplySavedPlacement(RootView.SavedPlacement))
         {
-            AppWindow.Resize(new SizeInt32(DefaultWidthDip, DefaultHeightDip));
+            _placement.ApplyDefaultSize(RootView);
         }
 
-        RootView.Loaded += OnRootViewLoaded;
+        RootView.AttachPlacement(_placement);
         Closed += OnClosed;
-    }
-
-    private void OnRootViewLoaded(object sender, RoutedEventArgs e)
-    {
-        if (_initialSizeApplied)
-        {
-            return;
-        }
-
-        _initialSizeApplied = true;
-        if (_placementApplied)
-        {
-            return;
-        }
-
-        double scale = RootView.XamlRoot?.RasterizationScale ?? 1.0;
-        AppWindow.Resize(new SizeInt32(
-            (int)Math.Round(DefaultWidthDip * scale),
-            (int)Math.Round(DefaultHeightDip * scale)));
     }
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
-        RootView.Loaded -= OnRootViewLoaded;
         Closed -= OnClosed;
+        _placement.Dispose();
+        _caption.Dispose();
     }
 
     /// <summary>
@@ -70,22 +52,6 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
-        var bounds = new WindowBounds(saved.X, saved.Y, saved.Width, saved.Height);
-        if (!WindowPlacement.IsUsable(bounds))
-        {
-            return false;
-        }
-
-        DisplayArea display = DisplayArea.GetFromRect(new RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height), DisplayAreaFallback.Nearest);
-        RectInt32 work = display.WorkArea;
-        WindowBounds fitted = WindowPlacement.FitInto(bounds, new WindowBounds(work.X, work.Y, work.Width, work.Height));
-        AppWindow.MoveAndResize(new RectInt32(fitted.X, fitted.Y, fitted.Width, fitted.Height));
-        RootView.NoteNormalBounds(fitted.X, fitted.Y, fitted.Width, fitted.Height);
-        if (saved.Maximized && AppWindow.Presenter is OverlappedPresenter presenter)
-        {
-            presenter.Maximize();
-        }
-
-        return true;
+        return _placement.ApplySaved(new WindowBounds(saved.X, saved.Y, saved.Width, saved.Height), saved.Maximized);
     }
 }

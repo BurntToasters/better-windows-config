@@ -6,14 +6,17 @@ namespace Bwc.UI.Theme;
 /// Classic Registry Editor metrics in DIPs. The oracle capture is in physical pixels at 200 percent
 /// scale, so every captured pixel value is halved exactly once here.
 ///
-/// Row heights scale with the font. The formula is:
-///   scaled = round(oracleHeight * fontSize / 12)
-/// with a minimum of 1 DIP, and midpoint values rounded away from zero. At the default font size
-/// of 12 every result is exactly the oracle value. Horizontal metrics (tree indent and pane width)
-/// do not scale with the font.
+/// Row heights scale with the font and with the Windows text size (<see cref="BwcTextScale"/>). The
+/// formula is:
+///   scaled = round(oracleHeight * fontSize / 12 * textScale)
+/// with a minimum of 1 DIP, and midpoint values rounded away from zero, once, at the end. At the
+/// default font size of 12 and text scale 1.0 every result is exactly the oracle value. Horizontal
+/// metrics (tree indent and pane width) do not scale. Font sizes handed to XAML are not scaled by the
+/// text scale, because XAML scales the glyphs itself.
 ///
 /// The x:Double keys in Themes/Dense.xaml mirror the defaults below. State changes are raised on
-/// the thread that calls <see cref="ApplyFont"/>; call it on the UI thread.
+/// the thread that calls <see cref="ApplyFont"/>, or on the UI thread when the text scale changes;
+/// call it on the UI thread.
 /// </summary>
 public static class DenseMetrics
 {
@@ -64,8 +67,15 @@ public static class DenseMetrics
     /// <summary>Tree pane width in DIPs. Defaults to 216.</summary>
     public static double TreePaneWidth { get; private set; } = 216;
 
-    /// <summary>Raised after <see cref="ApplyFont"/> or <see cref="Reset"/> changes the metrics.</summary>
+    /// <summary>Raised after <see cref="ApplyFont"/>, <see cref="Reset"/>, or a text scale change.</summary>
     public static event EventHandler? Changed;
+
+    static DenseMetrics()
+    {
+        // The row heights start at the scaled value of the text scale in effect, and follow later changes.
+        ApplyScale(FontSize, BwcTextScale.Factor);
+        BwcTextScale.Changed += OnTextScaleChanged;
+    }
 
     /// <summary>
     /// Applies a font size and recomputes the row heights proportionally. The default size of 12
@@ -95,10 +105,7 @@ public static class DenseMetrics
         Weight = Math.Clamp(weight, 100, 900);
         Italic = italic;
         FontSize = fontSize;
-        TreeRowHeight = Scale(OracleTreeRowHeight, fontSize);
-        ListRowHeight = Scale(OracleListRowHeight, fontSize);
-        HeaderHeight = Scale(OracleHeaderHeight, fontSize);
-        MenuBarHeight = Scale(OracleMenuBarHeight, fontSize);
+        ApplyScale(fontSize, BwcTextScale.Factor);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
@@ -114,18 +121,30 @@ public static class DenseMetrics
 
         Weight = 400;
         Italic = false;
-        TreeRowHeight = OracleTreeRowHeight;
-        ListRowHeight = OracleListRowHeight;
-        HeaderHeight = OracleHeaderHeight;
-        MenuBarHeight = OracleMenuBarHeight;
+        ApplyScale(BaseFontSize, BwcTextScale.Factor);
         TreeIndent = 16;
         TreePaneWidth = 216;
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    private static double Scale(double oracleHeight, double fontSize)
+    private static void OnTextScaleChanged(object? sender, EventArgs e)
     {
-        var scaled = Math.Round(oracleHeight * fontSize / BaseFontSize, MidpointRounding.AwayFromZero);
+        ApplyScale(FontSize, BwcTextScale.Factor);
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    private static void ApplyScale(double fontSize, double textScale)
+    {
+        TreeRowHeight = Scale(OracleTreeRowHeight, fontSize, textScale);
+        ListRowHeight = Scale(OracleListRowHeight, fontSize, textScale);
+        HeaderHeight = Scale(OracleHeaderHeight, fontSize, textScale);
+        MenuBarHeight = Scale(OracleMenuBarHeight, fontSize, textScale);
+    }
+
+    private static double Scale(double oracleHeight, double fontSize, double textScale)
+    {
+        // One rounding, at the end, so 1.0 times the default font gives exactly the oracle value.
+        var scaled = Math.Round(oracleHeight * fontSize / BaseFontSize * textScale, MidpointRounding.AwayFromZero);
         return Math.Max(1, scaled);
     }
 }

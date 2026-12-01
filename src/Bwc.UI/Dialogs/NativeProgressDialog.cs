@@ -30,7 +30,6 @@ public sealed class NativeProgressDialog : IDisposable
     private const uint PbmSetPos = 0x0402;
     private const uint PbmSetRange32 = 0x0406;
     private const int DwlpMsgResult = 0;
-    private const int DwmwaUseImmersiveDarkMode = 20;
     private const string DarkExplorerTheme = "DarkMode_Explorer";
 
     private readonly nint _owner;
@@ -211,11 +210,7 @@ public sealed class NativeProgressDialog : IDisposable
     {
         BwcPalette palette = BwcTheme.Current;
         bool dark = palette.Kind == BwcThemeKind.Dark;
-        int useDark = dark ? 1 : 0;
-        unsafe
-        {
-            _ = NativeDialogApi.DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, &useDark, sizeof(int));
-        }
+        BwcCaption.Apply(hwnd);
 
         nint bar = NativeDialogApi.GetDlgItem(hwnd, _progressId);
         if (dark)

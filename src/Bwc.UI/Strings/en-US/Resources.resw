@@ -59,6 +59,12 @@
   <data name="ShellSplitterName" xml:space="preserve">
     <value>Splitter</value>
   </data>
+  <data name="ShellMenuBarName" xml:space="preserve">
+    <value>Menu Bar</value>
+  </data>
+  <data name="ShellAddressSuggestionsName" xml:space="preserve">
+    <value>Address suggestions</value>
+  </data>
   <data name="HexEditorName" xml:space="preserve">
     <value>Hex editor</value>
   </data>

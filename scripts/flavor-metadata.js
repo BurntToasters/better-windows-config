@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
+import { BWC_UPDATE, TOOLS, toolById } from "./lib/tools.js";
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ATTRIBUTE_NAME = "BwcFlavor";
@@ -32,13 +33,9 @@ const FLAVOR_VALUES = new Map([
 ]);
 const PROJECT_PREFIXES = ["Bwc", "BetterWindowsConfig"];
 const ASSEMBLY_EXTENSIONS = [".dll", ".exe"];
-// Main assembly of each managed project that dotnet-build publishes (Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App). A folder without them
+// Main assembly of each managed project that dotnet-build publishes (scripts/lib/tools.js). A folder without them
 // is incomplete, whatever the other files say. Bwc.Update has none: BwcUpdate.exe is NativeAOT (see UPDATE_EXE).
-const REQUIRED_ASSEMBLIES = [
-  "BetterWindowsConfig.dll",
-  "BwcRegedit.dll",
-  "BwcGpedit.dll",
-];
+const REQUIRED_ASSEMBLIES = TOOLS.map((tool) => tool.assembly);
 // The self-contained runtime of the Hub and Registry Editor. A folder without one of these cannot start
 // BetterWindowsConfig.exe (the system ".NET Desktop Runtime required" dialog), so a publish that lost one is refused
 // (update-elevation.md HN25, HN26).
@@ -81,12 +78,11 @@ export const NATIVE_AOT_EXPORT = "DotNetRuntimeDebugHeader";
 const METADATA_SIGNATURE = Buffer.from("BSJB", "ascii");
 // Exe heads and the source manifest each one is built from. Bwc.Hub and Bwc.Update, like
 // Bwc.Regedit.App and Bwc.Gpedit.App, pick app.e2e.manifest through a BwcFlavor condition in their csproj.
-const EXE_HEADS = [
-  { name: "BwcRegedit.exe", sourceManifest: "src/Bwc.Regedit.App/app.manifest" },
-  { name: "BwcGpedit.exe", sourceManifest: "src/Bwc.Gpedit.App/app.manifest" },
-  { name: "BetterWindowsConfig.exe", sourceManifest: "src/Bwc.Hub/app.manifest" },
-  { name: "BwcUpdate.exe", sourceManifest: "src/Bwc.Update/app.manifest" },
-];
+// The report lists the Registry Editor, the Local Group Policy Editor, the Hub, then BwcUpdate; that order is kept.
+const EXE_HEADS = [...TOOLS.filter((tool) => tool.id !== "hub"), toolById("hub"), BWC_UPDATE].map((tool) => ({
+  name: tool.exe,
+  sourceManifest: tool.sourceManifest,
+}));
 
 const SEAM_PREFIX = "BWC_E2E_UPDATE_";
 const E2E_EXECUTION_LEVEL = "asInvoker";

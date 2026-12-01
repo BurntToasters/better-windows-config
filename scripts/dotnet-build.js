@@ -13,6 +13,7 @@ import {
 import { buildEnvironment } from "./lib/build-environment.js";
 import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { captureSourceState, invalidatePublishArtifact, sameCleanSourceState } from "./lib/release-policy.js";
+import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
 
 const SCRIPT = "scripts/dotnet-build.js";
@@ -26,11 +27,9 @@ const RID_PLATFORMS = new Map([
 const FLAVORS = new Set(["ship", "e2e"]);
 
 const PROJECTS = [
-  { name: "Bwc.Hub", project: "src/Bwc.Hub/Bwc.Hub.csproj" },
-  { name: "Bwc.Regedit.App", project: "src/Bwc.Regedit.App/Bwc.Regedit.App.csproj", flavorIsolated: true },
-  { name: "Bwc.Gpedit.App", project: "src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj", flavorIsolated: true },
+  ...TOOLS.map((tool) => ({ name: tool.project, project: tool.projectFile, flavorIsolated: tool.flavorIsolated })),
   // NativeAOT: published into its own folder, never the shared one (update-elevation.md HN25).
-  { name: "Bwc.Update", project: "src/Bwc.Update/Bwc.Update.csproj", staged: true },
+  { name: BWC_UPDATE.project, project: BWC_UPDATE.projectFile, staged: BWC_UPDATE.staged },
 ];
 
 const WARNING_LINE = /\bwarning\b/i;

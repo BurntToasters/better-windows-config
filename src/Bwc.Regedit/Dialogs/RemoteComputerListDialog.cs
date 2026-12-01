@@ -82,7 +82,7 @@ public sealed class RemoteComputerListDialog : ClassicDialog
             111,
             [
                 new ClassicControlDefinition(ClassicControlKind.Label, 0, "RemoteComputerLabel", label, 7, 7, 146, 8),
-                new ClassicControlDefinition(ClassicControlKind.ListBox, 1175, ListAutomationId, string.Empty, 7, 18, 236, 63)
+                new ClassicControlDefinition(ClassicControlKind.ListBox, 1175, ListAutomationId, label, 7, 18, 236, 63)
                 {
                     TabStop = true,
                 },
