@@ -1,5 +1,3 @@
-using Microsoft.Windows.ApplicationModel.Resources;
-
 namespace Bwc.Gpedit;
 
 /// <summary>
@@ -16,11 +14,7 @@ public static class GpeditStrings
     internal const string FilterResourceMap = "Bwc.Gpedit/Filter";
     internal const string TemplatesResourceMap = "Bwc.Gpedit/Templates";
 
-    public static string Get(string key)
-    {
-        var loader = new ResourceLoader(ResourceLoader.GetDefaultResourceFilePath(), ResourceMap);
-        return loader.GetString(key);
-    }
+    public static string Get(string key) => Bwc.UI.ResourceStrings.Get(ResourceMap, key);
 
     /// <summary>A string of Commands.resw (menu entries, the About box). A missing entry gives the key name.</summary>
     internal static string Commands(string key) => Lookup(CommandsResourceMap, key);
@@ -40,18 +34,6 @@ public static class GpeditStrings
     /// </summary>
     internal static string Tree(string key) => Lookup(TreeResourceMap, key);
 
-    private static string Lookup(string map, string key)
-    {
-        try
-        {
-            var loader = new ResourceLoader(ResourceLoader.GetDefaultResourceFilePath(), map);
-            string value = loader.GetString(key);
-            return string.IsNullOrEmpty(value) ? key : value;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Bwc.Core.Log.Warn($"Editor string '{key}' could not be read: {ex.Message}");
-            return key;
-        }
-    }
+    private static string Lookup(string map, string key) =>
+        Bwc.UI.ResourceStrings.GetOrKey(map, key, "Editor", Bwc.Core.Log.Warn);
 }

@@ -1,7 +1,6 @@
-using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
-using Bwc.Core;
+using Bwc.UI.Dialogs;
 using Bwc.UI.Theme;
 
 namespace Bwc.Regedit.Dialogs;
@@ -96,12 +95,10 @@ public static class FontChooser
 
 /// <summary>
 /// Help > About. Classic regedit calls ShellAbout, and the oracle has no About dialog resource, so
-/// the native box is the closest match.
+/// the native box is the closest match. The box itself is <see cref="ShellAboutBox"/>.
 /// </summary>
 public static class AboutBox
 {
-    private const string ProductFallback = "Better Windows Config";
-
     /// <summary>
     /// Shows the About box owned by <paramref name="owner"/>. The icon comes from the executable when a
     /// path is given. Returns false when the call failed.
@@ -112,66 +109,22 @@ public static class AboutBox
         ArgumentNullException.ThrowIfNull(executablePath);
 
         Assembly assembly = Assembly.GetEntryAssembly() ?? typeof(AboutBox).Assembly;
-        string text = BuildText(assembly);
-        nint icon = string.IsNullOrEmpty(executablePath)
-            ? 0
-            : ShellDialogNative.ExtractIconW(0, executablePath, 0);
-        int result;
-        try
-        {
-            result = ShellDialogNative.ShellAboutW(owner, applicationName, text, icon);
-        }
-        finally
-        {
-            // ExtractIconW returns a copy the caller owns, so it is released once ShellAbout has used it.
-            if (icon != 0)
-            {
-                _ = ShellDialogNative.DestroyIcon(icon);
-            }
-        }
-
-        if (result == 0)
-        {
-            Log.Warn("Registry Editor could not show the About box.");
-            return false;
-        }
-
-        return true;
+        return ShellAboutBox.Show(owner, applicationName, BuildText(assembly), executablePath, "Registry Editor");
     }
 
     /// <summary>
     /// The lines below the title: product, version, and copyright. The version is the informational
     /// version without build metadata, the same source the Hub uses.
     /// </summary>
-    public static string BuildText(Assembly assembly)
-    {
-        ArgumentNullException.ThrowIfNull(assembly);
-
-        string product = assembly.GetCustomAttribute<AssemblyProductAttribute>()?.Product ?? ProductFallback;
-        string copyright = assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()?.Copyright ?? string.Empty;
-        return product + "\r\n" +
-            RegeditStrings.Get("AboutVersion").Replace("{0}", VersionText(assembly), StringComparison.Ordinal) + "\r\n" +
-            copyright;
-    }
+    public static string BuildText(Assembly assembly) =>
+        ShellAboutBox.BuildText(
+            assembly,
+            () => RegeditStrings.Get("AboutVersion"),
+            () => RegeditStrings.Get("AboutVersionUnknown"));
 
     /// <summary>The informational version without "+metadata", or the file version when none is set.</summary>
-    public static string VersionText(Assembly assembly)
-    {
-        string? informational = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        if (!string.IsNullOrWhiteSpace(informational))
-        {
-            int plus = informational.IndexOf('+', StringComparison.Ordinal);
-            return (plus < 0 ? informational : informational[..plus]).Trim();
-        }
-
-        Version? version = assembly.GetName().Version;
-        if (version is null)
-        {
-            return RegeditStrings.Get("AboutVersionUnknown");
-        }
-
-        return string.Create(CultureInfo.InvariantCulture, $"{version.Major}.{version.Minor}.{version.Build}");
-    }
+    public static string VersionText(Assembly assembly) =>
+        ShellAboutBox.VersionText(assembly, () => RegeditStrings.Get("AboutVersionUnknown"));
 }
 
 internal static unsafe partial class ShellDialogNative
@@ -226,13 +179,4 @@ internal static unsafe partial class ShellDialogNative
 
     [LibraryImport("user32.dll")]
     internal static partial uint GetDpiForWindow(nint hwnd);
-
-    [LibraryImport("user32.dll")]
-    internal static partial int DestroyIcon(nint icon);
-
-    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial int ShellAboutW(nint hwnd, string applicationName, string otherStuff, nint icon);
-
-    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial nint ExtractIconW(nint instance, string file, uint iconIndex);
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Windows.ApplicationModel.Resources;
 
 namespace Bwc.Hub;
@@ -16,7 +15,7 @@ internal static class HubStrings
 
     public static string Format(string key, params object[] args)
     {
-        return string.Format(CultureInfo.CurrentCulture, Get(key), args);
+        return Bwc.UI.ResourceStrings.Format(Get(key), args);
     }
 
     /// <summary>The resource text for a key, or null when the key is missing.</summary>

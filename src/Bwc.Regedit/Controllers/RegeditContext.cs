@@ -505,21 +505,6 @@ internal sealed partial class RegeditContext
     public bool TryGetSelectedLocation(out KeyLocation location) =>
         TryGetLocationForNode(Shell.TreeContent.SelectedNode, out location);
 
-    /// <summary>The selected key and the store that its commands must write through. Local or remote.</summary>
-    public bool TryGetSelectedKey(out RegistryPath path, out RegistryStore store)
-    {
-        if (TryGetSelectedLocation(out KeyLocation location))
-        {
-            path = location.Path;
-            store = location.Store;
-            return true;
-        }
-
-        path = null!;
-        store = null!;
-        return false;
-    }
-
     /// <summary>The key location of one tree node, local or remote. False for Computer and a remote computer node.</summary>
     public bool TryGetLocationForNode(TreeNode? node, out KeyLocation location)
     {
