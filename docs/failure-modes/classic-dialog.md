@@ -969,3 +969,12 @@ Failure mode: the E2E host hook starts in a ship build or in a process that did 
 the dialog closed. Guard: the whole host is compiled only under `BWC_E2E`; it starts only when `BWC_E2E_DIALOG_HOST` names a
 scenario, and an unknown name or a startup exception is written to the report as a failed state, which the test turns into a
 failed check. The test reads the report only after the dialog is gone from the screen.
+
+## 15. Scoped control surfaces (A1)
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| A page looks up a control registered on another page | Lookup stays within its `ClassicDialogSurface`; standalone `FindControl` and `RequireControl` retain their current results and exception text |
+| Adding controls to one page changes another page's tab order or label mnemonic target | Each surface keeps insertion order, tab stops, default and cancel selection, and mnemonic lookup local to its own controls |
+| Selecting a radio button on one page clears the selected radio on another page | Radio buttons share `BwcClassicGroup` within a standalone dialog, while independently scoped surfaces can use distinct group names |
+| Extracting control creation changes ids, names, command routing, or layout | Created controls retain their definition's automation id and name, invoke the same command callback, and use the same template rectangles and flow placement |

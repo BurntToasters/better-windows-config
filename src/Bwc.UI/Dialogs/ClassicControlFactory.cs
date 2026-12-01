@@ -90,17 +90,19 @@ internal sealed class ClassicHostedControl
 /// </summary>
 internal static class ClassicControlFactory
 {
-    private const string RadioGroupName = "BwcClassicGroup";
+    internal const string DefaultRadioGroupName = "BwcClassicGroup";
 
     internal static ClassicHostedControl Create(
         ClassicControlDefinition definition,
         ClassicMnemonicText? mnemonic,
         ResourceDictionary styles,
         ClassicFontSpec font,
+        string radioGroup,
         Action<int, string> onCommand)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(styles);
+        ArgumentException.ThrowIfNullOrEmpty(radioGroup);
         ArgumentNullException.ThrowIfNull(onCommand);
 
         FrameworkElement element;
@@ -151,7 +153,7 @@ internal static class ClassicControlFactory
                 var radio = new ClassicRadioButton
                 {
                     Content = textView,
-                    GroupName = RadioGroupName,
+                    GroupName = radioGroup,
                     Style = StyleOf(styles, "BwcClassicRadioButtonStyle"),
                     FontFamily = new FontFamily(font.Face),
                     FontSize = font.DipSize,

@@ -32,15 +32,10 @@ public class ClassicDialog : ModalDialogWindow
 {
     private const string StylesSource = "ms-appx:///Bwc.UI/Dialogs/ClassicDialogStyles.xaml";
 
-    /// <summary>The glyph (13 DIP) and its 4 DIP gap, the space a check or radio label does not get.</summary>
-    private const double GlyphAdvanceDip = 17;
-
-    private readonly List<ClassicHostedControl> _controls = [];
-    private readonly Dictionary<string, ClassicHostedControl> _byAutomationId = new(StringComparer.Ordinal);
-    private readonly Dictionary<char, string> _mnemonics = [];
     private readonly ResourceDictionary _styles;
+    private readonly ClassicDialogSurface _surface;
     private readonly DialogRootControl _root;
-    private readonly Canvas? _canvas;
+    private readonly ClassicDialogSurface? _canvas;
     private readonly ClassicDialogDefinition? _template;
     private ClassicFontSpec _font;
     private ClassicDialogMetrics _metrics;
@@ -74,6 +69,7 @@ public class ClassicDialog : ModalDialogWindow
         _font = font;
         _template = template;
         _styles = new ResourceDictionary { Source = new Uri(StylesSource) };
+        _surface = new ClassicDialogSurface(_styles, _font, OnCommand);
 
         _root = new DialogRootControl
         {
@@ -102,11 +98,12 @@ public class ClassicDialog : ModalDialogWindow
             ValidateTemplate(template);
             // The surface paints the face itself. A ContentControl background is not painted on this root,
             // so the window backing (black) showed through and the palette text was drawn on it.
-            _canvas = new Canvas { Background = BwcBrushes.Face };
+            _canvas = _surface;
+            _canvas.Background = BwcBrushes.Face;
             _root.Content = _canvas;
             foreach (ClassicControlDefinition definition in template.Controls)
             {
-                ClassicHostedControl hosted = AddHosted(definition);
+                ClassicHostedControl hosted = _surface.AddHosted(definition);
                 _canvas.Children.Add(hosted.Element);
             }
 
@@ -190,7 +187,7 @@ public class ClassicDialog : ModalDialogWindow
     protected FrameworkElement CreateControl(ClassicControlDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
-        return AddHosted(definition).Element;
+        return _surface.AddHosted(definition).Element;
     }
 
     /// <summary>Sets the content of the dialog in flow mode. Template mode sets it in the constructor.</summary>
@@ -290,7 +287,7 @@ public class ClassicDialog : ModalDialogWindow
     /// <summary>Returns the control with this automation id, or null when the dialog has none.</summary>
     protected T? FindControl<T>(string automationId)
         where T : class =>
-        _byAutomationId.TryGetValue(automationId, out ClassicHostedControl? hosted) ? hosted.Element as T : null;
+        _surface.FindControl<T>(automationId);
 
     /// <summary>Returns the control with this automation id, or throws when the dialog has none.</summary>
     protected T RequireControl<T>(string automationId)
@@ -353,7 +350,7 @@ public class ClassicDialog : ModalDialogWindow
         {
             clientWidth = _metrics.ToPixelsX(_template.WidthDlu);
             clientHeight = _metrics.ToPixelsY(_template.HeightDlu);
-            LayoutTemplate(_metrics);
+            _surface.LayoutTemplate(_metrics);
             _canvas.Width = clientWidth / scale;
             _canvas.Height = clientHeight / scale;
         }
@@ -472,7 +469,7 @@ public class ClassicDialog : ModalDialogWindow
     private void PublishGlyphGeometry()
     {
         double scale = _metricsReady ? _metrics.Scale : 1.0;
-        foreach (ClassicHostedControl hosted in _controls)
+        foreach (ClassicHostedControl hosted in _surface.Controls)
         {
             try
             {
@@ -502,33 +499,6 @@ public class ClassicDialog : ModalDialogWindow
     private static int Px(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 #endif
 
-    private ClassicHostedControl AddHosted(ClassicControlDefinition definition)
-    {
-        ValidateDefinition(definition);
-
-        // A literal control (text from an ADML template) keeps its ampersands, has no access key, and is not checked
-        // against the other controls' mnemonics.
-        ClassicMnemonicText? mnemonic = !IsMnemonicKind(definition.Kind)
-            ? null
-            : definition.LiteralText ? ClassicMnemonicText.Literal(definition.Text) : new ClassicMnemonicText(definition.Text);
-        if (mnemonic?.Mnemonic is char letter)
-        {
-            if (_mnemonics.TryGetValue(letter, out string? existing))
-            {
-                throw new InvalidOperationException(
-                    $"The mnemonic '{letter}' is used by both '{existing}' and '{definition.AutomationId}'.");
-            }
-
-            _mnemonics[letter] = definition.AutomationId;
-        }
-
-        ClassicHostedControl hosted = ClassicControlFactory.Create(definition, mnemonic, _styles, _font, OnCommand);
-        hosted.Index = _controls.Count;
-        _controls.Add(hosted);
-        _byAutomationId[definition.AutomationId] = hosted;
-        return hosted;
-    }
-
     private void ValidateTemplate(ClassicDialogDefinition template)
     {
         if (template.WidthDlu <= 0 || template.HeightDlu <= 0)
@@ -540,56 +510,6 @@ public class ClassicDialog : ModalDialogWindow
         if (defaults > 1)
         {
             throw new InvalidOperationException($"'{template.SourceTemplate}' declares {defaults} default buttons.");
-        }
-    }
-
-    private static void ValidateDefinition(ClassicControlDefinition definition)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(definition.AutomationId);
-        ArgumentNullException.ThrowIfNull(definition.Text);
-
-        if (definition.Cx < 0 || definition.Cy < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(definition), "A control needs a non-negative size.");
-        }
-    }
-
-    private static bool IsMnemonicKind(ClassicControlKind kind) =>
-        kind is ClassicControlKind.Label or ClassicControlKind.Button or ClassicControlKind.CheckBox or
-            ClassicControlKind.RadioButton;
-
-    private void LayoutTemplate(ClassicDialogMetrics metrics)
-    {
-        double scale = metrics.Scale;
-        foreach (ClassicHostedControl hosted in _controls)
-        {
-            ClassicControlDefinition definition = hosted.Definition;
-            int left = metrics.ToPixelsX(definition.X);
-            int right = metrics.ToPixelsX(definition.X + definition.Cx);
-            int top = metrics.ToPixelsY(definition.Y);
-            int bottom = metrics.ToPixelsY(definition.Y + definition.Cy);
-
-            Canvas.SetLeft(hosted.Element, left / scale);
-            Canvas.SetTop(hosted.Element, top / scale);
-            double width = (right - left) / scale;
-            double height = (bottom - top) / scale;
-            if (hosted.Element is ClassicFrame frame)
-            {
-                frame.Arrange(width, height, metrics.BaseY / scale, metrics.ToDipX(6), 1.0 / scale);
-            }
-            else if (hosted.Element is FrameworkElement element)
-            {
-                element.Width = width;
-                element.Height = height;
-            }
-
-            // A check box or radio label stays inside the control: the glyph and its 4 DIP gap take the left part.
-            if (hosted.TextView is { } view &&
-                (hosted.Element is ClassicCheckBox || hosted.Element is ClassicRadioButton))
-            {
-                view.Width = Math.Max(0, width - GlyphAdvanceDip);
-                view.TextTrimming = TextTrimming.CharacterEllipsis;
-            }
         }
     }
 
@@ -657,13 +577,12 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         char letter = (char)('A' + ((int)key - (int)VirtualKey.A));
-        if (!_mnemonics.TryGetValue(letter, out string? automationId) ||
-            !_byAutomationId.TryGetValue(automationId, out ClassicHostedControl? hosted))
+        if (!_surface.TryGetMnemonic(letter, out ClassicHostedControl? hosted))
         {
             return false;
         }
 
-        ActivateMnemonic(hosted);
+        ActivateMnemonic(hosted!);
         return true;
     }
 
@@ -720,7 +639,7 @@ public class ClassicDialog : ModalDialogWindow
             return;
         }
 
-        ClassicHostedControl? fallback = _controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
+        ClassicHostedControl? fallback = _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
         if (fallback is not null)
         {
             OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
@@ -729,7 +648,7 @@ public class ClassicDialog : ModalDialogWindow
 
     private void InvokeEscapeButton()
     {
-        ClassicHostedControl? cancel = _controls.FirstOrDefault(hosted =>
+        ClassicHostedControl? cancel = _surface.Controls.FirstOrDefault(hosted =>
             hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == 2);
         if (cancel is not null)
         {
@@ -738,7 +657,7 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         // A dialog without a cancel button, such as an OK-only message, treats Escape as OK.
-        ClassicHostedControl? fallback = _controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
+        ClassicHostedControl? fallback = _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
         if (fallback is not null)
         {
             OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
@@ -747,7 +666,7 @@ public class ClassicDialog : ModalDialogWindow
 
         // No cancel and no default button (the Resource Lists and Requirements List viewers have only OK). Classic
         // DefDlgProc ends the dialog on IDCANCEL, so Escape closes it with no result. Without this the key did nothing.
-        if (_controls.Any(hosted => hosted.Definition.Kind == ClassicControlKind.Button))
+        if (_surface.Controls.Any(hosted => hosted.Definition.Kind == ClassicControlKind.Button))
         {
             Cancel();
         }
@@ -759,12 +678,12 @@ public class ClassicDialog : ModalDialogWindow
     private ClassicHostedControl? FocusedHosted()
     {
         object? focused = FocusManager.GetFocusedElement(_root.XamlRoot);
-        return _controls.FirstOrDefault(hosted => hosted.OwnsFocus(focused));
+        return _surface.FindFocused(focused);
     }
 
     private void MoveFocus(bool backward)
     {
-        List<ClassicHostedControl> stops = TabStops();
+        List<ClassicHostedControl> stops = _surface.TabStops();
         if (stops.Count == 0)
         {
             return;
@@ -780,7 +699,7 @@ public class ClassicDialog : ModalDialogWindow
 
     private void FocusNextTabStopAfter(int index)
     {
-        List<ClassicHostedControl> stops = TabStops();
+        List<ClassicHostedControl> stops = _surface.TabStops();
         if (stops.Count == 0)
         {
             return;
@@ -792,15 +711,12 @@ public class ClassicDialog : ModalDialogWindow
 
     private void FocusFirstTabStop()
     {
-        List<ClassicHostedControl> stops = TabStops();
+        List<ClassicHostedControl> stops = _surface.TabStops();
         if (stops.Count > 0)
         {
             _ = stops[0].FocusTarget.Focus(FocusState.Programmatic);
         }
     }
-
-    private List<ClassicHostedControl> TabStops() =>
-        _controls.Where(hosted => hosted.Definition.TabStop && hosted.Element is not Control { IsEnabled: false }).ToList();
 
     private void SetCueVisible(bool visible)
     {
@@ -810,10 +726,7 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         _cueVisible = visible;
-        foreach (ClassicHostedControl hosted in _controls)
-        {
-            hosted.RenderMnemonic(visible);
-        }
+        _surface.RenderMnemonics(visible);
     }
 
     private static bool IsShiftDown() =>
