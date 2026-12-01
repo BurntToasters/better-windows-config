@@ -25,6 +25,7 @@ This version is in development.
 - The Hub and installer include Services. The upgrade from 0.2.x keeps saved settings and adds the Services shortcut.
 - Services can browse another computer's service list. The title and root node show the connected computer. A failed connection keeps the previous service list available.
 - Service Properties has General, Log On, Recovery, and Dependencies tabs. On a local service you can change the startup type, enter parameters for a manual start, set the logon account, or edit failure actions. The Dependencies tab shows what a service needs and which services depend on it. All four pages support read-only inspection on a remote computer.
+- Browse on the Log On tab opens the Windows user picker. If Windows cannot open it or identify the selected account unambiguously, you can enter the account manually. Cancel keeps the current account. Apply saves the edit.
 - The test runner reports when all selected tests were skipped. Release verification also checks the source commit and working tree at the start and end of the gate.
 
 ### Known differences from the classic console
