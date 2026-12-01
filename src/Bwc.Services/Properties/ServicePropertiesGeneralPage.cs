@@ -100,9 +100,9 @@ internal sealed class ServicePropertiesGeneralPage
             Button(StopButtonId, "ServicesGeneralStop", ServicePropertiesStrings.Get("GeneralStop"), 67, 152, 56, 14, disabled: isRemoteReadOnly || !CanStop(data.Status)),
             Button(PauseButtonId, "ServicesGeneralPause", ServicePropertiesStrings.Get("GeneralPause"), 127, 152, 57, 14, disabled: isRemoteReadOnly || !CanPause(data.Status)),
             Button(ResumeButtonId, "ServicesGeneralResume", ServicePropertiesStrings.Get("GeneralResume"), 189, 152, 56, 14, disabled: isRemoteReadOnly || !CanResume(data.Status)),
-            Control(ClassicControlKind.Label, -1, "ServicesGeneralStartHelp", ServicePropertiesStrings.Get("GeneralStartHelp"), 7, 173, 238, 16),
-            Control(ClassicControlKind.Label, 263, "ServicesGeneralStartParametersLabel", ServicePropertiesStrings.Get("GeneralStartParameters"), 7, 199, 72, 8),
-            Edit(225, "ServicesGeneralStartParameters", PlainControlName("GeneralStartParameters"), 79, 196, 166, 14, tabStop: true, disabled: isRemoteReadOnly),
+            Control(ClassicControlKind.Label, -1, "ServicesGeneralStartHelp", ServicePropertiesStrings.Get("GeneralStartHelp"), 7, 173, 238, 25, wrapText: true),
+            Control(ClassicControlKind.Label, 263, "ServicesGeneralStartParametersLabel", ServicePropertiesStrings.Get("GeneralStartParameters"), 7, 204, 72, 8),
+            Edit(225, "ServicesGeneralStartParameters", PlainControlName("GeneralStartParameters"), 79, 201, 166, 14, tabStop: true, disabled: isRemoteReadOnly),
         ])
     {
         FontFace = ClassicDialogMetrics.TemplateFontFace,
@@ -237,10 +237,12 @@ internal sealed class ServicePropertiesGeneralPage
         int cx,
         int cy,
         bool tabStop = false,
-        bool disabled = false) => new(kind, id, automationId, text, x, y, cx, cy)
+        bool disabled = false,
+        bool wrapText = false) => new(kind, id, automationId, text, x, y, cx, cy)
     {
         TabStop = tabStop,
         Disabled = disabled,
+        WrapText = wrapText,
     };
 
     private static ClassicControlDefinition Edit(

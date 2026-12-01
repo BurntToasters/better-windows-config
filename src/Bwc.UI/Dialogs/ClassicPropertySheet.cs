@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
+using Bwc.Core;
 
 namespace Bwc.UI.Dialogs;
 
@@ -11,7 +12,10 @@ public abstract class ClassicPropertySheet : ClassicDialog
 
     private readonly HashSet<int> _dirtyPages = [];
     private readonly Button _applyButton;
+    private readonly Button _okButton;
+    private readonly Button _cancelButton;
     private readonly int _pageCount;
+    private bool _isApplying;
 
     /// <summary>Creates a property sheet from a frame template and its ordered page templates.</summary>
     protected ClassicPropertySheet(ClassicPropertySheetDefinition definition)
@@ -25,8 +29,13 @@ public abstract class ClassicPropertySheet : ClassicDialog
         }
 
         _applyButton = RequireControl<Button>(ApplyButtonIdAutomationId(definition.FrameTemplate));
+        _okButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 1));
+        _cancelButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 2));
         _applyButton.IsEnabled = false;
     }
+
+    /// <summary>Prevents title-bar close while an asynchronous page commit is running.</summary>
+    protected override bool IsCloseAllowed() => !_isApplying;
 
     /// <summary>Returns whether the page has uncommitted changes.</summary>
     protected bool IsPageDirty(int pageIndex) => _dirtyPages.Contains(ValidatePageIndex(pageIndex));
@@ -50,6 +59,9 @@ public abstract class ClassicPropertySheet : ClassicDialog
     /// <summary>Commits one dirty page. Return false to keep the page dirty and leave the sheet open.</summary>
     protected virtual bool OnApplyPage(int pageIndex) => true;
 
+    /// <summary>Commits one dirty page without blocking the dialog dispatcher.</summary>
+    protected virtual Task<bool> OnApplyPageAsync(int pageIndex) => Task.FromResult(OnApplyPage(pageIndex));
+
     /// <summary>Runs after dirty pages have applied when the user invokes OK. Return false to keep the sheet open.</summary>
     protected virtual bool OnOk() => true;
 
@@ -59,14 +71,15 @@ public abstract class ClassicPropertySheet : ClassicDialog
     /// <summary>Routes the frame's OK, Cancel and Apply commands through the page hooks.</summary>
     protected override void OnCommand(int id, string automationId)
     {
+        if (_isApplying)
+        {
+            return;
+        }
+
         switch (id)
         {
             case 1:
-                if (ApplyDirtyPages() && OnOk())
-                {
-                    Accept();
-                }
-
+                _ = ApplyDirtyPagesAsync(closeAfterApply: true);
                 return;
             case 2:
                 if (OnCancel())
@@ -76,7 +89,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
 
                 return;
             case ApplyButtonId:
-                _ = ApplyDirtyPages();
+                _ = ApplyDirtyPagesAsync(closeAfterApply: false);
                 return;
             default:
                 base.OnCommand(id, automationId);
@@ -87,6 +100,11 @@ public abstract class ClassicPropertySheet : ClassicDialog
     /// <summary>Handles property-sheet page switching before the dialog's shared keyboard behavior.</summary>
     protected override bool OnDialogKey(VirtualKey key, bool control, bool shift)
     {
+        if (_isApplying && control && key is VirtualKey.Tab or VirtualKey.PageUp or VirtualKey.PageDown)
+        {
+            return true;
+        }
+
         if (!control || _pageCount < 2)
         {
             return false;
@@ -114,20 +132,50 @@ public abstract class ClassicPropertySheet : ClassicDialog
         return true;
     }
 
-    private bool ApplyDirtyPages()
+    private async Task ApplyDirtyPagesAsync(bool closeAfterApply)
     {
-        foreach (int pageIndex in _dirtyPages.Order().ToArray())
+        if (_isApplying)
         {
-            if (!OnApplyPage(pageIndex))
-            {
-                return false;
-            }
-
-            _dirtyPages.Remove(pageIndex);
+            return;
         }
 
-        _applyButton.IsEnabled = _dirtyPages.Count > 0;
-        return true;
+        _isApplying = true;
+        SetPagesEnabled(false);
+        _okButton.IsEnabled = false;
+        _cancelButton.IsEnabled = false;
+        _applyButton.IsEnabled = false;
+        bool accepted = false;
+        try
+        {
+            foreach (int pageIndex in _dirtyPages.Order().ToArray())
+            {
+                if (!await OnApplyPageAsync(pageIndex))
+                {
+                    return;
+                }
+
+                _dirtyPages.Remove(pageIndex);
+            }
+
+            accepted = closeAfterApply && OnOk();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Log.Warn($"A property sheet page apply failed ({exception.GetType().Name}).");
+        }
+        finally
+        {
+            _isApplying = false;
+            SetPagesEnabled(true);
+            _okButton.IsEnabled = true;
+            _cancelButton.IsEnabled = true;
+            _applyButton.IsEnabled = _dirtyPages.Count > 0;
+        }
+
+        if (accepted)
+        {
+            Accept();
+        }
     }
 
     private int ValidatePageIndex(int pageIndex)
@@ -188,4 +236,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
 
     private static string ApplyButtonIdAutomationId(ClassicDialogDefinition frame) =>
         frame.Controls.First(control => control.Kind == ClassicControlKind.Button && control.Id == ApplyButtonId).AutomationId;
+
+    private static string ButtonAutomationId(ClassicDialogDefinition frame, int id) =>
+        frame.Controls.First(control => control.Kind == ClassicControlKind.Button && control.Id == id).AutomationId;
 }

@@ -171,6 +171,10 @@ internal sealed class FakeScmBackend : IScmBackend
         {
             FakeScmService service = RequireService(serviceName);
             DemandServiceAccess(service, "ChangeServiceConfig");
+            if (service.Behavior.ConfigurationChangeMs > 0)
+            {
+                Thread.Sleep(service.Behavior.ConfigurationChangeMs);
+            }
             service.ApplyConfigurationChange(change);
             return 0;
         });
@@ -190,6 +194,15 @@ internal sealed class FakeScmBackend : IScmBackend
             DemandServiceAccess(service, "ChangeServiceFailureActions");
             service.SetRecoveryConfiguration(change);
             return 0;
+        }, new
+        {
+            actions = change.Actions.Select(action => new
+            {
+                kind = action.Kind.ToString(),
+                delayMilliseconds = action.Delay.Ticks / TimeSpan.TicksPerMillisecond,
+            }).ToArray(),
+            resetPeriodMilliseconds = change.ResetPeriod.Ticks / TimeSpan.TicksPerMillisecond,
+            runActionsOnNonCrashFailures = change.RunActionsOnNonCrashFailures,
         });
     }
 
@@ -281,12 +294,13 @@ internal sealed class FakeScmBackend : IScmBackend
         string operation,
         string? serviceName,
         CancellationToken cancellationToken,
-        Func<T> action)
+        Func<T> action,
+        object? recoveryProjection = null)
     {
         lock (_operationSync)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _journal.Append(operation, _computerName, serviceName);
+            _journal.Append(operation, _computerName, serviceName, recoveryProjection);
             cancellationToken.ThrowIfCancellationRequested();
             if (!_targetAvailable)
             {

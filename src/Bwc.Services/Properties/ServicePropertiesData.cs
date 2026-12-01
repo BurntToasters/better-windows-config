@@ -16,7 +16,9 @@ internal sealed record ServicePropertiesData(
     ServiceConfigurationRecord? Configuration,
     ServiceStatusRecord? Status,
     ScmException? ConfigurationError,
-    ScmException? StatusError)
+    ScmException? StatusError,
+    ServiceRecoveryConfiguration? RecoveryConfiguration,
+    ScmException? RecoveryError)
 {
     internal static Task<ServicePropertiesData> ReadAsync(
         ServicePropertiesTarget target,
@@ -40,6 +42,8 @@ internal sealed record ServicePropertiesData(
             ServiceStatusRecord? status = null;
             ScmException? configurationError = null;
             ScmException? statusError = null;
+            ServiceRecoveryConfiguration? recoveryConfiguration = null;
+            ScmException? recoveryError = null;
             try
             {
                 configuration = manager.GetConfiguration(service.ServiceName, cancellationToken);
@@ -58,7 +62,23 @@ internal sealed record ServicePropertiesData(
                 statusError = exception;
             }
 
-            return new ServicePropertiesData(service, configuration, status, configurationError, statusError);
+            try
+            {
+                recoveryConfiguration = manager.GetRecoveryConfiguration(service.ServiceName, cancellationToken);
+            }
+            catch (ScmException exception)
+            {
+                recoveryError = exception;
+            }
+
+            return new ServicePropertiesData(
+                service,
+                configuration,
+                status,
+                configurationError,
+                statusError,
+                recoveryConfiguration,
+                recoveryError);
         }, cancellationToken);
     }
 

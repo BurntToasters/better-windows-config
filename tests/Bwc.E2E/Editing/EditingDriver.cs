@@ -129,14 +129,130 @@ internal sealed class EditingDriver : IDisposable
             callerFile: callerFile,
             callerLine: callerLine);
 
+    internal string FocusedAutomationId()
+    {
+        try
+        {
+            return _automation.FocusedElement()?.AutomationId ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    internal bool HasKeyboardFocus(string automationId)
+    {
+        try
+        {
+            return WaitForElement(automationId, TimeSpan.FromMilliseconds(100))?
+                .Properties.HasKeyboardFocus.ValueOrDefault == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     internal bool IsForegroundOwnedDialog()
     {
         IntPtr foreground = Win32.GetForegroundWindow();
-        return FindElement("DialogRoot") is not null
-            && foreground != IntPtr.Zero
-            && foreground != _session.MainHwnd
-            && Win32.ProcessIdOf(foreground) == unchecked((uint)_session.ProcessId)
-            && Win32.HasOwner(foreground, _session.MainHwnd);
+        IntPtr dialogWindow = Win32.RootWindowOf(foreground);
+        return dialogWindow != IntPtr.Zero
+            && dialogWindow != _session.MainHwnd
+            && Win32.ProcessIdOf(dialogWindow) == unchecked((uint)_session.ProcessId)
+            && Win32.HasOwner(dialogWindow, _session.MainHwnd)
+            && FindElementInWindow(dialogWindow, "DialogRoot") is not null;
+    }
+
+    internal bool IsForegroundDialogOwnedByElement(string ownerAutomationId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(ownerAutomationId);
+        IntPtr foreground = Win32.GetForegroundWindow();
+        IntPtr dialogWindow = Win32.RootWindowOf(foreground);
+        IntPtr owner = Win32.GetWindow(dialogWindow, Win32.GvOwner);
+        return dialogWindow != IntPtr.Zero
+            && owner != IntPtr.Zero
+            && dialogWindow != _session.MainHwnd
+            && owner != _session.MainHwnd
+            && Win32.ProcessIdOf(dialogWindow) == unchecked((uint)_session.ProcessId)
+            && Win32.ProcessIdOf(owner) == unchecked((uint)_session.ProcessId)
+            && FindElementInWindow(dialogWindow, "DialogRoot") is not null
+            && FindElementInWindow(owner, ownerAutomationId) is not null;
+    }
+
+    internal string DescribeWindow(IntPtr hwnd, params string[] automationIds)
+    {
+        IntPtr dialogWindow = Win32.RootWindowOf(hwnd);
+        uint processId = Win32.ProcessIdOf(dialogWindow);
+        IntPtr owner = Win32.GetWindow(dialogWindow, Win32.GvOwner);
+        string ids = string.Join(",", automationIds.Select(id => $"{id}={FindElementInWindow(dialogWindow, id) is not null}"));
+        return $"foreground=0x{hwnd.ToInt64():X} '{Win32.TitleOf(hwnd)}' class='{Win32.ClassNameOf(hwnd)}', "
+            + $"root=0x{dialogWindow.ToInt64():X} visible={Win32.IsVisible(dialogWindow)}, enabled={Win32.IsWindowEnabled(dialogWindow)}, "
+            + $"title='{Win32.TitleOf(dialogWindow)}', class='{Win32.ClassNameOf(dialogWindow)}', pid={processId}, "
+            + $"owner=0x{owner.ToInt64():X} '{Win32.TitleOf(owner)}', ids=[{ids}]";
+    }
+
+    internal string DescribeProcessWindows(params string[] automationIds)
+    {
+        AutomationElement[] windows = ProcessWindows.Of(_automation, _session.ProcessId);
+        return string.Join("; ", windows.Select(window =>
+        {
+            IntPtr hwnd = (IntPtr)window.Properties.NativeWindowHandle.ValueOrDefault;
+            string ids = string.Join(",", automationIds.Select(id => $"{id}={FindElementInWindow(hwnd, id) is not null}"));
+            return $"0x{hwnd.ToInt64():X} '{Win32.TitleOf(hwnd)}' class='{Win32.ClassNameOf(hwnd)}' owner=0x{Win32.GetWindow(hwnd, Win32.GvOwner).ToInt64():X} [{ids}]";
+        }));
+    }
+
+    internal AutomationElement? FindElementInWindow(IntPtr hwnd, string automationId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(automationId);
+        IntPtr dialogWindow = Win32.RootWindowOf(hwnd);
+        if (!Win32.IsWindow(dialogWindow) || Win32.ProcessIdOf(dialogWindow) != unchecked((uint)_session.ProcessId))
+        {
+            return null;
+        }
+
+        try
+        {
+            return _automation.FromHandle(dialogWindow).FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    internal bool InvokeInWindow(IntPtr hwnd, string automationId)
+    {
+        AutomationElement? element = FindElementInWindow(hwnd, automationId);
+        if (element is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (element.Patterns.Invoke.IsSupported)
+            {
+                InvokePattern(element);
+                return true;
+            }
+        }
+        catch (Exception)
+        {
+            // Click this window's button below; never search another app window for the same id.
+        }
+
+        try
+        {
+            element.Click();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     internal AutomationElement? WaitForElement(

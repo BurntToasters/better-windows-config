@@ -187,22 +187,36 @@ internal sealed class ServicesSandbox
             return [];
         }
 
-        var calls = new List<ServicesJournalCall>();
-        foreach (string line in File.ReadLines(JournalPath).Where(line => !string.IsNullOrWhiteSpace(line)))
+        for (int attempt = 0; ; attempt++)
         {
-            using JsonDocument document = JsonDocument.Parse(line);
-            JsonElement entry = document.RootElement;
-            calls.Add(new ServicesJournalCall(
-                entry.GetProperty("operation").GetString() ?? string.Empty,
-                entry.TryGetProperty("computerName", out JsonElement computer) && computer.ValueKind == JsonValueKind.String
-                    ? computer.GetString()
-                    : null,
-                entry.TryGetProperty("serviceName", out JsonElement service) && service.ValueKind == JsonValueKind.String
-                    ? service.GetString()
-                    : null));
-        }
+            try
+            {
+                using var stream = new FileStream(JournalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                string contents = reader.ReadToEnd();
+                int completeLength = contents.LastIndexOf('\n') + 1;
+                var calls = new List<ServicesJournalCall>();
+                foreach (string line in contents[..completeLength].Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    using JsonDocument document = JsonDocument.Parse(line);
+                    JsonElement entry = document.RootElement;
+                    calls.Add(new ServicesJournalCall(
+                        entry.GetProperty("operation").GetString() ?? string.Empty,
+                        entry.TryGetProperty("computerName", out JsonElement computer) && computer.ValueKind == JsonValueKind.String
+                            ? computer.GetString()
+                            : null,
+                        entry.TryGetProperty("serviceName", out JsonElement service) && service.ValueKind == JsonValueKind.String
+                            ? service.GetString()
+                            : null));
+                }
 
-        return calls;
+                return calls;
+            }
+            catch (IOException) when (attempt < 5)
+            {
+                Thread.Sleep(20);
+            }
+        }
     }
 
     internal IReadOnlyList<string> JournalOperations() => JournalCalls().Select(call => call.Operation).ToArray();

@@ -194,6 +194,11 @@ public class ClassicDialog : ModalDialogWindow
         set => SetActivePage(value);
     }
 
+    /// <summary>Runs after a property-sheet page becomes active.</summary>
+    protected virtual void OnActivePageChanged(int pageIndex)
+    {
+    }
+
     /// <summary>Adds a page with its own control, mnemonic, order, and radio-button scope.</summary>
     protected void AddPage(ClassicDialogDefinition template, int xDlu, int yDlu, string title)
     {
@@ -247,6 +252,20 @@ public class ClassicDialog : ModalDialogWindow
         if (_activePageIndex < 0)
         {
             _activePageIndex = 0;
+        }
+    }
+
+    /// <summary>Enables or disables every page and the tab strip while a sheet applies changes.</summary>
+    protected void SetPagesEnabled(bool enabled)
+    {
+        if (_tabStrip is not null)
+        {
+            _tabStrip.IsEnabled = enabled;
+        }
+
+        foreach (ClassicDialogPage page in _pages)
+        {
+            page.Surface.SetControlsEnabled(enabled);
         }
     }
 
@@ -760,6 +779,8 @@ public class ClassicDialog : ModalDialogWindow
         {
             _tabStrip.SelectedIndex = index;
         }
+
+        OnActivePageChanged(index);
 
         if (_root.XamlRoot is not null)
         {

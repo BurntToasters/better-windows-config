@@ -22,7 +22,7 @@ internal sealed class FakeScmJournal
 
     public bool Enabled { get; set; }
 
-    public void Append(string operation, string? computerName, string? serviceName)
+    public void Append(string operation, string? computerName, string? serviceName, object? recoveryProjection = null)
     {
         if (!Enabled)
         {
@@ -41,6 +41,7 @@ internal sealed class FakeScmJournal
             operation,
             computerName,
             serviceName,
+            recoveryProjection,
         });
         lock (_sync)
         {

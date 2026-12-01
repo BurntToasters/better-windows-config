@@ -49,140 +49,168 @@ public sealed partial class ServicesRootView
             return null;
         }
 
-        UpdateCommandStates();
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
-        ClassicProgressDialog? progress = null;
-        Task<bool>? progressCompletion = null;
-        string? errorText = null;
-        string? errorAutomationId = "ServicesOperationErrorText";
-        bool canceled = false;
-        bool declined = false;
-        var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ServiceStatusRecord? resultingStatus = null;
+        bool operationStateReleased = false;
         try
         {
-            ServiceRowState current = await Task.Run(() => ReadOneService(service, CancellationToken.None));
-            if (!CanRun(command, Capabilities(current)))
+            UpdateCommandStates();
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+            ClassicProgressDialog? progress = null;
+            Task<bool>? progressCompletion = null;
+            string? errorText = null;
+            string? errorAutomationId = "ServicesOperationErrorText";
+            bool canceled = false;
+            bool declined = false;
+            var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
             {
-                errorText = ServicesStrings.Controls("ServicesCommandUnavailable");
-            }
-            else
-            {
-                IReadOnlyList<ServiceRecord> stopPlan = [];
-                if (command is ServiceCommand.Stop or ServiceCommand.Restart)
+                ServiceRowState current = await Task.Run(() => ReadOneService(service, CancellationToken.None));
+                if (!CanRun(command, Capabilities(current)))
                 {
-                    StopPlanResult graph = await Task.Run(() => BuildStopPlan(current.Record, CancellationToken.None));
-                    if (graph.Cycle)
+                    errorText = ServicesStrings.Controls("ServicesCommandUnavailable");
+                }
+                else
+                {
+                    IReadOnlyList<ServiceRecord> stopPlan = [];
+                    if (command is ServiceCommand.Stop or ServiceCommand.Restart)
                     {
-                        errorText = ServicesStrings.Controls("ServicesDependencyCycleMessage");
-                        errorAutomationId = "ServicesDependencyCycleText";
-                    }
-                    else if (graph.Error is { } graphError)
-                    {
-                        errorText = graphError;
-                    }
-                    else
-                    {
-                        stopPlan = graph.Ordered;
-                        bool confirmed = stopPlan.Count <= 1
-                            || (command == ServiceCommand.Restart
-                                ? await ConfirmDependentRestartsAsync(owner, stopPlan, current.Record.ServiceName)
-                                : await ConfirmDependentStopsAsync(owner, stopPlan, current.Record.ServiceName));
-                        if (!confirmed)
+                        StopPlanResult graph = await Task.Run(() => BuildStopPlan(current.Record, CancellationToken.None));
+                        if (graph.Cycle)
                         {
-                            declined = true;
+                            errorText = ServicesStrings.Controls("ServicesDependencyCycleMessage");
+                            errorAutomationId = "ServicesDependencyCycleText";
+                        }
+                        else if (graph.Error is { } graphError)
+                        {
+                            errorText = graphError;
+                        }
+                        else
+                        {
+                            stopPlan = graph.Ordered;
+                            bool confirmed = stopPlan.Count <= 1
+                                || (command == ServiceCommand.Restart
+                                    ? await ConfirmDependentRestartsAsync(owner, stopPlan, current.Record.ServiceName)
+                                    : await ConfirmDependentStopsAsync(owner, stopPlan, current.Record.ServiceName));
+                            if (!confirmed)
+                            {
+                                declined = true;
+                            }
+                        }
+                    }
+
+                    if (errorText is null && !declined)
+                    {
+                        progress = new ClassicProgressDialog(
+                            ServicesStrings.Controls("ServicesProgressCaption"),
+                            ServicesStrings.Controls("ServicesProgressTitle"),
+                            ServicesStrings.Controls("ServicesProgressCancel"),
+                            cancellation.Cancel);
+                        progressCompletion = progress.ShowAsync(owner);
+                        OperationOutcome outcome = await Task.Run(
+                            () => ExecuteServiceCommand(current, command, stopPlan, cancellation.Token, attempted, status =>
+                                _ = DispatcherQueue.TryEnqueue(() => progress.SetIndeterminate(status)), startParameters));
+                        canceled = outcome.Canceled;
+                        errorText = outcome.ErrorText;
+                        if (canceled)
+                        {
+                            errorText = command == ServiceCommand.Restart && stopPlan.Count > 1
+                                ? ServicesStrings.Controls("ServicesRestartCanceledPartial")
+                                : ServicesStrings.Controls("ServicesOperationCanceled");
+                            errorAutomationId = "ServicesOperationErrorText";
                         }
                     }
                 }
-
-                if (errorText is null && !declined)
+            }
+            catch (ScmException exception)
+            {
+                errorText = FormatScmError(exception);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                canceled = true;
+                errorText = ServicesStrings.Controls("ServicesOperationCanceled");
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Log.Warn("Service command failed: " + exception.Message);
+                errorText = exception.Message;
+            }
+            finally
+            {
+                progress?.CompleteFromHost();
+                if (progressCompletion is not null)
                 {
-                    progress = new ClassicProgressDialog(
-                        ServicesStrings.Controls("ServicesProgressCaption"),
-                        ServicesStrings.Controls("ServicesProgressTitle"),
-                        ServicesStrings.Controls("ServicesProgressCancel"),
-                        cancellation.Cancel);
-                    progressCompletion = progress.ShowAsync(owner);
-                    OperationOutcome outcome = await Task.Run(
-                        () => ExecuteServiceCommand(current, command, stopPlan, cancellation.Token, attempted, status =>
-                            _ = DispatcherQueue.TryEnqueue(() => progress.SetIndeterminate(status)), startParameters));
-                    canceled = outcome.Canceled;
-                    errorText = outcome.ErrorText;
-                    if (canceled)
+                    try
                     {
-                        errorText = command == ServiceCommand.Restart && stopPlan.Count > 1
-                            ? ServicesStrings.Controls("ServicesRestartCanceledPartial")
-                            : ServicesStrings.Controls("ServicesOperationCanceled");
-                        errorAutomationId = "ServicesOperationErrorText";
+                        _ = await progressCompletion;
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        Log.Warn("Service progress dialog closed unexpectedly: " + exception.Message);
+                    }
+                }
+
+            }
+
+            if (errorText is not null && !_closed)
+            {
+                await ShowMessageAsync(owner, errorText, errorAutomationId, ClassicMessageIcon.Error);
+            }
+
+            if (!ownsModalReservation && !_closed)
+            {
+                try
+                {
+                    resultingStatus = await Task.Run(() => _serviceManager.GetStatus(service.ServiceName));
+                }
+                catch (ScmException exception)
+                {
+                    resultingStatus = null;
+                    if (errorText is null)
+                    {
+                        await ShowMessageAsync(owner, FormatScmError(exception), "ServicesOperationErrorText", ClassicMessageIcon.Error);
+                    }
+                }
+            }
+
+            _ = _busyServices.Remove(service.ServiceName);
+            if (ownsModalReservation)
+            {
+                _ = _modalSlot.Release();
+            }
+
+            UpdateCommandStates();
+            operationStateReleased = true;
+            if (ownsModalReservation && !_closed && !declined)
+            {
+                await RefreshServicesAsync();
+            }
+
+            return resultingStatus;
+        }
+        finally
+        {
+            if (!operationStateReleased)
+            {
+                _ = _busyServices.Remove(service.ServiceName);
+                if (ownsModalReservation)
+                {
+                    _ = _modalSlot.Release();
+                }
+
+                if (!_closed)
+                {
+                    try
+                    {
+                        UpdateCommandStates();
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        Log.Warn($"Service command state could not be refreshed during cleanup ({exception.GetType().Name}).");
                     }
                 }
             }
         }
-        catch (ScmException exception)
-        {
-            errorText = FormatScmError(exception);
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            canceled = true;
-            errorText = ServicesStrings.Controls("ServicesOperationCanceled");
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            Log.Warn("Service command failed: " + exception.Message);
-            errorText = exception.Message;
-        }
-        finally
-        {
-            progress?.CompleteFromHost();
-            if (progressCompletion is not null)
-            {
-                try
-                {
-                    _ = await progressCompletion;
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    Log.Warn("Service progress dialog closed unexpectedly: " + exception.Message);
-                }
-            }
-
-        }
-
-        if (errorText is not null && !_closed)
-        {
-            await ShowMessageAsync(owner, errorText, errorAutomationId, ClassicMessageIcon.Error);
-        }
-
-        if (!ownsModalReservation && !_closed)
-        {
-            try
-            {
-                resultingStatus = await Task.Run(() => _serviceManager.GetStatus(service.ServiceName));
-            }
-            catch (ScmException exception)
-            {
-                resultingStatus = null;
-                if (errorText is null)
-                {
-                    await ShowMessageAsync(owner, FormatScmError(exception), "ServicesOperationErrorText", ClassicMessageIcon.Error);
-                }
-            }
-        }
-
-        _ = _busyServices.Remove(service.ServiceName);
-        if (ownsModalReservation)
-        {
-            _ = _modalSlot.Release();
-        }
-
-        UpdateCommandStates();
-        if (ownsModalReservation && !_closed && !declined)
-        {
-            await RefreshServicesAsync();
-        }
-
-        return resultingStatus;
     }
 
     private ServiceRowState ReadOneService(ServiceRecord original, CancellationToken cancellationToken)

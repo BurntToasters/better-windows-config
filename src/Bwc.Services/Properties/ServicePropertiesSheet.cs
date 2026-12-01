@@ -20,6 +20,9 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
     private readonly ServicePropertiesTarget _target;
     private readonly ServicePropertiesActionRunner _actionRunner;
     private readonly ServicePropertiesGeneralPage _general;
+    private readonly ServicePropertiesLogOnPage _logOn;
+    private readonly ServicePropertiesRecoveryPage _recovery;
+    private readonly ServicePropertiesDependenciesPage _dependencies;
     private readonly bool _isRemoteReadOnly;
     private bool _isActionRunning;
 
@@ -37,13 +40,25 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             throw new ArgumentException("The Properties target's read-only state must match its computer name.", nameof(target));
         }
 
+        if (!string.Equals(data.Service.ServiceName, _target.Service.ServiceName, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("The Properties data must match the captured service identity.", nameof(data));
+        }
+
         _isRemoteReadOnly = _target.IsRemoteReadOnly;
         _general = new ServicePropertiesGeneralPage(this, data, _isRemoteReadOnly);
+        _logOn = new ServicePropertiesLogOnPage(this, data, _isRemoteReadOnly);
+        _recovery = new ServicePropertiesRecoveryPage(this, data, _isRemoteReadOnly);
+        _dependencies = new ServicePropertiesDependenciesPage(this, _target.Manager, data);
     }
 
     internal bool IsActionRunning => _isActionRunning;
 
     internal bool IsRemoteReadOnly => _isRemoteReadOnly;
+
+    internal IServiceManager ServiceManager => _target.Manager;
+
+    internal nint WindowHandle => WindowNative.GetWindowHandle(this);
 
     internal T RequireSheetControl<T>(string automationId)
         where T : class =>
@@ -51,11 +66,25 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
 
     internal void OnStartupTypeChanged() => SetPageDirty(0, _general.HasStartupChange);
 
-    protected override bool OnApplyPage(int pageIndex)
+    internal void OnLogOnChanged() => SetPageDirty(1, _logOn.HasChanges);
+
+    internal void OnRecoveryChanged() => SetPageDirty(2, _recovery.HasChanges);
+
+    protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
         if (_isRemoteReadOnly)
         {
             return false;
+        }
+
+        if (pageIndex == 1)
+        {
+            return await _logOn.ApplyAsync();
+        }
+
+        if (pageIndex == 2)
+        {
+            return await _recovery.ApplyAsync();
         }
 
         if (pageIndex != 0 || !_general.HasStartupChange)
@@ -66,29 +95,28 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         ServiceStartupChoice? choice = _general.SelectedChoice;
         if (choice is null || choice.DelayedStart && choice.Mode != ServiceStartMode.Automatic)
         {
-            ShowScmErrorAsync(ServicePropertiesStrings.Get("InvalidStartupSelection"))
-                .Forget("Services startup validation message");
+            await ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("InvalidStartupSelection"), "ServicesPropertiesErrorText");
             return false;
         }
 
         try
         {
             var change = new ServiceConfigurationChange(choice.Mode, choice.DelayedStart);
-            Task.Run(() => _target.Manager.ChangeConfiguration(_target.Service.ServiceName, change)).GetAwaiter().GetResult();
-            ServiceConfigurationRecord current = Task.Run(() => _target.Manager.GetConfiguration(_target.Service.ServiceName)).GetAwaiter().GetResult();
-            _general.UpdateConfiguration(current);
+            ServiceConfigurationRecord current = _general.Configuration
+                ?? throw new InvalidOperationException("The service configuration was unavailable during Apply.");
+            await Task.Run(() => _target.Manager.ChangeConfiguration(_target.Service.ServiceName, change));
+            _general.UpdateConfiguration(current with { StartMode = choice.Mode, DelayedStart = choice.DelayedStart });
             return true;
         }
         catch (ScmException exception)
         {
-            ShowScmErrorAsync(ServicePropertiesData.ErrorText(exception)).Forget("Services startup apply error");
+            await ShowPropertiesMessageAsync(ServicePropertiesData.ErrorText(exception), "ServicesPropertiesErrorText");
             return false;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Bwc.Core.Log.Warn($"Services startup configuration failed ({exception.GetType().Name}).");
-            ShowScmErrorAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"))
-                .Forget("Services startup apply failure");
+            await ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
     }
@@ -123,6 +151,18 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
     }
 
+    protected override void OnActivePageChanged(int pageIndex)
+    {
+        if (pageIndex == 3)
+        {
+            _dependencies.Activate();
+        }
+        else
+        {
+            _dependencies.Deactivate();
+        }
+    }
+
     private static ClassicPropertySheetDefinition Definition(ServicePropertiesData data, bool isRemoteReadOnly)
     {
         ArgumentNullException.ThrowIfNull(data);
@@ -146,6 +186,21 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             [new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabGeneral"),
                 ServicePropertiesGeneralPage.Template(data, isRemoteReadOnly),
+                6,
+                18),
+            new ClassicPropertySheetPageDefinition(
+                ServicePropertiesStrings.Get("PropertiesTabLogOn"),
+                ServicePropertiesLogOnPage.Template(data, isRemoteReadOnly),
+                6,
+                18),
+            new ClassicPropertySheetPageDefinition(
+                ServicePropertiesStrings.Get("PropertiesTabRecovery"),
+                ServicePropertiesRecoveryPage.Template(data, isRemoteReadOnly),
+                6,
+                18),
+            new ClassicPropertySheetPageDefinition(
+                ServicePropertiesStrings.Get("PropertiesTabDependencies"),
+                ServicePropertiesDependenciesPage.Template(data),
                 6,
                 18)]);
     }
@@ -185,16 +240,19 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
     }
 
-    private async Task ShowScmErrorAsync(string message)
+    private Task ShowScmErrorAsync(string message) =>
+        ShowPropertiesMessageAsync(message, "ServicesPropertiesErrorText");
+
+    internal async Task ShowPropertiesMessageAsync(string message, string automationId, bool isError = true)
     {
         var dialog = new ClassicMessageBox(
             ServicePropertiesStrings.Get("ActionErrorCaption"),
-            ServicePropertiesStrings.Format("ActionErrorFormat", message),
-            ClassicMessageIcon.Error,
+            isError ? ServicePropertiesStrings.Format("ActionErrorFormat", message) : message,
+            isError ? ClassicMessageIcon.Error : ClassicMessageIcon.Information,
             ClassicMessageButtons.Ok,
-            textAutomationId: "ServicesPropertiesErrorText",
+            textAutomationId: automationId,
             selectableText: true);
-        _ = await dialog.ShowAsync(WindowNative.GetWindowHandle(this));
+        _ = await dialog.ShowAsync(WindowHandle);
     }
 
     private static IReadOnlyList<string> ParseStartParameters(string parameters)

@@ -113,6 +113,7 @@ internal static class ClassicControlFactory
         {
             case ClassicControlKind.Label:
                 textView = TextFor(RequireText(mnemonic, definition), font, styles, "BwcClassicLabelStyle");
+                textView.TextWrapping = definition.WrapText ? TextWrapping.Wrap : TextWrapping.NoWrap;
                 element = definition.Disabled ? new ClassicDisabledText(textView) : textView;
                 break;
 

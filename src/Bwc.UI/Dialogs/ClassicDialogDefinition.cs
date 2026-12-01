@@ -105,6 +105,9 @@ public sealed record ClassicControlDefinition(
     /// <summary>True for a multi-line edit (ES_MULTILINE). Enter inserts a line break.</summary>
     public bool Multiline { get; init; }
 
+    /// <summary>True when a label wraps its text within the template rectangle.</summary>
+    public bool WrapText { get; init; }
+
     /// <summary>True for the default push button (BS_DEFPUSHBUTTON). Enter invokes it.</summary>
     public bool IsDefault { get; init; }
 

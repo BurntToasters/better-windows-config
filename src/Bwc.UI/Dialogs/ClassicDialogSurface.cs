@@ -20,6 +20,7 @@ internal sealed class ClassicDialogSurface : Canvas
     private readonly ClassicFontSpec _font;
     private readonly string _radioGroup;
     private readonly Action<int, string> _onCommand;
+    private Dictionary<Control, bool>? _enabledStates;
 
     internal ClassicDialogSurface(
         ResourceDictionary styles,
@@ -40,6 +41,41 @@ internal sealed class ClassicDialogSurface : Canvas
 
     /// <summary>Controls in their template order.</summary>
     internal IReadOnlyList<ClassicHostedControl> Controls => _controls;
+
+    internal void SetControlsEnabled(bool enabled)
+    {
+        if (!enabled)
+        {
+            if (_enabledStates is not null)
+            {
+                return;
+            }
+
+            _enabledStates = new Dictionary<Control, bool>();
+            foreach (ClassicHostedControl hosted in _controls)
+            {
+                if (hosted.Element is Control control)
+                {
+                    _enabledStates.Add(control, control.IsEnabled);
+                    control.IsEnabled = false;
+                }
+            }
+
+            return;
+        }
+
+        if (_enabledStates is null)
+        {
+            return;
+        }
+
+        foreach ((Control control, bool wasEnabled) in _enabledStates)
+        {
+            control.IsEnabled = wasEnabled;
+        }
+
+        _enabledStates = null;
+    }
 
     internal bool ContainsAutomationId(string automationId) => _byAutomationId.ContainsKey(automationId);
 

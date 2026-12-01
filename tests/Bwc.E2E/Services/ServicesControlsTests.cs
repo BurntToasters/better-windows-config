@@ -83,6 +83,18 @@ public sealed class ServicesControlsTests
                 "services.controls.failed-start-state",
                 errorDismissed && failedStartStillStopped,
                 $"The refusal closes without success and the row remains Stopped; status='{run.CellTextFor(failureService, 2)}'.");
+
+            bool failedServiceSelected = failedStartStillStopped && run.SelectService(failureService);
+            bool propertiesOpenedAfterFailure = failedServiceSelected
+                && run.InvokeToolbar("Properties")
+                && driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(10)) is not null;
+            bool propertiesClosedAfterFailure = propertiesOpenedAfterFailure
+                && driver.Invoke("ServicesPropertySheetCancel")
+                && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "services.controls.failed-start-releases-modal",
+                propertiesOpenedAfterFailure && propertiesClosedAfterFailure,
+                $"After dismissing the failed root Start, Properties opens for that same service and closes; opened={propertiesOpenedAfterFailure}, closed={propertiesClosedAfterFailure}.");
         }
 
         IReadOnlyList<ServicesJournalCall> calls = sandbox.JournalCalls();
