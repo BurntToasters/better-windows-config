@@ -19,7 +19,11 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 
 ## Changes in `v0.2.3:`
 
-- **Registry Editor:** The permissions propagation tests now prove that a DACL change continues past a child key that refuses it.
+- **Dark theme:** Title bars of the main windows, dialogs, message boxes, and the Hub now follow the dark palette.
+- **Accessibility:** Rows, headers, menu and status bars, tabs, and classic dialogs grow with the Windows Text size setting instead of clipping text. The Registry Editor menu bar, address suggestions, and the Import and Remote computer lists now have screen reader names.
+- **Hub:** Update and About text wraps at a readable width instead of stretching the dialog across the screen.
+- **Release:** `release-draft.js --discard-draft --apply` removes an unpublished draft and its local inventory, so a stable release whose files changed can be drafted again.
+- **Internal:** One list of tools drives the build scripts and is checked against the catalog, installer, and test harness; the tool heads share startup, window placement, the About box, and the string loader. The permissions propagation tests now prove that a DACL change continues past a child key that refuses it.
 
 ## Changes in `v0.2.2:`
 
