@@ -74,6 +74,7 @@ The 0.3.0 development branch adds **Services**, with `services.msc` as its refer
       <b>Services</b> (0.3.0 development branch)<br />
       Browse local Windows services in Extended or Standard view. Select a service to see
       its description and available Start, Stop, Pause, Resume, and Restart commands.
+      Choose <b>Action → Connect to Another Computer</b> to browse a remote service list read-only.
       See the <a href="docs/parity/services-audit.md">parity audit</a> for verification details.
     </td>
   </tr>
