@@ -37,7 +37,8 @@ The live Services capture is a separate tool and is not invoked by this run.
 - `services-resource-index.json` is the only tracked output. It contains resource type names, ids, counts, and
   identifier-like names only; it omits source paths, versions, hashes, labels, menu text, dialog text, and strings.
 - The index is built from resource ids, counts, types, and identifier-like names, not from title, label, menu, or
-  string values in the dump model.
+  string values in the dump model. It is the only tracked output of the resource dumper; the separate string-parity
+  report contains qualified ids, statuses, counts, and source metadata without resource text.
 
 ## 5. Index formatting or tool selection changes existing output
 
@@ -47,3 +48,25 @@ The live Services capture is a separate tool and is not invoked by this run.
   run writes only within its own output directory.
 - The Services tool has a separate run record and explicit `--tool services` selection. Missing or unknown arguments
   fail before any Microsoft source file is read.
+
+## 6. String parity uses the wrong module or source
+
+- The Services string key includes the module name as well as its numeric id. Equal numeric ids in different DLLs
+  remain separate records, sorted by module and then id.
+- Only the Services app/library, its shared console and dialog controls, their English `.resw` files, and shared
+  console/control English resources contribute BWC strings. Regedit, gpedit, tests, and unrelated UI code do not.
+- A `BWC_E2E` branch is not shipping evidence. The scanner excludes those regions while preserving the corresponding
+  shipping `#else` branch, including when the conditional is nested inside a mixed shipping file. The ship configuration
+  is Release/x64 with `BwcFlavor=ship`; MSBuild reports `TRACE;RELEASE`, with neither `BWC_E2E` nor `DEBUG` defined.
+  Negated guards, `#elif`, `#else`, and nested branches are evaluated against that symbol set. If an expression names
+  an unknown symbol or uses unsupported syntax, every arm of that conditional is excluded from string evidence.
+- The explicit shared dialog source list is checked against the repository files, including `ClassicPropertySheet.cs`
+  and `ClassicPropertySheetDefinition.cs`; a missing file cannot remain in the reported source metadata unnoticed.
+- The fixture self-test exercises module collisions, default all-tools invocation, E2E-only literals, nested and negated
+  guards, `#elif`/`#else`, Release-only `DEBUG` handling, an unknown-symbol branch, unrelated product sources, malformed
+  and empty dumps, absent-dump skip preservation, and stable output. It runs the real command-line entry point against a
+  synthetic temporary repository and leaves a JSON result under `artifacts/oracle/string-parity-selftest.json`.
+- Malformed JSON, a missing module array, or an empty Services RT_STRING set fails before output is replaced. An
+  absent optional dump keeps the existing skip behavior and does not touch an existing report.
+- The tracked Services parity file contains qualified numeric ids, statuses, counts, and source metadata only. No raw
+  Microsoft string text or content-derived parity claims are recorded.
