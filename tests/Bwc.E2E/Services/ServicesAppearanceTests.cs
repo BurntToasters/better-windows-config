@@ -194,7 +194,7 @@ public sealed class ServicesAppearanceTests
 
         if (page.Id == "dependencies")
         {
-            CheckDependencyTreeSurfaces(run, driver, variant, checkId, windowHandle, screenshotPath);
+            CheckDependencyTreeSurfaces(run, driver, variant, checkId, windowHandle);
         }
         else
         {
@@ -207,13 +207,68 @@ public sealed class ServicesAppearanceTests
         EditingDriver driver,
         AppearanceVariant variant,
         string checkId,
-        IntPtr windowHandle,
-        string screenshotPath)
+        IntPtr windowHandle)
     {
+        const string cancelId = "ServicesPropertySheetCancel";
+        const string prerequisitesId = "ServicesDependenciesPrerequisites";
+        const string dependentsId = "ServicesDependenciesDependents";
+        bool ownedBeforeFocus = IsForegroundSheet(driver, windowHandle);
+        AutomationElement? cancel = driver.WaitForElement(cancelId, TimeSpan.FromSeconds(1));
+        bool focusRequested = false;
+        if (ownedBeforeFocus && cancel is not null)
+        {
+            try
+            {
+                cancel.Focus();
+                focusRequested = true;
+            }
+            catch (Exception)
+            {
+                // Record the failed focus proof below; do not click or invoke Cancel.
+            }
+        }
+
+        bool focusedSafeCancel = focusRequested && ControlTestSupport.WaitUntil(
+            () => driver.HasKeyboardFocus(cancelId)
+                && !driver.HasKeyboardFocus(prerequisitesId)
+                && !driver.HasKeyboardFocus(dependentsId),
+            TimeSpan.FromSeconds(2));
+        AutomationElement? dependenciesTab = driver.WaitForElement("ClassicDialogTab_3", TimeSpan.FromSeconds(1));
+        bool dependenciesStillSelected = dependenciesTab?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true
+            && string.Equals(dependenciesTab.Name, "Dependencies", StringComparison.Ordinal);
+        bool ownedAfterFocus = IsForegroundSheet(driver, windowHandle);
+        string unfocusedScreenshotPath = string.Empty;
+        string captureError = string.Empty;
+        if (focusedSafeCancel && dependenciesStillSelected && ownedAfterFocus)
+        {
+            try
+            {
+                unfocusedScreenshotPath = E2EResults.CaptureScreenshot(checkId + ".trees-unfocused", run.Session);
+            }
+            catch (Exception ex)
+            {
+                captureError = $"{ex.GetType().Name}: {ex.Message}";
+            }
+        }
+
+        bool screenshotSaved = unfocusedScreenshotPath.Length > 0
+            && File.Exists(unfocusedScreenshotPath)
+            && new FileInfo(unfocusedScreenshotPath).Length > 0;
+        bool ownedAfterCapture = IsForegroundSheet(driver, windowHandle);
+        bool treesRemainUnfocused = !driver.HasKeyboardFocus(prerequisitesId) && !driver.HasKeyboardFocus(dependentsId);
+        E2EResults.Record(
+            checkId + ".trees-unfocused-capture",
+            ownedBeforeFocus && focusedSafeCancel && dependenciesStillSelected && ownedAfterFocus
+                && screenshotSaved && ownedAfterCapture && treesRemainUnfocused,
+            $"Cancel focus requested without Invoke={focusRequested}; Cancel focused and both trees unfocused={focusedSafeCancel}; " +
+            $"Dependencies page remained selected={dependenciesStillSelected}; owned sheet before/after focus and capture=" +
+            $"{ownedBeforeFocus}/{ownedAfterFocus}/{ownedAfterCapture}; second settled image saved={screenshotSaved} at " +
+            $"'{unfocusedScreenshotPath}'; capture error='{captureError}'.");
+
         var trees = new[]
         {
-            (Id: "prerequisites", AutomationId: "ServicesDependenciesPrerequisites"),
-            (Id: "dependents", AutomationId: "ServicesDependenciesDependents"),
+            (Id: "prerequisites", AutomationId: prerequisitesId),
+            (Id: "dependents", AutomationId: dependentsId),
         };
         Win32.NativeRect nativeWindowRect = default;
         bool haveWindowRect = windowHandle != IntPtr.Zero && Win32.GetWindowRect(windowHandle, out nativeWindowRect);
@@ -235,10 +290,10 @@ public sealed class ServicesAppearanceTests
                 $"Tree '{automationId}' is present={tree is not null}; visible tree item count={rows.Length}. Empty Dependencies fixture expected zero items.");
 
             bool measured = false;
-            string measurement = "No verified saved Dependencies image or tree bounds were available.";
-            if (tree is not null && File.Exists(screenshotPath) && haveWindowRect)
+            string measurement = "No verified unfocused Dependencies image or tree bounds were available.";
+            if (tree is not null && File.Exists(unfocusedScreenshotPath) && haveWindowRect)
             {
-                using var image = new Bitmap(screenshotPath);
+                using var image = new Bitmap(unfocusedScreenshotPath);
                 measured = MeasureTreeSurface(
                     image,
                     windowRect,
@@ -252,10 +307,15 @@ public sealed class ServicesAppearanceTests
             bool focused = tree?.Properties.HasKeyboardFocus.ValueOrDefault == true;
             E2EResults.Record(
                 treeCheckId + ".surface",
-                measured,
-                $"Both tree surfaces are measured regardless of focus; '{automationId}' currently focused={focused}. {measurement}");
+                measured && !focused,
+                $"The unfocused capture checks '{automationId}'; current focus={focused}; {measurement}");
         }
     }
+
+    private static bool IsForegroundSheet(EditingDriver driver, IntPtr windowHandle) =>
+        windowHandle != IntPtr.Zero
+        && driver.IsForegroundOwnedDialog()
+        && Win32.RootWindowOf(Win32.GetForegroundWindow()) == windowHandle;
 
     private static bool MeasureTreeSurface(
         Bitmap image,
