@@ -28,7 +28,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
     private const string ServicesNodeKey = "Services (Local)";
     private const uint WmClose = 0x0010;
 
-    private readonly IServiceManager _serviceManager = new ServiceManager(writePolicy: ServicesScmPolicy.Create());
+    private IServiceManager _serviceManager = new ServiceManager(writePolicy: ServicesScmPolicy.Create());
     private readonly ConsoleList _list = new();
     private readonly ConsoleExtendedView _extended = new();
     private readonly Grid _result = new();
@@ -46,6 +46,9 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
     private readonly ConsoleModalSlot _modalSlot = new();
     private readonly Dictionary<string, ServiceRowState> _states = new(StringComparer.OrdinalIgnoreCase);
     private ServicesSettings _settings = new();
+    private string? _targetComputerName;
+    private string _servicesNodeKey = ServicesNodeKey;
+    private string _windowTitle = ServicesStrings.Get("ServicesTitle");
     private CancellationTokenSource? _enumerationCancellation;
     private bool _closed;
     private bool _settingsApplied;
@@ -113,6 +116,15 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
     /// <summary>Raised by File &gt; Exit so the window owns close and persistence.</summary>
     public event EventHandler? ExitRequested;
 
+    /// <summary>Raised when the accepted SCM target changes the main window title.</summary>
+    public event EventHandler? WindowTitleChanged;
+
+    /// <summary>The current title for the Services target.</summary>
+    public string WindowTitle => _windowTitle;
+
+    /// <summary>True when the selected target is explicitly remote and the view must remain read-only.</summary>
+    internal bool IsRemoteReadOnlyTarget => _targetComputerName is not null;
+
     /// <summary>The current service target for later property-page and connect command pieces.</summary>
     internal ServiceRecord? SelectedServiceRecord => SelectedState()?.Record;
 
@@ -120,6 +132,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
     public void ApplySettings(ServicesSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        settings.ColumnWidths ??= new Dictionary<string, double>(StringComparer.Ordinal);
         _settings = settings;
         _applyingSettings = true;
         try
@@ -187,9 +200,15 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
 
     private void ShowEnumerationError(int errorCode)
     {
-        string message = new Win32Exception(errorCode).Message;
-        string template = ServicesStrings.Get("ServicesEnumerationError");
-        _loadError.Text = string.Format(CultureInfo.CurrentCulture, template, errorCode, message);
+        string target = _targetComputerName is null
+            ? ServicesStrings.Get("ServicesLocalRoot")
+            : RootNameForTarget(_targetComputerName);
+        _loadError.Text = string.Format(
+            CultureInfo.CurrentCulture,
+            ServicesConnectStrings.Get("ServicesConnectFailedStatus"),
+            target,
+            errorCode,
+            new Win32Exception(errorCode).Message);
         _loadError.Visibility = Visibility.Visible;
         Log.Warn($"Services enumeration failed with Win32 error {errorCode}.");
     }
@@ -242,7 +261,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         _ = ShellAboutBox.Show(owner, applicationName, text, Environment.ProcessPath ?? string.Empty, "Services");
     }
 
-    string IConsoleFrameHost.ApplicationTitle => ServicesStrings.Get("ServicesTitle");
+    string IConsoleFrameHost.ApplicationTitle => WindowTitle;
 
     private void ScheduleSettingsSave()
     {
@@ -311,7 +330,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         try
         {
             var dialog = new ClassicMessageBox(
-                ServicesStrings.Get("ServicesTitle"),
+                WindowTitle,
                 text,
                 ClassicMessageIcon.Error,
                 ClassicMessageButtons.Ok,

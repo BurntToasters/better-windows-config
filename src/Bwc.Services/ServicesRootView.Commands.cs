@@ -20,6 +20,7 @@ public sealed partial class ServicesRootView
     private const int ServiceRestartCommand = 62005;
     private const int ServiceAllTasksCommand = 62006;
     private const int ServiceRefreshCommand = 62007;
+    private const int ServiceConnectCommand = 62008;
 
     private const int ServiceToolbarStart = 100;
     private const int ServiceToolbarStop = 101;
@@ -56,6 +57,8 @@ public sealed partial class ServicesRootView
             ServiceCommandItem(ServiceCommand.Restart, ServiceRestartCommand),
             ClassicCommandItem.Separator,
             ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh") + "\tF5", ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()),
+            ClassicCommandItem.Separator,
+            ClassicMenuBuilder.Command(ServicesConnectStrings.Get("ServicesConnectAction"), ServiceConnectCommand, true, invoke: () => _ = ConnectToAnotherComputerAsync()),
         ];
 
         return new ConsoleMenuExtensions
@@ -105,12 +108,20 @@ public sealed partial class ServicesRootView
             ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandResume"), ServiceResumeCommand, capability.Resume, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Resume)),
             ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRestart"), ServiceRestartCommand, capability.Restart, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Restart)),
         ];
-        List<ClassicCommandItem> items =
-        [
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandAllTasks"), ServiceAllTasksCommand, true, children: tasks),
-            ClassicCommandItem.Separator,
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh"), ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()),
-        ];
+        List<ClassicCommandItem> items = [];
+        if (localRoot)
+        {
+            items.Add(ClassicMenuBuilder.Command(
+                ServicesConnectStrings.Get("ServicesConnectAction"),
+                ServiceConnectCommand,
+                true,
+                invoke: () => _ = ConnectToAnotherComputerAsync()));
+            items.Add(ClassicCommandItem.Separator);
+        }
+
+        items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandAllTasks"), ServiceAllTasksCommand, true, children: tasks));
+        items.Add(ClassicCommandItem.Separator);
+        items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh"), ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()));
         return items;
     }
 

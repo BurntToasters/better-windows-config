@@ -21,14 +21,15 @@ public sealed partial class ServicesRootView
         var cancellation = new CancellationTokenSource();
         _enumerationCancellation = cancellation;
         CancellationToken token = cancellation.Token;
+        IServiceManager manager = _serviceManager;
         int generation = Interlocked.Increment(ref _refreshGeneration);
         _loadError.Visibility = Visibility.Collapsed;
         Shell.StatusText = ServicesStrings.List("ServicesLoading");
 
         try
         {
-            IReadOnlyList<ServiceRowState> snapshot = await Task.Run(() => ReadServiceRows(token), token);
-            if (!IsCurrentEnumeration(cancellation, generation))
+            IReadOnlyList<ServiceRowState> snapshot = await Task.Run(() => ReadServiceRows(manager, token), token);
+            if (!IsCurrentEnumeration(cancellation, generation, manager))
             {
                 return;
             }
@@ -40,7 +41,7 @@ public sealed partial class ServicesRootView
             }
 
             _list.SetRows(snapshot.Select(CreateRow), keepSelectionByTag: true);
-            _sortStacks.ApplyTo(_list, ServicesNodeKey);
+            _sortStacks.ApplyTo(_list, _servicesNodeKey);
             Shell.StatusText = string.Format(CultureInfo.CurrentCulture, ServicesStrings.List("ServicesCount"), snapshot.Count);
             UpdateDescription();
             UpdateCommandStates();
@@ -50,7 +51,7 @@ public sealed partial class ServicesRootView
         }
         catch (ScmException exception)
         {
-            if (IsCurrentEnumeration(cancellation, generation))
+            if (IsCurrentEnumeration(cancellation, generation, manager))
             {
                 ShowEnumerationError(exception.NativeErrorCode);
                 Shell.StatusText = ServicesStrings.List("ServicesEnumerationFailedStatus");
@@ -58,7 +59,7 @@ public sealed partial class ServicesRootView
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            if (IsCurrentEnumeration(cancellation, generation))
+            if (IsCurrentEnumeration(cancellation, generation, manager))
             {
                 Log.Warn($"Services refresh failed ({exception.GetType().Name}).");
                 _loadError.Text = ServicesStrings.Get("ServicesEnumerationFailed");
@@ -77,9 +78,9 @@ public sealed partial class ServicesRootView
         }
     }
 
-    private IReadOnlyList<ServiceRowState> ReadServiceRows(CancellationToken cancellationToken)
+    private static IReadOnlyList<ServiceRowState> ReadServiceRows(IServiceManager manager, CancellationToken cancellationToken)
     {
-        IReadOnlyList<ServiceRecord> services = _serviceManager.EnumerateServices(cancellationToken);
+        IReadOnlyList<ServiceRecord> services = manager.EnumerateServices(cancellationToken);
         var result = new List<ServiceRowState>(services.Count);
         foreach (ServiceRecord service in services)
         {
@@ -91,7 +92,7 @@ public sealed partial class ServicesRootView
 
             try
             {
-                status = _serviceManager.GetStatus(service.ServiceName, cancellationToken);
+                status = manager.GetStatus(service.ServiceName, cancellationToken);
             }
             catch (ScmException exception)
             {
@@ -110,7 +111,7 @@ public sealed partial class ServicesRootView
 
             try
             {
-                configuration = _serviceManager.GetConfiguration(service.ServiceName, cancellationToken);
+                configuration = manager.GetConfiguration(service.ServiceName, cancellationToken);
             }
             catch (ScmException exception)
             {
@@ -133,8 +134,10 @@ public sealed partial class ServicesRootView
         return result;
     }
 
-    private bool IsCurrentEnumeration(CancellationTokenSource source, int generation) =>
-        !source.IsCancellationRequested && generation == Volatile.Read(ref _refreshGeneration);
+    private bool IsCurrentEnumeration(CancellationTokenSource source, int generation, IServiceManager manager) =>
+        !source.IsCancellationRequested
+        && generation == Volatile.Read(ref _refreshGeneration)
+        && ReferenceEquals(manager, _serviceManager);
 
     private static ConsoleListRow CreateRow(ServiceRowState state) => new(
         state.Record.DisplayName,
@@ -179,13 +182,18 @@ public sealed partial class ServicesRootView
 
     private void OnSortChanged(object? sender, EventArgs args)
     {
+        if (IsRemoteReadOnlyTarget)
+        {
+            return;
+        }
+
         if (_list.SortColumnId is { } column && _list.SortDirection != ConsoleListSortDirection.None)
         {
-            _sortStacks.Set(ServicesNodeKey, [new ConsoleListSortKey(column, _list.SortDirection)]);
+            _sortStacks.Set(_servicesNodeKey, [new ConsoleListSortKey(column, _list.SortDirection)]);
         }
         else
         {
-            _ = _sortStacks.Remove(ServicesNodeKey);
+            _ = _sortStacks.Remove(_servicesNodeKey);
         }
 
         ScheduleSettingsSave();
@@ -200,6 +208,11 @@ public sealed partial class ServicesRootView
 
     private ServiceCapabilities Capabilities(ServiceRowState? service)
     {
+        if (IsRemoteReadOnlyTarget)
+        {
+            return ServiceCapabilities.None;
+        }
+
         if (service?.Configuration is not { } configuration || service.Status is not { } status)
         {
             return ServiceCapabilities.None;

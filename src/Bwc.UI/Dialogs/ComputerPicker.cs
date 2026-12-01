@@ -1,14 +1,13 @@
 using System.Runtime.InteropServices;
 using Bwc.Core;
 
-namespace Bwc.Regedit.Dialogs;
+namespace Bwc.UI.Dialogs;
 
 /// <summary>
-/// The File > Connect Network Registry picker: the system object picker (IDsObjectPicker), computers only, single
-/// select, owned by the main window. Section 17.1 of docs/failure-modes/remote-registry.md is the spec. Every failure
-/// returns Unavailable and is logged, so the caller falls back to the text prompt without an error box.
+/// Shared native computer picker: the system object picker (IDsObjectPicker), computers only, single select, owned by
+/// the main window. Every failure returns Unavailable and is logged, so the caller can fall back to typed input.
 /// </summary>
-internal static partial class ComputerPicker
+public static partial class ComputerPicker
 {
     private static readonly Guid ObjectPickerClsid = new("17d6ccd8-3b7b-11d2-b9e0-00c04fd8dbf7");
 
@@ -30,7 +29,7 @@ internal static partial class ComputerPicker
     private const int InitInfoSize = 48;
     private const string SelectionListFormat = "CFSTR_DSOP_DS_SELECTION_LIST";
 
-    internal enum Outcome
+    public enum Outcome
     {
         /// <summary>A computer was chosen. The name is returned.</summary>
         Selected,
@@ -43,7 +42,7 @@ internal static partial class ComputerPicker
     }
 
     /// <summary>Shows the picker modally, owned by <paramref name="ownerHwnd"/>. Runs on the UI thread.</summary>
-    internal static Outcome Show(nint ownerHwnd, out string? computerName)
+    public static Outcome Show(nint ownerHwnd, out string? computerName)
     {
         computerName = null;
         IDsObjectPicker picker;
@@ -52,7 +51,7 @@ internal static partial class ComputerPicker
             Type? type = Type.GetTypeFromCLSID(ObjectPickerClsid);
             if (type is null)
             {
-                Log.Warn("Registry Editor could not find the computer picker class.");
+                Log.Warn("The system computer picker class could not be found.");
                 return Outcome.Unavailable;
             }
 
@@ -60,7 +59,7 @@ internal static partial class ComputerPicker
         }
         catch (Exception ex)
         {
-            Log.Warn("Registry Editor could not create the computer picker: " + ex.Message);
+            Log.Warn("The system computer picker could not be created: " + ex.Message);
             return Outcome.Unavailable;
         }
 
@@ -101,7 +100,7 @@ internal static partial class ComputerPicker
             int hr = picker.Initialize(init);
             if (hr < 0)
             {
-                Log.Warn($"Registry Editor could not initialize the computer picker: HRESULT 0x{hr:X8}.");
+                Log.Warn($"The system computer picker could not be initialized: HRESULT 0x{hr:X8}.");
                 return Outcome.Unavailable;
             }
 
@@ -109,7 +108,7 @@ internal static partial class ComputerPicker
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
         {
-            Log.Warn("Registry Editor could not show the computer picker: " + ex.Message);
+            Log.Warn("The system computer picker could not be shown: " + ex.Message);
             return Outcome.Unavailable;
         }
         finally
@@ -135,7 +134,7 @@ internal static partial class ComputerPicker
         int hr = picker.InvokeDialog(ownerHwnd, out System.Runtime.InteropServices.ComTypes.IDataObject? selections);
         if (hr < 0)
         {
-            Log.Warn($"Registry Editor could not show the computer picker: HRESULT 0x{hr:X8}.");
+            Log.Warn($"The system computer picker could not be shown: HRESULT 0x{hr:X8}.");
             return Outcome.Unavailable;
         }
 
@@ -151,7 +150,7 @@ internal static partial class ComputerPicker
         }
         catch (COMException ex)
         {
-            Log.Warn("Registry Editor could not read the computer the picker returned: " + ex.Message);
+            Log.Warn("The selected computer name could not be read from the picker: " + ex.Message);
             return Outcome.Unavailable;
         }
         finally

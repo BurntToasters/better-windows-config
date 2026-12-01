@@ -12,4 +12,18 @@
   <data name="ServicesNameColumn" xml:space="preserve"><value>Name</value></data>
   <data name="ServicesEnumerationError" xml:space="preserve"><value>Could not enumerate services. Error {0}: {1}</value></data>
   <data name="ServicesEnumerationFailed" xml:space="preserve"><value>Service names could not be read.</value></data>
+  <data name="ServicesConnectAction" xml:space="preserve"><value>Connect to Another Computer...</value></data>
+  <data name="ServicesConnectDialogTitle" xml:space="preserve"><value>Connect to Another Computer</value></data>
+  <data name="ServicesConnectPrompt" xml:space="preserve"><value>Select the computer whose services you want to view:</value></data>
+  <data name="ServicesConnectLocal" xml:space="preserve"><value>Local computer</value></data>
+  <data name="ServicesConnectAnother" xml:space="preserve"><value>Another computer</value></data>
+  <data name="ServicesConnectComputerLabel" xml:space="preserve"><value>Computer name:</value></data>
+  <data name="ServicesConnectBrowse" xml:space="preserve"><value>&amp;Browse...</value></data>
+  <data name="ServicesConnectAccept" xml:space="preserve"><value>OK</value></data>
+  <data name="ServicesConnectCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="ServicesConnectNameRequired" xml:space="preserve"><value>Enter a computer name.</value></data>
+  <data name="ServicesConnectNameInvalid" xml:space="preserve"><value>Enter a valid computer name.</value></data>
+  <data name="ServicesConnectConnectingStatus" xml:space="preserve"><value>Connecting to {0}...</value></data>
+  <data name="ServicesConnectFailedStatus" xml:space="preserve"><value>Could not connect to {0}. Error {1}: {2}</value></data>
+  <data name="ServicesConnectRemoteRootFormat" xml:space="preserve"><value>Services (\\{0})</value></data>
 </root>

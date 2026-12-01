@@ -26,7 +26,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
 
         _caption = BwcCaption.Attach(WindowNative.GetWindowHandle(this));
-        Title = ServicesStrings.Get("ServicesTitle");
+        Title = RootView.WindowTitle;
+        RootView.WindowTitleChanged += OnRootWindowTitleChanged;
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc-services.ico"));
 
         _placement = new ToolWindowPlacement(AppWindow);
@@ -43,6 +44,8 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnExitRequested(object? sender, EventArgs args) => Close();
+
+    private void OnRootWindowTitleChanged(object? sender, EventArgs args) => Title = RootView.WindowTitle;
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args) => SaveSettings();
 
@@ -69,6 +72,7 @@ public sealed partial class MainWindow : Window
     {
         Closed -= OnClosed;
         RootView.ExitRequested -= OnExitRequested;
+        RootView.WindowTitleChanged -= OnRootWindowTitleChanged;
         AppWindow.Closing -= OnAppWindowClosing;
         _placement.Dispose();
         _caption.Dispose();

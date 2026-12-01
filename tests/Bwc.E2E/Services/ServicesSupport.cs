@@ -9,6 +9,8 @@ namespace Bwc.E2E.Services;
 /// <summary>A service row in one isolated fake SCM seed.</summary>
 internal sealed record ServicesFixture(string DisplayName)
 {
+    internal string? ServiceNameOverride { get; init; }
+
     internal string Description { get; init; } = "E2E fixture service";
 
     internal string State { get; init; } = "Stopped";
@@ -44,20 +46,30 @@ internal sealed record ServicesFixture(string DisplayName)
     internal string[] HangOn { get; init; } = [];
 }
 
+internal sealed record ServicesRemoteComputerFixture(string ComputerName, IReadOnlyList<ServicesFixture> Services);
+
 internal sealed record ServicesJournalCall(string Operation, string? ComputerName, string? ServiceName);
 
 /// <summary>The isolated seed and journal for one Services GUI run.</summary>
 internal sealed class ServicesSandbox
 {
-    private ServicesSandbox(string scope, IReadOnlyList<ServicesFixture> fixtures)
+    private ServicesSandbox(
+        string scope,
+        IReadOnlyList<ServicesFixture> fixtures,
+        IReadOnlyList<ServicesRemoteComputerFixture>? remoteComputers = null)
     {
         DataRoot = GuiGate.Config.DataRootFor(scope);
         SeedPath = Path.Combine(DataRoot, "services-seed.json");
         JournalPath = Path.Combine(DataRoot, "services-journal.jsonl");
         Fixtures = fixtures;
-        ServiceNames = Enumerable.Range(1, fixtures.Count)
-            .Select(index => $"BwcE2E-{GuiGate.Config.RunId}-{index}")
+        ServiceNames = fixtures.Select((fixture, index) => fixture.ServiceNameOverride ?? $"BwcE2E-{GuiGate.Config.RunId}-{index + 1}")
             .ToArray();
+        RemoteComputers = remoteComputers ?? [];
+        RemoteServiceNames = RemoteComputers.ToDictionary(
+            remote => remote.ComputerName,
+            remote => (IReadOnlyList<string>)remote.Services.Select((fixture, index) =>
+                fixture.ServiceNameOverride ?? $"BwcE2E-{GuiGate.Config.RunId}-R{index + 1}").ToArray(),
+            StringComparer.OrdinalIgnoreCase);
         if (File.Exists(JournalPath))
         {
             File.Delete(JournalPath);
@@ -84,6 +96,10 @@ internal sealed class ServicesSandbox
     internal IReadOnlyList<string> DisplayNames => Fixtures.Select(fixture => fixture.DisplayName).ToArray();
 
     internal IReadOnlyList<string> ServiceNames { get; }
+
+    internal IReadOnlyList<ServicesRemoteComputerFixture> RemoteComputers { get; }
+
+    internal IReadOnlyDictionary<string, IReadOnlyList<string>> RemoteServiceNames { get; }
 
     internal string SettingsPath => Path.Combine(DataRoot, "services", "settings.json");
 
@@ -141,15 +157,27 @@ internal sealed class ServicesSandbox
         return new ServicesSandbox("services-" + name, chosen);
     }
 
-    internal IReadOnlyDictionary<string, string> Environment()
+    internal static ServicesSandbox CreateWithRemote(
+        string name,
+        IReadOnlyList<ServicesFixture> localServices,
+        params ServicesRemoteComputerFixture[] remoteComputers)
     {
-        return new Dictionary<string, string>(StringComparer.Ordinal)
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(localServices);
+        return new ServicesSandbox("services-" + name, localServices, remoteComputers);
+    }
+
+    internal IReadOnlyDictionary<string, string> Environment(string? connectTarget = null)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [E2EConfig.DataRootEnvironmentVariable] = DataRoot,
             ["BWC_E2E_SCM_FAKE"] = SeedPath,
             ["BWC_E2E_SCM_JOURNAL"] = JournalPath,
             ["BWC_E2E_SCM_RUN_ID"] = GuiGate.Config.RunId,
+            ["BWC_E2E_CONNECT_TARGET"] = connectTarget ?? string.Empty,
         };
+        return variables;
     }
 
     internal IReadOnlyList<ServicesJournalCall> JournalCalls()
@@ -197,9 +225,24 @@ internal sealed class ServicesSandbox
 
     private void WriteSeed()
     {
-        object[] services = Fixtures.Select((fixture, index) => (object)new
+        object[] services = SeedServices(Fixtures, ServiceNames);
+        var remote = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+        foreach (ServicesRemoteComputerFixture computer in RemoteComputers)
         {
-            name = ServiceNames[index],
+            remote[computer.ComputerName] = new
+            {
+                services = SeedServices(computer.Services, RemoteServiceNames[computer.ComputerName]),
+            };
+        }
+
+        File.WriteAllText(SeedPath, JsonSerializer.Serialize(new { services, remoteComputers = remote }));
+    }
+
+    private static object[] SeedServices(
+        IReadOnlyList<ServicesFixture> fixtures,
+        IReadOnlyList<string> serviceNames) => fixtures.Select((fixture, index) => (object)new
+        {
+            name = serviceNames[index],
             displayName = fixture.DisplayName,
             description = fixture.Description,
             state = fixture.State,
@@ -223,8 +266,6 @@ internal sealed class ServicesSandbox
                 denied = fixture.Denied,
             },
         }).ToArray();
-        File.WriteAllText(SeedPath, JsonSerializer.Serialize(new { services }));
-    }
 }
 
 /// <summary>One launched Services tool and the UI Automation handles used by Services tests.</summary>
@@ -246,12 +287,12 @@ internal sealed class ServicesRun : IDisposable
 
     internal AppSession Session { get; }
 
-    internal static ServicesRun Open(string name, ServicesSandbox sandbox)
+    internal static ServicesRun Open(string name, ServicesSandbox sandbox, string? connectTarget = null)
     {
         ControlTestSupport.PrepareDpi();
         E2EConfig config = GuiGate.Config;
         config.EnsureServicesExecutableExists();
-        var session = new AppSession(config, config.ServicesExePath, environment: sandbox.Environment());
+        var session = new AppSession(config, config.ServicesExePath, environment: sandbox.Environment(connectTarget));
         var run = new ServicesRun(session, sandbox);
         try
         {
