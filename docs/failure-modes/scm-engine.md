@@ -126,6 +126,18 @@ The scanner checks the containing method and count for each exception.
   temporary tree.
 - **D8. Test fixture allowance expands.** Any future exception is an exact file path and a reason
   tied to an owned current-run fixture. No directory-wide test exemption is accepted.
+- **D9. A service utility launch hides its operation in a `ProcessStartInfo` binding.** A scan that
+  only examines text immediately following the executable literal can miss C# that assigns
+  `FileName` and `Arguments` on separate statements, or mistake a query on another object for
+  authorization. Track each process-start object independently; accept only a statically proven
+  read-only `sc` verb and report unknown or mutating operations. Inert checker fixtures cover direct
+  queries, split assignments, unrelated launches, and a query object beside an unsafe object.
+- **D10. A later assignment or expression branch hides an unsafe `sc` operation.** Checking only
+  the last `Arguments` value can miss a launch made before a later reassignment, and accepting the
+  first string in a conditional or interpolated expression can overlook another first token. Retain
+  every operation assigned to the same process-start object and prove the first token across the
+  complete expression; otherwise report it. Inert fixtures cover reassignment, conditional and
+  interpolated arguments, plus a query whose dynamic service name follows a literal delimiter.
 
 ## E. Static guard limits
 

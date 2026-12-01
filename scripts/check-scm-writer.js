@@ -136,6 +136,92 @@ const selfTestFixtures = [
     source: 'spawnSync("sc.exe", ["query", name]);',
     violations: [],
   },
+  {
+    path: "src/ProcessStartInfoSplitWrite.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo();
+      startInfo.FileName = "sc.exe";
+      startInfo.Arguments = "config Demo start= disabled";
+      Process.Start(startInfo);`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/ProcessStartInfoSplitReadOnly.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo();
+      startInfo.FileName = "sc.exe";
+      startInfo.Arguments = "query Demo";
+      Process.Start(startInfo);`,
+    violations: [],
+  },
+  {
+    path: "src/ProcessStartInfoBoundObjects.cs",
+    source: `
+      using System.Diagnostics;
+      var queryInfo = new ProcessStartInfo("sc.exe", "query Demo");
+      var updateInfo = new ProcessStartInfo();
+      updateInfo.FileName = "sc.exe";
+      updateInfo.Arguments = "config Demo start= disabled";
+      Process.Start(queryInfo);
+      Process.Start(updateInfo);`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/ProcessStartInfoUnproven.cs",
+    source: `
+      using System.Diagnostics;
+      Process.Start(new ProcessStartInfo("sc.exe", commandText));`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/UnrelatedProcessStartInfo.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo("helper.exe", "--check");
+      Process.Start(startInfo);`,
+    violations: [],
+  },
+  {
+    path: "src/ProcessStartInfoReassignedUnsafe.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo("sc.exe", commandText);
+      startInfo.Arguments = "query Demo";
+      Process.Start(startInfo);`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/ProcessStartInfoConditionalArguments.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo();
+      startInfo.FileName = "sc.exe";
+      startInfo.Arguments = enabled ? "query Demo" : "delete Demo";
+      Process.Start(startInfo);`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/ProcessStartInfoInterpolatedVerb.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo();
+      startInfo.FileName = "sc.exe";
+      startInfo.Arguments = $"{verb} Demo";
+      Process.Start(startInfo);`,
+    violations: ["process-write"],
+  },
+  {
+    path: "src/ProcessStartInfoQueryDynamicName.cs",
+    source: `
+      using System.Diagnostics;
+      var startInfo = new ProcessStartInfo();
+      startInfo.FileName = "sc.exe";
+      startInfo.Arguments = "query " + serviceName;
+      Process.Start(startInfo);`,
+    violations: [],
+  },
 ];
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -225,6 +311,7 @@ const psServiceRegistryWriteName = /\b(?:Set-ItemProperty|New-ItemProperty|Remov
 const commandScriptExtensions = new Set([".ps1", ".psm1", ".cmd", ".bat"]);
 const processLaunchPattern = /\b(?:Process\s*\.\s*Start|ProcessStartInfo|ShellExecute\w*|CreateProcess\w*|spawn(?:Sync)?|exec(?:Sync|File|FileSync)?\s*\(|Start-Process)\b/i;
 const serviceExecutableLiteral = /["'](?:[^"']*[\\/])?(sc|net|wmic|installutil|powershell|pwsh|cmd)(?:\.exe)?["']/gi;
+const scReadOnlyVerbs = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qtriggerinfo", "qsidtype", "qprivs", "showsid", "enumdepend", "getdisplayname", "getkeyname", "sdshow"]);
 
 const usage = `Usage: node scripts/check-scm-writer.js [options]
 
@@ -596,6 +683,313 @@ function isServiceWriteLaunch(executable, argumentsText) {
   return /\b(?:sc(?:\.exe)?\s+(?:create|config|delete|start|stop|pause|continue|failure|failureflag|sdset|privs|sidtype|description|triggerinfo)|net(?:\.exe)?\s+(?:start|stop)|wmic(?:\.exe)?\s+service\b[\s\S]{0,100}\bcall\s+(?:create|change|delete|startservice|stopservice|pauseservice|resumeservice)|installutil(?:\.exe)?\b)/i.test(argumentsText);
 }
 
+function skipCSharpString(source, index) {
+  let quoteIndex = index;
+  if (source[quoteIndex] === "@" && source[quoteIndex + 1] === '"') quoteIndex += 1;
+  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === '"') quoteIndex += 1;
+  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === "@" && source[quoteIndex + 2] === '"') quoteIndex += 2;
+  if (source[quoteIndex] !== '"') return index;
+
+  const verbatim = source[index] === "@" || (source[index] === "$" && source[index + 1] === "@");
+  let cursor = quoteIndex + 1;
+  while (cursor < source.length) {
+    if (verbatim && source[cursor] === '"' && source[cursor + 1] === '"') {
+      cursor += 2;
+      continue;
+    }
+    if (!verbatim && source[cursor] === "\\") {
+      cursor += 2;
+      continue;
+    }
+    if (source[cursor] === '"') return cursor + 1;
+    cursor += 1;
+  }
+  return source.length;
+}
+
+function csharpStructuralView(source) {
+  const structure = blankStrings(source, "code").split("");
+  for (let index = 0; index < source.length; index += 1) {
+    const end = skipCSharpString(source, index);
+    if (end === index) continue;
+    structure[index] = "\u0001";
+    index = end - 1;
+  }
+  return structure.join("");
+}
+
+function readCSharpString(source, index) {
+  const start = index;
+  let quoteIndex = index;
+  const interpolated = source[quoteIndex] === "$";
+  if (source[quoteIndex] === "@" && source[quoteIndex + 1] === '"') quoteIndex += 1;
+  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === '"') quoteIndex += 1;
+  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === "@" && source[quoteIndex + 2] === '"') quoteIndex += 2;
+  if (source[quoteIndex] !== '"') return undefined;
+
+  const verbatim = source[start] === "@" || (source[start] === "$" && source[start + 1] === "@");
+  let cursor = quoteIndex + 1;
+  let value = "";
+  while (cursor < source.length) {
+    const character = source[cursor];
+    if (verbatim && character === '"' && source[cursor + 1] === '"') {
+      value += '"';
+      cursor += 2;
+      continue;
+    }
+    if (!verbatim && character === "\\") {
+      const escaped = source[cursor + 1];
+      if (escaped === undefined) return undefined;
+      const decoded = ({ n: "\n", r: "\r", t: "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0" })[escaped];
+      value += decoded ?? escaped;
+      cursor += 2;
+      continue;
+    }
+    if (character === '"') {
+      return { value: interpolated ? value.split("{")[0] : value, end: cursor + 1, interpolated };
+    }
+    value += character;
+    cursor += 1;
+  }
+  return undefined;
+}
+
+function splitCSharpArguments(structure, rawSource, openParen) {
+  const argumentsList = [];
+  let depth = 0;
+  let start = openParen + 1;
+  for (let index = start; index < structure.length; index += 1) {
+    const character = structure[index];
+    if (character === "(" || character === "[" || character === "{") depth += 1;
+    else if (character === ")") {
+      if (depth === 0) {
+        const last = rawSource.slice(start, index).trim();
+        if (last.length > 0) argumentsList.push(last);
+        return { argumentsList, end: index + 1 };
+      }
+      depth -= 1;
+    } else if (character === "]" || character === "}") depth -= 1;
+    else if (character === "," && depth === 0) {
+      argumentsList.push(rawSource.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  return { argumentsList, end: structure.length };
+}
+
+function findCSharpStatementEnd(source, start) {
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  for (let index = start; index < source.length; index += 1) {
+    const skipped = skipCSharpString(source, index);
+    if (skipped !== index) {
+      index = skipped - 1;
+      continue;
+    }
+    const character = source[index];
+    if (character === "(") paren += 1;
+    else if (character === ")") paren = Math.max(0, paren - 1);
+    else if (character === "[") bracket += 1;
+    else if (character === "]") bracket = Math.max(0, bracket - 1);
+    else if (character === "{") brace += 1;
+    else if (character === "}") brace = Math.max(0, brace - 1);
+    else if (character === ";" && paren === 0 && bracket === 0 && brace === 0) return index;
+  }
+  return source.length;
+}
+
+function parseProcessStartInfoCreation(structure, rawSource, newOffset) {
+  const newMatch = /\bnew\b/.exec(structure.slice(newOffset));
+  if (newMatch === null) return undefined;
+  let cursor = newOffset + newMatch[0].length;
+  while (/\s/.test(structure[cursor] ?? "")) cursor += 1;
+  const typeMatch = /^(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo)\b/.exec(structure.slice(cursor));
+  if (typeMatch !== null) {
+    cursor += typeMatch[0].length;
+    while (/\s/.test(structure[cursor] ?? "")) cursor += 1;
+  }
+
+  let fileName;
+  let argumentsText;
+  let constructorArguments = false;
+  if (structure[cursor] === "(") {
+    const parsed = splitCSharpArguments(structure, rawSource, cursor);
+    fileName = parsed.argumentsList[0];
+    argumentsText = parsed.argumentsList[1];
+    constructorArguments = parsed.argumentsList.length > 1;
+    cursor = parsed.end;
+  }
+
+  while (/\s/.test(structure[cursor] ?? "")) cursor += 1;
+  if (structure[cursor] === "{") {
+    const bodyStart = cursor + 1;
+    let depth = 1;
+    cursor += 1;
+    for (; cursor < structure.length && depth > 0; cursor += 1) {
+      if (structure[cursor] === "{") depth += 1;
+      else if (structure[cursor] === "}") depth -= 1;
+    }
+    const bodyEnd = Math.max(bodyStart, cursor - 1);
+    const initializerStructure = structure.slice(bodyStart, bodyEnd);
+    const initializerRaw = rawSource.slice(bodyStart, bodyEnd);
+    const initializerFileName = initializerProperty(initializerStructure, initializerRaw, "FileName");
+    const initializerArguments = initializerProperty(initializerStructure, initializerRaw, "Arguments");
+    fileName = initializerFileName ?? fileName;
+    if (initializerArguments !== undefined) {
+      argumentsText = initializerArguments;
+      constructorArguments = false;
+    }
+  }
+  return { fileName, argumentsText, constructorArguments, end: cursor };
+}
+
+function initializerProperty(structure, rawSource, propertyName) {
+  const pattern = new RegExp(`(?:^|,)\\s*${propertyName}\\s*=\\s*`, "g");
+  const match = pattern.exec(structure);
+  if (match === null) return undefined;
+  const start = match.index + match[0].length;
+  let paren = 0;
+  let bracket = 0;
+  let brace = 0;
+  for (let index = start; index < structure.length; index += 1) {
+    const skipped = skipCSharpString(rawSource, index);
+    if (skipped !== index) {
+      index = skipped - 1;
+      continue;
+    }
+    const character = structure[index];
+    if (character === "(") paren += 1;
+    else if (character === ")") paren = Math.max(0, paren - 1);
+    else if (character === "[") bracket += 1;
+    else if (character === "]") bracket = Math.max(0, bracket - 1);
+    else if (character === "{") brace += 1;
+    else if (character === "}") brace = Math.max(0, brace - 1);
+    else if (character === "," && paren === 0 && bracket === 0 && brace === 0) return rawSource.slice(start, index).trim();
+  }
+  return rawSource.slice(start).trim();
+}
+
+function isScExecutableExpression(expression) {
+  if (expression === undefined) return false;
+  for (let index = 0; index < expression.length; index += 1) {
+    const literal = readCSharpString(expression, index);
+    if (literal === undefined) continue;
+    const basename = path.win32.basename(literal.value).toLowerCase();
+    if (basename === "sc.exe" || basename === "sc") return true;
+    index = literal.end - 1;
+  }
+  return false;
+}
+
+function isProvenReadOnlyScOperation(expression) {
+  if (expression === undefined) return false;
+  const trimmed = expression.trim();
+  const literal = readCSharpString(trimmed, 0);
+  if (literal === undefined || literal.interpolated) return false;
+  const operation = literal.value.trim().split(/\s+/)[0]?.toLowerCase();
+  if (operation === undefined || !scReadOnlyVerbs.has(operation)) return false;
+
+  const suffix = trimmed.slice(literal.end).trimStart();
+  if (suffix.length === 0) return true;
+  return suffix.startsWith("+") && /\s$/.test(literal.value);
+}
+
+function isKnownScWriteOperation(expression) {
+  if (expression === undefined) return false;
+  const literal = readCSharpString(expression.trim(), 0);
+  if (literal === undefined) return false;
+  const operation = literal.value.trim().split(/\s+/)[0]?.toLowerCase();
+  return operation !== undefined && scWriteVerbs.has(operation);
+}
+
+function csharpProcessStartInfoFindings(relative, noComments, source) {
+  if (path.extname(relative).toLowerCase() !== ".cs") return [];
+  const structure = csharpStructuralView(noComments);
+  const findings = [];
+  const processVariables = [];
+  const declarationPattern = /\b(?:(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo)|var)\s+([A-Za-z_]\w*)\s*=\s*(new(?:\s+(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo))?\s*)/g;
+  for (const match of structure.matchAll(declarationPattern)) {
+    let afterNew = match.index + match[0].length;
+    while (/\s/.test(structure[afterNew] ?? "")) afterNew += 1;
+    if (structure[afterNew] !== "(" && structure[afterNew] !== "{") continue;
+    const creationStart = match.index + match[0].lastIndexOf("new");
+    const creation = parseProcessStartInfoCreation(structure, noComments, creationStart);
+    if (creation === undefined) continue;
+    const statementEnd = findCSharpStatementEnd(noComments, afterNew);
+    processVariables.push({
+      name: match[1],
+      start: match.index,
+      assignmentStart: Math.min(statementEnd + 1, noComments.length),
+      fileNameExpressions: creation.fileName === undefined ? [] : [creation.fileName],
+      argumentExpressions: creation.argumentsText === undefined ? [] : [{
+        expression: creation.argumentsText,
+        constructor: creation.constructorArguments,
+      }],
+    });
+  }
+
+  processVariables.sort((left, right) => left.start - right.start);
+  for (let index = 0; index < processVariables.length; index += 1) {
+    const process = processVariables[index];
+    const nextSameVariable = processVariables.slice(index + 1).find(candidate => candidate.name === process.name)?.start ?? noComments.length;
+    const boundSource = noComments.slice(process.assignmentStart, nextSameVariable);
+    const boundStructure = structure.slice(process.assignmentStart, nextSameVariable);
+    const variable = process.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const assignmentPattern = new RegExp(`\\b${variable}\\s*\\.\\s*(FileName|Arguments)\\s*=\\s*`, "gi");
+    for (const assignment of boundStructure.matchAll(assignmentPattern)) {
+      const expressionStart = assignment.index + assignment[0].length;
+      const expressionEnd = findCSharpStatementEnd(boundSource, expressionStart);
+      const expression = boundSource.slice(expressionStart, expressionEnd).trim();
+      if (assignment[1].toLowerCase() === "filename") process.fileNameExpressions.push(expression);
+      else process.argumentExpressions.push({ expression, constructor: false });
+    }
+
+    const argumentListPattern = new RegExp(`\\b${variable}\\s*\\.\\s*ArgumentList\\s*\\.\\s*Add\\s*\\(\\s*`, "gi");
+    const argumentListValues = [];
+    for (const add of boundStructure.matchAll(argumentListPattern)) {
+      const openParen = boundStructure.indexOf("(", add.index);
+      const values = splitCSharpArguments(boundStructure, boundSource, openParen);
+      if (values.argumentsList.length > 0) argumentListValues.push(values.argumentsList[0]);
+    }
+    if (argumentListValues.length > 0) {
+      if (process.argumentExpressions.length > 0) {
+        process.argumentExpressions.push({ expression: undefined, constructor: false });
+      } else {
+        process.argumentExpressions.push({ expression: argumentListValues[0], constructor: false });
+      }
+    }
+
+    const invokesSc = process.fileNameExpressions.some(isScExecutableExpression);
+    const hasUnprovenArguments = process.argumentExpressions.length === 0 || process.argumentExpressions.some(({ expression, constructor }) =>
+      !isProvenReadOnlyScOperation(expression) && !(constructor && isKnownScWriteOperation(expression)));
+    if (invokesSc && hasUnprovenArguments) {
+      findings.push({
+        path: relative,
+        rule: "process-write",
+        line: lineAt(source, process.start),
+        symbol: "ProcessStartInfo sc.exe operation not proven read-only",
+      });
+    }
+  }
+
+  const directCreationPattern = /\bnew\s+(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo)\s*(?=[({])/g;
+  for (const match of structure.matchAll(directCreationPattern)) {
+    if (processVariables.some(process => match.index >= process.start && match.index < process.assignmentStart)) continue;
+    const creation = parseProcessStartInfoCreation(structure, noComments, match.index);
+    if (creation === undefined || !isScExecutableExpression(creation.fileName)
+        || isProvenReadOnlyScOperation(creation.argumentsText)
+        || (creation.constructorArguments && isKnownScWriteOperation(creation.argumentsText))) continue;
+    findings.push({
+      path: relative,
+      rule: "process-write",
+      line: lineAt(source, match.index),
+      symbol: "ProcessStartInfo sc.exe operation not proven read-only",
+    });
+  }
+  return findings;
+}
+
 function scanFile(root, filePath) {
   const relative = toRelative(root, filePath);
   if (selfAllowlist.has(relative)) {
@@ -630,6 +1024,7 @@ function scanFile(root, filePath) {
     }
     findings.push(...managedWriteFindings(relative, code, source));
     findings.push(...serviceToolFindings(relative, code, noComments, kind, source));
+    findings.push(...csharpProcessStartInfoFindings(relative, noComments, source));
   }
 
   if (relative !== managerFile && relative !== allowedWriterFile) {
