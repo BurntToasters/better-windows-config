@@ -172,8 +172,12 @@ const refreshNameInLine = new RegExp(`\\b(?:${refreshNamePattern})\\b`);
 // CLSID_GroupPolicyObject and IID_IGroupPolicyObject, for a COM import that never spells the name.
 const groupPolicyGuid = /\bEA50272[23]-A23D-11D1-A7D3-0000F87571E3\b/i;
 
-// Process launches of the tools that apply or edit policy.
+// Keep this broad for shell-file-command detection: a process may use its instance StartInfo and Start method.
 const processLaunchReference = /\bProcess(?:StartInfo)?\b|\bShellExecute\b|\bCreateProcess\w*\b/;
+const directProcessLaunchReference = /\bProcess\s*\.\s*Start\b|\bProcessStartInfo\b|\bShellExecute\b|\bCreateProcess\w*\b/;
+const servicesObserverFile = "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs";
+const servicesObserverLaunchReference = /\.\s*Start\b|\bProcessStartInfo\b|\bShellExecute\b|\bCreateProcess\w*\b/;
+const instanceProcessStart = /\.\s*Start\b/;
 const scriptProcessLaunch =
   /\bchild_process\b|\bspawn(?:Sync)?\b|\bexec(?:File|Sync|FileSync)?\s*\(|\bStart-Process\b|\bProcess(?:StartInfo)?\b|\bShellExecute\b/i;
 const policyToolExecutable = /^(?:.*[\\/])?(?:gpupdate|secedit|mmc)(?:\.exe)?$|^(?:.*[\\/])?gpedit\.msc$/i;
@@ -887,6 +891,7 @@ function scanSource(relative, source, violations) {
   const isWriter = relative === gpoWriterFile || relative === templateWriterFile;
   const inProtected = isProtected(relative);
   const hasProcess = processLaunchReference.test(code);
+  const policyToolLaunchOffset = findPolicyToolLaunch(code, relative);
 
   const writes = collectManagedWrites(code, source).map((hit) => ({ ...hit, native: false }));
   for (const hit of collectNativeWrites(code, literals)) {
@@ -937,11 +942,14 @@ function scanSource(relative, source, violations) {
   scanRefreshNames(relative, source, code, literals, violations);
   scanInMemoryStore(relative, source, code, violations);
 
-  if (hasProcess && !relative.startsWith(launchAllowedPrefix) && allowlistReason(launchAllowlist, relative) === null) {
+  if (policyToolLaunchOffset !== null && !relative.startsWith(launchAllowedPrefix) && allowlistReason(launchAllowlist, relative) === null) {
     for (const literal of literals) {
       const text = literal.text.trim();
       if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
-        addViolation(violations, relative, lineOf(source, literal.offset), "policy-process-launch", text);
+        const launchOffset = policyToolLaunchOffset.kind === "instance"
+          ? policyToolLaunchOffset.offset
+          : literal.offset;
+        addViolation(violations, relative, lineOf(source, launchOffset), "policy-process-launch", text);
       }
     }
   }
@@ -965,6 +973,24 @@ function scanSource(relative, source, violations) {
       );
     }
   }
+}
+
+function findPolicyToolLaunch(code, relative) {
+  if (relative === servicesObserverFile) {
+    const launch = servicesObserverLaunchReference.exec(code);
+    if (launch === null) return null;
+    const directLaunch = directProcessLaunchReference.exec(code);
+    if (directLaunch !== null) return { kind: "direct", offset: directLaunch.index };
+    return { kind: instanceProcessStart.test(launch[0]) ? "instance" : "direct", offset: launch.index };
+  }
+
+  const directLaunch = directProcessLaunchReference.exec(code);
+  if (directLaunch !== null) return { kind: "direct", offset: directLaunch.index };
+  const processReference = processLaunchReference.exec(code);
+  if (processReference === null) return null;
+  const instanceLaunch = instanceProcessStart.exec(code);
+  if (instanceLaunch !== null) return { kind: "instance", offset: instanceLaunch.index };
+  return { kind: "direct", offset: processReference.index };
 }
 
 function scanScript(relative, source, kind, violations) {
@@ -1246,6 +1272,13 @@ function runSelfTest() {
         '    internal static void A() => Process.Start("cmd.exe", "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini");',
         "}",
       ],
+      "tests/Fixture/InstanceShell.cs": [
+        "using System.Diagnostics;",
+        "internal static class InstanceShell",
+        "{",
+        '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "cmd.exe"; process.StartInfo.Arguments = "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini"; process.Start(); }',
+        "}",
+      ],
       "tests/Fixture/ReadPolicy.cs": [
         "using System.IO;",
         "internal static class ReadPolicy",
@@ -1301,6 +1334,14 @@ function runSelfTest() {
         "internal static class PolFiles",
         "{",
         '    internal static void A() => File.Delete("gpt.ini");',
+        "}",
+      ],
+      "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs": [
+        "using System.Diagnostics;",
+        "internal static class ServicesDriver",
+        "{",
+        '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+        '    internal const string SystemImage = "mmc.exe";',
         "}",
       ],
       "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs": [
@@ -1420,6 +1461,36 @@ function runSelfTest() {
         '    internal static void A() => Process.Start("mmc.exe", "gpedit.msc");',
         "}",
       ],
+      "tools/Bwc.Oracle.Capture/Services/Launch.cs": [
+        "using System.Diagnostics;",
+        "internal static class Launch",
+        "{",
+        '    internal static void A() => Process.Start("mmc.exe", "services.msc");',
+        "}",
+      ],
+      "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs": [
+        "using System.Diagnostics;",
+        "internal static class LaunchWithIdentityRead",
+        "{",
+        '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+        '    internal static void A() => Process.Start(new ProcessStartInfo("mmc.exe", "services.msc"));',
+        "}",
+      ],
+      "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs": [
+        "using System.Diagnostics;",
+        "internal static class InstanceStart",
+        "{",
+        '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "mmc.exe"; process.Start(); }',
+        "}",
+      ],
+      "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs": [
+        "using System.Diagnostics;",
+        "internal static class InstanceStartMethodGroup",
+        "{",
+        '    internal static Action A() { Process process = new(); return process.Start; }',
+        '    internal const string Target = "mmc.exe";',
+        "}",
+      ],
       "scripts/Fixture/Launch.ps1": [
         "# gpupdate in a comment",
         "& gpupdate /force",
@@ -1516,6 +1587,7 @@ function runSelfTest() {
       "src/Bwc.Other/Names/Pol.cs:3: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
       "src/Bwc.Other/Names/Interpolated.cs:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
       "tests/Fixture/Shell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
+      "tests/Fixture/InstanceShell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
       "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs:3: policy-path-write: File.Delete in a file that names gpt.ini",
       "scripts/Fixture/Copy.ps1:2: policy-path-write: Copy-Item in a file that names GroupPolicy",
       "scripts/Fixture/Copy.ps1:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
@@ -1541,6 +1613,10 @@ function runSelfTest() {
       "src/Fixture/Launch.cs:7: policy-process-launch: gpedit.msc",
       "src/Fixture/Launch.cs:8: policy-process-launch: C:\\Windows\\System32\\gpupdate.exe",
       "tools/Bwc.Oracle.Capture/Other/Launch.cs:4: policy-process-launch: mmc.exe",
+      "tools/Bwc.Oracle.Capture/Services/Launch.cs:4: policy-process-launch: mmc.exe",
+      "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs:5: policy-process-launch: mmc.exe",
+      "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs:4: policy-process-launch: mmc.exe",
+      "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs:4: policy-process-launch: mmc.exe",
       "scripts/Fixture/Launch.ps1:2: policy-process-launch: gpupdate",
       "scripts/Fixture/Launch.ps1:3: policy-process-launch: secedit.exe",
       "scripts/Fixture/Launch.js:2: policy-process-launch: gpupdate",
@@ -1578,6 +1654,7 @@ function runSelfTest() {
       "tools/Bwc.Oracle.Capture/Gpedit/Matrix/",
       "tools/Bwc.Oracle.Capture/Gpedit/Probe/",
       "tools/Bwc.Oracle.Capture/Gpedit/Driver/Launch.cs",
+      "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs",
       "scripts/Fixture/Copy.ps1:1:",
       "scripts/Fixture/CleanWrite.ps1",
       "scripts/Fixture/CleanWrite.js",
@@ -1603,6 +1680,7 @@ function runSelfTest() {
       }
     }
 
+    runServiceProcessGuardSelfTest();
     runCountedAllowlistSelfTest();
     runInMemoryStoreSelfTest();
 
@@ -1612,6 +1690,122 @@ function runSelfTest() {
     return 0;
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
+  }
+}
+
+// The Services observer is the only C# file allowed to use Process identity APIs without counting as a launch.
+// All other C# files keep the conservative Process-token check, including indirect and target-typed receivers.
+function runServiceProcessGuardSelfTest() {
+  const observerFile = "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs";
+  const cases = [
+    {
+      name: "identity-only read in the exact Services observer",
+      files: {
+        [observerFile]: [
+          "using System.Diagnostics;",
+          "internal static class ServicesDriver",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          '    internal const string SystemImage = "mmc.exe";',
+          "}",
+        ],
+      },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "factory-returned Process receiver outside the Services observer",
+      files: {
+        "tools/Bwc.Oracle.Capture/Other/FactoryReceiver.cs": [
+          "using System.Diagnostics;",
+          "internal static class FactoryReceiver",
+          "{",
+          "    private static Process Create() => new();",
+          '    internal static void FactoryReturned() { var receiver = Create(); receiver.StartInfo.FileName = "mmc.exe"; receiver.Start(); }',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: ["tools/Bwc.Oracle.Capture/Other/FactoryReceiver.cs:5: policy-process-launch: mmc.exe"],
+      forbidden: [],
+    },
+    {
+      name: "target-typed Process receiver outside the Services observer",
+      files: {
+        "tools/Bwc.Oracle.Capture/Other/TargetTypedReceiver.cs": [
+          "using System.Diagnostics;",
+          "internal static class TargetTypedReceiver",
+          "{",
+          '    internal static void A() { Process receiver = new(); receiver.StartInfo.FileName = "mmc.exe"; receiver.Start(); }',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: ["tools/Bwc.Oracle.Capture/Other/TargetTypedReceiver.cs:4: policy-process-launch: mmc.exe"],
+      forbidden: [],
+    },
+    {
+      name: "factory-returned Process receiver inside the exact observer invalidates its identity-only exception",
+      files: {
+        [observerFile]: [
+          "using System.Diagnostics;",
+          "internal static class ServicesDriver",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          "    private static Process Create() => new();",
+          '    internal static void FactoryReturned() { var receiver = Create(); receiver.StartInfo.FileName = "mmc.exe"; receiver.Start(); }',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [`${observerFile}:6: policy-process-launch: mmc.exe`],
+      forbidden: [],
+    },
+    {
+      name: "target-typed Process receiver inside the exact observer invalidates its identity-only exception",
+      files: {
+        [observerFile]: [
+          "using System.Diagnostics;",
+          "internal static class ServicesDriver",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          '    internal static void A() { Process receiver = new(); receiver.StartInfo.FileName = "mmc.exe"; receiver.Start(); }',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [`${observerFile}:5: policy-process-launch: mmc.exe`],
+      forbidden: [],
+    },
+  ];
+
+  for (const testCase of cases) {
+    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-services-process-"));
+    try {
+      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
+      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      if (result.status !== testCase.exit) {
+        throw new Error(
+          `Self-test case ${testCase.name} expected exit code ${testCase.exit} but got ${result.status}.\n${output}`,
+        );
+      }
+
+      for (const fragment of testCase.expected) {
+        if (!output.includes(fragment)) {
+          throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
+        }
+      }
+
+      for (const fragment of testCase.forbidden) {
+        if (output.includes(fragment)) {
+          throw new Error(`Self-test case ${testCase.name} reported "${fragment}", which must pass.\n${output}`);
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   }
 }
 
