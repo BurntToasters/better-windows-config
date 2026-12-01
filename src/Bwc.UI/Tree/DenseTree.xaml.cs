@@ -137,6 +137,14 @@ public sealed partial class DenseTree : UserControl
     /// <summary>The current roots, in display order.</summary>
     public IReadOnlyList<TreeNode> Roots => _roots;
 
+    /// <summary>Applies the window fill and persistent classic edge used by trees hosted in classic dialogs.</summary>
+    internal void UseClassicDialogSurface()
+    {
+        SurfaceGrid.Background = BwcBrushes.Window;
+        SurfaceGrid.BorderBrush = BwcBrushes.Shadow;
+        SurfaceGrid.BorderThickness = new Thickness(1);
+    }
+
     /// <summary>The selected node, or null when nothing is selected.</summary>
     public TreeNode? SelectedNode { get; private set; }
 

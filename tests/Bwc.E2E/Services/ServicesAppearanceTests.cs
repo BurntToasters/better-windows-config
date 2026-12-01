@@ -142,6 +142,10 @@ public sealed class ServicesAppearanceTests
                 && staticLabel is not null
                 && !string.IsNullOrWhiteSpace(staticLabel.Name),
             TimeSpan.FromSeconds(5));
+        bool dependencyContentReady = page.Id != "dependencies" || ControlTestSupport.WaitUntil(
+            () => !string.IsNullOrWhiteSpace(driver.WaitForElement("ServicesDependenciesEmptyText", TimeSpan.FromMilliseconds(100))?.Name),
+            TimeSpan.FromSeconds(5));
+        contentReady &= dependencyContentReady;
 
         AutomationElement? dialogRoot = driver.WaitForElement("DialogRoot", TimeSpan.FromSeconds(2));
         AutomationElement? window = dialogRoot is null ? null : ClassicDialogTests.WindowOf(dialogRoot);
@@ -187,6 +191,191 @@ public sealed class ServicesAppearanceTests
             E2EResults.Record(checkId + ".contrast.background", false, "The foreground Properties sheet window was unavailable for palette sampling.");
             E2EResults.Record(checkId + ".contrast.text-contrast", false, "The foreground Properties sheet window was unavailable for text sampling.");
         }
+
+        if (page.Id == "dependencies")
+        {
+            CheckDependencyTreeSurfaces(run, driver, variant, checkId, windowHandle, screenshotPath);
+        }
+    }
+
+    private static void CheckDependencyTreeSurfaces(
+        ServicesRun run,
+        EditingDriver driver,
+        AppearanceVariant variant,
+        string checkId,
+        IntPtr windowHandle,
+        string screenshotPath)
+    {
+        var trees = new[]
+        {
+            (Id: "prerequisites", AutomationId: "ServicesDependenciesPrerequisites"),
+            (Id: "dependents", AutomationId: "ServicesDependenciesDependents"),
+        };
+        Win32.NativeRect nativeWindowRect = default;
+        bool haveWindowRect = windowHandle != IntPtr.Zero && Win32.GetWindowRect(windowHandle, out nativeWindowRect);
+        Rectangle windowRect = haveWindowRect
+            ? Rectangle.FromLTRB(nativeWindowRect.Left, nativeWindowRect.Top, nativeWindowRect.Right, nativeWindowRect.Bottom)
+            : Rectangle.Empty;
+        uint dpi = ControlTestSupport.WindowDpi(run.Session);
+        Color expectedWindow = DialogContrast.WindowFor(variant.Dark);
+        Color expectedBorder = DialogContrast.ShadowFor(variant.Dark);
+
+        foreach ((string id, string automationId) in trees)
+        {
+            string treeCheckId = $"{checkId}.tree-{id}";
+            AutomationElement? tree = driver.WaitForElement(automationId, TimeSpan.FromSeconds(2));
+            AutomationElement[] rows = tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem)) ?? [];
+            E2EResults.Record(
+                treeCheckId + ".empty",
+                tree is not null && rows.Length == 0,
+                $"Tree '{automationId}' is present={tree is not null}; visible tree item count={rows.Length}. Empty Dependencies fixture expected zero items.");
+
+            bool measured = false;
+            string measurement = "No verified saved Dependencies image or tree bounds were available.";
+            if (tree is not null && File.Exists(screenshotPath) && haveWindowRect)
+            {
+                using var image = new Bitmap(screenshotPath);
+                measured = MeasureTreeSurface(
+                    image,
+                    windowRect,
+                    tree.BoundingRectangle,
+                    expectedWindow,
+                    expectedBorder,
+                    dpi,
+                    out measurement);
+            }
+
+            bool focused = tree?.Properties.HasKeyboardFocus.ValueOrDefault == true;
+            E2EResults.Record(
+                treeCheckId + ".surface",
+                measured,
+                $"Both tree surfaces are measured regardless of focus; '{automationId}' currently focused={focused}. {measurement}");
+        }
+    }
+
+    private static bool MeasureTreeSurface(
+        Bitmap image,
+        Rectangle windowRect,
+        Rectangle screenTreeRect,
+        Color expectedWindow,
+        Color expectedBorder,
+        uint dpi,
+        out string details)
+    {
+        Rectangle treeRect = new(
+            screenTreeRect.Left - windowRect.Left,
+            screenTreeRect.Top - windowRect.Top,
+            screenTreeRect.Width,
+            screenTreeRect.Height);
+        Rectangle imageBounds = new(0, 0, image.Width, image.Height);
+        if (treeRect.Width <= 0 || treeRect.Height <= 0 || Rectangle.Intersect(imageBounds, treeRect) != treeRect)
+        {
+            details = $"Tree rectangle {screenTreeRect} maps outside the saved image ({image.Width}x{image.Height}).";
+            return false;
+        }
+
+        int edgePixels = Math.Max(1, (int)Math.Ceiling((dpi == 0 ? 96 : dpi) / 96.0));
+        Rectangle interior = Rectangle.Inflate(treeRect, -(edgePixels + 2), -(edgePixels + 2));
+        if (interior.Width <= 0 || interior.Height <= 0)
+        {
+            details = $"Tree rectangle {treeRect} is too small to sample its interior and one-DIP edge.";
+            return false;
+        }
+
+        Color actualWindow = MostCommonColor(image, interior);
+        bool fillMatches = DialogContrast.Within(actualWindow, expectedWindow, DialogContrast.FaceTolerance);
+        bool top = HasEdge(image, treeRect, expectedBorder, expectedWindow, edgePixels, EdgeAxis.Horizontal, farSide: false);
+        bool bottom = HasEdge(image, treeRect, expectedBorder, expectedWindow, edgePixels, EdgeAxis.Horizontal, farSide: true);
+        bool left = HasEdge(image, treeRect, expectedBorder, expectedWindow, edgePixels, EdgeAxis.Vertical, farSide: false);
+        bool right = HasEdge(image, treeRect, expectedBorder, expectedWindow, edgePixels, EdgeAxis.Vertical, farSide: true);
+        bool borderMatches = top && bottom && left && right;
+
+        details = $"Interior={Hex(actualWindow)} expected window={Hex(expectedWindow)} within {DialogContrast.FaceTolerance}; " +
+            $"one-DIP shadow edge sides top={top}, right={right}, bottom={bottom}, left={left} " +
+            $"(expected {Hex(expectedBorder)}, edge allowance {edgePixels}px at {dpi} DPI).";
+        return fillMatches && borderMatches;
+    }
+
+    private static bool HasEdge(
+        Bitmap image,
+        Rectangle bounds,
+        Color border,
+        Color fill,
+        int thickness,
+        EdgeAxis axis,
+        bool farSide)
+    {
+        bool horizontal = axis == EdgeAxis.Horizontal;
+        int start = horizontal ? bounds.Left + thickness + 2 : bounds.Top + thickness + 2;
+        int end = horizontal ? bounds.Right - thickness - 2 : bounds.Bottom - thickness - 2;
+        int checkedPixels = 0;
+        int matchingPixels = 0;
+        for (int coordinate = start; coordinate < end; coordinate++)
+        {
+            checkedPixels++;
+            bool foundBorder = false;
+            for (int offset = 0; offset < thickness; offset++)
+            {
+                int x;
+                int y;
+                if (horizontal)
+                {
+                    x = coordinate;
+                    y = farSide ? bounds.Bottom - offset - 1 : bounds.Top + offset;
+                }
+                else
+                {
+                    x = farSide ? bounds.Right - offset - 1 : bounds.Left + offset;
+                    y = coordinate;
+                }
+
+                foundBorder |= DialogContrast.Within(image.GetPixel(x, y), border, DialogContrast.FaceTolerance);
+            }
+
+            int innerX;
+            int innerY;
+            if (horizontal)
+            {
+                innerX = coordinate;
+                innerY = farSide ? bounds.Bottom - thickness - 1 : bounds.Top + thickness;
+            }
+            else
+            {
+                innerX = farSide ? bounds.Right - thickness - 1 : bounds.Left + thickness;
+                innerY = coordinate;
+            }
+
+            bool followsWindow = DialogContrast.Within(image.GetPixel(innerX, innerY), fill, DialogContrast.FaceTolerance);
+            if (foundBorder && followsWindow)
+            {
+                matchingPixels++;
+            }
+        }
+
+        return checkedPixels > 0 && matchingPixels >= checkedPixels * 0.9;
+    }
+
+    private static Color MostCommonColor(Bitmap image, Rectangle bounds)
+    {
+        var counts = new Dictionary<int, int>();
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
+        {
+            for (int x = bounds.Left; x < bounds.Right; x++)
+            {
+                int argb = image.GetPixel(x, y).ToArgb();
+                counts[argb] = counts.TryGetValue(argb, out int count) ? count + 1 : 1;
+            }
+        }
+
+        return Color.FromArgb(counts.MaxBy(pair => pair.Value).Key);
+    }
+
+    private static string Hex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+
+    private enum EdgeAxis
+    {
+        Horizontal,
+        Vertical,
     }
 
     private static bool SelectPage(EditingDriver driver, int index)

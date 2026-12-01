@@ -41,6 +41,12 @@ internal static class DialogContrast
     /// <summary>The dialog face the palette paints: the dark face, or the system 3D face on the light palette.</summary>
     internal static Color FaceFor(bool dark) => dark ? DarkFace : SystemFace();
 
+    /// <summary>The window-fill color used by the selected test palette.</summary>
+    internal static Color WindowFor(bool dark) => dark ? DarkWindow : SystemWindow();
+
+    /// <summary>The persistent edge color used by the selected test palette.</summary>
+    internal static Color ShadowFor(bool dark) => dark ? DarkShadow : SystemShadow();
+
     /// <summary>The face for a run with no theme override, which follows the Windows app mode.</summary>
     internal static Color FaceForSystem() => FaceFor(AppsUseDarkTheme());
 
@@ -106,7 +112,7 @@ internal static class DialogContrast
     /// <summary>Each edit box must be painted in the palette window color (COLOR_WINDOW on the light palette).</summary>
     private static void CheckEdits(string checkId, int[] pixels, int width, List<Rectangle> edits, Color expectedFace, Color? windowOverride)
     {
-        Color expectedWindow = windowOverride ?? (expectedFace == DarkFace ? DarkWindow : SystemWindow());
+        Color expectedWindow = windowOverride ?? WindowFor(expectedFace == DarkFace);
         var problems = new List<string>();
         foreach (Rectangle edit in edits)
         {
@@ -391,12 +397,24 @@ internal static class DialogContrast
     /// <summary>The palette window color of the dark palette (BwcSystemColors.DarkWindow).</summary>
     private static readonly Color DarkWindow = Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E);
 
+    /// <summary>The palette shadow color of the dark palette (BwcSystemColors.DarkShadow).</summary>
+    private static readonly Color DarkShadow = Color.FromArgb(0xFF, 0x4A, 0x4A, 0x4A);
+
     /// <summary>COLOR_WINDOW, the edit box color on the light palette.</summary>
     private const int ColorWindow = 5;
+
+    /// <summary>COLOR_3DSHADOW, the classic control edge on the light palette.</summary>
+    private const int Color3DShadow = 16;
 
     private static Color SystemWindow()
     {
         uint colorRef = GetSysColor(ColorWindow);
+        return Color.FromArgb(0xFF, (int)(colorRef & 0xFF), (int)((colorRef >> 8) & 0xFF), (int)((colorRef >> 16) & 0xFF));
+    }
+
+    private static Color SystemShadow()
+    {
+        uint colorRef = GetSysColor(Color3DShadow);
         return Color.FromArgb(0xFF, (int)(colorRef & 0xFF), (int)((colorRef >> 8) & 0xFF), (int)((colorRef >> 16) & 0xFF));
     }
 
@@ -406,7 +424,7 @@ internal static class DialogContrast
         return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
     }
 
-    private static bool Within(Color actual, Color expected, int tolerance) =>
+    internal static bool Within(Color actual, Color expected, int tolerance) =>
         Math.Abs(actual.R - expected.R) <= tolerance &&
         Math.Abs(actual.G - expected.G) <= tolerance &&
         Math.Abs(actual.B - expected.B) <= tolerance;
