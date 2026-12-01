@@ -29,6 +29,8 @@ public sealed class CategoryGuardTests
         // Reads the real policy object without elevation and presses only Cancel.
         // It passed in the ship runs of arm64 and x64 (2026-11-23).
         "Gpedit_ReadOnly_Notice",
+        // Reads local Win32_Service rows and cancels one General sheet without writes; passed x64 ship (2026-12-01).
+        "ServicesShipReadOnly_ListMatchesLocalWin32ServiceEnumeration",
     ];
 
     [TestMethod]

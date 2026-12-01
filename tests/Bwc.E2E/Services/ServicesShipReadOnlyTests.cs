@@ -1,0 +1,884 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Bwc.E2E.Controls;
+using Bwc.E2E.Editing;
+using Bwc.E2E.Harness;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Bwc.E2E.Services;
+
+/// <summary>Read-only comparison of the shipping Services UI with the local Win32_Service enumeration.</summary>
+[TestClass]
+public sealed class ServicesShipReadOnlyTests
+{
+    private const string ListId = "ServicesList";
+    private const string LocalRootName = "Services (Local)";
+    private const string StableServiceName = "EventLog";
+    private const int SwMaximize = 3;
+    private static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ScanTimeout = TimeSpan.FromSeconds(60);
+    private static readonly JsonSerializerOptions ArtifactJsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    [TestMethod]
+    [TestCategory("Services")]
+    public void ServicesShipReadOnly_ListMatchesLocalWin32ServiceEnumeration()
+    {
+        E2EConfig config = GuiGate.Config;
+        if (!string.Equals(config.Flavor, "ship", StringComparison.Ordinal))
+        {
+            Assert.Inconclusive("This read-only local SCM scenario runs only against the shipping Services publish.");
+        }
+
+        int checkStart = E2EResults.CheckCount;
+        ServiceQueryResult? query = null;
+        List<IndexedName> actualRows = [];
+        List<IndexConflict> indexConflicts = [];
+        List<string> unindexedRows = [];
+        Dictionary<int, int> rowRealizations = [];
+        Dictionary<int, int> rejectedCellReads = [];
+        List<NameDifference> multisetDifferences = [];
+        PropertiesObservation? properties = null;
+        string screenshotPath = string.Empty;
+        string? failure = null;
+        string? queryError = null;
+        string artifactPath = ArtifactPath(config);
+        AppSession? session = null;
+        int gridRowCount = 0;
+        bool queryAttempted = false;
+        bool queryTimedOut = false;
+        long queryElapsedMilliseconds = 0;
+
+        try
+        {
+            bool elevated = IsCurrentTokenElevated();
+            E2EResults.Record(
+                "services.ship.readonly.ordinary-token",
+                !elevated,
+                $"Current Windows token is elevated={elevated}; the local SCM scenario requires an ordinary token.");
+            if (elevated)
+            {
+                failure = "Refusing the shipping Services scenario because the current token is elevated.";
+                Assert.Fail(failure);
+            }
+
+            ControlTestSupport.PrepareDpi();
+            queryAttempted = true;
+            var queryTimer = Stopwatch.StartNew();
+            try
+            {
+                query = EnumerateLocalServices();
+                queryElapsedMilliseconds = query.ElapsedMilliseconds;
+            }
+            catch (Exception ex) when (ex is not AssertFailedException)
+            {
+                queryTimer.Stop();
+                queryElapsedMilliseconds = queryTimer.ElapsedMilliseconds;
+                queryTimedOut = ex is TimeoutException;
+                queryError = $"{ex.GetType().Name}: {ex.Message}";
+                failure = $"The bounded local Win32_Service query failed: {queryError}";
+                E2EResults.Record("services.ship.readonly.win32-service-query", false, failure);
+                Assert.Fail(failure);
+            }
+            bool exactServiceNameJoin = query.JoinMissingNames.Length == 0
+                && query.Services.Length > 0
+                && query.Services.Select(service => service.Name).Distinct(StringComparer.Ordinal).Count() == query.Services.Length;
+            E2EResults.Record(
+                "services.ship.readonly.get-service-join",
+                exactServiceNameJoin,
+                $"Win32_Service records={query.Services.Length}, exact Name joins missing={query.JoinMissingNames.Length}, raw CIM display disagreements={query.RawDisplayDisagreements.Length}.");
+            if (!exactServiceNameJoin)
+            {
+                failure = $"Local Get-Service did not join every Win32_Service record by exact Name: [{string.Join(", ", query.JoinMissingNames)}].";
+                Assert.Fail(failure);
+            }
+
+            E2EResults.Record(
+                "services.ship.readonly.win32-service-query",
+                query.Services.Length > 0 && query.ExitCode == 0,
+                $"The bounded local Win32_Service query exited {query.ExitCode}, returned {query.Services.Length} service(s) in {query.ElapsedMilliseconds} ms, and produced UTF-8 JSON ({query.JsonSha256}).");
+            if (query.Services.Length == 0 || query.ExitCode != 0)
+            {
+                failure = "The independent local Win32_Service enumeration returned no services or a failing exit code.";
+                Assert.Fail(failure);
+            }
+
+            Win32Service? stableService = query.Services.FirstOrDefault(
+                service => string.Equals(service.Name, StableServiceName, StringComparison.Ordinal));
+            bool stableServiceUnique = stableService is not null
+                && query.Services.Count(service => string.Equals(
+                    service.DisplayName,
+                    stableService.DisplayName,
+                    StringComparison.Ordinal)) == 1;
+            E2EResults.Record(
+                "services.ship.readonly.stable-service-present",
+                stableServiceUnique,
+                stableService is null
+                    ? $"The stable local service identity '{StableServiceName}' is absent from Win32_Service."
+                    : $"'{StableServiceName}' is present with display name '{stableService.DisplayName}', unique by display name={stableServiceUnique}.");
+            if (!stableServiceUnique || stableService is null)
+            {
+                failure = $"Could not uniquely identify local service '{StableServiceName}' for the General-page read.";
+                Assert.Fail(failure);
+            }
+            Win32Service selectedService = stableService!;
+
+            config.EnsureServicesExecutableExists();
+            session = new AppSession(
+                config,
+                config.ServicesExePath,
+                environment: config.DataRootEnvironment("services-ship-readonly"));
+            using var driver = new EditingDriver(session);
+            _ = Win32.ShowWindow(session.MainHwnd, SwMaximize);
+            AutomationElement root = session.WaitForElement("ServicesRoot", UiTimeout);
+            AutomationElement? localRoot = root.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem))
+                .FirstOrDefault(element => string.Equals(element.Name, LocalRootName, StringComparison.Ordinal));
+            bool localTarget = localRoot is not null && session.Window.Name == "Services";
+            E2EResults.Record(
+                "services.ship.readonly.local-target",
+                localTarget,
+                $"Local Services root present={localRoot is not null}; window title='{session.Window.Name}'. No remote target was supplied.");
+            if (!localTarget)
+            {
+                failure = "The shipping Services window did not expose the expected local Services root.";
+                Assert.Fail(failure);
+            }
+
+            AutomationElement list = session.WaitForElement(ListId, UiTimeout);
+            if (session.Find("ConsoleListHeader_name") is null)
+            {
+                driver.OpenMenu(59004);
+                bool detailsSelected = driver.WaitForElement("MenuCommand_1007", TimeSpan.FromSeconds(5)) is not null
+                    && driver.Invoke("MenuCommand_1007");
+                bool detailsReady = detailsSelected && WaitUntil(
+                    () => session.Find("ConsoleListHeader_name") is not null,
+                    TimeSpan.FromSeconds(5));
+                E2EResults.Record(
+                    "services.ship.readonly.details-view",
+                    detailsReady,
+                    $"The Services Details view and Name column are available={detailsReady}.");
+                if (!detailsReady)
+                {
+                    failure = "Could not expose the shipping Services Details list for its UIA grid read.";
+                    Assert.Fail(failure);
+                }
+            }
+
+            string[] expectedHeaders = ["Name", "Description", "Status", "Startup Type", "Log On As"];
+            string[] headerIds = ["name", "description", "status", "startup", "logon"];
+            string[] actualHeaders = headerIds
+                .Select(id => session.Find("ConsoleListHeader_" + id)?.Name ?? string.Empty)
+                .ToArray();
+            bool headersMatch = actualHeaders.SequenceEqual(expectedHeaders, StringComparer.Ordinal);
+            E2EResults.Record(
+                "services.ship.readonly.localized-list-headers",
+                headersMatch,
+                $"Visible list headers=[{string.Join(" | ", actualHeaders)}], expected=[{string.Join(" | ", expectedHeaders)}].");
+
+            var grid = list.Patterns.Grid.Pattern;
+            var scroll = list.Patterns.Scroll.Pattern;
+            int reportedRows = WaitForGridRows(list, UiTimeout);
+            gridRowCount = reportedRows;
+            E2EResults.Record(
+                "services.ship.readonly.grid-count",
+                reportedRows > 0,
+                $"Native UIA GridPattern reports {reportedRows} service row(s) and {grid.ColumnCount.Value} visible column(s).");
+            if (reportedRows <= 0)
+            {
+                failure = "The shipping Services list did not report any rows through its native UIA Grid pattern.";
+                Assert.Fail(failure);
+            }
+
+            var observedByIndex = new SortedDictionary<int, string>();
+            bool propertiesAttempted = false;
+            string? propertiesError = null;
+            var scanTimer = Stopwatch.StartNew();
+            try
+            {
+                scroll.SetScrollPercent(-1, 0);
+                int maximumScrollSteps = checked(reportedRows * 3 + 100);
+                for (int step = 0; step < maximumScrollSteps && scanTimer.Elapsed < ScanTimeout; step++)
+                {
+                    CaptureRealizedGridRows(list, reportedRows, observedByIndex, rowRealizations, rejectedCellReads, indexConflicts, unindexedRows);
+
+                    if (!propertiesAttempted
+                        && observedByIndex.Any(pair => pair.Value == selectedService.DisplayName))
+                    {
+                        KeyValuePair<int, string> target = observedByIndex.First(
+                            pair => string.Equals(pair.Value, selectedService.DisplayName, StringComparison.Ordinal));
+                        AutomationElement? row = FindRow(session, target.Key);
+                        propertiesAttempted = true;
+                        if (row is null)
+                        {
+                            propertiesError = $"UIA realized target row {target.Key}, but it could not be reacquired for the General-page inspection.";
+                        }
+                        else
+                        {
+                            properties = InspectGeneralAndCancel(session, driver, row, selectedService, out screenshotPath, out propertiesError);
+                        }
+                    }
+
+                    if (observedByIndex.Count == reportedRows)
+                    {
+                        break;
+                    }
+
+                    double before = scroll.VerticalScrollPercent.ValueOrDefault;
+                    if (before >= 99.99)
+                    {
+                        CaptureRealizedGridRows(list, reportedRows, observedByIndex, rowRealizations, rejectedCellReads, indexConflicts, unindexedRows);
+                        break;
+                    }
+
+                    scroll.Scroll(ScrollAmount.NoAmount, ScrollAmount.SmallIncrement);
+                    Thread.Sleep(15);
+                }
+            }
+            catch (Exception ex) when (ex is not AssertFailedException)
+            {
+                propertiesError ??= $"UIA grid scan failed ({ex.GetType().Name}): {ex.Message}";
+            }
+
+            scanTimer.Stop();
+            actualRows = observedByIndex.Select(pair => new IndexedName(pair.Key, pair.Value)).ToList();
+            int[] missingIndices = Enumerable.Range(0, reportedRows)
+                .Where(index => !observedByIndex.ContainsKey(index))
+                .ToArray();
+            multisetDifferences = CompareNameMultisets(query.Services.Select(service => service.DisplayName), observedByIndex.Values);
+            bool allRowsCaptured = missingIndices.Length == 0
+                && observedByIndex.Count == reportedRows
+                && indexConflicts.Count == 0
+                && unindexedRows.Count == 0;
+            E2EResults.Record(
+                "services.ship.readonly.all-grid-rows",
+                allRowsCaptured,
+                $"UIA grid count={reportedRows}, unique indexed rows={observedByIndex.Count}, missing indices=[{string.Join(",", missingIndices)}], index conflicts={indexConflicts.Count}, rejected cell reads={rejectedCellReads.Values.Sum()}, unindexed realizations={unindexedRows.Count}, realized row observations={rowRealizations.Values.Sum()}, elapsed={scanTimer.ElapsedMilliseconds} ms.");
+
+            bool exactCount = reportedRows == query.Services.Length && observedByIndex.Count == reportedRows;
+            E2EResults.Record(
+                "services.ship.readonly.reference-count",
+                exactCount,
+                $"Win32_Service count={query.Services.Length}, UIA GridPattern.RowCount={reportedRows}, unique indexed UIA rows={observedByIndex.Count}.");
+
+            bool namesMatch = multisetDifferences.Count == 0;
+            E2EResults.Record(
+                "services.ship.readonly.display-name-multiset",
+                namesMatch,
+                namesMatch
+                    ? $"The UIA grid's indexed display-name multiset matches {query.Services.Length} local Win32_Service records, including duplicate names."
+                    : $"Expected {query.Services.Length} Win32_Service records and saw {observedByIndex.Count} indexed UIA rows; differences={JsonSerializer.Serialize(multisetDifferences, ArtifactJsonOptions)}.");
+
+            bool generalReadable = properties is { Opened: true, IdentityMatches: true, Readable: true };
+            E2EResults.Record(
+                "services.ship.readonly.general-readable",
+                generalReadable,
+                properties?.Summary ?? propertiesError ?? "The General Properties sheet was not opened.");
+            bool labelsMatch = properties?.LocalizedLabelsMatch == true;
+            E2EResults.Record(
+                "services.ship.readonly.localized-properties-labels",
+                labelsMatch,
+                properties?.LocalizedLabelsSummary ?? propertiesError ?? "The General Properties visible labels were not captured.");
+            bool cancelClosed = properties?.CancelEnabled == true && properties.CancelInvoked && properties.Closed;
+            E2EResults.Record(
+                "services.ship.readonly.general-cancel",
+                cancelClosed,
+                properties is null
+                    ? propertiesError ?? "No General Properties sheet was available to cancel."
+                    : $"Cancel enabled={properties.CancelEnabled}, invoked={properties.CancelInvoked}, sheet closed={properties.Closed}; {propertiesError}");
+
+            if (string.IsNullOrEmpty(screenshotPath))
+            {
+                try
+                {
+                    screenshotPath = E2EResults.CaptureScreenshot("services-ship-readonly-list", session);
+                }
+                catch (Exception ex)
+                {
+                    E2EResults.Record(
+                        "services.ship.readonly.screenshot",
+                        false,
+                        $"Could not save the Services screenshot ({ex.GetType().Name}): {ex.Message}");
+                }
+            }
+
+            E2EResults.Note(
+                "services.ship.readonly.artifact-paths",
+                $"comparison={artifactPath}; screenshot={screenshotPath}; querySha256={query.JsonSha256}; uiNamesSha256={HashNames(observedByIndex)}.");
+        }
+        catch (Exception ex) when (ex is not AssertFailedException)
+        {
+            failure ??= $"Shipping Services read-only scenario failed ({ex.GetType().Name}): {ex.Message}";
+            E2EResults.Record("services.ship.readonly.unhandled", false, failure);
+        }
+        finally
+        {
+            try
+            {
+                WriteArtifact(
+                    artifactPath,
+                    config,
+                    query,
+                    queryAttempted,
+                    queryTimedOut,
+                    queryElapsedMilliseconds,
+                    queryError,
+                    gridRowCount,
+                    actualRows,
+                    rowRealizations,
+                    rejectedCellReads,
+                    indexConflicts,
+                    unindexedRows,
+                    multisetDifferences,
+                    properties,
+                    screenshotPath,
+                    failure);
+                E2EResults.Note("services.ship.readonly.artifact-written", artifactPath);
+            }
+            catch (Exception ex)
+            {
+                E2EResults.Record(
+                    "services.ship.readonly.artifact-written",
+                    false,
+                    $"Could not write the shipping Services evidence JSON ({ex.GetType().Name}): {ex.Message}; path='{artifactPath}'.");
+            }
+
+            session?.Dispose();
+        }
+
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        if (failure is not null && failures.Count == 0)
+        {
+            Assert.Fail(failure);
+        }
+
+        Assert.AreEqual(0, failures.Count, $"Shipping Services read-only comparison failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    private static ServiceQueryResult EnumerateLocalServices()
+    {
+        string powershell = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe");
+        if (!File.Exists(powershell))
+        {
+            throw new FileNotFoundException("Windows PowerShell was not found for the bounded local Win32_Service query.", powershell);
+        }
+
+        const string script = """
+            $ErrorActionPreference = 'Stop'
+            [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+            $cimServices = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop)
+            $displayNames = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+            $statuses = [System.Collections.Generic.Dictionary[string,string]]::new([System.StringComparer]::Ordinal)
+            foreach ($service in @(Get-Service -ErrorAction Stop)) {
+                $displayNames[[string]$service.Name] = [string]$service.DisplayName
+                $statuses[[string]$service.Name] = [string]$service.Status
+            }
+            $joined = [System.Collections.Generic.List[object]]::new()
+            $missing = [System.Collections.Generic.List[string]]::new()
+            foreach ($service in $cimServices) {
+                $name = [string]$service.Name
+                if (-not $displayNames.ContainsKey($name)) {
+                    $missing.Add($name)
+                    continue
+                }
+                $joined.Add([pscustomobject]@{
+                    Name = $name
+                    CimDisplayName = [string]$service.DisplayName
+                    DisplayName = [string]$displayNames[$name]
+                    Status = [string]$statuses[$name]
+                })
+            }
+            $result = [pscustomobject]@{
+                Services = $joined.ToArray()
+                MissingServiceNames = $missing.ToArray()
+            }
+            ConvertTo-Json -InputObject $result -Depth 5 -Compress
+            """;
+
+        var startInfo = new ProcessStartInfo(powershell)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        startInfo.ArgumentList.Add("-NoLogo");
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-NonInteractive");
+        startInfo.ArgumentList.Add("-EncodedCommand");
+        startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+
+        using var process = new Process { StartInfo = startInfo };
+        var timer = Stopwatch.StartNew();
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("The bounded local Win32_Service query process did not start.");
+        }
+
+        Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> errorTask = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit((int)QueryTimeout.TotalMilliseconds))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: false);
+                _ = process.WaitForExit((int)TimeSpan.FromSeconds(5).TotalMilliseconds);
+                _ = Task.WhenAll(outputTask, errorTask).Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (InvalidOperationException)
+            {
+                // The process exited between the timeout check and the bounded own-process cleanup.
+            }
+
+            throw new TimeoutException(
+                $"The local Win32_Service query exceeded {QueryTimeout.TotalSeconds:0} seconds; only its PowerShell process was terminated.");
+        }
+
+        process.WaitForExit();
+        timer.Stop();
+        string json = outputTask.GetAwaiter().GetResult().Trim();
+        string error = errorTask.GetAwaiter().GetResult().Trim();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"The local Win32_Service query exited {process.ExitCode}; stderr='{Limit(error, 1600)}'.");
+        }
+
+        ServiceQueryPayload payload = JsonSerializer.Deserialize<ServiceQueryPayload>(json)
+            ?? throw new InvalidOperationException("The local Win32_Service/Get-Service join returned empty JSON.");
+        Win32Service[] services = payload.Services ?? [];
+        string[] missingServiceNames = payload.MissingServiceNames ?? [];
+        if (services.Any(service => string.IsNullOrEmpty(service.Name) || service.DisplayName is null || service.CimDisplayName is null || service.Status is null))
+        {
+            throw new InvalidOperationException("The local Win32_Service/Get-Service JSON contained a missing name or display name.");
+        }
+
+        return new ServiceQueryResult(
+            services,
+            missingServiceNames,
+            json,
+            process.ExitCode,
+            timer.ElapsedMilliseconds,
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant(),
+            Limit(error, 1600),
+            services.Where(service => !string.Equals(service.CimDisplayName, service.DisplayName, StringComparison.Ordinal)).ToArray());
+    }
+
+    private static int WaitForGridRows(AutomationElement list, TimeSpan timeout)
+    {
+        int rows = 0;
+        bool ready = WaitUntil(
+            () =>
+            {
+                try
+                {
+                    rows = list.Patterns.Grid.Pattern.RowCount.Value;
+                    return rows > 0;
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            },
+            timeout);
+        return ready ? rows : 0;
+    }
+
+    private static void CaptureRealizedGridRows(
+        AutomationElement list,
+        int reportedRows,
+        SortedDictionary<int, string> namesByIndex,
+        Dictionary<int, int> realizationCounts,
+        Dictionary<int, int> rejectedCellReads,
+        List<IndexConflict> conflicts,
+        List<string> unindexedRows)
+    {
+        AutomationElement[] realizedRows = list.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem));
+        var gridPattern = list.Patterns.Grid.Pattern;
+        foreach (AutomationElement row in realizedRows)
+        {
+            const string rowPrefix = "ConsoleListRow_";
+            string automationId = row.AutomationId ?? string.Empty;
+            if (!row.Patterns.GridItem.IsSupported)
+            {
+                unindexedRows.Add(automationId);
+                continue;
+            }
+
+            int rowIndex;
+            try
+            {
+                rowIndex = row.Patterns.GridItem.Pattern.Row.Value;
+            }
+            catch (Exception ex)
+            {
+                unindexedRows.Add($"{automationId}:{ex.GetType().Name}");
+                continue;
+            }
+
+            if (rowIndex < 0 || rowIndex >= reportedRows)
+            {
+                conflicts.Add(new IndexConflict(rowIndex, "<outside grid>", row.Name ?? string.Empty));
+                continue;
+            }
+
+            if (automationId.StartsWith(rowPrefix, StringComparison.Ordinal)
+                && int.TryParse(automationId[rowPrefix.Length..], out int automationIndex)
+                && automationIndex != rowIndex)
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                continue;
+            }
+
+            realizationCounts[rowIndex] = realizationCounts.GetValueOrDefault(rowIndex) + 1;
+            string rowName = row.Name ?? string.Empty;
+            if (namesByIndex.TryGetValue(rowIndex, out string? previous))
+            {
+                if (!string.Equals(previous, rowName, StringComparison.Ordinal))
+                {
+                    conflicts.Add(new IndexConflict(rowIndex, previous, rowName));
+                }
+
+                continue;
+            }
+
+            string displayName;
+            try
+            {
+                AutomationElement cell = gridPattern.GetItem(rowIndex, 0);
+                if (cell.ControlType != ControlType.DataItem || !cell.Patterns.GridItem.IsSupported
+                    || cell.Patterns.GridItem.Pattern.Row.Value != rowIndex)
+                {
+                    rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                    continue;
+                }
+
+                displayName = cell.Name ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                continue;
+            }
+
+            if (!string.Equals(displayName, rowName, StringComparison.Ordinal))
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                continue;
+            }
+
+            namesByIndex.Add(rowIndex, displayName);
+        }
+    }
+
+    private static PropertiesObservation InspectGeneralAndCancel(
+        AppSession session,
+        EditingDriver driver,
+        AutomationElement row,
+        Win32Service expected,
+        out string screenshotPath,
+        out string? error)
+    {
+        screenshotPath = string.Empty;
+        error = null;
+        bool invoked = false;
+        bool opened = false;
+        bool identityMatches = false;
+        bool readable = false;
+        bool cancelEnabled = false;
+        bool cancelInvoked = false;
+        bool closed = false;
+        bool localizedLabelsMatch = false;
+        string observedServiceName = string.Empty;
+        string observedDisplayName = string.Empty;
+        string observedStatus = string.Empty;
+        string observedCaption = string.Empty;
+        string observedTabName = string.Empty;
+        string observedCancelLabel = string.Empty;
+        string observedStartLabel = string.Empty;
+
+        try
+        {
+            if (!session.EnsureForeground(TimeSpan.FromSeconds(3)))
+            {
+                error = "The Services window could not be foregrounded before activating the selected local service row.";
+                return new PropertiesObservation(false, false, false, false, false, false, false, false, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, error);
+            }
+
+            invoked = row.Patterns.Invoke.IsSupported && driver.Invoke(row.AutomationId ?? string.Empty);
+            opened = invoked && driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(10)) is not null;
+            if (!opened || !driver.IsForegroundOwnedDialog())
+            {
+                error = $"General Properties did not open as an owned foreground sheet; Invoke={invoked}, opened={opened}.";
+                return new PropertiesObservation(invoked, opened, false, false, false, false, false, false, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, error);
+            }
+
+            observedServiceName = driver.TextOf("ServicesGeneralServiceName");
+            observedDisplayName = driver.TextOf("ServicesGeneralDisplayName");
+            observedStatus = driver.WaitForElement("ServicesGeneralStatus", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+            observedCaption = Win32.TitleOf(Win32.GetForegroundWindow());
+            observedTabName = driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+            observedCancelLabel = driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+            observedStartLabel = driver.WaitForElement("ServicesGeneralStart", TimeSpan.FromSeconds(3))?.Name ?? string.Empty;
+            AutomationElement? path = driver.WaitForElement("ServicesGeneralBinaryPath", TimeSpan.FromSeconds(3));
+            AutomationElement? startup = driver.WaitForElement("ServicesGeneralStartupType", TimeSpan.FromSeconds(3));
+            bool serviceNameReadable = driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromMilliseconds(300)) is not null;
+            bool displayNameReadable = driver.WaitForElement("ServicesGeneralDisplayName", TimeSpan.FromMilliseconds(300)) is not null;
+            bool statusReadable = observedStatus.Length > 0;
+            readable = serviceNameReadable && displayNameReadable && path is not null && startup is not null && statusReadable;
+            identityMatches = string.Equals(observedServiceName, expected.Name, StringComparison.Ordinal)
+                && string.Equals(observedDisplayName, expected.DisplayName, StringComparison.Ordinal);
+            localizedLabelsMatch = string.Equals(observedCaption, $"Properties: {expected.DisplayName}", StringComparison.Ordinal)
+                && string.Equals(observedTabName, "General", StringComparison.Ordinal)
+                && string.Equals(observedCancelLabel, "Cancel", StringComparison.Ordinal)
+                && string.Equals(observedStartLabel, "Start", StringComparison.Ordinal)
+                && string.Equals(observedStatus, expected.Status, StringComparison.Ordinal);
+
+            try
+            {
+                screenshotPath = E2EResults.CaptureScreenshot("services-ship-readonly-general", session);
+            }
+            catch (Exception ex)
+            {
+                error = $"The General-page screenshot failed ({ex.GetType().Name}): {ex.Message}";
+            }
+        }
+        catch (Exception ex) when (ex is not AssertFailedException)
+        {
+            error = $"General-page inspection failed ({ex.GetType().Name}): {ex.Message}";
+        }
+        finally
+        {
+            try
+            {
+                AutomationElement? cancel = driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromMilliseconds(300));
+                cancelEnabled = cancel?.IsEnabled == true;
+                if (cancelEnabled)
+                {
+                    cancelInvoked = driver.Invoke("ServicesPropertySheetCancel");
+                    closed = cancelInvoked && driver.WaitForNoDialog(TimeSpan.FromSeconds(8));
+                }
+            }
+            catch (Exception ex) when (ex is not AssertFailedException)
+            {
+                error ??= $"The General sheet could not be dismissed with Cancel ({ex.GetType().Name}): {ex.Message}";
+            }
+        }
+
+        if (!cancelEnabled || !cancelInvoked || !closed)
+        {
+            error ??= $"Cancel enabled={cancelEnabled}, invoked={cancelInvoked}, sheet closed={closed}.";
+        }
+
+        return new PropertiesObservation(
+            invoked,
+            opened,
+            identityMatches,
+            readable,
+            localizedLabelsMatch,
+            cancelEnabled,
+            cancelInvoked,
+            closed,
+            observedServiceName,
+            observedDisplayName,
+            observedStatus,
+            observedCaption,
+            observedTabName,
+            observedCancelLabel,
+            observedStartLabel,
+            error);
+    }
+
+    private static AutomationElement? FindRow(AppSession session, int index) =>
+        session.Find("ConsoleListRow_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+    private static List<NameDifference> CompareNameMultisets(IEnumerable<string> expected, IEnumerable<string> actual)
+    {
+        Dictionary<string, int> expectedCounts = CountNames(expected);
+        Dictionary<string, int> actualCounts = CountNames(actual);
+        return expectedCounts.Keys.Concat(actualCounts.Keys)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .Select(name => new NameDifference(
+                name,
+                expectedCounts.GetValueOrDefault(name),
+                actualCounts.GetValueOrDefault(name)))
+            .Where(difference => difference.ExpectedCount != difference.ActualCount)
+            .ToList();
+    }
+
+    private static Dictionary<string, int> CountNames(IEnumerable<string> names)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (string name in names)
+        {
+            counts[name] = counts.GetValueOrDefault(name) + 1;
+        }
+
+        return counts;
+    }
+
+    private static string HashNames(SortedDictionary<int, string> namesByIndex)
+    {
+        string json = JsonSerializer.Serialize(namesByIndex.Select(pair => new IndexedName(pair.Key, pair.Value)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+    }
+
+    private static string ArtifactPath(E2EConfig config) => Path.Combine(
+        config.ArtifactsDir,
+        "services-ship-readonly",
+        config.RunId,
+        "comparison.json");
+
+    private static void WriteArtifact(
+        string path,
+        E2EConfig config,
+        ServiceQueryResult? query,
+        bool queryAttempted,
+        bool queryTimedOut,
+        long queryElapsedMilliseconds,
+        string? queryError,
+        int gridRowCount,
+        IReadOnlyList<IndexedName> rows,
+        IReadOnlyDictionary<int, int> rowRealizations,
+        IReadOnlyDictionary<int, int> rejectedCellReads,
+        IReadOnlyList<IndexConflict> indexConflicts,
+        IReadOnlyList<string> unindexedRows,
+        IReadOnlyList<NameDifference> multisetDifferences,
+        PropertiesObservation? properties,
+        string screenshotPath,
+        string? failure)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (directory is null)
+        {
+            throw new InvalidOperationException("The Services comparison artifact has no parent directory.");
+        }
+
+        Directory.CreateDirectory(directory);
+        var artifact = new
+        {
+            runId = config.RunId,
+            rid = config.Rid,
+            flavor = config.Flavor,
+            startedUtc = config.StartedUtc,
+            elevatedToken = IsCurrentTokenElevated(),
+            query = new
+            {
+                attempted = queryAttempted,
+                process = "Windows PowerShell Get-CimInstance Win32_Service joined by exact Name to Get-Service",
+                timeoutSeconds = QueryTimeout.TotalSeconds,
+                timedOut = queryTimedOut,
+                completed = query is not null,
+                exitCode = query?.ExitCode,
+                elapsedMilliseconds = queryElapsedMilliseconds,
+                error = queryError,
+                stderr = query?.Error,
+                jsonSha256 = query?.JsonSha256,
+                missingServiceNames = query?.JoinMissingNames,
+                rawCimDisplayDisagreementCount = query?.RawDisplayDisagreements.Length,
+                rawCimDisplayDisagreements = query?.RawDisplayDisagreements,
+                outputJson = query?.Json,
+                services = query?.Services,
+            },
+            ui = new
+            {
+                gridRowCount,
+                indexedRows = rows,
+                gridRowRealizationCounts = rowRealizations.OrderBy(pair => pair.Key)
+                    .Select(pair => new { index = pair.Key, count = pair.Value }),
+                rejectedGridCellReadCounts = rejectedCellReads.OrderBy(pair => pair.Key)
+                    .Select(pair => new { index = pair.Key, count = pair.Value }),
+                indexConflicts,
+                unindexedRowCount = unindexedRows.Count,
+                unindexedRows,
+                multisetDifferences,
+                uiNamesSha256 = HashRows(rows),
+            },
+            generalProperties = properties,
+            screenshotPath,
+            failure,
+        };
+        File.WriteAllText(path, JsonSerializer.Serialize(artifact, ArtifactJsonOptions), new UTF8Encoding(false));
+    }
+
+    private static string HashRows(IEnumerable<IndexedName> rows)
+    {
+        string json = JsonSerializer.Serialize(rows.OrderBy(row => row.Index));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+    }
+
+    private static bool IsCurrentTokenElevated()
+    {
+        using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+        var principal = new WindowsPrincipal(identity);
+        return principal.IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout) =>
+        ControlTestSupport.WaitUntil(condition, timeout);
+
+    private static string Limit(string value, int maximum) =>
+        value.Length <= maximum ? value : value[..maximum] + "…";
+
+    private sealed record Win32Service(string Name, string CimDisplayName, string DisplayName, string Status);
+
+    private sealed record ServiceQueryPayload(Win32Service[] Services, string[] MissingServiceNames);
+
+    private sealed record ServiceQueryResult(
+        Win32Service[] Services,
+        string[] JoinMissingNames,
+        string Json,
+        int ExitCode,
+        long ElapsedMilliseconds,
+        string JsonSha256,
+        string Error,
+        Win32Service[] RawDisplayDisagreements);
+
+    private sealed record IndexedName(int Index, string DisplayName);
+
+    private sealed record IndexConflict(int Index, string FirstName, string LaterName);
+
+    private sealed record NameDifference(string DisplayName, int ExpectedCount, int ActualCount);
+
+    private sealed record PropertiesObservation(
+        bool Invoked,
+        bool Opened,
+        bool IdentityMatches,
+        bool Readable,
+        bool LocalizedLabelsMatch,
+        bool CancelEnabled,
+        bool CancelInvoked,
+        bool Closed,
+        string ServiceName,
+        string DisplayName,
+        string Status,
+        string Caption,
+        string TabName,
+        string CancelLabel,
+        string StartLabel,
+        string? Error)
+    {
+        public string Summary =>
+            $"General opened={Opened} via Invoke={Invoked}, identity match={IdentityMatches}, fields readable={Readable}, " +
+            $"service='{ServiceName}', display='{DisplayName}', status='{Status}', error='{Error}'.";
+
+        public string LocalizedLabelsSummary =>
+            $"caption='{Caption}', tab='{TabName}', Cancel='{CancelLabel}', Start='{StartLabel}', status='{Status}', localized labels match={LocalizedLabelsMatch}.";
+    }
+}
