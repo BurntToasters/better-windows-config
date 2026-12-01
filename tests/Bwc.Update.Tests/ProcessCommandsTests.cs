@@ -40,13 +40,12 @@ public sealed class ProcessCommandsTests
         }
     }
 
-    // HC5: each tool of the catalog (Registry Editor, Local Group Policy Editor) is found by its exe name under the folder,
-    // and the hub's name is in the list too.
+    // Each tool of the catalog is found by its exe name under the folder, and the Hub name is in the list too.
     [TestMethod]
     public void CloseRunning_Every_Catalog_Tool_Is_Found()
     {
         CollectionAssert.AreEqual(
-            new[] { "BetterWindowsConfig", "BwcRegedit", "BwcGpedit" },
+            new[] { "BetterWindowsConfig", "BwcRegedit", "BwcGpedit", "BwcServices" },
             ProcessCommands.ProcessNames.ToArray(),
             "the Hub and every catalog tool");
         foreach (var tool in ToolCatalog.Tools)

@@ -264,9 +264,8 @@ internal static class Program
         };
     }
 
-    /// <summary> <c>--set-aumid</c> (update-elevation.md SA): refuses a shortcut that is not one of the two of this
-    /// product in the folder the installer wrote them to, or that is a link, then sets and reads back the
-    /// AppUserModelID. It starts nothing.
+    /// <summary> <c>--set-aumid</c> (update-elevation.md SA): accepts only this product's shortcuts directly inside the
+    /// installer's shortcut folder, refuses links, and then sets and reads back the AppUserModelID. It starts nothing.
     /// </summary>
     private static int RunSetAumid(UpdateArguments parsed)
     {

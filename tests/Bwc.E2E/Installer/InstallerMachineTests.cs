@@ -311,6 +311,7 @@ public sealed class InstallerMachineTests
             run.HubExe,
             run.RegeditExe,
             run.GpeditExe,
+            run.ServicesExe,
             run.UpdaterExe,
             run.UninstallerExe,
             Path.Combine(run.InstallDir, "installed-files.txt"),
@@ -321,9 +322,11 @@ public sealed class InstallerMachineTests
         MachineChecks.Record(
             prefix + ".files",
             missing.Length == 0,
-            missing.Length == 0 ? "The Hub, Registry Editor, Local Group Policy Editor, updater, uninstaller, manifest, LICENSE, and notices are in " + run.InstallDir + "." : "Missing: " + string.Join(", ", missing));
+            missing.Length == 0 ? "The Hub, Registry Editor, Local Group Policy Editor, Services, updater, uninstaller, manifest, LICENSE, and notices are in " + run.InstallDir + "." : "Missing: " + string.Join(", ", missing));
         string? hubVersion = InstallerRun.VersionOf(run.HubExe);
         MachineChecks.Record(prefix + ".files.version", hubVersion == version, $"The installed Hub exe reports {hubVersion}, expected {version}.");
+        string? servicesVersion = InstallerRun.VersionOf(run.ServicesExe);
+        MachineChecks.Record(prefix + ".files.servicesVersion", servicesVersion == version, $"The installed Services exe reports {servicesVersion}, expected {version}.");
         MachineChecks.Record(
             prefix + ".files.noStaging",
             !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old") && !Directory.Exists(run.ProtectedDir),
@@ -367,8 +370,8 @@ public sealed class InstallerMachineTests
     }
 
     /// <summary>
-    /// All-users shortcuts (<see cref="InstallerRun.ProductShortcuts"/>: Hub, Registry Editor, Local Group Policy Editor)
-    /// with their AUMIDs, and no folder for the run in the user's own Start menu.
+    /// All-users shortcuts from <see cref="InstallerRun.ProductShortcuts"/>: Hub, Registry, Group Policy Editor and Services.
+    /// They have their AUMIDs, with no folder for this run in the user's own Start menu.
     /// </summary>
     private static void CheckShortcuts(InstallerRun run, string prefix)
     {
@@ -803,7 +806,7 @@ public sealed class InstallerMachineTests
             "unin.shortcuts",
             !Directory.Exists(run.ShortcutDir),
             Directory.Exists(run.ShortcutDir) ? $"{run.ShortcutDir} is still there." : "The all-users shortcuts and their folder are gone.");
-        string[] payload = [run.HubExe, run.RegeditExe, run.GpeditExe, run.UpdaterExe, Path.Combine(run.InstallDir, "installed-files.txt"), Path.Combine(run.InstallDir, "LICENSE")];
+        string[] payload = [run.HubExe, run.RegeditExe, run.GpeditExe, run.ServicesExe, run.UpdaterExe, Path.Combine(run.InstallDir, "installed-files.txt"), Path.Combine(run.InstallDir, "LICENSE")];
         string[] left = payload.Where(File.Exists).ToArray();
         MachineChecks.Record("unin.payload", left.Length == 0, left.Length == 0 ? "The payload files are gone." : "Still there: " + string.Join(", ", left));
         MachineChecks.Record("unin.upd", !Directory.Exists(run.ProtectedDir), "The protected folder <install dir>.upd is gone, with the tmp child.");

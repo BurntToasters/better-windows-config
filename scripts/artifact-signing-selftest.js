@@ -33,6 +33,8 @@ import {
   SIGNING_REQUIRED_VARIABLES,
 } from "./release-policy.js";
 import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
+import { installerResultPath, installerResultProblems } from "./test-installer-e2e.js";
+import { generateNugetNotices } from "./generate-nuget-licenses.js";
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SCRIPTS = path.join(REPO_ROOT, "scripts");
@@ -67,11 +69,16 @@ const PUBLISH_FIXTURE = [
   "BwcGpedit.dll",
   "BwcGpedit.pdb",
   "BwcGpeditOther.exe",
+  "BwcServices.exe",
+  "BwcServices.dll",
+  "BwcServices.pdb",
   "BwcUpdate.exe",
   "Bwc.Core.dll",
   "Bwc.Registry.dll",
   "Bwc.Regedit.dll",
   "Bwc.Gpo.dll",
+  "Bwc.Services.dll",
+  "Bwc.Scm.dll",
   "Bwc.UI.dll",
   "Microsoft.UI.Xaml.dll",
   "Microsoft.WindowsAppRuntime.Bootstrap.dll",
@@ -87,11 +94,15 @@ const EXPECTED_TARGETS = [
   "Bwc.Gpo.dll",
   "Bwc.Regedit.dll",
   "Bwc.Registry.dll",
+  "Bwc.Scm.dll",
+  "Bwc.Services.dll",
   "Bwc.UI.dll",
   "BwcGpedit.dll",
   "BwcGpedit.exe",
   "BwcRegedit.dll",
   "BwcRegedit.exe",
+  "BwcServices.dll",
+  "BwcServices.exe",
   "BwcUpdate.exe",
 ];
 const NSIS_REQUIRED_DEFINES = [
@@ -309,6 +320,44 @@ function checkToolCatalog() {
     if (checkIndex < 0 || deleteIndex <= checkIndex || copyIndex <= deleteIndex) {
       problems.push(`BwcRestoreShellState must restore the previous ${shortcutToken} or delete it when no prior shortcut existed`);
     }
+    const restoreKey = key.toLowerCase();
+    const nextCheck = {
+      HUB: "regeditCheck",
+      REGEDIT: "gpeditCheck",
+      GPEDIT: "servicesCheck",
+      SERVICES: "done",
+    }[key];
+    const nextCheckLabel = `BwcRestoreShell_${nextCheck}`;
+    const deleteFailureLabel = `BwcRestoreShell_${restoreKey}DeleteFailed`;
+    const deleteVerifyIndex = restoreLines.findIndex((line, index) =>
+      index > deleteIndex
+      && /^\s*IfFileExists /.test(line)
+      && line.includes(`$BwcShortcutDir\\${shortcutToken}`)
+      && line.includes(deleteFailureLabel));
+    const deleteFailureIndex = restoreLines.findIndex((line) => line.trim() === `${deleteFailureLabel}:`);
+    const afterDelete = deleteIndex < 0 ? [] : restoreLines.slice(deleteIndex + 1, deleteFailureIndex);
+    const deleteFailureBody = deleteFailureIndex < 0
+      ? []
+      : restoreLines.slice(deleteFailureIndex + 1, restoreLines.findIndex((line) => line.trim() === `${nextCheckLabel}:`));
+    if (deleteVerifyIndex < 0
+      || !afterDelete.some((line) => line.includes(`Goto ${nextCheckLabel}`))
+      || !deleteFailureBody.some((line) => line.includes('StrCpy $BwcShellRestoreFailed "1"'))
+      || !deleteFailureBody.some((line) => line.includes(`Goto ${nextCheckLabel}`))) {
+      problems.push(`BwcRestoreShellState must verify removal of an absent-before ${shortcutToken} and continue after failure`);
+    }
+
+    const copyFailureLabel = `BwcRestoreShell_${restoreKey}Failed`;
+    const copyFailureIndex = restoreLines.findIndex((line) => line.trim() === `${copyFailureLabel}:`);
+    const nextCheckIndex = restoreLines.findIndex((line) => line.trim() === `${nextCheckLabel}:`);
+    const copyFailureBody = copyFailureIndex < 0 || nextCheckIndex <= copyFailureIndex
+      ? []
+      : restoreLines.slice(copyFailureIndex + 1, nextCheckIndex);
+    if (copyFailureIndex < 0
+      || nextCheckIndex <= copyFailureIndex
+      || !copyFailureBody.some((line) => line.includes('StrCpy $BwcShellRestoreFailed "1"'))
+      || copyFailureBody.some((line) => line.includes("Goto BwcRestoreShell_done"))) {
+      problems.push(`BwcRestoreShellState must continue to ${nextCheckLabel} when restoring ${shortcutToken} fails`);
+    }
     if (inBlock(uninstall, new RegExp(`^\\s*Delete .*BWC_${key}_SHORTCUT`)) !== 1) {
       problems.push(`the uninstall section must delete BWC_${key}_SHORTCUT once`);
     }
@@ -362,6 +411,10 @@ function checkToolLists() {
   const catalogSource = readRepoFile("src", "Bwc.Core", "ToolCatalog.cs");
   const catalogRows = [...catalogSource.matchAll(CATALOG_ROW)].map((match) => ({ id: match[1], exe: match[2], icon: match[3] }));
   const problems = [];
+  const packageJson = JSON.parse(readRepoFile("package.json"));
+  if (packageJson.scripts?.["run:services"] !== "node scripts/run-app.js services") {
+    problems.push(`package.json run:services is ${JSON.stringify(packageJson.scripts?.["run:services"])}, expected node scripts/run-app.js services`);
+  }
   const rowCount = (catalogSource.match(/\bnew\(/g) ?? []).length;
   if (rowCount !== catalogRows.length) {
     problems.push(`src/Bwc.Core/ToolCatalog.cs: ${rowCount - catalogRows.length} row(s) do not have the shape the guard reads`);
@@ -391,6 +444,206 @@ function checkToolLists() {
   }
   if (problems.length) fail(name, problems.join("; "));
   else pass(name, `${TOOLS.length} exe heads and BwcUpdate agree with the catalog, Directory.Build.props, E2EConfig.cs, BWC_ROOT_APPS, and the NSIS defines`);
+}
+
+function checkRunAppHelp() {
+  const name = "run-app: help lists every catalog tool";
+  const result = runNode([path.join(SCRIPTS, "run-app.js"), "--help"], cleanEnv());
+  const expected = TOOLS.map((tool) => tool.id).join("|");
+  const usage = result.output.match(/<([^>]+)>/);
+  const problems = [];
+  if (result.status !== 0) problems.push("--help exited " + result.status + ": " + result.output);
+  if (usage?.[1] !== expected) {
+    problems.push("usage listed " + (usage?.[1] ?? "(no app list)") + ", expected " + expected);
+  }
+  if (!result.output.toLowerCase().includes("services")) problems.push("help omitted the Services tool");
+  if (problems.length) fail(name, problems.join("; "));
+  else pass(name, expected + " shown by --help without launching an app");
+}
+
+/** Flavor-selected notice generation must never combine E2E outputs with ship dependencies. */
+function checkNoticeFlavorSelection() {
+  const name = "notices: selected flavor assets and runtimeconfig stay together";
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-notices-selftest-"));
+  const cacheRoot = path.join(fixtureRoot, "nuget-cache");
+  const rids = ["win-x64", "win-arm64"];
+  const problems = [];
+  const writePackage = (id, version) => {
+    const directory = path.join(cacheRoot, id.toLowerCase(), version);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, id.toLowerCase() + ".nuspec"),
+      "<package><metadata><id>" + id + "</id><license type=\"expression\">MIT</license></metadata></package>",
+      "utf8",
+    );
+  };
+  const writeAssets = (project, flavor, packageId, version) => {
+    const flavorDir = project.flavorIsolated ? [flavor === "e2e" ? "E2E" : "ship"] : [];
+    const file = path.join(fixtureRoot, project.projectDir, "obj", ...flavorDir, "project.assets.json");
+    const key = packageId + "/" + version;
+    const targets = Object.fromEntries(rids.map((rid) => [
+      "net8.0/" + rid,
+      { [key]: { runtime: { "lib/net8.0/fixture.dll": {} } } },
+    ]));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ libraries: { [key]: { type: "package" } }, targets }), "utf8");
+    return file;
+  };
+  const writeRuntimeConfig = (directory, version) => {
+    const file = path.join(directory, "BetterWindowsConfig.runtimeconfig.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ runtimeOptions: { includedFrameworks: [{ name: "Microsoft.NETCore.App", version }] } }),
+      "utf8",
+    );
+    return file;
+  };
+  const generate = (options) => generateNugetNotices({ root: fixtureRoot, cacheRoot, ...options });
+  const expectText = (text, label, expected, present) => {
+    if (text.includes(expected) !== present) {
+      problems.push(label + ": expected " + (present ? "to contain " : "not to contain ") + JSON.stringify(expected));
+    }
+  };
+
+  try {
+    for (const project of [...TOOLS, BWC_UPDATE]) {
+      if (project.flavorIsolated) {
+        writeAssets(project, "ship", "Fixture.Ship", "1.0.0");
+        writeAssets(project, "e2e", "Fixture.E2E", "2.0.0");
+      } else {
+        writeAssets(project, "ship", "Fixture.Common", "3.0.0");
+      }
+    }
+    for (const [id, version] of [
+      ["Fixture.Ship", "1.0.0"],
+      ["Fixture.E2E", "2.0.0"],
+      ["Fixture.Common", "3.0.0"],
+      ["Microsoft.NETCore.App.Runtime.win-x64", "8.0.0"],
+      ["Microsoft.NETCore.App.Runtime.win-x64", "9.9.9"],
+      ["Microsoft.NETCore.App.Runtime.win-arm64", "8.1.0"],
+    ]) {
+      writePackage(id, version);
+    }
+
+    const shipX64 = path.join(fixtureRoot, "publish", "win-x64");
+    const e2eX64 = path.join(fixtureRoot, "publish", "win-x64-e2e");
+    const shipArm64 = path.join(fixtureRoot, "publish", "win-arm64");
+    writeRuntimeConfig(shipX64, "8.0.0");
+    const e2eX64Config = writeRuntimeConfig(e2eX64, "9.9.9");
+    writeRuntimeConfig(shipArm64, "8.1.0");
+
+    const e2eOut = path.join(fixtureRoot, "notices", "e2e.txt");
+    generate({ rid: "win-x64", flavor: "e2e", publishDir: e2eX64, outPath: e2eOut });
+    const e2eText = fs.readFileSync(e2eOut, "utf8");
+    expectText(e2eText, "E2E flavor", "Package: Fixture.E2E 2.0.0", true);
+    expectText(e2eText, "E2E flavor", "Package: Fixture.Ship 1.0.0", false);
+    expectText(e2eText, "E2E runtime", "Package: Microsoft.NETCore.App.Runtime.win-x64 9.9.9", true);
+    expectText(e2eText, "E2E runtime", "Package: Microsoft.NETCore.App.Runtime.win-x64 8.0.0", false);
+
+    const shipOut = path.join(fixtureRoot, "notices", "ship.txt");
+    generate({ rid: "win-x64", outPath: shipOut });
+    const shipText = fs.readFileSync(shipOut, "utf8");
+    expectText(shipText, "standalone ship default", "Package: Fixture.Ship 1.0.0", true);
+    expectText(shipText, "standalone ship default", "Package: Fixture.E2E 2.0.0", false);
+    expectText(shipText, "standalone ship runtime", "Package: Microsoft.NETCore.App.Runtime.win-x64 8.0.0", true);
+
+    const bothOut = path.join(fixtureRoot, "notices", "both-rids.txt");
+    generate({ outPath: bothOut });
+    const bothText = fs.readFileSync(bothOut, "utf8");
+    expectText(bothText, "both-RID ship default", "Package: Fixture.Ship 1.0.0", true);
+    expectText(bothText, "both-RID x64 runtime", "Package: Microsoft.NETCore.App.Runtime.win-x64 8.0.0", true);
+    expectText(bothText, "both-RID arm64 runtime", "Package: Microsoft.NETCore.App.Runtime.win-arm64 8.1.0", true);
+
+    const isolatedProject = TOOLS.find((tool) => tool.flavorIsolated);
+    const e2eAssets = path.join(fixtureRoot, isolatedProject.projectDir, "obj", "E2E", "project.assets.json");
+    const savedAssets = fs.readFileSync(e2eAssets);
+    fs.rmSync(e2eAssets);
+    let assetFailure = null;
+    try {
+      generate({
+        rid: "win-x64",
+        flavor: "e2e",
+        publishDir: e2eX64,
+        outPath: path.join(fixtureRoot, "missing-assets.txt"),
+      });
+    } catch (error) {
+      assetFailure = error;
+    } finally {
+      fs.writeFileSync(e2eAssets, savedAssets);
+    }
+    if (!(assetFailure instanceof Error) || !assetFailure.message.includes("E2E")) {
+      problems.push("missing E2E assets silently used the ship assets");
+    }
+
+    const savedRuntimeConfig = fs.readFileSync(e2eX64Config);
+    fs.rmSync(e2eX64Config);
+    let runtimeFailure = null;
+    try {
+      generate({
+        rid: "win-x64",
+        flavor: "e2e",
+        publishDir: e2eX64,
+        outPath: path.join(fixtureRoot, "missing-runtime.txt"),
+      });
+    } catch (error) {
+      runtimeFailure = error;
+    } finally {
+      fs.writeFileSync(e2eX64Config, savedRuntimeConfig);
+    }
+    if (!(runtimeFailure instanceof Error) || !runtimeFailure.message.includes("win-x64-e2e")) {
+      problems.push("missing E2E runtimeconfig silently used the ship runtimeconfig");
+    }
+
+    if (problems.length) fail(name, problems.join("; "));
+    else pass(name, "E2E selection, missing-file refusals, standalone ship default, and both-RID mode");
+  } finally {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+}
+
+/** Run-owned installer results cannot be replaced by another concurrent or stale run's file. */
+function checkInstallerResultBinding() {
+  const name = "installer E2E: result identity and child verdict are bound to one run";
+  const expected = {
+    rid: "win-x64",
+    flavor: "e2e",
+    runId: "20261201T120000Z-deadbeef",
+    versions: { from: "0.3.0", to: "0.3.1", oldLayout: "0.1.99", oldTwoToolLayout: "0.2.99" },
+  };
+  const valid = {
+    schema: 1,
+    ...expected,
+    pass: true,
+    checks: [{ id: "proof.required", pass: true }],
+  };
+  const required = ["proof.required"];
+  const cases = [
+    ["valid owned result", valid, 0, required, false],
+    ["different rid", { ...valid, rid: "win-arm64" }, 0, required, true],
+    ["different flavor", { ...valid, flavor: "ship" }, 0, required, true],
+    ["different run id", { ...valid, runId: "another-run" }, 0, required, true],
+    ["different source version", { ...valid, versions: { ...expected.versions, from: "0.2.99" } }, 0, required, true],
+    ["different target version", { ...valid, versions: { ...expected.versions, to: "0.3.2" } }, 0, required, true],
+    ["different 0.1.x version", { ...valid, versions: { ...expected.versions, oldLayout: "0.1.98" } }, 0, required, true],
+    ["different 0.2.x version", { ...valid, versions: { ...expected.versions, oldTwoToolLayout: "0.2.98" } }, 0, required, true],
+    ["empty checks", { ...valid, checks: [] }, 0, required, true],
+    ["failed check", { ...valid, pass: false, checks: [{ id: "proof.required", pass: false }] }, 0, required, true],
+    ["missing proof", valid, 0, ["proof.missing"], true],
+    ["failed child", valid, 1, required, true],
+  ];
+  const problems = [];
+  const firstPath = installerResultPath(path.join("artifacts", "e2e"), expected.rid, expected.runId);
+  const secondPath = installerResultPath(path.join("artifacts", "e2e"), expected.rid, "20261201T120001Z-deadbeef");
+  if (firstPath === secondPath || path.basename(firstPath) !== `${expected.rid}-${expected.runId}.json`) {
+    problems.push("distinct invocation ids did not get distinct run-owned result paths");
+  }
+  for (const [label, document, childStatus, proofs, shouldFail] of cases) {
+    const found = installerResultProblems(document, expected, childStatus, proofs);
+    if ((found.length > 0) !== shouldFail) problems.push(`${label}: ${found.length ? found.join("; ") : "unexpectedly passed"}`);
+  }
+  if (problems.length) fail(name, problems.join("; "));
+  else pass(name, `${cases.length} identity, required-proof and child-status cases`);
 }
 
 function checkDefines() {
@@ -622,6 +875,9 @@ function main() {
       () => checkTargets(publishDir),
       checkToolCatalog,
       checkToolLists,
+      checkRunAppHelp,
+      checkNoticeFlavorSelection,
+      checkInstallerResultBinding,
       checkDefines,
       checkPathGuard,
       () => checkNsisSource(publishDir),

@@ -7,11 +7,9 @@
  * files are never changed. Then runs the Installer tests (tests/Bwc.E2E/Installer) with the paths in the environment.
  * Those tests install A silently, press Download and Install in the Hub, and check the update.
  *
- * A third setup, the "old layout" (R1, docs/failure-modes/installer-e2e.md 107 to 124), stands in for a 0.1.x install: the
- * current tree published as 0.1.99 into publish/<rid>-e2e-old, with every BwcGpedit file left out of the NSIS file list and
- * a copy of installer/bwc.nsi (in artifacts/installer/work, never written back) without the Gpedit shortcut and its
- * AppUserModelID. It exists only in this script and only in the E2E flavor; build-installer.js and the release build never
- * see it. The test updates it to B and requires the three-tool layout. It is not built by --prepare.
+ * Two earlier layouts are also installed and updated: the two-tool 0.1.x layout (R1) and a real two-tool 0.2.x layout
+ * before Services. Their E2E payloads and NSIS source copies live under artifacts/ and are never visible to the release
+ * build. The 0.2.x fixture drops only the Services app assemblies and shortcut/AUMID writes, keeping Hub and both older tools.
  *
  * Usage: node scripts/test-installer-e2e.js --rid win-arm64|win-x64 [--prepare]
  *
@@ -19,7 +17,9 @@
  * sizes, SHA-256, rid) for the Elevated machine-mode tests (docs/elevated-runner.md) and runs no test. Those tests read
  * the file and report NOT RUN when it is missing, stale, or for another rid.
  *
- * Output: artifacts/e2e/installer-update.json. Exit 0 only when it says pass. Failure modes:
+ * Output: artifacts/e2e/installer-update.json is the human-facing summary alias. Each invocation writes a distinct
+ * artifacts/e2e/installer-update-runs/<rid>-<runId>.json first. Exit 0 only when the owned result matches this invocation
+ * and every required proof and child status passes. Failure modes:
  * docs/failure-modes/installer-e2e.md. Needs NSIS (makensis) and must run unelevated.
  */
 import { spawnSync } from "node:child_process";
@@ -62,16 +62,43 @@ const PUBLISH_PROJECTS = [...TOOLS, BWC_UPDATE].map((tool) => tool.projectFile);
 const UPDATE_PROJECT = BWC_UPDATE.projectFile;
 const REQUIRED_PUBLISH_FILES = ["BetterWindowsConfig.dll", ...BUILD_REQUIRED_PUBLISH_FILES];
 const NSIS_SCRIPT = path.join(REPO_ROOT, "installer", "bwc.nsi");
-// The old layout (R1): a fixed version below every 0.2.x, and the files it leaves out of the payload list.
+// The 0.1.x layout (R1): a fixed version below the 0.2.x release line.
 const OLD_LAYOUT_VERSION = "0.1.99";
-const OLD_LAYOUT_DROPPED_FILE = /^BwcGpedit\./i;
+// The pre-Services 0.2.x layout has Hub + Regedit + Gpedit, with no Services app or SCM engine.
+const TWO_TOOL_LAYOUT_VERSION = "0.2.99";
+const OLD_LAYOUT_DROPPED_FILE = /(?:^|[\\/])(?:BwcGpedit\.|BwcServices\.|Bwc\.Services\.|Bwc\.Scm\.)/i;
+const TWO_TOOL_LAYOUT_DROPPED_FILE = /(?:^|[\\/])(?:BwcServices\.|Bwc\.Services\.|Bwc\.Scm\.)/i;
 const OLD_LAYOUT_KEPT_EXES = ["BetterWindowsConfig.exe", "BwcRegedit.exe", "BwcUpdate.exe"];
+const TWO_TOOL_LAYOUT_KEPT_EXES = ["BetterWindowsConfig.exe", "BwcRegedit.exe", "BwcGpedit.exe", "BwcUpdate.exe"];
 // Checks the result must hold and pass, so a run where a required case was skipped or filtered out cannot pass (121, 125 to 128).
 const REQUIRED_PROOF_CHECKS = [
   "old.a.noGpeditExe",
+  "old.a.noServicesExe",
+  "old.a.servicesShortcutAbsent",
   "old.after.shortcuts",
   "old.after.gpedit.starts",
+  "old.after.services.starts",
+  "old.after.services.version",
   "old.after.userData",
+  "old02.before.serviceAbsent",
+  "old02.before.shortcutAbsent",
+  "old02.before.shortcuts",
+  "old02.before.manifest",
+  "old02.before.hubVersion",
+  "old02.before.hubStatus",
+  "old02.rollback.payloadRestored",
+  "old02.rollback.shortcutsRestored",
+  "old02.after.setup",
+  "old02.after.shortcuts",
+  "old02.after.targets",
+  "old02.after.icons",
+  "old02.after.aumid",
+  "old02.after.services.version",
+  "old02.after.manifest",
+  "old02.after.userData",
+  "old02.after.hub.serviceStatus",
+  "old02.after.services.starts",
+  "old02.uninstall.shortcuts",
   "upfail.filesRestored",
   "latefail.registrationRestored",
   "latefail.shortcutsRestored",
@@ -83,7 +110,7 @@ const LICENSE_FILE = path.join(REPO_ROOT, "LICENSE");
 const ICON_FILE = path.join(REPO_ROOT, "resources", "bwc.ico");
 const INSTALLER_DIR = path.join(REPO_ROOT, "artifacts", "installer");
 const E2E_DIR = path.join(REPO_ROOT, "artifacts", "e2e");
-const RESULT_PATH = path.join(E2E_DIR, "installer-update.json");
+const RESULT_ALIAS_PATH = path.join(E2E_DIR, "installer-update.json");
 const INPUTS_PATH = path.join(E2E_DIR, "installer-inputs.json");
 const INPUTS_SCHEMA = 1;
 const DOTNET_FALLBACK = "C:\\Program Files\\dotnet\\dotnet.exe";
@@ -91,11 +118,55 @@ const NSIS_X86_HOME = path.join(process.env["ProgramFiles(x86)"] ?? "", "NSIS");
 const EXIT_USAGE = 2;
 const EXIT_NSIS_MISSING = 3;
 
+/** The result path owned by one driver invocation, never the shared summary alias. */
+export function installerResultPath(outputDirectory, rid, runId) {
+  if (!RID_PLATFORMS.has(rid)) {
+    throw new Error(`installer-e2e: unsupported result rid ${rid}`);
+  }
+  if (typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(runId)) {
+    throw new Error("installer-e2e: result run id must contain 1 to 64 letters, digits, hyphens, or underscores");
+  }
+  return path.join(outputDirectory, "installer-update-runs", `${rid}-${runId}.json`);
+}
+
+/** Problems that make an installer E2E artifact invalid for a particular child invocation. */
+export function installerResultProblems(document, expected, childStatus, requiredChecks) {
+  const problems = [];
+  const record = document !== null && typeof document === "object" && !Array.isArray(document) ? document : {};
+  if (record.schema !== 1) problems.push(`result schema is ${JSON.stringify(record.schema)}, expected 1`);
+  for (const key of ["rid", "flavor", "runId"]) {
+    if (record[key] !== expected[key]) problems.push(`${key} is ${JSON.stringify(record[key])}, expected ${JSON.stringify(expected[key])}`);
+  }
+  const versions = record.versions !== null && typeof record.versions === "object" && !Array.isArray(record.versions) ? record.versions : {};
+  for (const key of Object.keys(expected.versions ?? {})) {
+    if (versions[key] !== expected.versions[key]) {
+      problems.push(`versions.${key} is ${JSON.stringify(versions[key])}, expected ${JSON.stringify(expected.versions[key])}`);
+    }
+  }
+  if (record.pass !== true) problems.push(`result pass is ${JSON.stringify(record.pass)}, expected true`);
+
+  const checks = Array.isArray(record.checks) ? record.checks : [];
+  if (checks.length === 0) problems.push("result checks are missing or empty");
+  const failed = checks.filter((check) => check === null || typeof check !== "object" || check.pass !== true);
+  if (failed.length > 0) problems.push(`${failed.length} result check(s) are not passed`);
+  if (!Array.isArray(requiredChecks) || requiredChecks.length === 0) {
+    problems.push("required proof checks are missing");
+  } else {
+    for (const id of requiredChecks) {
+      if (!checks.some((check) => check !== null && typeof check === "object" && check.id === id && check.pass === true)) {
+        problems.push(`required proof check ${id} is missing or not passed`);
+      }
+    }
+  }
+  if (childStatus !== 0) problems.push(`child test status is ${JSON.stringify(childStatus)}, expected 0`);
+  return problems;
+}
+
 const usage = `Usage: node ${SCRIPT} --rid win-arm64|win-x64 [--prepare]
 
-Builds unsigned E2E installers A (package.json version) and B (next patch), plus an old-layout installer (0.1.99, no
-Local Group Policy Editor, two shortcuts), then runs the Installer E2E tests: an update from the old layout to B
-that must end with three tools, an in-app update from A to B through the Hub, a case with BwcRegedit and BwcGpedit open, an uninstall, the refusal to install
+Builds unsigned E2E installers A (package.json version) and B (next patch), a 0.1.99 layout without Gpedit or Services,
+and a 0.2.99 layout with Gpedit but without Services. It runs the Installer E2E tests: updates from both older layouts,
+an in-app update from A to B through the Hub, a case with BwcRegedit and BwcGpedit open, an uninstall, the refusal to install
 over a newer version, and the refusal of the E2E /MACHINE switch without an elevated token. The E2E installer is the
 per-user sandbox, so everything here runs unelevated; the per-machine proof is the elevated runner (docs/installer.md).
 
@@ -291,29 +362,26 @@ function productVersionOf(filePath) {
 }
 
 /**
- * The NSIS source of the old layout: a copy of installer/bwc.nsi without the statements that write the Local Group Policy
- * Editor shortcut and its AppUserModelID, and with BWC_ROOT pointing at the real installer folder (the copy lives elsewhere).
- * Each of the three lines must occur exactly once, or this throws, so a changed bwc.nsi fails the build instead of producing
- * an old setup that quietly keeps three shortcuts (installer-e2e.md 108, 109). The source file is never written.
+ * A historical NSIS source copy without the shortcut and AUMID statements for the omitted tools, and with BWC_ROOT pointing
+ * at the real installer folder (the copy lives elsewhere). Every expected source statement must occur once, so an edit that
+ * changes the installer cannot silently turn a two-tool fixture into a four-shortcut setup. The source file is never written.
  */
-export function oldLayoutNsisSource(text, installerDir) {
-  const shortcut = /^\s*CreateShortCut\b.*\$\{BWC_GPEDIT_SHORTCUT\}/;
-  const aumid = /^\s*!insertmacro\s+BWC_SET_AUMID_BODY\b.*\$\{BWC_GPEDIT_AUMID\}/;
+function layoutNsisSource(text, installerDir, omittedTools) {
   const root = /^\s*!define\s+BWC_ROOT\s+"\$\{__FILEDIR__\}"\s*$/;
+  const statements = omittedTools.flatMap((tool) => [
+    { name: `the ${tool} shortcut`, pattern: new RegExp(`^\\s*CreateShortCut\\b.*\\$\\{BWC_${tool.toUpperCase()}_SHORTCUT\\}`) },
+    { name: `the ${tool} AppUserModelID`, pattern: new RegExp(`^\\s*!insertmacro\\s+BWC_SET_AUMID_BODY\\b.*\\$\\{BWC_${tool.toUpperCase()}_AUMID\\}`) },
+  ]);
   const lines = text.split("\n");
-  for (const [name, pattern] of [
-    ["the Gpedit shortcut", shortcut],
-    ["the Gpedit AppUserModelID", aumid],
-    ["the BWC_ROOT define", root],
-  ]) {
+  for (const { name, pattern } of [...statements, { name: "the BWC_ROOT define", pattern: root }]) {
     const hits = lines.filter((line) => pattern.test(line)).length;
     if (hits !== 1) {
-      throw new Error(`the Gpedit statements were not found in bwc.nsi: ${name} matched ${hits} line(s), expected 1`);
+      throw new Error(`the requested layout statements were not found in bwc.nsi: ${name} matched ${hits} line(s), expected 1`);
     }
   }
   const kept = [];
   for (const line of lines) {
-    if (shortcut.test(line) || aumid.test(line)) {
+    if (statements.some(({ pattern }) => pattern.test(line))) {
       continue;
     }
     kept.push(root.test(line) ? `!define BWC_ROOT "${installerDir}"${line.endsWith("\r") ? "\r" : ""}` : line);
@@ -321,17 +389,28 @@ export function oldLayoutNsisSource(text, installerDir) {
   return kept.join("\n");
 }
 
+/** The old 0.1.x layout omits both tools introduced after it: Gpedit and Services. */
+export function oldLayoutNsisSource(text, installerDir) {
+  return layoutNsisSource(text, installerDir, ["gpedit", "services"]);
+}
+
+/** The pre-Services 0.2.x layout keeps Gpedit and omits only Services. */
+export function twoToolLayoutNsisSource(text, installerDir) {
+  return layoutNsisSource(text, installerDir, ["services"]);
+}
+
 /**
- * The payload list of the old layout: every file but the BwcGpedit files. Throws when nothing was dropped, when a Gpedit
- * exe is left, or when the filter took one of the other apps (installer-e2e.md 107).
+ * The 0.1.x payload list: no later tool or SCM output, while retaining the Hub, Registry Editor, and updater.
  */
 export function oldLayoutFiles(files) {
   const kept = files.filter((file) => !OLD_LAYOUT_DROPPED_FILE.test(file.rel));
   if (kept.length === files.length) {
-    throw new Error("the old layout drops no file: the publish folder has no BwcGpedit.* file");
+    throw new Error("the 0.1.x layout drops no tool files: the publish folder has no Gpedit or Services output");
   }
-  if (kept.some((file) => file.rel.toLowerCase() === "bwcgpedit.exe")) {
-    throw new Error("the old layout still lists BwcGpedit.exe");
+  for (const name of ["BwcGpedit.exe", "BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll"]) {
+    if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`the 0.1.x layout still lists ${name}`);
+    }
   }
   for (const name of OLD_LAYOUT_KEPT_EXES) {
     if (!kept.some((file) => file.rel === name)) {
@@ -341,22 +420,42 @@ export function oldLayoutFiles(files) {
   return kept;
 }
 
+/** The real 0.2.x layout keeps Gpedit, omits every Services/SCM output, and retains the older exes. */
+export function twoToolLayoutFiles(files) {
+  const kept = files.filter((file) => !TWO_TOOL_LAYOUT_DROPPED_FILE.test(file.rel));
+  if (kept.length === files.length) {
+    throw new Error("the 0.2.x layout drops no file: the publish folder has no Services or SCM output");
+  }
+  for (const name of ["BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll"]) {
+    if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`the 0.2.x layout still lists ${name}`);
+    }
+  }
+  for (const name of TWO_TOOL_LAYOUT_KEPT_EXES) {
+    if (!kept.some((file) => file.rel === name)) {
+      throw new Error(`the 0.2.x layout lost ${name}`);
+    }
+  }
+  return kept;
+}
+
 /**
- * Builds an E2E setup with the same NSIS source and defines as build-installer.js, from a payload folder, unsigned. The old
- * layout (oldLayout true) drops the BwcGpedit files and compiles the patched copy of bwc.nsi; B takes neither path.
+ * Builds an E2E setup with the same NSIS source and defines as build-installer.js, from a payload folder, unsigned. The
+ * historical layout fixtures compile a patched copy of bwc.nsi and publish a filtered payload; current A/B take neither path.
  */
-function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false } = {}) {
-  const label = oldLayout ? "the old layout" : "B";
-  const base = `BetterWindowsConfig-${version}-${rid}-e2e${oldLayout ? "-old-layout" : ""}`;
+function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false, twoToolLayout = false } = {}) {
+  const label = oldLayout ? "the 0.1.x layout" : twoToolLayout ? "the 0.2.x layout" : "B";
+  const suffix = oldLayout ? "-old-layout" : twoToolLayout ? "-two-tool-layout" : "";
+  const base = `BetterWindowsConfig-${version}-${rid}-e2e${suffix}`;
   const setup = path.join(INSTALLER_DIR, `${base}-setup.exe`);
   const work = path.join(INSTALLER_DIR, "work", base);
   rmSync(setup, { force: true });
   mkdirSync(work, { recursive: true });
 
   const noticesPath = path.join(work, "THIRD-PARTY-NOTICES.txt");
-  generateNugetNotices({ rid, outPath: noticesPath });
+  generateNugetNotices({ rid, flavor: "e2e", publishDir, outPath: noticesPath });
   const allFiles = listPublishFiles(publishDir);
-  const files = oldLayout ? oldLayoutFiles(allFiles) : allFiles;
+  const files = oldLayout ? oldLayoutFiles(allFiles) : twoToolLayout ? twoToolLayoutFiles(allFiles) : allFiles;
   validatePayload(files);
   const payloadText = buildPayloadNsh(files, { rid, flavor: "e2e" });
   const payloadPath = path.join(work, "payload.nsh");
@@ -380,9 +479,13 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
   ];
 
   let scriptPath = NSIS_SCRIPT;
-  if (oldLayout) {
-    scriptPath = path.join(work, "bwc-old-layout.nsi");
-    writeFileSync(scriptPath, oldLayoutNsisSource(readFileSync(NSIS_SCRIPT, "utf8"), path.dirname(NSIS_SCRIPT)), "utf8");
+  if (oldLayout || twoToolLayout) {
+    scriptPath = path.join(work, oldLayout ? "bwc-old-layout.nsi" : "bwc-two-tool-layout.nsi");
+    const source = readFileSync(NSIS_SCRIPT, "utf8");
+    const patched = oldLayout
+      ? oldLayoutNsisSource(source, path.dirname(NSIS_SCRIPT))
+      : twoToolLayoutNsisSource(source, path.dirname(NSIS_SCRIPT));
+    writeFileSync(scriptPath, patched, "utf8");
   }
 
   const problems = auditNsisSource({
@@ -406,7 +509,7 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
     const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.split(/\r?\n/).slice(-40).join("\n");
     throw new Error(`makensis failed for installer ${label}: ${result.error?.message ?? `exit ${result.status}`}\n${output}`);
   }
-  // B and the old layout are E2E setups like A, so they must never ask for elevation (the same audit build-installer.js runs).
+  // B and both historical layouts are E2E setups like A, so they must never ask for elevation.
   const manifest = checkSetupManifestLevel(readFileSync(setup), "e2e");
   if (!manifest.ok) {
     rmSync(setup, { force: true });
@@ -415,8 +518,8 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
   return setup;
 }
 
-/** Runs the Installer tests. The result file is the verdict, so a missing or stale file is a failure. */
-function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, versionA, versionB, versionOld, runId }) {
+/** Runs the Installer tests. Each child writes only to the result path owned by this invocation. */
+function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, setupOldTwoTool, versionA, versionB, versionOld, versionOldTwoTool, runId, resultPath }) {
   const dotnet = dotnetCommand();
   const args = [
     "test",
@@ -443,26 +546,53 @@ function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, 
     BWC_INSTALLER_PUBLISH_B: publishB,
     BWC_INSTALLER_OLD: setupOld,
     BWC_INSTALLER_VERSION_OLD: versionOld,
-    BWC_INSTALLER_RESULT: RESULT_PATH,
+    BWC_INSTALLER_OLD_TWO_TOOL: setupOldTwoTool,
+    BWC_INSTALLER_VERSION_OLD_TWO_TOOL: versionOldTwoTool,
+    BWC_INSTALLER_RESULT: resultPath,
+    BWC_INSTALLER_RESULT_RUN_ID: runId,
   };
   console.log(`installer-e2e: ${dotnet} ${args.join(" ")}`);
   const result = spawnSync(dotnet, args, { cwd: REPO_ROOT, env, stdio: "inherit", windowsHide: true });
-  return result.status ?? 1;
+  return { status: result.status, error: result.error ?? null, signal: result.signal ?? null };
 }
 
-/** Reads the result file and returns its verdict and the failed checks, or null when it is missing or unreadable. */
-function readVerdict() {
+/** Reads one run-owned result file, or null when it is missing or unreadable. */
+function readVerdict(resultPath) {
   let document;
   try {
-    document = JSON.parse(readFileSync(RESULT_PATH, "utf8"));
+    document = JSON.parse(readFileSync(resultPath, "utf8"));
   } catch (error) {
-    console.error(`installer-e2e: no readable result at ${path.relative(REPO_ROOT, RESULT_PATH)}: ${error.message}`);
+    console.error(`installer-e2e: no readable result at ${path.relative(REPO_ROOT, resultPath)}: ${error.message}`);
     return null;
   }
-  if (document.schema !== 1) {
-    console.error(`installer-e2e: result schema is ${JSON.stringify(document.schema)}, expected 1.`);
-    return null;
-  }
+  return document;
+}
+
+/** Writes the stable user-facing alias only after checking the run-owned document. */
+function writeResultAlias({ verdict, expected, child, resultPath, problems }) {
+  const checks = verdict && Array.isArray(verdict.checks) ? verdict.checks : [];
+  const document = {
+    schema: 1,
+    product: verdict?.product ?? "Better Windows Config",
+    pass: problems.length === 0,
+    rid: expected.rid,
+    flavor: expected.flavor,
+    runId: expected.runId,
+    versions: expected.versions,
+    startedUtc: verdict?.startedUtc ?? null,
+    durationMs: verdict?.durationMs ?? null,
+    checks,
+    durationsMs: verdict?.durationsMs ?? {},
+    ownedResult: path.relative(REPO_ROOT, resultPath),
+    childStatus: child.status,
+    childSignal: child.signal,
+    validationProblems: problems,
+    observedIdentity: verdict === null
+      ? null
+      : { rid: verdict.rid, flavor: verdict.flavor, runId: verdict.runId, versions: verdict.versions, pass: verdict.pass },
+  };
+  mkdirSync(path.dirname(RESULT_ALIAS_PATH), { recursive: true });
+  writeFileSync(RESULT_ALIAS_PATH, `${JSON.stringify(document, null, 2)}\n`, "utf8");
   return document;
 }
 
@@ -514,7 +644,7 @@ function main(argv = process.argv.slice(2)) {
     console.error(usage);
     return EXIT_USAGE;
   }
-  rmSync(options.prepare ? INPUTS_PATH : RESULT_PATH, { force: true });
+  rmSync(options.prepare ? INPUTS_PATH : RESULT_ALIAS_PATH, { force: true });
 
   if (rid === "win-arm64" && process.arch !== "arm64") {
     console.error("An ARM64 app cannot run on this x64 host. Use --rid win-x64.");
@@ -545,19 +675,28 @@ function main(argv = process.argv.slice(2)) {
   const versionA = readPackageVersion();
   const versionB = nextPatchVersion(versionA);
   const versionOld = OLD_LAYOUT_VERSION;
+  const versionOldTwoTool = TWO_TOOL_LAYOUT_VERSION;
   if (compareVersions(versionOld, versionA) >= 0) {
     console.error(`installer-e2e: the old layout version ${versionOld} must be below package.json ${versionA}.`);
+    return EXIT_USAGE;
+  }
+  if (compareVersions(versionOldTwoTool, versionA) >= 0 || compareVersions(versionOld, versionOldTwoTool) >= 0) {
+    console.error(`installer-e2e: the 0.2.x layout version ${versionOldTwoTool} must be below ${versionA} and above the 0.1.x layout ${versionOld}.`);
     return EXIT_USAGE;
   }
   const publishA = path.join(REPO_ROOT, "publish", `${rid}-e2e`);
   const publishNext = path.join(REPO_ROOT, "publish", `${rid}-e2e-next`);
   const publishOld = path.join(REPO_ROOT, "publish", `${rid}-e2e-old`);
+  const publishOldTwoTool = path.join(REPO_ROOT, "publish", `${rid}-e2e-old-two-tool`);
   const runId = `${stamp(new Date())}-${randomBytes(4).toString("hex")}`;
-  console.log(`installer-e2e: rid=${rid} A=${versionA} B=${versionB} runId=${runId}`);
+  const resultPath = installerResultPath(E2E_DIR, rid, runId);
+  rmSync(resultPath, { force: true });
+  console.log(`installer-e2e: rid=${rid} A=${versionA} B=${versionB} old01=${versionOld} old02=${versionOldTwoTool} runId=${runId}`);
 
   let setupA;
   let setupB;
   let setupOld;
+  let setupOldTwoTool;
   try {
     buildInstallerA(rid);
     setupA = path.join(INSTALLER_DIR, `BetterWindowsConfig-${versionA}-${rid}-e2e-setup.exe`);
@@ -569,6 +708,8 @@ function main(argv = process.argv.slice(2)) {
     if (!options.prepare) {
       publishB(rid, versionOld, publishOld);
       setupOld = buildInstallerB(rid, versionOld, publishOld, makensis, { oldLayout: true });
+      publishB(rid, versionOldTwoTool, publishOldTwoTool);
+      setupOldTwoTool = buildInstallerB(rid, versionOldTwoTool, publishOldTwoTool, makensis, { twoToolLayout: true });
     }
   } catch (error) {
     console.error(`installer-e2e: FAIL while building: ${error.message}`);
@@ -586,28 +727,50 @@ function main(argv = process.argv.slice(2)) {
   }
 
   mkdirSync(E2E_DIR, { recursive: true });
-  const testExit = runInstallerTests({ rid, publishA, publishB: publishNext, setupA, setupB, setupOld, versionA, versionB, versionOld, runId });
-  const verdict = readVerdict();
-  if (verdict === null) {
-    console.error(`installer-e2e: FAIL: dotnet test exited ${testExit} and wrote no verdict.`);
-    return 1;
-  }
+  const child = runInstallerTests({
+    rid,
+    publishA,
+    publishB: publishNext,
+    setupA,
+    setupB,
+    setupOld,
+    setupOldTwoTool,
+    versionA,
+    versionB,
+    versionOld,
+    versionOldTwoTool,
+    runId,
+    resultPath,
+  });
+  const verdict = readVerdict(resultPath);
+  const expected = {
+    rid,
+    flavor: "e2e",
+    runId,
+    versions: { from: versionA, to: versionB, oldLayout: versionOld, oldTwoToolLayout: versionOldTwoTool },
+  };
+  const problems = installerResultProblems(verdict, expected, child.status, REQUIRED_PROOF_CHECKS);
+  if (child.error) problems.unshift(`dotnet test could not start: ${child.error.message}`);
+  const summary = writeResultAlias({ verdict, expected, child, resultPath, problems });
 
-  const checks = Array.isArray(verdict.checks) ? verdict.checks : [];
-  const failed = checks.filter((check) => check.pass !== true);
-  const missingProof = REQUIRED_PROOF_CHECKS.filter((id) => !checks.some((check) => check.id === id && check.pass === true));
-  const pass =
-    testExit === 0 && verdict.pass === true && checks.length > 0 && failed.length === 0 && missingProof.length === 0;
+  const checks = summary.checks;
+  const failed = checks.filter((check) => check === null || typeof check !== "object" || check.pass !== true);
+  const pass = problems.length === 0;
   console.log("");
-  console.log(`installer-e2e: ${pass ? "PASS" : "FAIL"} ${rid} ${versionA} -> ${versionB}, old layout ${versionOld} -> ${versionB}`);
-  for (const id of missingProof) {
-    console.log(`  MISSING proof check ${id}: a required installer proof case did not record it as passed`);
+  console.log(`installer-e2e: ${pass ? "PASS" : "FAIL"} ${rid} ${versionA} -> ${versionB}, old layouts ${versionOld} -> ${versionB} and ${versionOldTwoTool} -> ${versionA}`);
+  for (const problem of problems) {
+    console.log(`  INVALID result: ${problem}`);
   }
   console.log(`installer-e2e: ${checks.length - failed.length} of ${checks.length} checks passed`);
   for (const check of failed) {
-    console.log(`  FAILED ${check.id}: ${check.notes}`);
+    if (check === null || typeof check !== "object") {
+      console.log(`  FAILED invalid check: ${JSON.stringify(check)}`);
+    } else {
+      console.log(`  FAILED ${check.id}: ${check.notes}`);
+    }
   }
-  console.log(`installer-e2e: result ${path.relative(REPO_ROOT, RESULT_PATH)}`);
+  console.log(`installer-e2e: owned result ${path.relative(REPO_ROOT, resultPath)}`);
+  console.log(`installer-e2e: result alias ${path.relative(REPO_ROOT, RESULT_ALIAS_PATH)}`);
   return pass ? 0 : 1;
 }
 

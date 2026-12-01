@@ -318,23 +318,23 @@ in the elevated runner (the unelevated run reports them as not run).
 
 ## Third tool: Local Group Policy Editor (0.2.0)
 
-Written before the tests and the code. The product has three shortcuts and three apps now; the installer E2E reads that from one table
-(`InstallerRun.ProductShortcuts`: name, AUMID, exe) and not from three copies of the names. See installer.md M53 to M59.
+At 0.2.0 Gpedit was the third app and added the third shortcut. The current 0.3.0 suite includes Services, so installer E2E reads
+four shortcuts and their identities from `InstallerRun.ProductShortcuts` rather than keeping duplicate lists. See installer.md M53 to M59
+for the original Gpedit requirements and M73 to M76 for Services.
 
-92. **The shortcut count is three.** Every silent install of the unelevated E2E (`<case>.a.shortcuts`, `<case>.b.shortcuts`) requires
-    exactly `ProductShortcuts.Length` shortcuts in the shortcut folder (it was "more than 0"), so a missing `Local Group Policy Editor
-    (BWC).lnk` fails the case and an extra stray one does too. The machine test (Elevated) requires the same count in the all-users folder.
-93. **Every shortcut carries its AUMID.** `<case>.a.aumid` reads all three through the shell property store: the Hub
-    `BetterWindowsConfig.Hub`, Registry Editor `BetterWindowsConfig.Regedit`, Local Group Policy Editor `BetterWindowsConfig.Gpedit`. The Elevated
-    run adds `fresh.shortcuts.gpeditAumid`. A missing or wrong id is a failed check, not a warning (88).
-94. **Every shortcut shows its own icon.** `<case>.a.icons` reads the icon location of each shortcut through `IShellLinkW` and requires the
-    exe of its own row (`BwcGpedit.exe` for the Gpedit shortcut, under the run's install folder) and index 0. A shortcut that points at
-    another exe, at the Hub icon file, or at a missing path fails. The check does not draw the icon: that the exe embeds `bwc-gpo.ico` is the
-    icon test of the Gpedit app (`resources/bwc-gpo.ico` as `ApplicationIcon`).
+92. **The shortcut count is incomplete.** Every silent E2E install (`<case>.a.shortcuts`, `<case>.b.shortcuts`) requires exactly
+    `ProductShortcuts.Length` links in the sandbox folder. Missing Gpedit or Services links and extra links fail the check. The machine
+    test (Elevated) requires the same four links in the all-users folder.
+93. **A shortcut is missing its AUMID.** `<case>.a.aumid` reads the Hub, Registry Editor, Local Group Policy Editor, and Services ids
+    through the shell property store. The Elevated run checks the Services id as `fresh.shortcuts.servicesAumid`. A missing or wrong id
+    fails the check; the install warning alone is not proof (88).
+94. **A shortcut shows the wrong icon.** `<case>.a.icons` reads each icon location through `IShellLinkW` and requires its own exe in the
+    run's install folder at index 0. A shortcut that points at another exe, the Hub icon file, or a missing path fails. The test also
+    checks the Hub row icons in light and dark captures; the app `.ico` assets are listed in `resources/`.
 95. **The Hub refuses while both tools are open.** The "regedit" update case now also starts `BwcGpedit.exe` from the install folder
     (`regedit.gpedit.open`), and the Hub's refusal text must name `Registry Editor` and `Local Group Policy Editor` (`regedit.hub.refusesWhileToolsOpen`).
     The process names the test stops at cleanup come from the same table.
-96. **Uninstall removes the third shortcut.** `uninstall.shortcuts` requires 0 remaining, which now includes the Gpedit shortcut.
+96. **Uninstall removes every shortcut.** `uninstall.shortcuts` requires 0 remaining, including the Gpedit and Services links.
 
 ## Audit fixes (0.2.0): first-install rollback and template cleanup (installer.md M60 to M66)
 
@@ -346,7 +346,7 @@ only. No case reads or writes the real `%ProgramData%`, the real registry, or Pr
     file goes (`<run>\shortcuts\Better Windows Config.lnk`), so `CreateShortCut` fails after the payload is in place and the setup
     rolls back. Required: a non-zero exit (`firstfail.setup.exit`), no install folder at all (`firstfail.installDir`: before the fix
     it held empty payload folders), no `installed-files.txt`, no uninstall key, no `.new` or `.old` (`firstfail.noLeftovers`). Then
-    the blocker is removed and the same setup runs again: exit 0, the Hub exe present, DisplayVersion A, three shortcuts
+    the blocker is removed and the same setup runs again: exit 0, the Hub exe present, DisplayVersion A, four shortcuts
     (`firstfail.rerun.*`). The rerun is what the old behavior broke: `BwcCheckInstDir` refused the leftover folder.
 98. **The first-install abort text (M61).** A silent setup shows no text, so no E2E check can read it. The NSIS source audit does
     (`auditNsisSource`, run by `build-installer.js` and by this script for B): `BwcRollback` must hold the first-install text, and
@@ -384,27 +384,24 @@ only. No case reads or writes the real `%ProgramData%`, the real registry, or Pr
 106. **A link left behind by a failed test.** A junction is always removed with a non-recursive delete in `finally`, before
     `InstallerRun.Dispose` deletes the run folder. A junction that cannot be removed is a failed `cleanup.link` check naming the path.
 
-## Update from the 0.1.x layout to 0.2.0 (R1)
+## Update from the 0.1.x layout (R1, retained)
 
-Written before the test and the harness change. A 0.1.x install has two tools: two Start menu shortcuts (Hub, Registry Editor) and no
-`BwcGpedit.exe`. The claim is only that the 0.2.0 installer installs cleanly over that layout through the in-app update; 0.1.x has no
-migration code (the project rule), so nothing is proved about a real old release. The old layout is built from the current tree by
-`scripts/test-installer-e2e.js`, never from a checked-out or downloaded release, and never by `scripts/build-installer.js` (unchanged).
-The case id prefix is `old`; the test is `Installer_Update_From01xLayoutAddsGpedit` and runs unelevated in the per-user sandbox like case 1.
-It needs no elevated runner, and `--prepare` does not build the old setup.
+This coverage was originally added for 0.2.0 and remains enabled. The 0.1.x fixture has Hub and Registry Editor executables and two
+Start menu shortcuts; Gpedit and Services are absent. It is built from the current tree at version 0.1.99 and updates through the Hub to
+installer B (0.3.1 when the package version is 0.3.0). The old version has no migration code, so this proves a clean update from the
+modeled layout, not compatibility with an external old release. The old layout is never built by `scripts/build-installer.js`; the test
+uses a filtered publish and a patched NSIS copy. The case id prefix is `old`; it runs unelevated in the per-user sandbox and is not built
+by `--prepare`.
 
 ### Building the old layout (scripts/test-installer-e2e.js)
 
-107. **The old payload still carries Gpedit.** The old setup is built from a publish of all four projects at version 0.1.99
-     (`publish/<rid>-e2e-old`, so the publish passes the same flavor check as B), and the NSIS file list drops every `BwcGpedit.*` file.
-     The script stops when no file was dropped, when `BwcGpedit.exe` is still in the list, or when `BetterWindowsConfig.exe`,
-     `BwcRegedit.exe`, or `BwcUpdate.exe` is no longer in it (a filter that took too much). The installed `installed-files.txt` is
-     read by the test (`old.a.manifest`): it must not name `BwcGpedit.exe` and must name the other three.
-108. **The installer still writes the third shortcut.** `installer/bwc.nsi` writes the Gpedit shortcut and its AppUserModelID
-     unconditionally, so the old setup is compiled from a copy of `bwc.nsi` in `artifacts/installer/work/<name>` that lacks exactly
-     those two statements. The copy is made by exact line match: each of the two lines must occur once, or the script stops ("the
-     Gpedit statements were not found in bwc.nsi"). A changed installer source therefore fails the build instead of producing an old
-     setup that quietly keeps three shortcuts. `installer/bwc.nsi` itself is never written.
+107. **The old payload contains a later tool.** The old setup is built from a publish of the current app projects at version 0.1.99
+     (`publish/<rid>-e2e-old`, with the same flavor check as B), and the file list drops every Gpedit and Services/SCM output. The script
+     stops when no later-tool file was dropped, either exe remains, or the Hub, Registry Editor, or updater was lost. The installed
+     manifest (`old.a.manifest`) must omit `BwcGpedit.exe` and `BwcServices.exe` and retain the Hub, Registry Editor, and updater.
+108. **The old setup writes a later shortcut.** The patched NSIS copy removes the Gpedit and Services shortcut and AUMID statements.
+     Each expected line must occur once, or the driver stops instead of producing a fixture with the wrong shortcut set. The source
+     `installer/bwc.nsi` is never written.
 109. **The copied script cannot find its includes.** `bwc.nsi` takes `BWC_ROOT` from `__FILEDIR__`, which would be the work folder. The
      copy gets the absolute `installer` folder instead (one exact replacement, also required to match once), and the same
      `auditNsisSource` and makensis exit-code checks run as for B.
@@ -420,12 +417,11 @@ It needs no elevated runner, and `--prepare` does not build the old setup.
 
 ### Before the update (`old.a.*`)
 
-113. **Three shortcuts exist.** Exactly two `.lnk` files, named `Better Windows Config.lnk` and `Registry Editor (BWC).lnk`, with their
-     AppUserModelIDs and their own exe as icon (`old.a.shortcuts`, `old.a.aumid`, `old.a.icons`), and no `Local Group Policy Editor
-     (BWC).lnk` (`old.a.gpeditShortcutAbsent`).
-114. **`BwcGpedit.exe` exists.** It must be absent from the install folder (`old.a.noGpeditExe`). The installed Hub must list the
-     Local Group Policy Editor row as "Not installed" and the Registry Editor row as "Installed" (`old.hub.rows.before`), which also
-     shows the Hub reads the same folder the test inspects.
+113. **The old shortcut set is wrong.** Exactly two `.lnk` files exist, named `Better Windows Config.lnk` and `Registry Editor (BWC).lnk`,
+     with their AUMIDs and own-exe icons; both later-tool links are absent (`old.a.shortcuts`, `.aumid`, `.icons`,
+     `.gpeditShortcutAbsent`, `.servicesShortcutAbsent`).
+114. **A later tool remains in the old layout.** `BwcGpedit.exe` and `BwcServices.exe` must be absent (`old.a.noGpeditExe`,
+     `old.a.noServicesExe`). The Hub shows Registry Editor as `Installed`, and Gpedit and Services as `Not installed` (`old.hub.rows.before`).
 115. **Data is seeded wrongly.** The test writes a random 512-byte file under the case's scoped data root (never the real folders) and
      keeps its SHA-256 for 120. Nothing is written to a policy path, so `scripts/check-policy-writer.js` is unaffected.
 
@@ -434,21 +430,23 @@ It needs no elevated runner, and `--prepare` does not build the old setup.
 The press, the redirect, the helper, the staging folders, the relaunch, and the installed Hub version are the existing checks of case 1
 (`old.hub.*`, `old.feed.*`, `old.installer.*`, `old.installed.version`, `old.relaunch.*`; 24 to 30).
 
-116. **A stale shortcut set after the update.** Exactly three shortcuts named from `InstallerRun.ProductShortcuts`, no extra file
+116. **A stale shortcut set after the update.** Exactly four shortcuts named from `InstallerRun.ProductShortcuts`, no extra file
      (`old.after.shortcuts`). Each shortcut's target is its own exe in the install folder (`old.after.targets`, read through
      `IShellLinkW.GetPath`), carries its AppUserModelID (`old.after.aumid`) and its own icon (`old.after.icons`). A failure here is a
      product defect: report it, do not change the installer or the test to fit.
-117. **`BwcGpedit.exe` is missing or not B after the update.** It must exist, report B's version (`old.after.gpedit.version`), and be
-     named by `installed-files.txt` together with the other three (`old.after.manifest`). A missing file is a product defect.
-118. **It is there but does not start.** The test starts it from the install folder with the scoped data root and requires the process to
-     stay alive and a window titled "Local Group Policy Editor" within 20 s (`old.after.gpedit.starts`). The process is tracked, and
+117. **A tool is missing or has the wrong version after the update.** Gpedit and Services must exist and report B's version
+     (`old.after.gpedit.version`, `.services.version`); the manifest must name the Hub, all three tools, and updater
+     (`old.after.manifest`). A missing file is a product defect.
+118. **Gpedit or Services does not start.** Each test starts the exe from the install folder with the scoped data root and requires its
+     process to stay alive and a window titled "Local Group Policy Editor" or "Services" within 20 s (`old.after.gpedit.starts`,
+     `old.after.services.starts`). Each process is tracked, and
      `InstallerRun.Dispose` stops it by pid and image path before the folder is deleted (34, 35).
-119. **The relaunched Hub does not list the third tool.** The Hub the installer started must show the rows `ToolRow_regedit` and
-     `ToolRow_gpedit`, both "Installed" (`old.after.hub.rows`). The product is Hub plus two tools, which is the three apps and three
-     shortcuts; the Hub list itself has two rows (installer-e2e.md 92).
+119. **The relaunched Hub does not list every tool.** The Hub the installer started must show `ToolRow_regedit`, `ToolRow_gpedit`, and
+     `ToolRow_services`, all "Installed" (`old.after.hub.rows`).
 120. **User data is lost or rewritten.** The seeded file of 115 must still exist with the same SHA-256 (`old.after.userData`).
 121. **The case is skipped without notice.** A run where the gate is off writes no checks (11). The script also requires the proof ids
-     `old.a.noGpeditExe`, `old.after.shortcuts`, `old.after.gpedit.starts`, and `old.after.userData` to be present and passed in the
+     `old.a.noGpeditExe`, `old.a.noServicesExe`, `old.a.servicesShortcutAbsent`, `old.after.shortcuts`,
+     `old.after.gpedit.starts`, `old.after.services.starts`, `old.after.services.version`, and `old.after.userData` to be present and passed in the
      result; a result without them is a failure, so a filter that dropped the case cannot pass.
 122. **Elevation.** Everything here is the asInvoker E2E setup in the per-user sandbox, run unelevated. No step prompts for UAC, elevates,
      or touches the elevated runner or its task, and the old setup is not part of `--prepare` or of `installer-inputs.json`.
@@ -497,5 +495,34 @@ These scenarios run in the unelevated per-user sandbox. UAC, machine writes and 
      for the same run folder. B must report that it reached the lock wait while the target, registration and staging folders remain
      untouched. Releasing A lets A and then B finish. Required: both exit 0, B is the final Hub and registration version, every
      installed payload file has the same SHA-256 as B's publish directory, the inventory has no missing or extra files, and the
-     three shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
+     four shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
      proof ids.
+
+## Update from the two-tool 0.2.x layout to 0.3.0 (S2)
+
+The retained 0.1.x scenario remains covered by `Installer_Update_From01xLayoutAddsGpedit` and the `old.*` checks above; it updates
+to B, which is 0.3.1 while the package version is 0.3.0.
+This scenario is a second, distinct installer fixture: it installs a versioned 0.2.99 payload with Hub, Registry Editor, and
+Local Group Policy Editor, while Services and its shortcut are absent. The installer updates that layout to the current 0.3.0
+payload. The fixture and checks are created before changing the distribution code, per AGENTS.md.
+
+129. **The prior layout is not a real pre-Services 0.2.x install.** Build a separate E2E payload at version 0.2.99 with the
+     Services exe/dll and its shortcut/AUMID writes omitted; install its Hub, Registry Editor, Local Group Policy Editor, and
+     three shortcuts. Before update, assert Services exe and shortcut are absent, the Hub version is 0.2.99, and the Services
+     row says `Not installed`. This keeps the existing 0.1.x fixture (`old.a.*`) intact.
+130. **The update drops user settings or installs the wrong version.** Seed a Hub settings file and hash it before update. The
+     test records 0.2.99 as the source layout and 0.3.0 as the target; it checks the Services exe reports 0.3.0, the new manifest
+     lists the Hub, all three tools, and updater, and the settings bytes remain unchanged (`versions.oldTwoToolLayout`,
+     `old02.before.hubVersion`, `old02.after.services.version`, `.manifest`, `.userData`).
+131. **The new shortcut set is incomplete or mapped incorrectly.** After update exactly four shortcuts exist, every target is the
+     corresponding executable in the install directory, each shortcut icon location is that same executable at index 0, and all
+     four AUMIDs match the app identity table (`old02.after.shortcuts`, `.targets`, `.icons`, `.aumid`). Uninstall removes all four.
+132. **A failed late upgrade leaves the newly introduced Services shortcut behind or loses old bytes.** The two-tool fixture
+     injects a failure after registration; rollback must restore the old payload and all three old shortcuts byte for byte, leave
+     no Services shortcut, and allow a successful retry (`old02.rollback.payloadRestored`, `.rollback.shortcutsRestored`).
+133. **A shared or stale installer result file is mistaken for this invocation's proof.** Every full test invocation writes an owned result path and
+     a random run id; the parent accepts only a result matching its rid, `e2e` flavor, run id, source version, target version, old
+     0.1.x and 0.2.x layout versions, a nonempty set of passing required checks, and a child exit status of zero. A result for another invocation,
+     a missing/empty proof list, a failed check, or a nonzero child status fails the invocation. The driver reads only the
+     run-owned file; `artifacts/e2e/installer-update.json` records the current run's summary and owned-result path. Proof:
+     isolated result-binding self-test plus the normal artifact run.

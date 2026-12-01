@@ -969,7 +969,7 @@ function main(argv = process.argv) {
 
   try {
     fs.mkdirSync(names.work, { recursive: true });
-    generateNugetNotices({ rid, outPath: noticesPath });
+    generateNugetNotices({ rid, flavor, publishDir, outPath: noticesPath });
     const buildReceiptPath = path.join(BUILD_ARTIFACT_DIR, `${publishName}.json`);
     const buildReceipt = JSON.parse(fs.readFileSync(buildReceiptPath, "utf8"));
     const stagedPublishDir = copyPublishTreeToStage(publishDir, path.join(names.work, "payload"), {

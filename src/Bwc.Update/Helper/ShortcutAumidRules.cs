@@ -12,12 +12,13 @@ public static class ShortcutAumidRules
     public const string HubShortcutName = "Better Windows Config.lnk";
     public const string RegeditShortcutName = "Registry Editor (BWC).lnk";
     public const string GpeditShortcutName = "Local Group Policy Editor (BWC).lnk";
+    public const string ServicesShortcutName = "Services (BWC).lnk";
 
-    // Must match Bwc.Core AppIdentity (HubAppUserModelId, RegeditAppUserModelId, GpeditAppUserModelId) and the installer
-    // defines.
+    // Must match AppIdentity and the installer defines.
     public const string HubAppId = "BetterWindowsConfig.Hub";
     public const string RegeditAppId = "BetterWindowsConfig.Regedit";
     public const string GpeditAppId = "BetterWindowsConfig.Gpedit";
+    public const string ServicesAppId = "BetterWindowsConfig.Services";
 
     /// <summary>The one table of the shortcuts the helper writes: each app id with the file name that belongs to it.</summary>
     public static IReadOnlyList<(string AppId, string ShortcutName)> Shortcuts { get; } =
@@ -25,12 +26,14 @@ public static class ShortcutAumidRules
         (HubAppId, HubShortcutName),
         (RegeditAppId, RegeditShortcutName),
         (GpeditAppId, GpeditShortcutName),
+        (ServicesAppId, ServicesShortcutName),
     ];
 
     /// <summary>
     /// Null when the two values may be passed on, else the usage problem (SA2, SA3). The path must be a drive path in its
     /// normalized spelling (no dot parts, no doubled or forward slashes, no trailing dot or space), without a quote, a
-    /// control character, or a stream name, and must end in <c>.lnk</c>. The id must be one of the two exact ids.
+    /// control character, or a stream name, and must end in <c>.lnk</c>. The id must be one of the exact ids in
+    /// <see cref="Shortcuts"/>.
     /// </summary>
     public static string? ArgumentProblem(string? shortcut, string? appId)
     {

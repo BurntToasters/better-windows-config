@@ -19,7 +19,7 @@
 ;   /PARENTPID=<n>     the updater that launched this setup. The setup waits for it to exit, then
 ;                      excludes it from the close step.
 ;   /RUNID=<id>        E2E builds only (required). Uninstall key under BWC-E2E\<id> (HKCU, or HKLM with /MACHINE).
-;   /SHORTCUTS=<dir>   E2E builds only (required unless /MACHINE). Folder for the two Start menu shortcuts.
+;   /SHORTCUTS=<dir>   E2E builds only (required unless /MACHINE). Folder for the Start menu shortcuts.
 ;   /MACHINE           E2E builds only. The per-machine layout in a sandbox: %ProgramFiles%\BWC-E2E\<id>,
 ;                      HKLM\Software\BWC-E2E\<id>, shortcuts in the all-users Start menu folder BWC-E2E-<id>.
 ;                      Needs a shell that is already elevated. It never asks for elevation.
@@ -524,6 +524,8 @@ Section "Better Windows Config" SecMain
   IfErrors BwcSec_writeFailed 0
   CreateShortCut "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "$INSTDIR\${BWC_GPEDIT_EXE}" "" "$INSTDIR\${BWC_GPEDIT_EXE}" 0
   IfErrors BwcSec_writeFailed 0
+  CreateShortCut "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "$INSTDIR\${BWC_SERVICES_EXE}" "" "$INSTDIR\${BWC_SERVICES_EXE}" 0
+  IfErrors BwcSec_writeFailed 0
 
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayName" "${BWC_PRODUCT}"
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayVersion" "${BWC_VERSION}"
@@ -560,6 +562,7 @@ Section "Better Windows Config" SecMain
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" "${BWC_HUB_AUMID}"
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" "${BWC_REGEDIT_AUMID}"
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "${BWC_GPEDIT_AUMID}"
+  !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "${BWC_SERVICES_AUMID}"
   Goto BwcSec_written
   BwcSec_writeFailed:
   Call BwcWriteFailed
@@ -587,7 +590,7 @@ Section "Uninstall"
   ; Stop the apps first. Abort, with nothing removed, when they stay.
   Call un.BwcCloseRunningApps
 
-  ; Shortcuts. Ship: the three all-users shortcuts, in the folder the installer used ($SMPROGRAMS with the all-users
+  ; Shortcuts. Ship: the four all-users shortcuts, in the folder the installer used ($SMPROGRAMS with the all-users
   ; context). E2E: the folder that the install recorded; the /MACHINE sandbox also removes its own Start menu folder
   ; when it is empty.
   !ifdef BWC_E2E
@@ -599,6 +602,7 @@ Section "Uninstall"
   Delete "$R0\${BWC_HUB_SHORTCUT}"
   Delete "$R0\${BWC_REGEDIT_SHORTCUT}"
   Delete "$R0\${BWC_GPEDIT_SHORTCUT}"
+  Delete "$R0\${BWC_SERVICES_SHORTCUT}"
   !ifdef BWC_E2E
     StrCmp $BwcMachine "1" 0 BwcUn_noShortcuts
     RMDir "$R0"

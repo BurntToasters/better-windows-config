@@ -355,4 +355,7 @@ Download and Install checks the update again, closes the Hub, and replaces the i
   <data name="ToolGpeditDescription" xml:space="preserve">
     <value>Browse and edit local group policy.</value>
   </data>
+  <data name="ToolServicesDescription" xml:space="preserve">
+    <value>Manage Windows services.</value>
+  </data>
 </root>

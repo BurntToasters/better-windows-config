@@ -10,11 +10,11 @@ namespace Bwc.Core.Tests;
 public sealed class ToolCatalogTests
 {
     [TestMethod]
-    public void Tools_ListRegeditThenGpeditInCatalogOrder()
+    public void Tools_ListRegeditThenGpeditThenServicesInCatalogOrder()
     {
         string[] ids = ToolCatalog.Tools.Select(tool => tool.Id).ToArray();
 
-        CollectionAssert.AreEqual(new[] { "regedit", "gpedit" }, ids);
+        CollectionAssert.AreEqual(new[] { "regedit", "gpedit", "services" }, ids);
     }
 
     [TestMethod]
@@ -26,6 +26,18 @@ public sealed class ToolCatalogTests
         Assert.AreEqual("BwcGpedit.exe", tool.ExeName);
         Assert.AreEqual("Browse and edit local group policy.", tool.Description);
         Assert.AreEqual("BetterWindowsConfig.Gpedit", AppIdentity.GpeditAppUserModelId);
+    }
+
+    [TestMethod]
+    public void Services_HasTheFixedIdentity()
+    {
+        ToolCatalog.Tool tool = ToolCatalog.Tools.Single(entry => entry.Id == "services");
+
+        Assert.AreEqual("Services", tool.DisplayName);
+        Assert.AreEqual("BwcServices.exe", tool.ExeName);
+        Assert.AreEqual("Manage Windows services.", tool.Description);
+        Assert.AreEqual("bwc-services.ico", tool.IconFile);
+        Assert.AreEqual("BetterWindowsConfig.Services", AppIdentity.ServicesAppUserModelId);
     }
 
     [TestMethod]
@@ -41,6 +53,7 @@ public sealed class ToolCatalogTests
             AppIdentity.HubAppUserModelId,
             AppIdentity.RegeditAppUserModelId,
             AppIdentity.GpeditAppUserModelId,
+            AppIdentity.ServicesAppUserModelId,
         };
         Assert.AreEqual(aumids.Length, aumids.Distinct(StringComparer.Ordinal).Count());
     }

@@ -12,6 +12,7 @@ namespace Bwc.E2E.Installer;
 /// The real in-app update. A silent install of version A runs in a temp folder. The installed Hub checks a loopback
 /// feed that offers B, Download and Install is pressed with the mouse, and the helper runs the real B installer, which
 /// replaces the files and starts the new Hub. Driven by scripts/test-installer-e2e.js, which builds A and B and reads
+/// The driver gives this process a run-owned result path and writes its validated summary to
 /// artifacts/e2e/installer-update.json. Without that driver the tests are Inconclusive.
 /// </summary>
 [TestClass]

@@ -12,8 +12,11 @@ internal sealed record InstallerInputs(
     string VersionB,
     string PublishB,
     string ResultPath,
+    string ResultRunId,
     string? OldInstaller = null,
-    string? OldVersion = null)
+    string? OldVersion = null,
+    string? OldTwoToolInstaller = null,
+    string? OldTwoToolVersion = null)
 {
     public const string GateVariable = "BWC_INSTALLER_TEST";
     public const string InstallerAVariable = "BWC_INSTALLER_A";
@@ -22,10 +25,15 @@ internal sealed record InstallerInputs(
     public const string VersionBVariable = "BWC_INSTALLER_VERSION_B";
     public const string PublishBVariable = "BWC_INSTALLER_PUBLISH_B";
     public const string ResultPathVariable = "BWC_INSTALLER_RESULT";
+    public const string ResultRunIdVariable = "BWC_INSTALLER_RESULT_RUN_ID";
 
-    /// <summary>The 0.1.x layout setup (no BwcGpedit.exe, two shortcuts), built by the driver.</summary>
+    /// <summary>The 0.1.x layout setup (no Gpedit or Services, two shortcuts), built by the driver.</summary>
     public const string OldInstallerVariable = "BWC_INSTALLER_OLD";
     public const string OldVersionVariable = "BWC_INSTALLER_VERSION_OLD";
+
+    /// <summary>The two-tool 0.2.x layout (no BwcServices.exe or Services shortcut), built by the driver.</summary>
+    public const string OldTwoToolInstallerVariable = "BWC_INSTALLER_OLD_TWO_TOOL";
+    public const string OldTwoToolVersionVariable = "BWC_INSTALLER_VERSION_OLD_TWO_TOOL";
 
     /// <summary>The inputs, or null when the driver did not start this run.</summary>
     public static InstallerInputs? TryRead()
@@ -37,9 +45,16 @@ internal sealed record InstallerInputs(
 
         string? oldInstaller = Environment.GetEnvironmentVariable(OldInstallerVariable);
         string? oldVersion = Environment.GetEnvironmentVariable(OldVersionVariable);
+        string? oldTwoToolInstaller = Environment.GetEnvironmentVariable(OldTwoToolInstallerVariable);
+        string? oldTwoToolVersion = Environment.GetEnvironmentVariable(OldTwoToolVersionVariable);
         if (string.IsNullOrWhiteSpace(oldInstaller) != string.IsNullOrWhiteSpace(oldVersion))
         {
             throw new InvalidOperationException($"{OldInstallerVariable} and {OldVersionVariable} must be set together. Run scripts/test-installer-e2e.js.");
+        }
+
+        if (string.IsNullOrWhiteSpace(oldTwoToolInstaller) != string.IsNullOrWhiteSpace(oldTwoToolVersion))
+        {
+            throw new InvalidOperationException($"{OldTwoToolInstallerVariable} and {OldTwoToolVersionVariable} must be set together. Run scripts/test-installer-e2e.js.");
         }
 
         return new InstallerInputs(
@@ -49,8 +64,11 @@ internal sealed record InstallerInputs(
             Required(VersionBVariable),
             Required(PublishBVariable),
             Required(ResultPathVariable),
+            Required(ResultRunIdVariable),
             string.IsNullOrWhiteSpace(oldInstaller) ? null : oldInstaller,
-            string.IsNullOrWhiteSpace(oldVersion) ? null : oldVersion);
+            string.IsNullOrWhiteSpace(oldVersion) ? null : oldVersion,
+            string.IsNullOrWhiteSpace(oldTwoToolInstaller) ? null : oldTwoToolInstaller,
+            string.IsNullOrWhiteSpace(oldTwoToolVersion) ? null : oldTwoToolVersion);
     }
 
     private static string Required(string name)
