@@ -727,6 +727,33 @@ export function qualityGateProof(gate, head) {
       detail: "the quality gate ran on a dirty tree; rerun it on a clean checkout of HEAD",
     };
   }
+  const sourceStart = gate.git?.start;
+  const sourceEnd = gate.git?.end;
+  if (
+    typeof sourceStart?.commit === "string" &&
+    typeof sourceEnd?.commit === "string" &&
+    sourceStart.commit.toLowerCase() !== sourceEnd.commit.toLowerCase()
+  ) {
+    return {
+      ok: false,
+      reason: "gate-commit-mismatch",
+      detail: "the quality gate source commit changed during the run; rerun it on a clean checkout of HEAD",
+    };
+  }
+  if (!sameCleanSourceState(sourceStart, sourceEnd)) {
+    return {
+      ok: false,
+      reason: "gate-dirty-tree",
+      detail: "the quality gate has no complete clean source identity for both ends of the run; rerun it on a clean checkout of HEAD",
+    };
+  }
+  if (sourceStart.commit.toLowerCase() !== gateCommit.toLowerCase()) {
+    return {
+      ok: false,
+      reason: "gate-commit-mismatch",
+      detail: "the quality gate source identity does not match its recorded commit; rerun it on HEAD",
+    };
+  }
   if (typeof gate.quick !== "boolean") {
     return {
       ok: false,

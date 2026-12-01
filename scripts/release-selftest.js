@@ -29,6 +29,7 @@ import {
 } from "./lib/release-policy.js";
 import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
 import { buildPlan } from "./test-all.js";
+import { recordExitCode } from "./elevated-runner/run.js";
 import { copyPublishTreeToStage, publishIsGood, verifyPublishSigningDelta } from "./build-installer.js";
 import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { envelope, generateKeyPair, signFile } from "./lib/minisign.js";
@@ -1509,7 +1510,12 @@ function writeGate(repo, fields = {}) {
     rid: "all",
     quick: false,
     pass: true,
-    git: { commit: head, dirty: false },
+    git: {
+      commit: head,
+      dirty: false,
+      start: { commit: head, clean: true },
+      end: { commit: head, clean: true },
+    },
     ...fullGateRids(),
     ...fields,
   });
@@ -2046,7 +2052,16 @@ function runDetachedBranchCases(temp, cases) {
 
 /** Pure gate-proof and manifest-URL cases: a dirty gate and a malformed escape are refusals, not throws. */
 function runGateProofAndUrlCases(cases) {
-  const fullGate = (git) => ({ pass: true, quick: false, git, ...fullGateRids() });
+  const fullGate = (git) => ({
+    pass: true,
+    quick: false,
+    git: {
+      ...git,
+      start: git.start ?? { commit: git.commit, clean: git.dirty === false },
+      end: git.end ?? { commit: git.commit, clean: git.dirty === false },
+    },
+    ...fullGateRids(),
+  });
   const dirty = qualityGateProof(fullGate({ commit: FAKE_COMMIT, dirty: true }), FAKE_COMMIT);
   expectCheck("qualityGateProof refuses git.dirty true (gate-dirty-tree)", dirty.reason === "gate-dirty-tree", JSON.stringify(dirty), cases);
   const missingDirty = qualityGateProof(fullGate({ commit: FAKE_COMMIT }), FAKE_COMMIT);
@@ -2055,6 +2070,25 @@ function runGateProofAndUrlCases(cases) {
   expectCheck("qualityGateProof refuses null git.dirty (gate-dirty-tree)", nullDirty.reason === "gate-dirty-tree", JSON.stringify(nullDirty), cases);
   const clean = qualityGateProof(fullGate({ commit: FAKE_COMMIT, dirty: false }), FAKE_COMMIT);
   expectCheck("qualityGateProof accepts a full gate for both rids on a clean HEAD", clean.ok === true && clean.record.mode === "full", JSON.stringify(clean), cases);
+  const changedSource = qualityGateProof(
+    fullGate({ commit: FAKE_COMMIT, dirty: false, end: { commit: "f".repeat(40), clean: true } }),
+    FAKE_COMMIT,
+  );
+  expectCheck("qualityGateProof refuses a source commit changed during the run (gate-commit-mismatch)", changedSource.reason === "gate-commit-mismatch", JSON.stringify(changedSource), cases);
+  const dirtyEnd = qualityGateProof(
+    fullGate({ commit: FAKE_COMMIT, dirty: false, end: { commit: FAKE_COMMIT, clean: false } }),
+    FAKE_COMMIT,
+  );
+  expectCheck("qualityGateProof refuses a dirty end source snapshot (gate-dirty-tree)", dirtyEnd.reason === "gate-dirty-tree", JSON.stringify(dirtyEnd), cases);
+  const unknownEnd = qualityGateProof(
+    fullGate({ commit: FAKE_COMMIT, dirty: false, end: { commit: null, clean: null } }),
+    FAKE_COMMIT,
+  );
+  expectCheck("qualityGateProof refuses an unavailable end source snapshot (gate-dirty-tree)", unknownEnd.reason === "gate-dirty-tree", JSON.stringify(unknownEnd), cases);
+  const missingEndGate = fullGate({ commit: FAKE_COMMIT, dirty: false });
+  delete missingEndGate.git.end;
+  const missingEnd = qualityGateProof(missingEndGate, FAKE_COMMIT);
+  expectCheck("qualityGateProof refuses a missing end source snapshot (gate-dirty-tree)", missingEnd.reason === "gate-dirty-tree", JSON.stringify(missingEnd), cases);
   const invalidE2eCounts = [
     ["missing total", (result) => { delete result.total; }],
     ["null total", (result) => { result.total = null; }],
@@ -2087,13 +2121,23 @@ function runGateProofAndUrlCases(cases) {
   releaseMissing.steps = releaseMissing.steps.filter((step) => step.name !== "test-policy-release-gate");
   const notRunProof = qualityGateProof(releaseMissing, FAKE_COMMIT);
   expectCheck("qualityGateProof refuses a gate where the release gate step did not run (gate-release-step-not-run)", notRunProof.reason === "gate-release-step-not-run", JSON.stringify(notRunProof), cases);
-  const plainQuick = qualityGateProof({ pass: true, quick: true, git: { commit: FAKE_COMMIT, dirty: false }, steps: [] }, FAKE_COMMIT);
+  const plainQuick = qualityGateProof({ pass: true, quick: true, git: { commit: FAKE_COMMIT, dirty: false, start: { commit: FAKE_COMMIT, clean: true }, end: { commit: FAKE_COMMIT, clean: true } }, steps: [] }, FAKE_COMMIT);
   expectCheck("qualityGateProof refuses a plain quick gate without release gate (gate-release-step-not-run)", plainQuick.reason === "gate-release-step-not-run", JSON.stringify(plainQuick), cases);
-  const missingQuick = qualityGateProof({ pass: true, git: { commit: FAKE_COMMIT, dirty: false }, steps: [releaseGateStep()] }, FAKE_COMMIT);
+  const missingQuick = qualityGateProof({ pass: true, git: { commit: FAKE_COMMIT, dirty: false, start: { commit: FAKE_COMMIT, clean: true }, end: { commit: FAKE_COMMIT, clean: true } }, steps: [releaseGateStep()] }, FAKE_COMMIT);
   expectCheck("qualityGateProof refuses a gate missing boolean quick (gate-quick)", missingQuick.reason === "gate-quick", JSON.stringify(missingQuick), cases);
-  const quickRelease = qualityGateProof({ pass: true, quick: true, git: { commit: FAKE_COMMIT, dirty: false }, steps: [releaseGateStep()] }, FAKE_COMMIT);
+  const quickRelease = qualityGateProof({
+    pass: true,
+    quick: true,
+    git: {
+      commit: FAKE_COMMIT,
+      dirty: false,
+      start: { commit: FAKE_COMMIT, clean: true },
+      end: { commit: FAKE_COMMIT, clean: true },
+    },
+    steps: [releaseGateStep()],
+  }, FAKE_COMMIT);
   expectCheck("qualityGateProof accepts quick+release-gate on a clean HEAD", quickRelease.ok === true && quickRelease.record.mode === "quick" && quickRelease.record.e2e === "skipped", JSON.stringify(quickRelease), cases);
-  const noRids = qualityGateProof({ pass: true, quick: false, git: { commit: FAKE_COMMIT, dirty: false } }, FAKE_COMMIT);
+  const noRids = qualityGateProof({ pass: true, quick: false, git: { commit: FAKE_COMMIT, dirty: false, start: { commit: FAKE_COMMIT, clean: true }, end: { commit: FAKE_COMMIT, clean: true } } }, FAKE_COMMIT);
   expectCheck("qualityGateProof refuses a full gate with no rids array (gate-rid-missing)", noRids.reason === "gate-rid-missing", JSON.stringify(noRids), cases);
 
   const base = `https://github.com/BurntToasters/better-windows-config/releases/download/v${VERSION}`;
@@ -2396,6 +2440,87 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
       !quickReleasePlan.steps.some((s) => /e2e-(ship|flavor)/.test(s.name)) &&
       !plainQuickPlan.steps.some((s) => s.name === "test-policy-release-gate"),
     `releaseGate=${quickReleasePlan.steps.length}, plainQuick=${plainQuickPlan.steps.length}`,
+    cases,
+  );
+  const scmSteps = plainQuickPlan.steps.filter((step) => step.name === "test-scm" || step.name === "test-scm-e2e");
+  expectCheck(
+    "the clean quick plan has 34 steps and tests both SCM flavors",
+    plainQuickPlan.steps.length === 34 &&
+      scmSteps.length === 2 &&
+      scmSteps.every((step) => step.project === "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj") &&
+      scmSteps.some((step) => step.name === "test-scm" && !step.args.includes("-p:BwcFlavor=E2E")) &&
+      scmSteps.some((step) => step.name === "test-scm-e2e" && step.args.includes("-p:BwcFlavor=E2E")),
+    `quick=${plainQuickPlan.steps.length}, scm=${JSON.stringify(scmSteps.map((step) => ({ name: step.name, args: step.args })))}`,
+    cases,
+  );
+  const gateHelp = run("scripts/test-all.js", ["--help"]);
+  expectCheck(
+    "test-all help lists both SCM flavor steps",
+    gateHelp.status === 0 && gateHelp.stdout.includes("test-scm") && gateHelp.stdout.includes("test-scm-e2e"),
+    gateHelp.stdout.slice(0, 1000),
+    cases,
+  );
+
+  expectCheck(
+    "elevated runner CLI accepts pass only when the task was disabled",
+    recordExitCode({ status: "pass", taskDisabled: "yes" }) === 0 &&
+      recordExitCode({ status: "pass", taskDisabled: "no" }) === 1 &&
+      recordExitCode({ status: "pass" }) === 1 &&
+      recordExitCode({ status: "fail", taskDisabled: "yes" }) === 1 &&
+      recordExitCode({ status: "refused", taskDisabled: "no" }) === 2 &&
+      recordExitCode({ status: "not-run", taskDisabled: "yes" }) === 3,
+    "pass requires taskDisabled=yes",
+    cases,
+  );
+
+  const runnerScript = fs.readFileSync(path.join(REPO_ROOT, "scripts", "elevated-runner", "run-elevated.ps1"), "utf8");
+  const extractFunction = (name) => runnerScript.match(new RegExp(`^function ${name}(?:\\s*\\([^)]*\\))?\\s*\\{[\\s\\S]*?^\\}`, "m"))?.[0] ?? null;
+  const disableFunction = extractFunction("Disable-RunnerTask");
+  const finalStatusFunction = extractFunction("Complete-RunnerStatus");
+  const disableBeforeStartup =
+    disableFunction !== null &&
+    finalStatusFunction !== null &&
+    runnerScript.indexOf("function Disable-RunnerTask") < runnerScript.indexOf("$runId =");
+  let disableProbe = { status: null, stdout: "", stderr: "", error: null };
+  if (disableBeforeStartup) {
+    const syntheticRunner = [
+      "$ErrorActionPreference = 'Stop'",
+      "function Add-LogLine([string]$Text) {}",
+      "function Disable-ScheduledTask { [CmdletBinding()] param([string]$TaskName); if ($script:MockDisableFails) { throw 'synthetic disable failure' }; $null }",
+      "$script:LogPath = $null",
+      "$script:TaskDisabled = 'no'",
+      "$script:MockDisableFails = $false",
+      disableFunction,
+      finalStatusFunction,
+      "if ((Disable-RunnerTask) -ne 'yes') { exit 10 }",
+      "if ((Complete-RunnerStatus 'pass' 'yes') -ne 'pass') { exit 11 }",
+      "$script:TaskDisabled = 'no'",
+      "$script:MockDisableFails = $true",
+      "if ((Disable-RunnerTask) -ne 'no') { exit 12 }",
+      "if ((Complete-RunnerStatus 'pass' 'no') -ne 'fail') { exit 13 }",
+      "if ((Complete-RunnerStatus 'fail' 'no') -ne 'fail') { exit 14 }",
+      "exit 0",
+    ].join("\n");
+    const encodedRunner = Buffer.from(syntheticRunner, "utf16le").toString("base64");
+    const syntheticPs = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    disableProbe = spawnSync(syntheticPs, ["-NoProfile", "-NonInteractive", "-EncodedCommand", encodedRunner], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 30_000,
+    });
+  }
+  expectCheck(
+    "elevated runner finalization disables before startup and fails closed with synthetic disable results",
+    disableBeforeStartup && disableProbe.error === undefined && disableProbe.status === 0,
+    JSON.stringify({ disableBeforeStartup, status: disableProbe.status, stdout: disableProbe.stdout, stderr: disableProbe.stderr, error: disableProbe.error?.message }),
+    cases,
+  );
+
+  const e2eSelftest = run("scripts/test-e2e.js", ["--self-test"]);
+  expectCheck(
+    "test-e2e structured outcome self-test covers skipped, failed, zero, and mixed results",
+    e2eSelftest.status === 0 && e2eSelftest.stdout.includes("test-e2e: self-test passed"),
+    `exit ${e2eSelftest.status}: ${e2eSelftest.stdout.trim()} ${e2eSelftest.stderr.trim()}`,
     cases,
   );
 

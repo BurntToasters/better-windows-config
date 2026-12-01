@@ -13,16 +13,9 @@
 
 $ErrorActionPreference = 'Continue'
 
-if ($args.Count -gt 0) {
-    Write-Error 'run-elevated.ps1 accepts no arguments.'
-    exit 2
-}
-
-$RunnerRoot = Join-Path $env:ProgramData 'BwcElevatedRunner'
-$ConfigPath = Join-Path $RunnerRoot 'config.json'
-$LastRunPath = Join-Path $RunnerRoot 'last-run.txt'
-$LogDir = Join-Path $RunnerRoot 'logs'
-$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$script:LogPath = $null
+$script:TaskDisabled = 'no'
+$script:TaskDisableError = ''
 
 function Write-RunRecord([System.Collections.IDictionary]$Fields) {
     $lines = New-Object System.Collections.Generic.List[string]
@@ -32,7 +25,7 @@ function Write-RunRecord([System.Collections.IDictionary]$Fields) {
     }
     $temp = $LastRunPath + '.tmp'
     [System.IO.File]::WriteAllLines($temp, $lines.ToArray(), $Utf8NoBom)
-    Move-Item -LiteralPath $temp -Destination $LastRunPath -Force
+    Move-Item -LiteralPath $temp -Destination $LastRunPath -Force -ErrorAction Stop
 }
 
 function Test-Elevated {
@@ -41,14 +34,49 @@ function Test-Elevated {
 }
 
 function Add-LogLine([string]$Text) {
-    Add-Content -LiteralPath $script:LogPath -Value $Text -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($script:LogPath)) {
+        return
+    }
+    Add-Content -LiteralPath $script:LogPath -Value $Text -Encoding UTF8 -ErrorAction Stop
+}
+
+# Define the task finalizer before any startup state or log writes can fail.
+function Disable-RunnerTask {
+    if ($script:TaskDisabled -eq 'yes') {
+        return 'yes'
+    }
+    try {
+        Disable-ScheduledTask -TaskName 'BWC Elevated E2E' -ErrorAction Stop | Out-Null
+        $script:TaskDisabled = 'yes'
+        $script:TaskDisableError = ''
+    } catch {
+        $script:TaskDisabled = 'no'
+        $script:TaskDisableError = $_.Exception.Message
+    }
+    try {
+        if ($script:TaskDisabled -eq 'yes') {
+            Add-LogLine '# task disabled after this run'
+        } else {
+            Add-LogLine ('# could not disable the task: ' + $script:TaskDisableError)
+        }
+    } catch {
+        $script:TaskDisableLogError = $_.Exception.Message
+    }
+    return $script:TaskDisabled
+}
+
+function Complete-RunnerStatus([string]$Status, [string]$TaskDisabled) {
+    if ($TaskDisabled -ne 'yes') {
+        return 'fail'
+    }
+    return $Status
 }
 
 function Invoke-LoggedNode([string]$Label, [string[]]$Arguments) {
     Add-LogLine ('# {0}: node {1}' -f $Label, ($Arguments -join ' '))
     $output = & $script:NodePath @Arguments 2>&1
     $code = $LASTEXITCODE
-    $output | ForEach-Object { [string]$_ } | Add-Content -LiteralPath $script:LogPath -Encoding UTF8
+    $output | ForEach-Object { [string]$_ } | Add-Content -LiteralPath $script:LogPath -Encoding UTF8 -ErrorAction Stop
     Add-LogLine ('# {0} exit={1}' -f $Label, $code)
     return $code
 }
@@ -62,65 +90,114 @@ function Get-HostRid([string]$NodePath) {
     }
 }
 
+try {
+    $RunnerRoot = Join-Path $env:ProgramData 'BwcElevatedRunner'
+    $ConfigPath = Join-Path $RunnerRoot 'config.json'
+    $LastRunPath = Join-Path $RunnerRoot 'last-run.txt'
+    $LogDir = Join-Path $RunnerRoot 'logs'
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+} catch {
+    Write-Error ('Could not initialize runner paths: ' + $_.Exception.Message) -ErrorAction Continue
+    $disabled = Disable-RunnerTask
+    $status = Complete-RunnerStatus 'refused' $disabled
+    if ($status -eq 'fail') { exit 1 }
+    exit 2
+}
+
+if ($args.Count -gt 0) {
+    Write-Error 'run-elevated.ps1 accepts no arguments.'
+    $disabled = Disable-RunnerTask
+    $status = Complete-RunnerStatus 'refused' $disabled
+    if ($status -eq 'fail') {
+        exit 1
+    }
+    exit 2
+}
+
 # --- start -------------------------------------------------------------------------------
 
-$runId = '{0}-{1}' -f (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss'),
-    ([guid]::NewGuid().ToString('N').Substring(0, 8))
-$startedUtc = (Get-Date).ToUniversalTime().ToString('o')
-$script:LogPath = Join-Path $LogDir ($runId + '.log')
-$script:NodePath = $null
-$rid = ''
-$repo = ''
-$resultArtifact = ''
+try {
+    $runId = '{0}-{1}' -f (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss'),
+        ([guid]::NewGuid().ToString('N').Substring(0, 8))
+    $startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    $script:LogPath = Join-Path $LogDir ($runId + '.log')
+    $script:NodePath = $null
+    $rid = ''
+    $repo = ''
+    $resultArtifact = ''
+} catch {
+    Write-Error ('Could not initialize runner state: ' + $_.Exception.Message) -ErrorAction Continue
+    $disabled = Disable-RunnerTask
+    $status = Complete-RunnerStatus 'fail' $disabled
+    exit 1
+}
 
-if (-not (Test-Elevated)) {
+try {
+    $isElevated = Test-Elevated
+} catch {
+    Write-Error ('Could not check elevation: ' + $_.Exception.Message)
+    $disabled = Disable-RunnerTask
+    $status = Complete-RunnerStatus 'refused' $disabled
+    if ($status -eq 'fail') { exit 1 }
+    exit 2
+}
+if (-not $isElevated) {
     Write-Error 'The elevated runner was started without elevation. Nothing ran.'
+    $disabled = Disable-RunnerTask
+    $status = Complete-RunnerStatus 'refused' $disabled
+    if ($status -eq 'fail') { exit 1 }
     exit 2
 }
 
 try {
-    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-    Set-Content -LiteralPath $script:LogPath -Value ('# BWC elevated runner ' + $runId) -Encoding UTF8
+    New-Item -ItemType Directory -Force -Path $LogDir -ErrorAction Stop | Out-Null
+    Set-Content -LiteralPath $script:LogPath -Value ('# BWC elevated runner ' + $runId) -Encoding UTF8 -ErrorAction Stop
     Add-LogLine ('# started ' + $startedUtc)
     Write-RunRecord ([ordered]@{
         runId = $runId; status = 'running'; startedUtc = $startedUtc; finishedUtc = '';
         exitCode = ''; rid = ''; repo = ''; log = $script:LogPath; resultArtifact = ''; message = 'started'
     })
 } catch {
-    Write-Error ('Could not write runner state: ' + $_.Exception.Message)
-    exit 2
-}
-
-# Turns the scheduled task off. The user enables it again before the next run (install.ps1 -Enable).
-# Called on every exit path, so a finished or refused run never leaves the task armed.
-function Disable-RunnerTask {
+    $message = 'Could not write runner state: ' + $_.Exception.Message
+    Write-Error $message
+    $disabled = Disable-RunnerTask
     try {
-        Disable-ScheduledTask -TaskName 'BWC Elevated E2E' -ErrorAction Stop | Out-Null
-        Add-LogLine '# task disabled after this run'
-        return 'yes'
+        Write-RunRecord ([ordered]@{
+            runId = $runId; status = (Complete-RunnerStatus 'fail' $disabled); startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
+            exitCode = 1; rid = $rid; repo = $repo; log = $script:LogPath; resultArtifact = ''; message = $message;
+            taskDisabled = $disabled
+        })
     } catch {
-        Add-LogLine ('# could not disable the task: ' + $_.Exception.Message)
-        return 'no'
+        Write-Error ('Could not write the runner failure record: ' + $_.Exception.Message)
     }
+    exit 1
 }
 
 function Stop-Refused([string]$Message) {
-    Add-LogLine ('# refused: ' + $Message)
     $disabled = Disable-RunnerTask
-    Write-RunRecord ([ordered]@{
-        runId = $runId; status = 'refused'; startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
-        exitCode = 2; rid = $rid; repo = $repo; log = $script:LogPath; resultArtifact = ''; message = $Message;
-        taskDisabled = $disabled
-    })
+    $status = Complete-RunnerStatus 'refused' $disabled
+    try {
+        Add-LogLine ('# refused: ' + $Message)
+        Write-RunRecord ([ordered]@{
+            runId = $runId; status = $status; startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
+            exitCode = $(if ($status -eq 'fail') { 1 } else { 2 }); rid = $rid; repo = $repo; log = $script:LogPath; resultArtifact = ''; message = $Message;
+            taskDisabled = $disabled
+        })
+    } catch {
+        Write-Error ('Could not write the refused runner record: ' + $_.Exception.Message)
+        exit 1
+    }
+    if ($status -eq 'fail') { exit 1 }
     exit 2
 }
 
 # The repo and node paths come only from config.json, which install.ps1 wrote.
+try {
 if (-not (Test-Path -LiteralPath $ConfigPath -PathType Leaf)) {
     Stop-Refused 'config.json is missing. Run scripts/elevated-runner/install.ps1 again.'
 }
 try {
-    $config = Get-Content -LiteralPath $ConfigPath -Raw | ConvertFrom-Json
+    $config = Get-Content -LiteralPath $ConfigPath -Raw -ErrorAction Stop | ConvertFrom-Json
 } catch {
     Stop-Refused ('config.json is unreadable: ' + $_.Exception.Message)
 }
@@ -133,7 +210,7 @@ if ([string]::IsNullOrWhiteSpace($repo) -or -not [System.IO.Path]::IsPathRooted(
 if (-not (Test-Path -LiteralPath $repo -PathType Container)) {
     Stop-Refused ('The recorded repo folder is missing: ' + $repo)
 }
-$repoItem = Get-Item -LiteralPath $repo -Force
+$repoItem = Get-Item -LiteralPath $repo -Force -ErrorAction Stop
 if ($repoItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
     Stop-Refused ('The recorded repo is a link or junction, which this runner does not follow: ' + $repo)
 }
@@ -146,7 +223,7 @@ if ([string]::IsNullOrWhiteSpace($script:NodePath) -or
     Stop-Refused ('The recorded node executable is missing: ' + $script:NodePath)
 }
 
-Set-Location -LiteralPath $repo
+Set-Location -LiteralPath $repo -ErrorAction Stop
 # Only the machine PATH plus System32. The user PATH is not used: it can name folders that a normal
 # account can write, and an elevated run must not load a tool from one of them.
 $env:Path = (Join-Path $env:SystemRoot 'System32') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
@@ -158,7 +235,7 @@ $env:DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
 foreach ($inherited in @('NODE_OPTIONS', 'NODE_PATH')) {
     Remove-Item -LiteralPath ('Env:' + $inherited) -ErrorAction SilentlyContinue
 }
-Get-ChildItem -LiteralPath 'Env:' | Where-Object { $_.Name -like 'BWC_*' } | ForEach-Object {
+Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -like 'BWC_*' } | ForEach-Object {
     Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue
 }
 
@@ -189,6 +266,11 @@ switch ($testCode) {
 }
 
 $disabled = Disable-RunnerTask
+$status = Complete-RunnerStatus $status $disabled
+if ($disabled -ne 'yes') {
+    $testCode = 1
+    $message = $message + ' The task could not be disabled: ' + $script:TaskDisableError
+}
 Write-RunRecord ([ordered]@{
     runId = $runId; status = $status; startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
     exitCode = $testCode; rid = $rid; repo = $repo; log = $script:LogPath;
@@ -200,4 +282,21 @@ switch ($status) {
     'pass' { exit 0 }
     'not-run' { exit 3 }
     default { exit 1 }
+}
+} catch {
+    $message = 'Runner failed before completion: ' + $_.Exception.Message
+    Write-Error $message -ErrorAction Continue
+    $disabled = Disable-RunnerTask
+    try {
+        Add-LogLine ('# fail: ' + $message)
+        Write-RunRecord ([ordered]@{
+            runId = $runId; status = (Complete-RunnerStatus 'fail' $disabled); startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
+            exitCode = 1; rid = $rid; repo = $repo; log = $script:LogPath;
+            resultArtifact = $(if (Test-Path -LiteralPath $resultArtifact -PathType Leaf) { $resultArtifact } else { '' });
+            message = $message; taskDisabled = $disabled
+        })
+    } catch {
+        Write-Error ('Could not write the runner failure record: ' + $_.Exception.Message) -ErrorAction Continue
+    }
+    exit 1
 }

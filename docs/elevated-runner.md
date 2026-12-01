@@ -64,8 +64,9 @@ When the task runs, `run-elevated.ps1` does only this:
    editor from that folder;
 5. runs `node scripts/test-e2e.js --rid <rid> --flavor e2e --filter "TestCategory=Elevated"` from
    that repo, and nothing else;
-6. disables the scheduled task "BWC Elevated E2E", on every path including a refused run, and
-   records `taskDisabled=yes` (or `no`) in `last-run.txt`;
+6. disables the scheduled task "BWC Elevated E2E", on every path including startup errors when
+   possible, and records `taskDisabled=yes` (or `no`) in `last-run.txt`. If disabling fails, a
+   passing test is finalized as `fail`;
 7. writes its log to `%ProgramData%\BwcElevatedRunner\logs\<runId>.log` and its state to
    `%ProgramData%\BwcElevatedRunner\last-run.txt`, then exits.
 
@@ -80,7 +81,7 @@ When the task runs, `run-elevated.ps1` does only this:
 4. starts the task with `schtasks /Run /TN "BWC Elevated E2E"`, polls the task state and
    `last-run.txt`, and stops after 60 minutes. The task disables itself before it writes its final
    record, so a stop is followed by a 60 second wait for that record before the run counts as
-   NOT RUN;
+   NOT RUN. A `pass` record is accepted only when `taskDisabled=yes`; missing or `no` is a failure;
 5. prints the result and the artifact summary from `artifacts/e2e/result-<rid>-e2e.json`.
 
 ## Commands
