@@ -375,7 +375,7 @@ public sealed class ServicesPropertiesTests
                    accountPickerMode: "cancel"))
         using (var driver = new EditingDriver(run.Session))
         {
-            bool opened = OpenProperties(run, driver, "Picker Cancel Fixture");
+            bool opened = OpenPropertiesFromSelectedFakeRow(run, driver, "Picker Cancel Fixture");
             bool selectedPage = opened && SelectPropertyPage(driver, 1);
             int writesBefore = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
             bool browseInvoked = selectedPage && driver.Invoke("ServicesLogOnBrowse");
@@ -419,7 +419,7 @@ public sealed class ServicesPropertiesTests
                    accountPickerMode: "unavailable"))
         using (var driver = new EditingDriver(run.Session))
         {
-            bool opened = OpenProperties(run, driver, "Picker Fallback Fixture");
+            bool opened = OpenPropertiesFromSelectedFakeRow(run, driver, "Picker Fallback Fixture");
             bool selectedPage = opened && SelectPropertyPage(driver, 1);
             int writesBefore = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
 
@@ -446,7 +446,7 @@ public sealed class ServicesPropertiesTests
                 && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
             bool noWriteAfterCancel = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig") == writesBefore;
 
-            bool reopened = OpenProperties(run, driver, "Picker Fallback Fixture");
+            bool reopened = OpenPropertiesFromSelectedFakeRow(run, driver, "Picker Fallback Fixture");
             bool secondPageSelected = reopened && SelectPropertyPage(driver, 1);
             bool applyPromptOpened = secondPageSelected && driver.Invoke("ServicesLogOnBrowse")
                 && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
@@ -495,7 +495,7 @@ public sealed class ServicesPropertiesTests
         using (ServicesRun run = ServicesRun.Open("properties-logon", sandbox, accountPickerMode: "unavailable"))
         using (var driver = new EditingDriver(run.Session))
         {
-            bool opened = OpenProperties(run, driver, "Log On Fixture");
+            bool opened = OpenPropertiesFromSelectedFakeRow(run, driver, "Log On Fixture");
             bool selectedPage = opened && SelectPropertyPage(driver, 1);
             AutomationElement? localSystem = driver.WaitForElement("ServicesLogOnLocalSystem");
             AutomationElement? desktop = driver.WaitForElement("ServicesLogOnInteractDesktop");
@@ -537,19 +537,28 @@ public sealed class ServicesPropertiesTests
                 driver,
                 "ServicesLogOnRightErrorText",
                 TimeSpan.FromSeconds(5));
+            IntPtr rightPopupWindow = logonRightMessage
+                ? Win32.RootWindowOf(Win32.GetForegroundWindow())
+                : IntPtr.Zero;
+            bool rightPopupOwned = logonRightMessage
+                && rightPopupWindow != IntPtr.Zero
+                && driver.IsForegroundDialogOwnedByElement("ServicesPropertySheetCancel");
+            string rightErrorText = rightPopupOwned
+                ? driver.FindElementInWindow(rightPopupWindow, "ServicesLogOnRightErrorText")?.Name ?? string.Empty
+                : string.Empty;
+            bool rightErrorTextPresent = !string.IsNullOrWhiteSpace(rightErrorText);
+            bool rightFailureIsSpecific = rightErrorTextPresent
+                && rightErrorText.Contains("could not be granted", StringComparison.OrdinalIgnoreCase)
+                && rightErrorText.Contains("Error 5:", StringComparison.Ordinal)
+                && !rightErrorText.Contains("could not be identified", StringComparison.OrdinalIgnoreCase);
+            bool rightSuccessNotShown = rightPopupOwned
+                && driver.FindElementInWindow(rightPopupWindow, "ServicesLogOnRightSuccessText") is null;
+            bool rightErrorHasNoCredential = !rightErrorText.Contains(password, StringComparison.Ordinal)
+                && !rightErrorText.Contains(accountName, StringComparison.Ordinal);
             string rightDismissal = logonRightMessage ? string.Empty : DescribeOwnedPopupAttempt(driver, "ServicesLogOnRightErrorText");
             bool rightMessageDismissed = logonRightMessage && DismissNestedMessage(driver, "ServicesLogOnRightErrorText", out rightDismissal);
             int configurationWrites = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
             int rightGrantAttempts = sandbox.JournalOperations().Count(operation => operation == "GrantLogonRight");
-            string rightErrorText = logonRightMessage
-                ? driver.FindElementInWindow(Win32.GetForegroundWindow(), "ServicesLogOnRightErrorText")?.Name ?? string.Empty
-                : string.Empty;
-            bool rightFailureIsSpecific = rightErrorText.Contains("could not be granted", StringComparison.OrdinalIgnoreCase)
-                && rightErrorText.Contains("Error 5:", StringComparison.Ordinal)
-                && !rightErrorText.Contains("could not be identified", StringComparison.OrdinalIgnoreCase);
-            bool rightSuccessNotShown = driver.WaitForElement("ServicesLogOnRightSuccessText", TimeSpan.FromMilliseconds(100)) is null;
-            bool rightErrorHasNoCredential = !rightErrorText.Contains(password, StringComparison.Ordinal)
-                && !rightErrorText.Contains(accountName, StringComparison.Ordinal);
             string rightPopupEvidence = logonRightMessage && rightGrantAttempts == 0
                 ? "the owned error popup followed the sandbox policy refusal before backend dispatch"
                 : $"logon-right popup/policy evidence={logonRightMessage}/{rightGrantAttempts == 0}";
@@ -566,9 +575,10 @@ public sealed class ServicesPropertiesTests
                     && thisAccountSelected && accountEntered && passwordEntered && passwordMasked && confirmationIsPassword
                     && mismatchApply && mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty && mismatchDismissed
                     && passwordReentered && confirmationEntered && accountApply && restartMessage && restartDismissed && logonRightMessage && rightMessageDismissed
-                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightFailureIsSpecific && rightSuccessNotShown
+                    && configurationWrites == 2 && rightGrantAttempts == 0 && rightPopupOwned && rightErrorTextPresent
+                    && rightFailureIsSpecific && rightSuccessNotShown
                     && rightErrorHasNoCredential && noCredentialData,
-                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} ({rightPopupEvidence}; refusal text/code={rightFailureIsSpecific}; success popup absent={rightSuccessNotShown}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
+                $"Page/state/desktop={selectedPage}/{localSystemSelected}/{desktopEnabled}/{localSystemApplied}, password entered/masked={passwordEntered}/{passwordMasked} ({passwordInputEvidence}; {passwordMaskEvidence}), confirmation IsPassword={confirmationIsPassword}, mismatch rejected without extra write={mismatchMessage && writesAfterMismatch == 1 && applyRemainsDirty}, restart popup presented/dismissed={restartMessage}/{restartDismissed} ({(mismatchDismissed ? "dismissed" : mismatchDismissal)}; {restartDismissal}), right popup presented/dismissed={logonRightMessage}/{rightMessageDismissed} (owned/nonempty={rightPopupOwned}/{rightErrorTextPresent}; {rightPopupEvidence}; refusal text/code={rightFailureIsSpecific}; success popup absent={rightSuccessNotShown}; message contains no account/password={rightErrorHasNoCredential}; {rightDismissal}), reentry/confirmation typed={passwordReentered}/{confirmationEntered} ({passwordReentryEvidence}; {confirmationInputEvidence}), config writes/backend right grants={configurationWrites}/{rightGrantAttempts}, credential-free journal={noCredentialData}.");
 
             bool browsed = rightMessageDismissed && driver.Invoke("ServicesLogOnBrowse");
             bool browsePrompt = browsed && driver.WaitForElement("DialogTextInput", TimeSpan.FromSeconds(5)) is not null;
@@ -981,6 +991,49 @@ public sealed class ServicesPropertiesTests
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
         Assert.AreEqual(0, failures.Count, $"Services Properties dependency read failure failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    private static bool OpenPropertiesFromSelectedFakeRow(ServicesRun run, EditingDriver driver, string serviceName)
+    {
+        bool selected = run.SelectService(serviceName);
+        bool foregrounded = selected && run.Session.EnsureForeground(TimeSpan.FromSeconds(3));
+        AutomationElement[] matchingRows = foregrounded
+            ? run.Session.Find(ServicesRun.ListId)?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+                .Where(row => string.Equals(row.Name, serviceName, StringComparison.Ordinal))
+                .ToArray() ?? []
+            : [];
+        AutomationElement? selectedRow = matchingRows.Length == 1 ? matchingRows[0] : null;
+        bool rowSelected = IsTargetSelected(run, selectedRow, serviceName);
+        IntPtr foreground = IntPtr.Zero;
+        bool appForeground = foregrounded && IsServicesForeground(run, out foreground);
+        bool invokeAvailable = selectedRow?.Patterns.Invoke.IsSupported == true;
+        if (!selected || !appForeground || matchingRows.Length != 1 || !rowSelected || !invokeAvailable)
+        {
+            throw new InvalidOperationException(
+                $"Could not invoke the verified selected fake row; selected/foregrounded/appForeground=" +
+                $"{selected}/{foregrounded}/{appForeground}, matching rows={matchingRows.Length}, row selected/invoke=" +
+                $"{rowSelected}/{invokeAvailable}, foreground=0x{foreground.ToInt64():X}, main=0x{run.Session.MainHwnd.ToInt64():X}.");
+        }
+
+        selectedRow!.Patterns.Invoke.Pattern.Invoke();
+        bool opened = WaitUntil(
+            () => driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromMilliseconds(100)) is not null
+                && driver.IsForegroundOwnedDialog(),
+            TimeSpan.FromSeconds(5));
+        if (!opened)
+        {
+            IntPtr active = Win32.GetForegroundWindow();
+            IntPtr activeRoot = Win32.RootWindowOf(active);
+            IntPtr owner = Win32.GetWindow(activeRoot, Win32.GvOwner);
+            bool sheetVisible = driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromMilliseconds(100)) is not null;
+            bool owned = driver.IsForegroundOwnedDialog();
+            throw new InvalidOperationException(
+                $"Verified row Invoke did not open an owned foreground sheet; sheet visible/owned={sheetVisible}/{owned}, " +
+                "foreground/root/owner/main=" +
+                $"0x{active.ToInt64():X}/0x{activeRoot.ToInt64():X}/0x{owner.ToInt64():X}/0x{run.Session.MainHwnd.ToInt64():X}.");
+        }
+
+        return true;
     }
 
     private static bool OpenProperties(ServicesRun run, EditingDriver driver, string serviceName)
