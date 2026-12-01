@@ -123,7 +123,8 @@
         by the DPI, and it is centered in the control box. The label starts 4 DIP to its right. The
         glyph always fits inside the template rectangle, which is 10 DLU high (about 15.6 DIP at 200 %).
         The focus rectangle is drawn inside the control box, and the Checked and Unchecked states drive
-        the glyph, so the control keeps its SelectionItem and Toggle automation.
+        the glyph, so the control keeps its SelectionItem and Toggle automation. Disabled checkboxes dim
+        only the glyph and mark; the theme-aware label stays readable while IsEnabled remains false.
     -->
     <Style x:Key="BwcClassicCheckBoxStyle" TargetType="CheckBox">
         <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
@@ -143,7 +144,8 @@
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters>
-                                        <Setter Target="RootGrid.Opacity" Value="0.4" />
+                                        <Setter Target="Glyph.Opacity" Value="0.4" />
+                                        <Setter Target="Mark.Opacity" Value="0.4" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
