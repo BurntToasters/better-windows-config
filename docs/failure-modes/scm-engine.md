@@ -106,9 +106,11 @@ allowance only when the fixture exists and its ownership and cleanup checks are 
 - **D2. Native mutation bypass.** SCM-changing P/Invoke names, generated native method declarations,
   or exact EntryPoint strings appear outside the writer. The guard recognizes common A/W/Ex suffixes
   and `NativeMethods.txt` declarations.
-- **D3. SCM registry bypass.** A managed or native registry write appears in a file that names the
-  `SYSTEM\CurrentControlSet\Services` store. Service configuration is never edited by writing
-  the SCM's registry keys directly.
+- **D3. SCM registry bypass.** A managed C# or PowerShell registry write appears in a file that
+  names the `SYSTEM\CurrentControlSet\Services` store. This guard checks those service-specific
+  paths and operations. Native registry write APIs are checked throughout the repository by
+  `scripts/check-registry-writer.js`; that checker owns universal native registry API detection.
+  Service configuration is never edited by writing the SCM's registry keys directly.
 - **D4. Alternative native interface bypass.** LSA account-right grant APIs, WMI service mutations,
   and command-line service management writes appear outside the single writer or an implemented,
   narrowly allowlisted test fixture. The current guard has no fixture exception.

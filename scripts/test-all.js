@@ -64,7 +64,7 @@ artifacts/gate/logs/<NN>-<step-name>.log; logs from earlier runs are removed fir
 The default RID comes from process.arch, never PROCESSOR_ARCHITECTURE.
 
 Steps: sync-version, sync-version-selftest, registry-writer, registry-writer-selftest, policy-writer,
-policy-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings, tracked-paths-selftest,
+policy-writer-selftest, scm-writer, scm-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings, tracked-paths-selftest,
 tracked-paths, oracle-json-selftest, oracle-json, e2e-timing-selftest, changelog-version, comment-lint, release-selftest,
 release-flow-selftest,
 release-assets-selftest, embed-key-selftest, signing-selftest, build-arm64, build-x64,
@@ -246,6 +246,8 @@ function sharedSteps(testPlatform) {
     nodeStep("registry-writer-selftest", "scripts/check-registry-writer.js", ["--self-test"]),
     nodeStep("policy-writer", "scripts/check-policy-writer.js", []),
     nodeStep("policy-writer-selftest", "scripts/check-policy-writer.js", ["--self-test"]),
+    nodeStep("scm-writer", "scripts/check-scm-writer.js", []),
+    nodeStep("scm-writer-selftest", "scripts/check-scm-writer.js", ["--self-test"]),
     // Walk the working tree, not only git-tracked files, so new files are checked before commit.
     nodeStep("no-em-dash", "scripts/validate-no-em-dash.js", ["--root", ROOT]),
     nodeStep("no-em-dash-selftest", "scripts/validate-no-em-dash.js", ["--self-test"]),

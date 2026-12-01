@@ -164,7 +164,7 @@ const powerShellServiceMutations = new Set([
   "Resume-Service",
 ]);
 const scWriteVerbs = new Set(["create", "config", "delete", "start", "stop", "pause", "continue", "failure", "failureflag", "sdset", "privs", "sidtype", "description", "triggerinfo"]);
-const registryWriteName = /\b(?:SetValue|CreateSubKey|DeleteSubKey(?:Tree)?|DeleteValue|RegSetValue(?:Ex)?[AW]?|RegCreateKey(?:Ex)?[AW]?|RegDeleteKey(?:Ex)?[AW]?|RegDeleteValue|RegDeleteTree|NtSetValueKey|ZwSetValueKey)\s*\(/gi;
+const managedRegistryWriteName = /\b(?:SetValue|CreateSubKey|DeleteSubKey(?:Tree)?|DeleteValue)\s*\(/gi;
 const serviceRegistryPath = /\bSYSTEM\\+CurrentControlSet\\+Services(?:\\|["'\s]|$)|\bSYSTEM\\+ControlSet\d+\\+Services(?:\\|["'\s]|$)/i;
 const psServiceRegistryWriteName = /\b(?:Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|New-Item|Remove-Item)\b/gi;
 const commandScriptExtensions = new Set([".ps1", ".psm1", ".cmd", ".bat"]);
@@ -520,7 +520,7 @@ function scanFile(root, filePath) {
     );
     addPatternFindings(findings, relative, noComments, entryPointWriteName, "native-write", source, "entry-point");
 
-    const registryApi = kind === "ps" ? psServiceRegistryWriteName : registryWriteName;
+    const registryApi = kind === "ps" ? psServiceRegistryWriteName : managedRegistryWriteName;
     if (serviceRegistryPath.test(noComments)) {
       addPatternFindings(findings, relative, code, registryApi, "registry-write", source);
       if (kind === "ps") {
