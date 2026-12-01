@@ -72,6 +72,19 @@ the e2e run proves the sandbox fail-closed path. Failures are uploaded as
 artifacts; do not mark the step `continue-on-error` to hide a flake. Fix the
 harness or quarantine the specific check.
 
+## Release gate proof integrity
+
+`scripts/lib/release-policy.js` accepts a quality-gate artifact as release proof
+only when it records the exact commit and an explicit clean-tree result. For a
+full gate, every required E2E result must also report a positive safe-integer
+total, all checks passed, and zero failures. Missing or malformed evidence is
+treated as an E2E step that did not run.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| G1 | `git.dirty` is missing, null, or not `false` | The artifact cannot prove that the gate ran on a clean checkout of HEAD | Refuse with `gate-dirty-tree`; require `git.dirty: false`. |
+| G2 | A full-gate E2E result has a missing, malformed, null, zero, negative, or unsafe `total`, `passed` differs from `total`, or `failed` is not zero | Empty or incomplete E2E evidence can be recorded as passing | Refuse with `gate-e2e-not-run`; require a positive safe-integer total, `passed === total`, and `failed === 0` for each required result. |
+
 The harness only touches what it started. The test host gets a filtered environment (`BWC_E2E_*`, `BWC_DATA_ROOT`,
 `NODE_OPTIONS` from the parent shell are dropped), it only kills or adopts a Registry Editor from the publish folder
 under test that started after the run began, and the e2e flavor is read from the app binaries. See

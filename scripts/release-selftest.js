@@ -2049,8 +2049,32 @@ function runGateProofAndUrlCases(cases) {
   const fullGate = (git) => ({ pass: true, quick: false, git, ...fullGateRids() });
   const dirty = qualityGateProof(fullGate({ commit: FAKE_COMMIT, dirty: true }), FAKE_COMMIT);
   expectCheck("qualityGateProof refuses git.dirty true (gate-dirty-tree)", dirty.reason === "gate-dirty-tree", JSON.stringify(dirty), cases);
+  const missingDirty = qualityGateProof(fullGate({ commit: FAKE_COMMIT }), FAKE_COMMIT);
+  expectCheck("qualityGateProof refuses missing git.dirty (gate-dirty-tree)", missingDirty.reason === "gate-dirty-tree", JSON.stringify(missingDirty), cases);
+  const nullDirty = qualityGateProof(fullGate({ commit: FAKE_COMMIT, dirty: null }), FAKE_COMMIT);
+  expectCheck("qualityGateProof refuses null git.dirty (gate-dirty-tree)", nullDirty.reason === "gate-dirty-tree", JSON.stringify(nullDirty), cases);
   const clean = qualityGateProof(fullGate({ commit: FAKE_COMMIT, dirty: false }), FAKE_COMMIT);
   expectCheck("qualityGateProof accepts a full gate for both rids on a clean HEAD", clean.ok === true && clean.record.mode === "full", JSON.stringify(clean), cases);
+  const invalidE2eCounts = [
+    ["missing total", (result) => { delete result.total; }],
+    ["null total", (result) => { result.total = null; }],
+    ["malformed total", (result) => { result.total = "4"; }],
+    ["negative total", (result) => { result.total = -1; result.passed = -1; }],
+    ["zero total", (result) => { result.total = 0; result.passed = 0; }],
+    ["unsafe total", (result) => { result.total = Number.MAX_SAFE_INTEGER + 1; result.passed = result.total; }],
+    ["missing passed count", (result) => { delete result.passed; }],
+    ["negative passed count", (result) => { result.passed = -1; }],
+    ["missing failed count", (result) => { delete result.failed; }],
+    ["null failed count", (result) => { result.failed = null; }],
+    ["negative failed count", (result) => { result.failed = -1; }],
+    ["nonzero failed count", (result) => { result.failed = 1; }],
+  ];
+  for (const [label, corrupt] of invalidE2eCounts) {
+    const malformed = fullGate({ commit: FAKE_COMMIT, dirty: false });
+    corrupt(malformed.steps.find((step) => step.rid === "win-arm64" && step.name === "e2e-ship").e2eResult);
+    const proof = qualityGateProof(malformed, FAKE_COMMIT);
+    expectCheck(`qualityGateProof refuses a full-gate E2E result with ${label} (gate-e2e-not-run)`, proof.reason === "gate-e2e-not-run", JSON.stringify(proof), cases);
+  }
   const releaseFailed = fullGate({ commit: FAKE_COMMIT, dirty: false });
   releaseFailed.steps[releaseFailed.steps.length - 1] = releaseGateStep({ pass: false, exitCode: 1 });
   releaseFailed.pass = false;

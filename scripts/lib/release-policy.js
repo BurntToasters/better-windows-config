@@ -719,8 +719,8 @@ export function qualityGateProof(gate, head) {
       detail: `the quality gate ran on ${String(gateCommit).slice(0, 12)}, not HEAD ${String(head).slice(0, 12)}`,
     };
   }
-  // test-all.js records git.dirty. A gate that ran on uncommitted files does not describe HEAD.
-  if (gate.git?.dirty === true) {
+  // test-all.js records git.dirty. Only an explicit false proves the gate describes clean HEAD.
+  if (gate.git?.dirty !== false) {
     return {
       ok: false,
       reason: "gate-dirty-tree",
@@ -760,7 +760,15 @@ export function qualityGateProof(gate, head) {
       for (const name of GATE_E2E_STEPS) {
         const step = steps.find((candidate) => candidate?.rid === rid && candidate?.name === name);
         const result = step?.e2eResult;
-        const ran = Boolean(step) && step.exitCode === 0 && result?.exists === true && result?.pass === true && !(result.failed > 0);
+        const ran =
+          Boolean(step) &&
+          step.exitCode === 0 &&
+          result?.exists === true &&
+          result?.pass === true &&
+          Number.isSafeInteger(result.total) &&
+          result.total > 0 &&
+          result.passed === result.total &&
+          result.failed === 0;
         if (!ran) {
           return {
             ok: false,
