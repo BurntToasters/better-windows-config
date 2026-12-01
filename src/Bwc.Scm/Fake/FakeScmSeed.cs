@@ -271,7 +271,9 @@ internal sealed class FakeScmSeed
         int waitHintMs = ReadInt32(OptionalProperty(element, "waitHintMs"), "waitHintMs", 1000);
         int startError = ReadInt32(OptionalProperty(element, "startError"), "startError", 0);
         int startExitCode = ReadInt32(OptionalProperty(element, "startExitCode"), "startExitCode", 0);
-        if (startMs < 0 || stopMs < 0 || pauseMs < 0 || waitHintMs < 0 || startError < 0 || startExitCode < 0)
+        int queryConfigError = ReadInt32(OptionalProperty(element, "queryConfigError"), "queryConfigError", 0);
+        int queryStatusError = ReadInt32(OptionalProperty(element, "queryStatusError"), "queryStatusError", 0);
+        if (startMs < 0 || stopMs < 0 || pauseMs < 0 || waitHintMs < 0 || startError < 0 || startExitCode < 0 || queryConfigError < 0 || queryStatusError < 0)
         {
             throw new InvalidDataException("Service behavior values cannot be negative.");
         }
@@ -290,6 +292,8 @@ internal sealed class FakeScmSeed
             startError,
             startExitCode,
             hangOn,
+            queryConfigError,
+            queryStatusError,
             ReadBoolean(OptionalProperty(element, "denied"), defaultValue: false));
     }
 
@@ -449,8 +453,10 @@ internal sealed record FakeScmBehavior(
     int StartError,
     int StartExitCode,
     IReadOnlyList<string> HangOn,
+    int QueryConfigError,
+    int QueryStatusError,
     bool Denied)
 {
-    public static FakeScmBehavior Default { get; } = new(0, 0, 1000, 1000, 0, 0, [], false);
+    public static FakeScmBehavior Default { get; } = new(0, 0, 1000, 1000, 0, 0, [], 0, 0, false);
 }
 #endif

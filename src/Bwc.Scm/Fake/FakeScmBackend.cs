@@ -45,13 +45,33 @@ internal sealed class FakeScmBackend : IScmBackend
     public ServiceStatusRecord GetStatus(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Execute("QueryServiceStatus", serviceName, cancellationToken, () => RequireService(serviceName).GetStatus(_clock));
+        return Execute("QueryServiceStatus", serviceName, cancellationToken, () =>
+        {
+            FakeScmService service = RequireService(serviceName);
+            int statusError = service.Behavior.QueryStatusError;
+            if (statusError > 0)
+            {
+                throw new ScmException("QueryServiceStatus", statusError);
+            }
+
+            return service.GetStatus(_clock);
+        });
     }
 
     public ServiceConfigurationRecord GetConfiguration(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Execute("QueryServiceConfig", serviceName, cancellationToken, () => RequireService(serviceName).GetConfiguration());
+        return Execute("QueryServiceConfig", serviceName, cancellationToken, () =>
+        {
+            FakeScmService service = RequireService(serviceName);
+            int configError = service.Behavior.QueryConfigError;
+            if (configError > 0)
+            {
+                throw new ScmException("QueryServiceConfig", configError);
+            }
+
+            return service.GetConfiguration();
+        });
     }
 
     public ServiceRecoveryConfiguration GetRecoveryConfiguration(string serviceName, CancellationToken cancellationToken)

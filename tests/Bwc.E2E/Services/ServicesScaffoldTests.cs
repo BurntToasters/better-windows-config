@@ -1,10 +1,11 @@
 using System.Text.Json;
+using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Services;
 
-/// <summary>End-to-end checks for startup, local tree, fake service enumeration, and placement persistence.</summary>
+/// <summary>End-to-end checks for the shell, five-column list, fake reads, and placement persistence.</summary>
 [TestClass]
 public sealed class ServicesScaffoldTests
 {
@@ -28,32 +29,65 @@ public sealed class ServicesScaffoldTests
                 run.HasProcessAppUserModelId(TimeSpan.FromSeconds(10)),
                 $"The app process reads back '{ServicesRun.AppUserModelId}' after assigning it.");
             E2EResults.Record(
-                "services.scaffold.no-placeholder-menus",
-                run.HasOnlyExitMenu(),
-                "The shell has no Action, View, or Help menu placeholder.");
+                "services.scaffold.frame-menus",
+                run.HasFrameMenus(),
+                "File, Action, View, and Help are present in the shared console shell.");
+            E2EResults.Record(
+                "services.scaffold.action-commands",
+                run.HasActionCommands(),
+                "Action exposes implemented service control commands.");
+
+            string[] expectedHeaders = ["Name", "Description", "Status", "Startup Type", "Log On As"];
+            string[] actualHeaders = run.HeaderNames().ToArray();
+            E2EResults.Record(
+                "services.scaffold.five-columns",
+                actualHeaders.SequenceEqual(expectedHeaders),
+                $"The list headers are [{string.Join(", ", actualHeaders)}].");
+            E2EResults.Record(
+                "services.scaffold.view-tabs",
+                run.IsTabSelected("Extended") && run.Session.Find("ConsoleExtendedTab_Standard") is not null,
+                "The Extended tab is selected and Standard is available.");
+            E2EResults.Record(
+                "services.scaffold.refresh-toolbar",
+                run.ToolbarEnabled("Refresh"),
+                "Refresh is enabled without a selected service.");
+
+            int enumerationsBeforeRefresh = sandbox.JournalOperations().Count(operation => operation == "EnumerateServices");
+            bool refreshInvoked = run.InvokeToolbar("Refresh");
+            bool refreshed = refreshInvoked && ControlTestSupport.WaitUntil(
+                () => sandbox.JournalOperations().Count(operation => operation == "EnumerateServices") > enumerationsBeforeRefresh,
+                TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "services.scaffold.refresh-rereads-scm",
+                refreshed,
+                $"Refresh performs a new enumeration; before={enumerationsBeforeRefresh}, after={sandbox.JournalOperations().Count(operation => operation == "EnumerateServices")}.");
 
             IReadOnlyList<string> actualNames = run.ServiceNames();
             bool namesMatch = actualNames.Order(StringComparer.Ordinal).SequenceEqual(
-                sandbox.ServiceNames.Order(StringComparer.Ordinal),
+                sandbox.DisplayNames.Order(StringComparer.Ordinal),
                 StringComparer.Ordinal);
             E2EResults.Record(
                 "services.scaffold.seeded-names",
                 namesMatch,
-                $"The read-only list contains {actualNames.Count} seeded service name(s).");
+                $"The list shows {actualNames.Count} seeded service display name(s).");
         }
 
         IReadOnlyList<string> operations = sandbox.JournalOperations();
-        bool readOnly = operations.Count > 0 && operations.All(operation => operation == "EnumerateServices");
+        string[] readOperations = ["EnumerateServices", "QueryServiceConfig", "QueryServiceStatus"];
+        bool readOnly = operations.Count > 0 && operations.All(operation => readOperations.Contains(operation, StringComparer.Ordinal));
         E2EResults.Record(
             "services.scaffold.read-only-enumeration",
             readOnly,
-            $"The fake SCM journal contains {operations.Count} call(s), all read-only enumeration.");
+            $"The fake SCM journal contains {operations.Count} call(s), all enumeration or per-service reads.");
 
         bool saved = TryReadSavedPlacement(sandbox.SettingsPath, out int width, out int height);
         E2EResults.Record(
             "services.scaffold.saved-placement",
             saved,
             saved ? $"Saved a window placement of {width} by {height} pixels." : "Window placement was not saved.");
+
+        string evidence = sandbox.PublishEvidence("scaffold");
+        E2EResults.Record("services.scaffold.evidence", Directory.Exists(evidence), $"Seed, journal, and settings evidence: {evidence}.");
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
         Assert.AreEqual(0, failures.Count, $"Services scaffold failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");

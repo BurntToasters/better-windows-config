@@ -1,23 +1,63 @@
 using System.Text.Json;
+using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 
 namespace Bwc.E2E.Services;
 
+/// <summary>A service row in one isolated fake SCM seed.</summary>
+internal sealed record ServicesFixture(string DisplayName)
+{
+    internal string Description { get; init; } = "E2E fixture service";
+
+    internal string State { get; init; } = "Stopped";
+
+    internal string StartMode { get; init; } = "Manual";
+
+    internal string Account { get; init; } = "NT AUTHORITY\\LocalService";
+
+    internal string BinaryPath { get; init; } = "fixture-service.exe";
+
+    internal string[] Accepts { get; init; } = [];
+
+    internal string[] DependsOn { get; init; } = [];
+
+    internal bool Denied { get; init; }
+
+    internal int ConfigurationReadError { get; init; }
+
+    internal int StatusReadError { get; init; }
+
+    internal int StartMs { get; init; }
+
+    internal int StopMs { get; init; }
+
+    internal int PauseMs { get; init; } = 1000;
+
+    internal int WaitHintMs { get; init; } = 1000;
+
+    internal int StartError { get; init; }
+
+    internal int StartExitCode { get; init; }
+
+    internal string[] HangOn { get; init; } = [];
+}
+
+internal sealed record ServicesJournalCall(string Operation, string? ComputerName, string? ServiceName);
+
 /// <summary>The isolated seed and journal for one Services GUI run.</summary>
 internal sealed class ServicesSandbox
 {
-    private ServicesSandbox(string scope)
+    private ServicesSandbox(string scope, IReadOnlyList<ServicesFixture> fixtures)
     {
         DataRoot = GuiGate.Config.DataRootFor(scope);
         SeedPath = Path.Combine(DataRoot, "services-seed.json");
         JournalPath = Path.Combine(DataRoot, "services-journal.jsonl");
-        ServiceNames =
-        [
-            $"BwcE2E-{GuiGate.Config.RunId}-1",
-            $"BwcE2E-{GuiGate.Config.RunId}-2",
-        ];
+        Fixtures = fixtures;
+        ServiceNames = Enumerable.Range(1, fixtures.Count)
+            .Select(index => $"BwcE2E-{GuiGate.Config.RunId}-{index}")
+            .ToArray();
         if (File.Exists(JournalPath))
         {
             File.Delete(JournalPath);
@@ -39,6 +79,10 @@ internal sealed class ServicesSandbox
 
     internal string JournalPath { get; }
 
+    internal IReadOnlyList<ServicesFixture> Fixtures { get; }
+
+    internal IReadOnlyList<string> DisplayNames => Fixtures.Select(fixture => fixture.DisplayName).ToArray();
+
     internal IReadOnlyList<string> ServiceNames { get; }
 
     internal string SettingsPath => Path.Combine(DataRoot, "services", "settings.json");
@@ -48,58 +92,31 @@ internal sealed class ServicesSandbox
         try
         {
             using JsonDocument document = JsonDocument.Parse(File.ReadAllText(SeedPath));
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("services", out JsonElement services) ||
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("services", out JsonElement services) ||
                 services.ValueKind != JsonValueKind.Array)
             {
                 return "seed is invalid (the services array is missing)";
             }
 
             JsonElement[] entries = services.EnumerateArray().ToArray();
-            if (entries.Length != ServiceNames.Count)
+            if (entries.Length != Fixtures.Count)
             {
-                return $"seed is invalid (expected {ServiceNames.Count} services, found {entries.Length})";
+                return $"seed is invalid (expected {Fixtures.Count} services, found {entries.Length})";
             }
 
-            string[] requiredStrings = ["name", "displayName", "description", "state", "startMode", "account", "binaryPath"];
             for (int index = 0; index < entries.Length; index++)
             {
                 JsonElement entry = entries[index];
-                if (entry.ValueKind != JsonValueKind.Object)
+                if (entry.ValueKind != JsonValueKind.Object ||
+                    !entry.TryGetProperty("name", out JsonElement name) || name.GetString() != ServiceNames[index] ||
+                    !entry.TryGetProperty("accepts", out JsonElement accepts) || accepts.ValueKind != JsonValueKind.Array)
                 {
-                    return $"seed is invalid (service entry {index + 1} is not an object)";
-                }
-
-                foreach (string field in requiredStrings)
-                {
-                    if (!entry.TryGetProperty(field, out JsonElement value) || value.ValueKind != JsonValueKind.String)
-                    {
-                        return $"seed is invalid (service entry {index + 1} lacks string field '{field}')";
-                    }
-                }
-
-                if (!entry.TryGetProperty("accepts", out JsonElement accepts) || accepts.ValueKind != JsonValueKind.Array)
-                {
-                    return $"seed is invalid (service entry {index + 1} lacks the accepts array)";
-                }
-
-                if (accepts.EnumerateArray().Any(value => value.ValueKind != JsonValueKind.String))
-                {
-                    return $"seed is invalid (service entry {index + 1} has a non-string accepted control)";
-                }
-
-                if (entry.GetProperty("state").GetString() != "Stopped" || entry.GetProperty("startMode").GetString() != "Manual")
-                {
-                    return $"seed is invalid (service entry {index + 1} has an unsupported state or start mode)";
-                }
-
-                if (!string.Equals(entries[index].GetProperty("name").GetString(), ServiceNames[index], StringComparison.Ordinal))
-                {
-                    return $"seed is invalid (service entry {index + 1} has an unexpected fixture name)";
+                    return $"seed is invalid (service entry {index + 1} does not match its run-specific fixture)";
                 }
             }
 
-            return $"seed is readable and valid ({entries.Length} fixture services; required fields present)";
+            return $"seed is readable and valid ({entries.Length} run-specific fixture service(s))";
         }
         catch (UnauthorizedAccessException)
         {
@@ -115,10 +132,13 @@ internal sealed class ServicesSandbox
         }
     }
 
-    internal static ServicesSandbox Create(string name)
+    internal static ServicesSandbox Create(string name, params ServicesFixture[] fixtures)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        return new ServicesSandbox("services-" + name);
+        ServicesFixture[] chosen = fixtures.Length > 0
+            ? fixtures
+            : [new ServicesFixture("Fixture Alpha"), new ServicesFixture("Fixture Beta")];
+        return new ServicesSandbox("services-" + name, chosen);
     }
 
     internal IReadOnlyDictionary<string, string> Environment()
@@ -132,43 +152,89 @@ internal sealed class ServicesSandbox
         };
     }
 
-    internal IReadOnlyList<string> JournalOperations()
+    internal IReadOnlyList<ServicesJournalCall> JournalCalls()
     {
         if (!File.Exists(JournalPath))
         {
             return [];
         }
 
-        return File.ReadLines(JournalPath)
-            .Where(line => !string.IsNullOrWhiteSpace(line))
-            .Select(line => JsonDocument.Parse(line).RootElement.GetProperty("operation").GetString() ?? string.Empty)
-            .ToArray();
+        var calls = new List<ServicesJournalCall>();
+        foreach (string line in File.ReadLines(JournalPath).Where(line => !string.IsNullOrWhiteSpace(line)))
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            JsonElement entry = document.RootElement;
+            calls.Add(new ServicesJournalCall(
+                entry.GetProperty("operation").GetString() ?? string.Empty,
+                entry.TryGetProperty("computerName", out JsonElement computer) && computer.ValueKind == JsonValueKind.String
+                    ? computer.GetString()
+                    : null,
+                entry.TryGetProperty("serviceName", out JsonElement service) && service.ValueKind == JsonValueKind.String
+                    ? service.GetString()
+                    : null));
+        }
+
+        return calls;
+    }
+
+    internal IReadOnlyList<string> JournalOperations() => JournalCalls().Select(call => call.Operation).ToArray();
+
+    /// <summary>Copies the run's seed, journal, and settings beside the E2E result for later inspection.</summary>
+    internal string PublishEvidence(string scenario)
+    {
+        string folder = Path.Combine(GuiGate.Config.ArtifactsDir, "services", GuiGate.Config.RunId, scenario);
+        Directory.CreateDirectory(folder);
+        foreach (string path in new[] { SeedPath, JournalPath, SettingsPath })
+        {
+            if (File.Exists(path))
+            {
+                File.Copy(path, Path.Combine(folder, Path.GetFileName(path)), overwrite: true);
+            }
+        }
+
+        return folder;
     }
 
     private void WriteSeed()
     {
-        object[] services = ServiceNames.Select((name, index) => (object)new
+        object[] services = Fixtures.Select((fixture, index) => (object)new
         {
-            name,
-            displayName = index == 0 ? "Fixture Alpha" : "Fixture Beta",
-            description = "E2E fixture service",
-            state = "Stopped",
-            startMode = "Manual",
-            account = "NT AUTHORITY\\LocalService",
-            binaryPath = "fixture-service.exe",
-            accepts = Array.Empty<string>(),
+            name = ServiceNames[index],
+            displayName = fixture.DisplayName,
+            description = fixture.Description,
+            state = fixture.State,
+            startMode = fixture.StartMode,
+            delayed = false,
+            account = fixture.Account,
+            binaryPath = fixture.BinaryPath,
+            accepts = fixture.Accepts,
+            dependsOn = fixture.DependsOn,
+            behavior = new
+            {
+                startMs = fixture.StartMs,
+                stopMs = fixture.StopMs,
+                pauseMs = fixture.PauseMs,
+                waitHintMs = fixture.WaitHintMs,
+                startError = fixture.StartError,
+                startExitCode = fixture.StartExitCode,
+                queryConfigError = fixture.ConfigurationReadError,
+                queryStatusError = fixture.StatusReadError,
+                hangOn = fixture.HangOn,
+                denied = fixture.Denied,
+            },
         }).ToArray();
         File.WriteAllText(SeedPath, JsonSerializer.Serialize(new { services }));
     }
 }
 
-/// <summary>One launched Services tool and the UI Automation handles used by the scaffold tests.</summary>
+/// <summary>One launched Services tool and the UI Automation handles used by Services tests.</summary>
 internal sealed class ServicesRun : IDisposable
 {
     internal const string RootId = "ServicesRoot";
     internal const string ListId = "ServicesList";
     internal const string LocalRootName = "Services (Local)";
     internal const string AppUserModelId = "BetterWindowsConfig.Services";
+    internal static readonly string[] ColumnIds = ["name", "description", "status", "startup", "logon"];
 
     private readonly ServicesSandbox _sandbox;
 
@@ -182,6 +248,7 @@ internal sealed class ServicesRun : IDisposable
 
     internal static ServicesRun Open(string name, ServicesSandbox sandbox)
     {
+        ControlTestSupport.PrepareDpi();
         E2EConfig config = GuiGate.Config;
         config.EnsureServicesExecutableExists();
         var session = new AppSession(config, config.ServicesExePath, environment: sandbox.Environment());
@@ -189,7 +256,7 @@ internal sealed class ServicesRun : IDisposable
         try
         {
             _ = session.WaitForElement(RootId, TimeSpan.FromSeconds(20));
-            if (!WaitUntil(() => run.ServiceNames().Count == sandbox.ServiceNames.Count, TimeSpan.FromSeconds(20)))
+            if (!WaitUntil(() => run.ServiceNames().Count == sandbox.ServiceNames.Count, TimeSpan.FromSeconds(25)))
             {
                 int actualCount = run.ServiceNames().Count;
                 throw new TimeoutException(
@@ -205,17 +272,34 @@ internal sealed class ServicesRun : IDisposable
         }
     }
 
-    internal bool HasLocalRoot()
-    {
-        AutomationElement? root = Session.Window.FindFirstDescendant(cf => cf.ByName(LocalRootName));
-        return root is not null;
-    }
+    internal bool HasLocalRoot() => Session.Window.FindFirstDescendant(cf => cf.ByName(LocalRootName)) is not null;
 
-    internal bool HasOnlyExitMenu()
+    internal bool HasFrameMenus() =>
+        Session.Find("MenuCommand_59001") is not null
+        && Session.Find("MenuCommand_59002") is not null
+        && Session.Find("MenuCommand_59003") is not null
+        && Session.Find("MenuCommand_59004") is not null;
+
+    internal bool HasActionCommands()
     {
-        return Session.Find("MenuCommand_59002") is null
-            && Session.Find("MenuCommand_59003") is null
-            && Session.Find("MenuCommand_59004") is null;
+        using var driver = new Bwc.E2E.Editing.EditingDriver(Session);
+        try
+        {
+            driver.OpenMenu(59002);
+            return driver.WaitForElement("MenuCommand_62001", TimeSpan.FromSeconds(2)) is not null
+                && driver.WaitForElement("MenuCommand_62002", TimeSpan.FromSeconds(2)) is not null
+                && driver.WaitForElement("MenuCommand_62003", TimeSpan.FromSeconds(2)) is not null
+                && driver.WaitForElement("MenuCommand_62004", TimeSpan.FromSeconds(2)) is not null
+                && driver.WaitForElement("MenuCommand_62005", TimeSpan.FromSeconds(2)) is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        finally
+        {
+            _ = driver.TypeKeys("ESCAPE");
+        }
     }
 
     internal bool HasProcessAppUserModelId(TimeSpan timeout)
@@ -256,22 +340,129 @@ internal sealed class ServicesRun : IDisposable
             .ToArray() ?? [];
     }
 
+    internal IReadOnlyList<string> HeaderNames() => ColumnIds
+        .Select(id => Session.Find("ConsoleListHeader_" + id)?.Name ?? string.Empty)
+        .ToArray();
+
+    internal string CellText(int row, int column)
+    {
+        try
+        {
+            AutomationElement? list = Session.Find(ListId);
+            return list?.Patterns.Grid.PatternOrDefault?.GetItem(row, column)?.Name ?? string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    internal string CellTextFor(string displayName, int column)
+    {
+        AutomationElement? list = Session.Find(ListId);
+        AutomationElement[] rows = list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem)) ?? [];
+        int row = Array.FindIndex(rows, element => string.Equals(element.Name, displayName, StringComparison.OrdinalIgnoreCase));
+        return row < 0 ? string.Empty : CellText(row, column);
+    }
+
+    internal bool SelectService(string displayName)
+    {
+        AutomationElement? list = Session.Find(ListId);
+        AutomationElement? row = list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .FirstOrDefault(element => string.Equals(element.Name, displayName, StringComparison.OrdinalIgnoreCase));
+        if (row?.Patterns.SelectionItem.IsSupported != true)
+        {
+            return false;
+        }
+
+        row.Patterns.SelectionItem.Pattern.Select();
+        return WaitUntil(() => row.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault, TimeSpan.FromSeconds(3));
+    }
+
+    internal bool FocusList()
+    {
+        AutomationElement? list = Session.Find(ListId);
+        if (list is null)
+        {
+            return false;
+        }
+
+        list.Focus();
+        return true;
+    }
+
+    internal string SelectedServiceName()
+    {
+        AutomationElement[] rows = Session.Find(ListId)?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem)) ?? [];
+        return rows.FirstOrDefault(row => row.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true)?.Name ?? string.Empty;
+    }
+
+    internal bool SelectHeader(string columnId)
+    {
+        AutomationElement? header = Session.Find("ConsoleListHeader_" + columnId);
+        if (header is null)
+        {
+            return false;
+        }
+
+        header.Click();
+        return true;
+    }
+
+    internal bool SelectTab(string tabName)
+    {
+        AutomationElement? tab = Session.Find("ConsoleExtendedTab_" + tabName);
+        if (tab?.Patterns.SelectionItem.IsSupported != true)
+        {
+            return false;
+        }
+
+        tab.Patterns.SelectionItem.Pattern.Select();
+        return true;
+    }
+
+    internal bool IsTabSelected(string tabName) =>
+        Session.Find("ConsoleExtendedTab_" + tabName)?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true;
+
+    internal string DescriptionText(string id) => Session.Find(id)?.Name ?? string.Empty;
+
+    internal bool HasDescriptionLink(string id) => Session.Find("ConsoleDescriptionLink_" + id) is not null;
+
+    internal bool ToolbarEnabled(string name) => Session.Find("ConsoleToolbar_" + name)?.IsEnabled == true;
+
+    internal bool InvokeToolbar(string name)
+    {
+        AutomationElement? button = Session.Find("ConsoleToolbar_" + name);
+        if (button?.IsEnabled != true || !button.Patterns.Invoke.IsSupported)
+        {
+            return false;
+        }
+
+        button.Patterns.Invoke.Pattern.Invoke();
+        return true;
+    }
+
+    internal bool WaitForRows(int count, TimeSpan timeout) => WaitUntil(() => ServiceNames().Count == count, timeout);
+
+    internal bool WaitForCell(string serviceName, int column, string expected, TimeSpan timeout) =>
+        WaitUntil(() => string.Equals(CellTextFor(serviceName, column), expected, StringComparison.Ordinal), timeout);
+
+    internal bool HasContextCommand(int commandId, TimeSpan timeout)
+    {
+        using var driver = new Bwc.E2E.Editing.EditingDriver(Session);
+        AutomationElement? row = Session.Find(ListId)?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .FirstOrDefault();
+        row?.RightClick();
+        bool found = driver.WaitForElement("ContextMenuCommand_" + commandId, timeout) is not null;
+        _ = driver.TypeKeys("ESCAPE");
+        return found;
+    }
+
+    internal bool WaitForDialogToClose(Bwc.E2E.Editing.EditingDriver driver, TimeSpan timeout) =>
+        driver.WaitForNoDialog(timeout);
+
     public void Dispose() => Session.Dispose();
 
-    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        do
-        {
-            if (condition())
-            {
-                return true;
-            }
-
-            Thread.Sleep(100);
-        }
-        while (DateTime.UtcNow < deadline);
-
-        return condition();
-    }
+    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout) =>
+        ControlTestSupport.WaitUntil(condition, timeout);
 }
