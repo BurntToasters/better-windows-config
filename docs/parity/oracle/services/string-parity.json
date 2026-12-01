@@ -27,10 +27,10 @@
     "src/Bwc.UI/Dialogs/Win32Dialog.cs (shipping regions only)"
   ],
   "counts": {
-    "equal": 170,
+    "equal": 174,
     "differs": 0,
     "template": 50,
-    "absent": 1992
+    "absent": 1988
   },
   "strings": [
     {
@@ -347,7 +347,7 @@
     },
     {
       "id": "filemgmt.dll:132",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:133",
@@ -683,7 +683,7 @@
     },
     {
       "id": "filemgmt.dll:973",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:976",
@@ -1903,7 +1903,7 @@
     },
     {
       "id": "filemgmt.dll.mui:132",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:133",
@@ -2239,7 +2239,7 @@
     },
     {
       "id": "filemgmt.dll.mui:973",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:976",
