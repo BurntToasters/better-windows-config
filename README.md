@@ -72,7 +72,7 @@ from the original, that's a bug.
 </table>
 
 The Local Group Policy Editor has not been verified on a real Windows Home machine or on a
-non-English Windows. More classic tools will follow once these are solid.
+non-English Windows. Services is planned for 0.3.0 and Local Security Policy for 0.4.0.
 
 ## Install
 

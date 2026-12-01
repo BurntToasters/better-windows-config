@@ -14,7 +14,7 @@ Two projects carry the engine:
 
 - `Bwc.Gpo` is the only writer of the local group policy object (GPO) folder. It knows the file
   formats (`Registry.pol`, `gpt.ini`, `comment.cmtx`) and the save sequence. It knows nothing about
-  ADMX templates. Local Security Policy reuses it in 0.3.0.
+  ADMX templates. Local Security Policy reuses it in 0.4.0.
 - `Bwc.Policy` reads ADMX and ADML templates, links them into a category and policy tree, and
   reads and writes policy state through `Bwc.Gpo`. It references `Bwc.Gpo` and never touches the
   GPO folder itself.

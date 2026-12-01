@@ -42,7 +42,7 @@ beside `Bwc.Regedit.dll`.
 
 ### Engine projects reference the UI
 
-`Bwc.Gpo` and `Bwc.Policy` run elevated and are reused by Local Security Policy in 0.3.0. A reference to WinUI,
+`Bwc.Gpo` and `Bwc.Policy` run elevated and are reused by Local Security Policy in 0.4.0. A reference to WinUI,
 `Bwc.UI` or the Windows App SDK would drag the UI stack into the engine and into its test projects.
 
 - Both targets are plain `net10.0-windows` class libraries with no `UseWinUI` and no `Microsoft.WindowsAppSDK`.

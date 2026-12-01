@@ -3,7 +3,7 @@
 Scope: piece U2c of release 0.2.0. `ConsoleExtendedView` in `src/Bwc.UI/Console/Extended/`: hosts any result content (the
 `ConsoleList`) with an optional description pane on its left and a tab strip (Extended, Standard) at the bottom. It knows
 no snap-in: the caller supplies a `ConsoleDescriptionModel` (title, labeled plain text sections, links) and answers the
-link event, so Local Security Policy (0.3.0) reuses it. A one line hook in `ConsoleShell` lets the result content take
+link event, so Local Security Policy (0.4.0) reuses it. A one line hook in `ConsoleShell` lets the result content take
 Tab (see section 8).
 
 Evidence (untracked, local): `artifacts/oracle/gpedit/probe.json` (steps `panes` and `result-list`, classic at 192 DPI)
