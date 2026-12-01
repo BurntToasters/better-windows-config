@@ -45,5 +45,7 @@ in the JSON-lines file selected by `BWC_E2E_SCM_JOURNAL`. A malformed seed opens
 deny-all fake. Ship excludes both seams. The fake-backed GUI tests record the order of service
 operations, including a restart across several dependents. On failure or cancellation, the UI
 reports that some services may remain stopped. The elevated test fixture verifies ownership
-before cleanup. Its live contract run and the shipping GUI comparison still need evidence.
+before cleanup. Its live contract run is pending. The shipping GUI comparison matched all 298
+service rows on the x64 development machine and verified unchanged service configuration hashes
+after opening General and closing it with Cancel.
 The [parity audit](../parity/services-audit.md) links the checks to the classic console behaviors.
