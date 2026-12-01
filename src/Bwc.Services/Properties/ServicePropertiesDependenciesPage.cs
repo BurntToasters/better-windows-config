@@ -114,6 +114,12 @@ internal sealed class ServicePropertiesDependenciesPage
             var roots = new List<TreeNode>();
             foreach (string serviceName in _data.Configuration.Dependencies)
             {
+                if (IsLoadOrderGroup(serviceName))
+                {
+                    roots.Add(CreateGroupNode(serviceName));
+                    continue;
+                }
+
                 ServiceConfigurationRecord child = _serviceManager.GetConfiguration(serviceName);
                 roots.Add(CreateNode(child.ServiceName, child.DisplayName, LoadPrerequisitesAsync));
             }
@@ -156,6 +162,12 @@ internal sealed class ServicePropertiesDependenciesPage
         foreach (string childServiceName in configuration.Dependencies)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (IsLoadOrderGroup(childServiceName))
+            {
+                children.Add(CreateGroupNode(childServiceName));
+                continue;
+            }
+
             ServiceConfigurationRecord child = await Task.Run(
                 () => _serviceManager.GetConfiguration(childServiceName, cancellationToken),
                 cancellationToken);
@@ -189,6 +201,14 @@ internal sealed class ServicePropertiesDependenciesPage
         };
         return node;
     }
+
+    private static TreeNode CreateGroupNode(string groupName) => new(groupName, hasChildren: false)
+    {
+        CanRename = false,
+        Tag = groupName,
+    };
+
+    private static bool IsLoadOrderGroup(string dependency) => dependency.StartsWith("+", StringComparison.Ordinal);
 
     private void SetEmptyText(string text)
     {
