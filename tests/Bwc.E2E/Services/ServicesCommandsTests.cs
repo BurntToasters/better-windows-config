@@ -2,6 +2,8 @@ using Bwc.E2E.Editing;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Services;
@@ -97,12 +99,8 @@ public sealed class ServicesCommandsTests
             CheckToolbar(run, sandbox.DisplayNames[4], [false, true, false, true, true], "paused");
             CheckActionMenu(driver, [false, true, false, true, true], "paused");
 
-            AutomationElement? rootItem = ControlTestSupport.FindRowByName(
-                run.Session,
-                ControlTestSupport.TreeControl,
-                FlaUI.Core.Definitions.ControlType.TreeItem,
-                ServicesRun.LocalRootName);
-            bool rootIsTreeItem = rootItem?.ControlType == FlaUI.Core.Definitions.ControlType.TreeItem;
+            AutomationElement? rootItem = FindLocalRoot(run);
+            bool rootIsTreeItem = rootItem?.ControlType == ControlType.TreeItem;
             E2EResults.Record(
                 "services.commands.root-context-tree-item",
                 rootIsTreeItem,
@@ -113,16 +111,46 @@ public sealed class ServicesCommandsTests
                 run.Session,
                 ServicesRun.LocalRootName,
                 TimeSpan.FromSeconds(4));
-            bool nativeFocus = selectedRoot && ControlTestSupport.WaitForTreeKeyboardFocus(
-                run.Session,
-                ServicesRun.LocalRootName,
-                TimeSpan.FromSeconds(4)) && ControlTestSupport.IsTreeKeyboardFocused(run.Session, ServicesRun.LocalRootName);
+            bool foregroundEnsured = selectedRoot && run.Session.EnsureForeground(TimeSpan.FromSeconds(3));
+            bool foregroundBeforeFocus = foregroundEnsured && IsServicesMainRootForeground(run, out _);
+            rootItem = FindLocalRoot(run);
+            bool selectedBeforeFocus = IsSelectedRoot(rootItem);
+            bool focusCalled = false;
+            if (rootIsTreeItem && foregroundBeforeFocus && selectedBeforeFocus)
+            {
+                try
+                {
+                    rootItem!.Focus();
+                    focusCalled = true;
+                }
+                catch (Exception)
+                {
+                    focusCalled = false;
+                }
+            }
+
+            bool focusSettled = ControlTestSupport.WaitUntil(() =>
+            {
+                AutomationElement? currentRoot = FindLocalRoot(run);
+                return IsSelectedRoot(currentRoot)
+                    && HasTreeKeyboardFocus(run, currentRoot)
+                    && IsServicesMainRootForeground(run, out _);
+            }, TimeSpan.FromSeconds(3));
+
+            AutomationElement? rootBeforeKeys = FindLocalRoot(run);
+            bool selectedImmediatelyBeforeKeys = IsSelectedRoot(rootBeforeKeys);
+            bool treeFocusedImmediatelyBeforeKeys = HasTreeKeyboardFocus(run, rootBeforeKeys);
+            bool foregroundImmediatelyBeforeKeys = IsServicesMainRootForeground(run, out IntPtr foregroundBeforeKeys);
+            bool nativeFocus = rootIsTreeItem
+                && selectedImmediatelyBeforeKeys
+                && treeFocusedImmediatelyBeforeKeys
+                && foregroundImmediatelyBeforeKeys;
+            bool contextRequested = nativeFocus && driver.TypeKeys("SHIFT+F10");
             E2EResults.Record(
                 "services.commands.root-context-focus",
                 nativeFocus,
-                $"The selected root owns keyboard focus while the Services HWND is foreground; selected={selectedRoot}, nativeFocus={ControlTestSupport.IsTreeKeyboardFocused(run.Session, ServicesRun.LocalRootName)}.");
+                $"Root selected before Focus={selectedBeforeFocus}, Focus called={focusCalled}, bounded focus wait={focusSettled}, immediately before Shift+F10 selected/focused/Services foreground={selectedImmediatelyBeforeKeys}/{treeFocusedImmediatelyBeforeKeys}/{foregroundImmediatelyBeforeKeys}, foreground={DescribeServicesForeground(run, foregroundBeforeKeys)}, sent={contextRequested}.");
 
-            bool contextRequested = nativeFocus && driver.TypeKeys("SHIFT+F10");
             bool rootRefresh = contextRequested && driver.WaitForElement("ContextMenuCommand_" + RefreshCommandId, TimeSpan.FromSeconds(4)) is not null;
             bool rootAllTasks = contextRequested && driver.WaitForElement("ContextMenuCommand_" + AllTasksCommandId, TimeSpan.FromSeconds(4)) is not null;
             E2EResults.Record(
@@ -133,13 +161,35 @@ public sealed class ServicesCommandsTests
                 "services.commands.root-context-all-tasks",
                 rootAllTasks,
                 $"The same root context menu exposes All Tasks; sent={contextRequested}, found={rootAllTasks}.");
-            _ = driver.TypeKeys("ESCAPE");
+            if (contextRequested && IsServicesMainRootForeground(run, out _))
+            {
+                _ = driver.TypeKeys("ESCAPE");
+            }
 
+            bool rootMenuClosed = ControlTestSupport.WaitUntil(
+                () => driver.WaitForElement("ContextMenuCommand_" + RefreshCommandId, TimeSpan.FromMilliseconds(100)) is null
+                    && driver.WaitForElement("ContextMenuCommand_" + AllTasksCommandId, TimeSpan.FromMilliseconds(100)) is null,
+                TimeSpan.FromSeconds(3));
+            E2EResults.Record(
+                "services.commands.root-context-dismissed",
+                rootMenuClosed,
+                $"The root context menu closed before the row route; closed={rootMenuClosed}, foreground={DescribeServicesForeground(run, Win32.GetForegroundWindow())}.");
+            string rowContextDiagnostics = "not attempted because the root menu was not verified closed.";
+            bool rowContext = rootMenuClosed && TryOpenSelectedRowContext(
+                run,
+                driver,
+                sandbox.DisplayNames[0],
+                AllTasksCommandId,
+                TimeSpan.FromSeconds(4),
+                out rowContextDiagnostics);
             E2EResults.Record(
                 "services.commands.row-context",
-                run.SelectService(sandbox.DisplayNames[0])
-                    && run.HasContextCommand(AllTasksCommandId, TimeSpan.FromSeconds(4)),
-                "A selected service row exposes its All Tasks submenu.");
+                rowContext,
+                $"The exact selected service row exposes its All Tasks submenu; root menu closed={rootMenuClosed}, {rowContextDiagnostics}.");
+            if (rowContext && IsServicesMainRootForeground(run, out _))
+            {
+                _ = driver.TypeKeys("ESCAPE");
+            }
         }
 
         IReadOnlyList<ServicesJournalCall> calls = sandbox.JournalCalls();
@@ -237,6 +287,175 @@ public sealed class ServicesCommandsTests
             "services.commands." + stage + ".toolbar",
             selected && actualMatches,
             $"Selected '{serviceName}', toolbar enabled=[{string.Join(",", ids.Select(run.ToolbarEnabled))}], expected=[{string.Join(",", expected)}].");
+    }
+
+    private static AutomationElement? FindLocalRoot(ServicesRun run) =>
+        ControlTestSupport.FindRowByName(
+            run.Session,
+            ControlTestSupport.TreeControl,
+            ControlType.TreeItem,
+            ServicesRun.LocalRootName);
+
+    private static bool IsSelectedRoot(AutomationElement? root) =>
+        root?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == true;
+
+    private static bool HasTreeKeyboardFocus(ServicesRun run, AutomationElement? root)
+    {
+        try
+        {
+            return run.Session.Find(ControlTestSupport.TreeControl)?
+                    .Properties.HasKeyboardFocus.ValueOrDefault == true
+                || root?.Properties.HasKeyboardFocus.ValueOrDefault == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsServicesMainRootForeground(ServicesRun run, out IntPtr foreground)
+    {
+        foreground = Win32.GetForegroundWindow();
+        return foreground != IntPtr.Zero
+            && Win32.ProcessIdOf(foreground) == unchecked((uint)run.Session.ProcessId)
+            && Win32.RootWindowOf(foreground) == run.Session.MainHwnd;
+    }
+
+    private static string DescribeServicesForeground(ServicesRun run, IntPtr foreground)
+    {
+        IntPtr root = Win32.RootWindowOf(foreground);
+        return $"hwnd=0x{foreground.ToInt64():X}, class='{Win32.ClassNameOf(foreground)}', child={foreground != IntPtr.Zero && foreground != run.Session.MainHwnd}, root=0x{root.ToInt64():X}, pid={Win32.ProcessIdOf(foreground)}";
+    }
+
+    private static bool TryGetVerifiedClickPoint(
+        ServicesRun run,
+        AutomationElement container,
+        AutomationElement target,
+        out System.Drawing.Point point,
+        out string stages)
+    {
+        point = default;
+        bool foregroundBefore = IsServicesMainRootForeground(run, out IntPtr foregroundBeforeHwnd);
+        bool clickable = false;
+        bool inBounds = false;
+        bool pointHitsServices = false;
+        bool foregroundAfter = false;
+        IntPtr hitRoot = IntPtr.Zero;
+        uint hitProcess = 0;
+        System.Drawing.Rectangle visibleBounds = System.Drawing.Rectangle.Empty;
+        try
+        {
+            if (foregroundBefore
+                && Win32.GetWindowRect(run.Session.MainHwnd, out Win32.NativeRect windowRect))
+            {
+                System.Drawing.Rectangle windowBounds = System.Drawing.Rectangle.FromLTRB(
+                    windowRect.Left,
+                    windowRect.Top,
+                    windowRect.Right,
+                    windowRect.Bottom);
+                visibleBounds = System.Drawing.Rectangle.Intersect(target.BoundingRectangle, container.BoundingRectangle);
+                visibleBounds = System.Drawing.Rectangle.Intersect(visibleBounds, windowBounds);
+                clickable = target.TryGetClickablePoint(out point);
+                inBounds = clickable
+                    && visibleBounds.Width >= 8
+                    && visibleBounds.Height >= 6
+                    && visibleBounds.Contains(point);
+            }
+
+            if (inBounds && IsServicesMainRootForeground(run, out _))
+            {
+                IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
+                hitRoot = Win32.RootWindowOf(hit);
+                hitProcess = Win32.ProcessIdOf(hit);
+                pointHitsServices = hit != IntPtr.Zero
+                    && hitProcess == unchecked((uint)run.Session.ProcessId)
+                    && hitRoot == run.Session.MainHwnd
+                    && Win32.ProcessIdOf(hitRoot) == unchecked((uint)run.Session.ProcessId);
+            }
+        }
+        catch (Exception)
+        {
+            clickable = false;
+            inBounds = false;
+            pointHitsServices = false;
+        }
+
+        foregroundAfter = IsServicesMainRootForeground(run, out IntPtr foregroundAfterHwnd);
+        bool valid = foregroundBefore && clickable && inBounds && pointHitsServices && foregroundAfter;
+        stages = $"fg=[{DescribeServicesForeground(run, foregroundBeforeHwnd)}]→[{DescribeServicesForeground(run, foregroundAfterHwnd)}], clickable={clickable}, in-bounds={inBounds}, hit pid/root={hitProcess}/0x{hitRoot.ToInt64():X}, visible={visibleBounds}.";
+        return valid;
+    }
+
+    private static AutomationElement? FindExactServiceRow(ServicesRun run, string displayName)
+    {
+        AutomationElement? list = run.Session.Find(ServicesRun.ListId);
+        return list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .FirstOrDefault(row => string.Equals(row.Name, displayName, StringComparison.Ordinal));
+    }
+
+    private static bool TryOpenSelectedRowContext(
+        ServicesRun run,
+        EditingDriver driver,
+        string displayName,
+        int commandId,
+        TimeSpan timeout,
+        out string stages)
+    {
+        bool foregroundRequested = run.Session.EnsureForeground(TimeSpan.FromSeconds(3));
+        bool foregroundBeforeSelect = foregroundRequested && IsServicesMainRootForeground(run, out _);
+        bool selectRequested = foregroundBeforeSelect && run.SelectService(displayName);
+        if (selectRequested)
+        {
+            string screenshot = E2EResults.CaptureScreenshot("services.commands.selected-row", run.Session);
+            E2EResults.Record("services.commands.selected-row", File.Exists(screenshot),
+                $"Settled Services window before checking the row's click point: {screenshot}.");
+        }
+        bool foregroundAfterSelect = run.Session.EnsureForeground(TimeSpan.FromSeconds(3))
+            && IsServicesMainRootForeground(run, out _);
+        AutomationElement? list = run.Session.Find(ServicesRun.ListId);
+        AutomationElement? row = FindExactServiceRow(run, displayName);
+        bool rowFound = row is not null;
+        bool exactName = row is not null && string.Equals(row.Name, displayName, StringComparison.Ordinal);
+        bool selected = ControlTestSupport.IsSelected(row);
+        string pointStages = "skipped: list, exact row, selection, or main foreground was unavailable.";
+        System.Drawing.Point point = default;
+        bool pointVerified = selectRequested && foregroundAfterSelect && list is not null && row is not null
+            && exactName && selected
+            && TryGetVerifiedClickPoint(run, list, row, out point, out pointStages);
+
+        AutomationElement? rowAtClick = FindExactServiceRow(run, displayName);
+        bool exactAtClick = rowAtClick is not null && string.Equals(rowAtClick.Name, displayName, StringComparison.Ordinal);
+        bool selectedAtClick = ControlTestSupport.IsSelected(rowAtClick);
+        bool geometryStable = false;
+        try
+        {
+            geometryStable = row is not null
+                && rowAtClick is not null
+                && row.BoundingRectangle == rowAtClick.BoundingRectangle;
+        }
+        catch (Exception)
+        {
+            geometryStable = false;
+        }
+        bool foregroundImmediatelyBeforeClick = IsServicesMainRootForeground(run, out IntPtr foregroundBeforeClickHwnd);
+        bool rightClickSent = false;
+        if (pointVerified && exactAtClick && selectedAtClick && geometryStable && foregroundImmediatelyBeforeClick)
+        {
+            try
+            {
+                Mouse.RightClick(point);
+                rightClickSent = true;
+            }
+            catch (Exception)
+            {
+                rightClickSent = false;
+            }
+        }
+
+        bool commandVisible = rightClickSent
+            && driver.WaitForElement("ContextMenuCommand_" + commandId, timeout) is not null;
+        stages = $"select via run.SelectService={selectRequested}, row found/exact/selected={rowFound}/{exactName}/{selected}, foreground={foregroundBeforeSelect}/{foregroundAfterSelect}/{DescribeServicesForeground(run, foregroundBeforeClickHwnd)}, point=[{pointStages}], re-resolved exact/selected={exactAtClick}/{selectedAtClick}, bounds stable={geometryStable}, right-click={rightClickSent}, command visible={commandVisible}.";
+        return commandVisible;
     }
 
     private static void CheckActionMenu(EditingDriver driver, IReadOnlyList<bool> expected, string stage)

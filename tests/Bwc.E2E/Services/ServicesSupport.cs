@@ -526,17 +526,6 @@ internal sealed class ServicesRun : IDisposable
     internal bool WaitForCell(string serviceName, int column, string expected, TimeSpan timeout) =>
         WaitUntil(() => string.Equals(CellTextFor(serviceName, column), expected, StringComparison.Ordinal), timeout);
 
-    internal bool HasContextCommand(int commandId, TimeSpan timeout)
-    {
-        using var driver = new Bwc.E2E.Editing.EditingDriver(Session);
-        AutomationElement? row = Session.Find(ListId)?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .FirstOrDefault();
-        row?.RightClick();
-        bool found = driver.WaitForElement("ContextMenuCommand_" + commandId, timeout) is not null;
-        _ = driver.TypeKeys("ESCAPE");
-        return found;
-    }
-
     internal bool WaitForDialogToClose(Bwc.E2E.Editing.EditingDriver driver, TimeSpan timeout) =>
         driver.WaitForNoDialog(timeout);
 
