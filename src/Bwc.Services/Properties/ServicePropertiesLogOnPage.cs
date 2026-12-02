@@ -102,11 +102,6 @@ internal sealed class ServicePropertiesLogOnPage
                 Password(230, "ServicesLogOnPassword", ServicePropertiesStrings.Get("LogOnPassword"), 87, 68, 104, 14, disabled: remote || localSystem),
                 Control(ClassicControlKind.Label, 304, "ServicesLogOnConfirmPasswordLabel", ServicePropertiesStrings.Get("LogOnConfirmPassword"), 18, 89, 69, 8),
                 Password(231, "ServicesLogOnConfirmPassword", ServicePropertiesStrings.Get("LogOnConfirmPassword"), 87, 86, 104, 14, disabled: remote || localSystem),
-                Control(ClassicControlKind.Label, 243, "ServicesLogOnProfilesHelp", ServicePropertiesStrings.Get("LogOnProfilesHelp"), 7, 122, 238, 8),
-                Control(ClassicControlKind.ListBox, 254, "ServicesLogOnProfiles", ServicePropertiesStrings.Get("LogOnProfilesHelp"), 7, 132, 238, 65, disabled: true),
-                Control(ClassicControlKind.Label, 971, "ServicesLogOnProfilesUnavailable", ServicePropertiesStrings.Get("LogOnProfilesUnavailable"), 7, 152, 238, 24, disabled: true),
-                Control(ClassicControlKind.Button, 232, "ServicesLogOnEnable", ServicePropertiesStrings.Get("LogOnEnable"), 141, 205, 50, 14, tabStop: true, disabled: true),
-                Control(ClassicControlKind.Button, 233, "ServicesLogOnDisable", ServicePropertiesStrings.Get("LogOnDisable"), 195, 205, 50, 14, tabStop: true, disabled: true),
                 Control(ClassicControlKind.Label, -2, "ServicesLogOnStatus", unavailable ? ServicePropertiesStrings.Get("LogOnConfigurationUnavailable") : string.Empty, 7, 106, 238, 10),
             ])
         {

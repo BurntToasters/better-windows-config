@@ -30,7 +30,7 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         ServicePropertiesTarget target,
         ServicePropertiesData data,
         ServicePropertiesActionRunner actionRunner)
-        : base(Definition(data, target.IsRemoteReadOnly))
+        : base(Definition(data, target))
     {
         _target = target ?? throw new ArgumentNullException(nameof(target));
         ArgumentNullException.ThrowIfNull(data);
@@ -163,12 +163,16 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
     }
 
-    private static ClassicPropertySheetDefinition Definition(ServicePropertiesData data, bool isRemoteReadOnly)
+    private static ClassicPropertySheetDefinition Definition(ServicePropertiesData data, ServicePropertiesTarget target)
     {
         ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(target);
         string displayName = data.Configuration?.DisplayName ?? data.Service.DisplayName;
+        string computerName = target.IsRemoteReadOnly
+            ? target.ComputerName ?? string.Empty
+            : ServicePropertiesStrings.Get("PropertiesLocalComputer");
         ClassicDialogDefinition frame = new(
-            ServicePropertiesStrings.Format("PropertiesCaptionFormat", displayName),
+            ServicePropertiesStrings.Format("PropertiesCaptionFormat", displayName, computerName),
             "Services Properties sheet frame",
             270,
             258,
@@ -185,17 +189,17 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             frame,
             [new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabGeneral"),
-                ServicePropertiesGeneralPage.Template(data, isRemoteReadOnly),
+                ServicePropertiesGeneralPage.Template(data, target.IsRemoteReadOnly),
                 6,
                 18),
             new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabLogOn"),
-                ServicePropertiesLogOnPage.Template(data, isRemoteReadOnly),
+                ServicePropertiesLogOnPage.Template(data, target.IsRemoteReadOnly),
                 6,
                 18),
             new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabRecovery"),
-                ServicePropertiesRecoveryPage.Template(data, isRemoteReadOnly),
+                ServicePropertiesRecoveryPage.Template(data, target.IsRemoteReadOnly),
                 6,
                 18),
             new ClassicPropertySheetPageDefinition(

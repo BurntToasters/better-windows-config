@@ -4,7 +4,8 @@
   <resheader name="version"><value>2.0</value></resheader>
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
-  <data name="PropertiesCaptionFormat" xml:space="preserve"><value>Properties: {0}</value></data>
+  <data name="PropertiesCaptionFormat" xml:space="preserve"><value>{0} Properties ({1})</value></data>
+  <data name="PropertiesLocalComputer" xml:space="preserve"><value>Local Computer</value></data>
   <data name="PropertiesTabGeneral" xml:space="preserve"><value>General</value></data>
   <data name="PropertiesTabLogOn" xml:space="preserve"><value>Log On</value></data>
   <data name="PropertiesTabRecovery" xml:space="preserve"><value>Recovery</value></data>
@@ -56,10 +57,6 @@
   <data name="LogOnBrowse" xml:space="preserve"><value>&amp;Browse...</value></data>
   <data name="LogOnPassword" xml:space="preserve"><value>&amp;Password:</value></data>
   <data name="LogOnConfirmPassword" xml:space="preserve"><value>Con&amp;firm password:</value></data>
-  <data name="LogOnProfilesHelp" xml:space="preserve"><value>&amp;You can enable or disable this service for the hardware profiles listed below:</value></data>
-  <data name="LogOnProfilesUnavailable" xml:space="preserve"><value>Hardware profile state is unavailable.</value></data>
-  <data name="LogOnEnable" xml:space="preserve"><value>&amp;Enable</value></data>
-  <data name="LogOnDisable" xml:space="preserve"><value>&amp;Disable</value></data>
   <data name="LogOnConfigurationUnavailable" xml:space="preserve"><value>Account configuration is unavailable.</value></data>
   <data name="LogOnInvalidAccount" xml:space="preserve"><value>Enter a valid service account name.</value></data>
   <data name="LogOnPasswordsMismatch" xml:space="preserve"><value>The passwords do not match.</value></data>

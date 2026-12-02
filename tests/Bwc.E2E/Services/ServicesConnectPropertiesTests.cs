@@ -17,6 +17,14 @@ public sealed class ServicesConnectPropertiesTests
     private const int PropertiesCommandId = 62009;
     private const string RemoteComputer = "bwc-e2e-properties-host";
     private const string RemoteDependencyDisplayName = "Remote-Only Dependency Fixture";
+    private static readonly string[] ObsoleteLogOnControlIds =
+    [
+        "ServicesLogOnProfilesHelp",
+        "ServicesLogOnProfiles",
+        "ServicesLogOnProfilesUnavailable",
+        "ServicesLogOnEnable",
+        "ServicesLogOnDisable",
+    ];
 
     [TestMethod]
     [TestCategory("Services")]
@@ -123,7 +131,17 @@ public sealed class ServicesConnectPropertiesTests
             int writesBeforeRemoteProperties = sandbox.JournalCalls().Count(IsWriteOperation);
             bool remoteOpened = remoteView
                 && ServicesPropertiesTests.OpenPropertiesFromContextMenu(run, driver, remoteDisplayName);
+            string expectedRemoteCaption = $"{remoteDisplayName} Properties ({RemoteComputer})";
+            string remoteCaption = remoteOpened ? Win32.TitleOf(Win32.GetForegroundWindow()) : string.Empty;
+            bool remoteCaptionMatches = remoteOpened
+                && driver.IsForegroundOwnedDialog()
+                && string.Equals(remoteCaption, expectedRemoteCaption, StringComparison.Ordinal);
+            E2EResults.Record(
+                "services.connect-properties.remote-caption-target-bound",
+                remoteCaptionMatches,
+                $"Owned remote Properties caption='{remoteCaption}', expected target-aware caption='{expectedRemoteCaption}'.");
             bool remoteData = remoteOpened
+                && remoteCaptionMatches
                 && driver.IsForegroundOwnedDialog()
                 && driver.TextOf("ServicesGeneralServiceName") == sharedServiceName
                 && driver.TextOf("ServicesGeneralDisplayName") == remoteDisplayName
@@ -155,11 +173,18 @@ public sealed class ServicesConnectPropertiesTests
                 "ServicesLogOnPassword",
                 "ServicesLogOnConfirmPassword",
             ];
+            bool remoteLogOnObsoleteControlsAbsent = remoteLogOnSelected
+                && ObsoleteLogOnControlIds.All(id => driver.WaitForElement(id, TimeSpan.FromMilliseconds(100)) is null);
             bool remoteLogOnReadOnly = remoteLogOnSelected
+                && remoteLogOnObsoleteControlsAbsent
                 && logOnControlIds.All(id => driver.WaitForElement(id)?.IsEnabled == false)
                 && IsSelected(driver.WaitForElement("ServicesLogOnThisAccount"), expected: true)
                 && driver.TextOf("ServicesLogOnAccount") == @"NT AUTHORITY\LocalService"
                 && driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == false;
+            E2EResults.Record(
+                "services.connect-properties.remote-logon-obsolete-controls-absent",
+                remoteLogOnObsoleteControlsAbsent,
+                $"Selected remote Log On page={remoteLogOnSelected}, hardware-profile and Enable/Disable controls absent={remoteLogOnObsoleteControlsAbsent}.");
             E2EResults.Record(
                 "services.connect-properties.remote-logon-is-readable-and-read-only",
                 remoteLogOnReadOnly,

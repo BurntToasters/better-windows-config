@@ -34,6 +34,14 @@ public sealed class ServicesShipReadOnlyTests
         new("recovery", 2, "Recovery", "ServicesRecoveryHelp", "Select the computer's response if this service fails."),
         new("dependencies", 3, "Dependencies", "ServicesDependenciesPrerequisitesLabel", "This service depends on the following system components:"),
     ];
+    private static readonly string[] ObsoleteLogOnControlIds =
+    [
+        "ServicesLogOnProfilesHelp",
+        "ServicesLogOnProfiles",
+        "ServicesLogOnProfilesUnavailable",
+        "ServicesLogOnEnable",
+        "ServicesLogOnDisable",
+    ];
     private static readonly JsonSerializerOptions ArtifactJsonOptions = new()
     {
         WriteIndented = true,
@@ -838,6 +846,7 @@ public sealed class ServicesShipReadOnlyTests
         bool localizedLabelsMatch = false;
         string serviceName = string.Empty;
         string displayName = string.Empty;
+        string expectedCaption = $"{expected.DisplayName} Properties (Local Computer)";
         string status = string.Empty;
         string observedCaption = string.Empty;
         string cancelLabel = string.Empty;
@@ -876,7 +885,7 @@ public sealed class ServicesShipReadOnlyTests
                     identityMatches = string.Equals(serviceName, expected.Name, StringComparison.Ordinal)
                         && string.Equals(displayName, expected.DisplayName, StringComparison.Ordinal)
                         && string.Equals(row.Name, expected.DisplayName, StringComparison.Ordinal)
-                        && string.Equals(observedCaption, $"Properties: {expected.DisplayName}", StringComparison.Ordinal);
+                        && string.Equals(observedCaption, expectedCaption, StringComparison.Ordinal);
 
                     foreach (PropertyPageDefinition page in PropertyPages)
                     {
@@ -957,6 +966,7 @@ public sealed class ServicesShipReadOnlyTests
             displayName,
             status,
             observedCaption,
+            expectedCaption,
             cancelLabel,
             startLabel,
             pages,
@@ -974,6 +984,8 @@ public sealed class ServicesShipReadOnlyTests
         string controlName = string.Empty;
         string screenshotPath = string.Empty;
         bool controlMatches = false;
+        bool obsoleteControlsAbsent = page.Key != "logon";
+        bool logOnSheetOwned = false;
         string? error = null;
 
         try
@@ -984,6 +996,14 @@ public sealed class ServicesShipReadOnlyTests
             AutomationElement? control = driver.WaitForElement(page.StableControlAutomationId, TimeSpan.FromSeconds(3));
             controlName = control?.Name ?? string.Empty;
             controlMatches = string.Equals(controlName, page.ExpectedControlName, StringComparison.Ordinal);
+            if (page.Key == "logon")
+            {
+                logOnSheetOwned = driver.IsForegroundOwnedDialog();
+                obsoleteControlsAbsent = selected
+                    && logOnSheetOwned
+                    && ObsoleteLogOnControlIds.All(id => driver.WaitForElement(id, TimeSpan.FromMilliseconds(100)) is null);
+            }
+
             if (selected && tab is not null && control is not null && controlMatches)
             {
                 screenshotPath = page.Key == "general"
@@ -995,6 +1015,14 @@ public sealed class ServicesShipReadOnlyTests
         {
             error = $"{page.ExpectedTabName} page inspection failed ({ex.GetType().Name}): {ex.Message}";
         }
+        if (page.Key == "logon")
+        {
+            E2EResults.Record(
+                "services.ship.readonly.logon-obsolete-controls-absent",
+                obsoleteControlsAbsent,
+                $"Selected real Log On page={selected}, owned foreground sheet={logOnSheetOwned}, obsolete control ids absent={obsoleteControlsAbsent}.");
+        }
+
         bool screenshotSaved = screenshotPath.Length > 0 && File.Exists(screenshotPath);
         var observation = new PropertyPageObservation(
             page.Key,
@@ -1006,12 +1034,13 @@ public sealed class ServicesShipReadOnlyTests
             controlName,
             selected && string.Equals(tabName, page.ExpectedTabName, StringComparison.Ordinal),
             controlMatches,
+            obsoleteControlsAbsent,
             screenshotPath,
             error);
         E2EResults.Record(
             "services.ship.readonly.properties.page." + page.Key,
             observation.Matches && screenshotSaved,
-            $"{page.ExpectedTabName} selected={observation.Selected}, tab='{tabName}', trusted label id='{page.StableControlAutomationId}' name='{controlName}' matches={controlMatches}, settled focused screenshot saved={screenshotSaved}, error='{error}'.");
+            $"{page.ExpectedTabName} selected={observation.Selected}, tab='{tabName}', trusted label id='{page.StableControlAutomationId}' name='{controlName}' matches={controlMatches}, obsolete Log On controls absent={obsoleteControlsAbsent}, settled focused screenshot saved={screenshotSaved}, error='{error}'.");
         return observation;
     }
 
@@ -1266,15 +1295,17 @@ public sealed class ServicesShipReadOnlyTests
         string ControlName,
         bool Selected,
         bool ControlMatches,
+        bool ObsoleteControlsAbsent,
         string ScreenshotPath,
         string? Error)
     {
         public bool Matches => Selected
             && string.Equals(TabName, ExpectedTabName, StringComparison.Ordinal)
-            && ControlMatches;
+            && ControlMatches
+            && ObsoleteControlsAbsent;
 
         public string Summary =>
-            $"{ExpectedTabName}: selected={Selected}, tab='{TabName}', fixed label id='{StableControlAutomationId}', label='{ControlName}', screenshot='{ScreenshotPath}', error='{Error}'.";
+            $"{ExpectedTabName}: selected={Selected}, tab='{TabName}', fixed label id='{StableControlAutomationId}', label='{ControlName}', obsolete Log On controls absent={ObsoleteControlsAbsent}, screenshot='{ScreenshotPath}', error='{Error}'.";
     }
 
     private sealed class GridScanMetrics
@@ -1324,6 +1355,7 @@ public sealed class ServicesShipReadOnlyTests
         string DisplayName,
         string Status,
         string Caption,
+        string ExpectedCaption,
         string CancelLabel,
         string StartLabel,
         IReadOnlyList<PropertyPageObservation> Pages,
@@ -1333,6 +1365,6 @@ public sealed class ServicesShipReadOnlyTests
             $"Properties opened={Opened} via Invoke={Invoked}, selected row/title identity match={IdentityMatches}, four pages accessible={Readable}, service='{ServiceName}', display='{DisplayName}', status='{Status}', returned to General={ReturnedToGeneral}, Cancel closed sheet={Closed}, error='{Error}'.";
 
         public string LocalizedLabelsSummary =>
-            $"caption='{Caption}', General service='{ServiceName}', display='{DisplayName}', status='{Status}', Cancel='{CancelLabel}', Start='{StartLabel}', pages=[{string.Join(" | ", Pages.Select(page => page.Summary))}], localized labels match={LocalizedLabelsMatch}.";
+            $"caption='{Caption}', expected local caption='{ExpectedCaption}', General service='{ServiceName}', display='{DisplayName}', status='{Status}', Cancel='{CancelLabel}', Start='{StartLabel}', pages=[{string.Join(" | ", Pages.Select(page => page.Summary))}], localized labels match={LocalizedLabelsMatch}.";
     }
 }
