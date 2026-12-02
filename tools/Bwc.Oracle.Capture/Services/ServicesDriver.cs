@@ -8,6 +8,15 @@ namespace Bwc.Oracle.Capture.Services;
 // Read-only observer for one already-open Services MMC window. It never starts, closes, selects in, or controls a process or service.
 internal static class ServicesDriver
 {
+    internal enum ManualPropertySheetAssociation
+    {
+        MainOwnerChain,
+        HiddenMmcDataWindow,
+        OtherVisibleDialog,
+    }
+
+    internal sealed record ManualPropertySheetCandidate(WinInfo Window, ManualPropertySheetAssociation Association, IntPtr AssociationWindow);
+
     private const uint SmtoAbortIfHung = 0x0002;
     private const uint LvmGetItemCount = 0x1004;
     private const uint LvmGetHeader = 0x101F;
@@ -104,15 +113,17 @@ internal static class ServicesDriver
         string? answer = ReadManualAnswer();
         if (answer is null || answer.Trim().Equals("q", StringComparison.OrdinalIgnoreCase)) return observations;
 
-        List<WinInfo> propertySheets = FindManualPropertySheets(pid, mainWindow);
-        if (!TryGetUniqueOwnedWindow(propertySheets, out WinInfo? uniqueSheet) || uniqueSheet is null)
+        List<ManualPropertySheetCandidate> propertySheets = FindManualPropertySheets(pid, mainWindow);
+        if (!TryGetUniqueOwnedWindow(propertySheets, out ManualPropertySheetCandidate? uniqueSheet) || uniqueSheet is null)
         {
             observations.Add(UnavailableObservation(propertySheets.Count == 0 ? "no-unique-properties-sheet" : "ambiguous-properties-sheets"));
             return observations;
         }
-        WinInfo propertySheet = uniqueSheet;
+        ManualPropertySheetCandidate candidate = uniqueSheet;
+        WinInfo propertySheet = candidate.Window;
         try
         {
+            VerifyManualPropertySheetAssociation(pid, mainWindow, candidate);
             VerifyOwner(pid, propertySheet.Hwnd, "manual Properties sheet");
             VerifyChildOwners(pid, propertySheet.Hwnd);
             JsonObject controls = RunBounded(
@@ -123,19 +134,24 @@ internal static class ServicesDriver
                 () => CapturePageLayout(propertySheet.Hwnd),
                 UiaReadDeadline,
                 "manual Properties page layout");
+            VerifyManualPropertySheetAssociation(pid, mainWindow, candidate);
 
             string? selectedPage = pageLayout["selectedPage"] is JsonValue selectedValue
                 && selectedValue.TryGetValue(out string? selectedName)
                 ? selectedName
                 : null;
+            JsonObject window = new()
+            {
+                ["class"] = propertySheet.Class,
+                ["visible"] = true,
+            };
+            foreach ((string key, JsonNode? value) in ManualPropertySheetAssociationMetadata(candidate.Association))
+            {
+                window[key] = value?.DeepClone();
+            }
             observations.Add(new JsonObject
             {
-                ["window"] = new JsonObject
-                {
-                    ["class"] = propertySheet.Class,
-                    ["visible"] = true,
-                    ["ownerChainVerified"] = true,
-                },
+                ["window"] = window,
                 ["fixtureBinding"] = "none; ordinary local Properties sheet",
                 ["visiblePageNames"] = pageLayout["tabs"]?.DeepClone(),
                 ["visiblePageCount"] = pageLayout["visiblePageCount"]?.GetValue<int>() ?? 0,
@@ -159,22 +175,157 @@ internal static class ServicesDriver
         return observations;
     }
 
-    private static List<WinInfo> FindManualPropertySheets(int pid, IntPtr mainWindow)
+    private static List<ManualPropertySheetCandidate> FindManualPropertySheets(int pid, IntPtr mainWindow)
     {
-        List<WinInfo> dialogs = FindOwnedVisibleWindows(pid, mainWindow)
+        List<WinInfo> windows = TopLevelWithoutTitles(pid);
+        List<WinInfo> visibleDialogs = windows
+            .Where(window => window.Class == "#32770" && window.Visible)
+            .ToList();
+        if (visibleDialogs.Count != 1)
+        {
+            return visibleDialogs.Select(window => new ManualPropertySheetCandidate(
+                window,
+                ManualPropertySheetAssociation.OtherVisibleDialog,
+                window.Owner)).ToList();
+        }
+
+        WinInfo dialog = visibleDialogs[0];
+        if (dialog.Rect.Width <= 0 || dialog.Rect.Height <= 0) return [];
+        List<WinInfo> directlyOwned = FilterOwnedWindows(
+                windows,
+                window => window.Visible && window.Hwnd != mainWindow,
+                window => window.Hwnd,
+                window => window.Owner,
+                mainWindow,
+                handle => Win32Ext.GetWindow(handle, Wm.GW_OWNER),
+                handle => IsOwnedByProcess(pid, handle))
             .Where(window => window.Class == "#32770" && window.Rect.Width > 0 && window.Rect.Height > 0)
             .ToList();
-        if (dialogs.Count != 1) return dialogs;
+        if (directlyOwned.Count == 1 && directlyOwned[0].Hwnd == dialog.Hwnd)
+        {
+            ManualPropertySheetCandidate direct = new(dialog, ManualPropertySheetAssociation.MainOwnerChain, mainWindow);
+            try
+            {
+                return ProbeUia.OfType(AutomationElement.FromHandle(dialog.Hwnd), ControlType.TabItem).Count > 0
+                    ? [direct]
+                    : [];
+            }
+            catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException or ElementNotAvailableException)
+            {
+                return [direct];
+            }
+        }
+
         try
         {
-            return ProbeUia.OfType(AutomationElement.FromHandle(dialogs[0].Hwnd), ControlType.TabItem).Count > 0
-                ? dialogs
+            return TryFindIndirectManualPropertySheet(
+                windows,
+                mainWindow,
+                handle => IsOwnedByProcess(pid, handle),
+                HasKnownClassicPropertyTabs,
+                out ManualPropertySheetCandidate? indirect)
+                && indirect is not null
+                ? [indirect]
                 : [];
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException or ElementNotAvailableException)
         {
-            return dialogs;
+            return [];
         }
+    }
+
+    internal static bool TryFindIndirectManualPropertySheet(
+        IReadOnlyList<WinInfo> windows,
+        IntPtr mainWindow,
+        Func<IntPtr, bool> belongsToProcess,
+        Func<IntPtr, bool> hasKnownClassicPageTabs,
+        out ManualPropertySheetCandidate? candidate)
+    {
+        candidate = null;
+        if (mainWindow == IntPtr.Zero || !belongsToProcess(mainWindow)) return false;
+
+        List<WinInfo> mainFrames = windows.Where(window => window.Class == "MMCMainFrame" && window.Visible).ToList();
+        if (mainFrames.Count != 1 || mainFrames[0].Hwnd != mainWindow
+            || mainFrames[0].Owner != IntPtr.Zero || mainFrames[0].Rect.Width <= 100 || mainFrames[0].Rect.Height <= 100)
+            return false;
+
+        List<WinInfo> dataWindows = windows.Where(window => window.Class == "MMCDataWindow").ToList();
+        if (dataWindows.Count != 1) return false;
+        WinInfo dataWindow = dataWindows[0];
+        if (dataWindow.Hwnd == mainWindow || dataWindow.Visible || dataWindow.Owner != IntPtr.Zero || !belongsToProcess(dataWindow.Hwnd))
+            return false;
+
+        List<WinInfo> visibleSheets = windows.Where(window => window.Class == "#32770" && window.Visible).ToList();
+        if (visibleSheets.Count != 1) return false;
+        WinInfo sheet = visibleSheets[0];
+        if (sheet.Hwnd == mainWindow || sheet.Hwnd == dataWindow.Hwnd
+            || sheet.Rect.Width <= 0 || sheet.Rect.Height <= 0
+            || sheet.Owner != dataWindow.Hwnd || !belongsToProcess(sheet.Hwnd)
+            || !hasKnownClassicPageTabs(sheet.Hwnd))
+            return false;
+
+        candidate = new ManualPropertySheetCandidate(sheet, ManualPropertySheetAssociation.HiddenMmcDataWindow, dataWindow.Hwnd);
+        return true;
+    }
+
+    internal static JsonObject ManualPropertySheetAssociationMetadata(ManualPropertySheetAssociation association) => association switch
+    {
+        ManualPropertySheetAssociation.MainOwnerChain => new JsonObject { ["ownerChainVerified"] = true },
+        ManualPropertySheetAssociation.HiddenMmcDataWindow => new JsonObject { ["association"] = "unique-hidden-MMCDataWindow-owner" },
+        _ => throw new InvalidOperationException("An ambiguous manual dialog cannot be captured as a Properties sheet."),
+    };
+
+    private static bool HasKnownClassicPropertyTabs(IntPtr hwnd)
+    {
+        AutomationElement root = AutomationElement.FromHandle(hwnd);
+        List<AutomationElement> tabs = ProbeUia.OfType(root, ControlType.TabItem);
+        string[] names = tabs.Select(tab => SafeObservationLabel("TabItem", ProbeUia.Clean(tab.Current.Name ?? string.Empty)) ?? string.Empty).ToArray();
+        return HasExactClassicPageLayout(names, tabs.Count);
+    }
+
+    private static void VerifyManualPropertySheetAssociation(int pid, IntPtr mainWindow, ManualPropertySheetCandidate expected)
+    {
+        List<ManualPropertySheetCandidate> refreshed = FindManualPropertySheets(pid, mainWindow);
+        if (!TryGetUniqueOwnedWindow(refreshed, out ManualPropertySheetCandidate? current) || current is null
+            || current.Window.Hwnd != expected.Window.Hwnd
+            || current.Association != expected.Association
+            || current.AssociationWindow != expected.AssociationWindow)
+            throw new InvalidOperationException("the manual Properties sheet association changed or became ambiguous during observation");
+
+        VerifyLiveWindow(pid, mainWindow, "MMCMainFrame", visible: true, expectedOwner: IntPtr.Zero, label: "Services main frame");
+        if (expected.Association == ManualPropertySheetAssociation.HiddenMmcDataWindow)
+        {
+            VerifyLiveWindow(pid, expected.AssociationWindow, "MMCDataWindow", visible: false, expectedOwner: IntPtr.Zero, label: "hidden MMC data window");
+            VerifyLiveWindow(pid, expected.Window.Hwnd, "#32770", visible: true, expectedOwner: expected.AssociationWindow, label: "manual Properties sheet");
+        }
+        else if (expected.Association == ManualPropertySheetAssociation.MainOwnerChain)
+        {
+            IntPtr owner = Win32Ext.GetWindow(expected.Window.Hwnd, Wm.GW_OWNER);
+            if (!OwnerChainReachesMain(
+                    expected.Window.Hwnd,
+                    owner,
+                    mainWindow,
+                    handle => Win32Ext.GetWindow(handle, Wm.GW_OWNER),
+                    handle => IsOwnedByProcess(pid, handle)))
+                throw new InvalidOperationException("the manual Properties owner chain no longer reaches the Services main frame");
+            VerifyLiveWindow(pid, expected.Window.Hwnd, "#32770", visible: true, expectedOwner: null, label: "manual Properties sheet");
+        }
+        else
+        {
+            throw new InvalidOperationException("an ambiguous manual dialog cannot be observed as a Properties sheet");
+        }
+    }
+
+    private static void VerifyLiveWindow(int pid, IntPtr hwnd, string expectedClass, bool visible, IntPtr? expectedOwner, string label)
+    {
+        if (!Win32Ext.IsWindow(hwnd)) throw new InvalidOperationException($"{label} 0x{hwnd:X} is no longer a live window");
+        VerifyOwner(pid, hwnd, label);
+        if (!string.Equals(ProbeWindows.ClassOf(hwnd), expectedClass, StringComparison.Ordinal)
+            || Win32.IsWindowVisible(hwnd) != visible
+            || (expectedOwner is not null && Win32Ext.GetWindow(hwnd, Wm.GW_OWNER) != expectedOwner.Value))
+            throw new InvalidOperationException($"{label} 0x{hwnd:X} no longer has the verified class, visibility, and owner");
+        if (visible && (!Win32.GetWindowRect(hwnd, out NativeRect rect) || rect.Width <= 0 || rect.Height <= 0))
+            throw new InvalidOperationException($"{label} 0x{hwnd:X} is no longer visibly bounded");
     }
 
     private static JsonObject UnavailableObservation(string reason) => new()

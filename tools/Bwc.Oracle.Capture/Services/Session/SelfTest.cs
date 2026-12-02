@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Bwc.Oracle.Capture;
+using Bwc.Oracle.Capture.Gpedit.Probe;
 using Bwc.Oracle.Capture.Gpedit.Session;
 using Bwc.Oracle.Capture.Services;
 
@@ -335,6 +336,67 @@ internal static class ServicesSelfTest
             Expect(success.Contains("successful=1; unavailable=0", StringComparison.Ordinal), "successful page observation was not counted");
             Expect(unavailable.Contains("successful=0; unavailable=1", StringComparison.Ordinal), "unavailable page observation was reported as successful");
             Expect(mixed.Contains("successful=1; unavailable=1", StringComparison.Ordinal), "mixed page observation status lost the failure count");
+        });
+
+        Case("manual Properties recognizes only a unique hidden MMCDataWindow sheet", () =>
+        {
+            IntPtr mainHwnd = (IntPtr)21;
+            IntPtr dataHwnd = (IntPtr)22;
+            IntPtr sheetHwnd = (IntPtr)23;
+            IntPtr otherHwnd = (IntPtr)24;
+            NativeRect mainRect = new() { Left = 0, Top = 0, Right = 1000, Bottom = 800 };
+            WinInfo main = new(mainHwnd, "MMCMainFrame", string.Empty, true, IntPtr.Zero, mainRect);
+            WinInfo dataWindow = new(dataHwnd, "MMCDataWindow", string.Empty, false, IntPtr.Zero, new NativeRect());
+            WinInfo sheet = new(sheetHwnd, "#32770", string.Empty, true, dataHwnd, mainRect);
+            var windows = new[] { main, dataWindow, sheet };
+            var processWindows = new HashSet<IntPtr> { mainHwnd, dataHwnd, sheetHwnd, otherHwnd };
+            var knownTabs = new HashSet<IntPtr> { sheetHwnd };
+
+            bool Find(IReadOnlyList<WinInfo> candidates, out ServicesDriver.ManualPropertySheetCandidate? selected) =>
+                ServicesDriver.TryFindIndirectManualPropertySheet(
+                    candidates,
+                    mainHwnd,
+                    processWindows.Contains,
+                    knownTabs.Contains,
+                    out selected);
+
+            Expect(Find(windows, out ServicesDriver.ManualPropertySheetCandidate? selected)
+                && selected is not null
+                && selected.Window.Hwnd == sheetHwnd
+                && selected.Association == ServicesDriver.ManualPropertySheetAssociation.HiddenMmcDataWindow,
+                "the unique same-process hidden MMCDataWindow sheet with known pages was not selected");
+            JsonObject association = ServicesDriver.ManualPropertySheetAssociationMetadata(selected!.Association);
+            Expect(association["association"]?.GetValue<string>() == "unique-hidden-MMCDataWindow-owner"
+                && association["ownerChainVerified"] is null
+                && association["title"] is null
+                && association["name"] is null
+                && association["value"] is null,
+                "the indirect association was not recorded separately from an owner chain to the main frame");
+            JsonObject directAssociation = ServicesDriver.ManualPropertySheetAssociationMetadata(ServicesDriver.ManualPropertySheetAssociation.MainOwnerChain);
+            Expect(directAssociation["ownerChainVerified"]?.GetValue<bool>() == true,
+                "the existing direct owner-chain claim was not preserved");
+
+            knownTabs.Clear();
+            Expect(!Find(windows, out _), "a sheet with unknown tabs was accepted");
+            knownTabs.Add(sheetHwnd);
+
+            WinInfo secondSheet = new(otherHwnd, "#32770", string.Empty, true, mainHwnd, mainRect);
+            Expect(!Find(windows.Append(secondSheet).ToArray(), out _), "a competing direct-owned sheet did not make the indirect case ambiguous");
+            WinInfo unrelatedSheet = new(otherHwnd, "#32770", string.Empty, true, IntPtr.Zero, mainRect);
+            Expect(!Find(windows.Append(unrelatedSheet).ToArray(), out _), "another visible sheet did not make the indirect case ambiguous");
+            WinInfo secondDataWindow = new(otherHwnd, "MMCDataWindow", string.Empty, false, IntPtr.Zero, new NativeRect());
+            Expect(!Find(windows.Append(secondDataWindow).ToArray(), out _), "multiple MMCDataWindow windows were accepted");
+            WinInfo visibleDataWindow = dataWindow with { Visible = true };
+            Expect(!Find(new[] { main, visibleDataWindow, sheet }, out _), "a visible MMCDataWindow was accepted");
+            WinInfo ownedDataWindow = dataWindow with { Owner = mainHwnd };
+            Expect(!Find(new[] { main, ownedDataWindow, sheet }, out _), "an owned MMCDataWindow was accepted");
+            WinInfo wrongSheetOwner = sheet with { Owner = mainHwnd };
+            Expect(!Find(new[] { main, dataWindow, wrongSheetOwner }, out _), "a sheet not directly owned by MMCDataWindow was accepted");
+            WinInfo secondMain = new(otherHwnd, "MMCMainFrame", string.Empty, true, IntPtr.Zero, mainRect);
+            Expect(!Find(windows.Append(secondMain).ToArray(), out _), "multiple visible main frames were accepted");
+
+            processWindows.Remove(dataHwnd);
+            Expect(!Find(windows, out _), "a data window outside the verified MMC PID was accepted");
         });
 
         var artifact = new JsonObject { ["schemaVersion"] = 1, ["tool"] = "services-selftest", ["passed"] = allPass, ["cases"] = cases };

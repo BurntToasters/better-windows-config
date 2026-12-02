@@ -47,6 +47,7 @@ The standalone oracle performs none of those build, staging, registration, or re
 | S27 | L serializes a whole MMC or list UIA tree, including service rows or input values | A list observation could disclose dynamic service data without contributing to the fixed case | Keep L output to fixed window structure, five fixed column headers, and row/header counts. Do not serialize a general UIA tree or list items. |
 | S28 | Any Services observation calls the general UIA tree helper or `ValuePattern` | A page or dialog capture could query dynamic values before redaction | Use only bounded fixed-control metadata and allowlisted labels for manual pages/dialogs; no Services group may call `ProbeUia.Tree` or query `ValuePattern`. The command-level sandbox L case checks the artifact shape without MMC access. |
 | S29 | Compatibility status/restore parses an old manifest or treats it as authority | Untrusted backup content could be used for service, process, or MMC writes | Restrict compatibility commands to `File.Exists` on the fixed legacy manifest path. Status reports presence only; restore refuses to act and directs manual review. A sandbox command case retains malformed content unchanged. |
+| S30 | A classic Properties sheet is owned by the hidden `MMCDataWindow`, whose owner chain does not reach the visible main frame | A real local Properties sheet can be missed, or a same-process dialog from another console can be misattributed | Keep the existing direct-main owner-chain route. For the manual Properties page observer only, allow the verified fallback when the original main frame and exactly one hidden unowned `MMCDataWindow` are uniquely identified in the same verified PID, exactly one visible bounded `#32770` is directly owned by that data window, and its tabs are exactly the four known classic pages. Reject competing visible sheets and recheck the live main, data, and sheet HWND/PID/class/visibility/owner before and after the read. Record the data-window association separately; omit `ownerChainVerified` for it. |
 
 ## Executable acceptance
 
@@ -56,6 +57,9 @@ directory and checks all E/P/M/A/C effects are explicitly unmeasured. It does no
 windows, query SCM, start a process, or write outside the selftest artifact tree. Its synthetic UI
 cases also exercise exact owner-chain selection, ambiguity refusal, safe-label filtering, exact
 four-page recognition, and success/unavailable status summaries without calling UI Automation.
+They also exercise the narrowly scoped hidden-`MMCDataWindow` association, its unique main/data/sheet
+requirements, exact classic tabs, and rejection of competing sheets; that association is kept distinct
+from a verified owner chain to the main frame.
 The same production parser is exercised with synthetic L metadata and asserts that no generic tree,
 value, window title, or list-row data reaches the artifact.
 
