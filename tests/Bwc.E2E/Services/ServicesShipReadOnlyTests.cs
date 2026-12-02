@@ -63,6 +63,8 @@ public sealed class ServicesShipReadOnlyTests
         List<IndexedName> actualRows = [];
         List<IndexConflict> indexConflicts = [];
         List<string> unindexedRows = [];
+        List<string> rejectedGridObservations = [];
+        List<string> rejectedUnindexedObservations = [];
         Dictionary<int, int> rowRealizations = [];
         Dictionary<int, int> rejectedCellReads = [];
         List<NameDifference> multisetDifferences = [];
@@ -70,6 +72,7 @@ public sealed class ServicesShipReadOnlyTests
         string screenshotPath = string.Empty;
         string? failure = null;
         string? queryError = null;
+        string? gridScanError = null;
         string artifactPath = ArtifactPath(config);
         AppSession? session = null;
         int gridRowCount = 0;
@@ -263,7 +266,10 @@ public sealed class ServicesShipReadOnlyTests
                     rowRealizations,
                     rejectedCellReads,
                     indexConflicts,
-                    unindexedRows);
+                    unindexedRows,
+                    rejectedGridObservations,
+                    rejectedUnindexedObservations,
+                    gridScan);
                 gridScan.ViewportCaptures++;
                 InspectPropertiesInViewport(visibleIndices);
                 return visibleIndices;
@@ -475,7 +481,7 @@ public sealed class ServicesShipReadOnlyTests
             }
             catch (Exception ex) when (ex is not AssertFailedException)
             {
-                propertiesError ??= $"UIA grid scan failed ({ex.GetType().Name}): {ex.Message}";
+                gridScanError = $"UIA grid scan failed ({ex.GetType().Name}): {ex.Message}";
             }
 
             scanTimer.Stop();
@@ -488,11 +494,12 @@ public sealed class ServicesShipReadOnlyTests
             bool allRowsCaptured = missingIndices.Length == 0
                 && observedByIndex.Count == reportedRows
                 && indexConflicts.Count == 0
-                && unindexedRows.Count == 0;
+                && unindexedRows.Count == 0
+                && gridScanError is null;
             E2EResults.Record(
                 "services.ship.readonly.all-grid-rows",
                 allRowsCaptured,
-                $"UIA grid count={reportedRows}, unique indexed rows={observedByIndex.Count}, missing indices=[{string.Join(",", missingIndices)}], index conflicts={indexConflicts.Count}, rejected cell reads={rejectedCellReads.Values.Sum()}, unindexed realizations={unindexedRows.Count}, realized row observations={rowRealizations.Values.Sum()}, viewport captures={gridScan.ViewportCaptures}, overlap rows=[{string.Join(",", gridScan.ViewportOverlapRows)}], view size={gridScan.EffectiveViewSizePercent:F2}%, step={gridScan.ViewportStepPercent:F2}%, gap repair targets={gridScan.GapRepairTargets}, recovered gaps={gridScan.GapRowsRecovered}, stagnation small moves={gridScan.StagnationSmallMoves}, elapsed={scanTimer.ElapsedMilliseconds} ms.");
+                $"UIA grid count={reportedRows}, unique indexed rows={observedByIndex.Count}, missing indices=[{string.Join(",", missingIndices)}], index conflicts={indexConflicts.Count}, rejected indexed reads={rejectedCellReads.Values.Sum()}, rejected unindexed observations={rejectedUnindexedObservations.Count}, automation ids unavailable={gridScan.AutomationIdUnavailableObservations}, unindexed realizations={unindexedRows.Count}, realized row observations={rowRealizations.Values.Sum()}, viewport captures={gridScan.ViewportCaptures}, overlap rows=[{string.Join(",", gridScan.ViewportOverlapRows)}], view size={gridScan.EffectiveViewSizePercent:F2}%, step={gridScan.ViewportStepPercent:F2}%, gap repair targets={gridScan.GapRepairTargets}, recovered gaps={gridScan.GapRowsRecovered}, stagnation small moves={gridScan.StagnationSmallMoves}, unexpected scan error='{gridScanError}', elapsed={scanTimer.ElapsedMilliseconds} ms.");
 
             bool exactCount = reportedRows == query.Services.Length && observedByIndex.Count == reportedRows;
             E2EResults.Record(
@@ -562,6 +569,7 @@ public sealed class ServicesShipReadOnlyTests
                     queryTimedOut,
                     queryElapsedMilliseconds,
                     queryError,
+                    gridScanError,
                     gridRowCount,
                     gridScan,
                     actualRows,
@@ -569,6 +577,8 @@ public sealed class ServicesShipReadOnlyTests
                     rejectedCellReads,
                     indexConflicts,
                     unindexedRows,
+                    rejectedGridObservations,
+                    rejectedUnindexedObservations,
                     multisetDifferences,
                     properties,
                     screenshotPath,
@@ -740,7 +750,10 @@ public sealed class ServicesShipReadOnlyTests
         Dictionary<int, int> realizationCounts,
         Dictionary<int, int> rejectedCellReads,
         List<IndexConflict> conflicts,
-        List<string> unindexedRows)
+        List<string> unindexedRows,
+        List<string> rejectedGridObservations,
+        List<string> rejectedUnindexedObservations,
+        GridScanMetrics gridScan)
     {
         var visibleIndices = new HashSet<int>();
         AutomationElement[] realizedRows = list.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem));
@@ -748,41 +761,94 @@ public sealed class ServicesShipReadOnlyTests
         foreach (AutomationElement row in realizedRows)
         {
             const string rowPrefix = "ConsoleListRow_";
-            string automationId = row.AutomationId ?? string.Empty;
-            if (!row.Patterns.GridItem.IsSupported)
+            string? automationId = null;
+            string? automationIdError = null;
+            try
             {
-                unindexedRows.Add(automationId);
-                continue;
+                automationId = row.AutomationId;
+            }
+            catch (Exception ex) when (IsTransientGridObservationError(ex))
+            {
+                automationIdError = ex.GetType().Name;
             }
 
+            if (string.IsNullOrEmpty(automationId))
+            {
+                automationId = null;
+            }
+
+            bool automationIdAvailable = automationId is not null;
+            if (!automationIdAvailable)
+            {
+                gridScan.AutomationIdUnavailableObservations++;
+            }
+
+            bool gridItemSupported;
             int rowIndex;
             try
             {
+                gridItemSupported = row.Patterns.GridItem.IsSupported;
+                if (!gridItemSupported)
+                {
+                    unindexedRows.Add($"automationId={automationId ?? "<unavailable>"}:GridItemUnsupported");
+                    continue;
+                }
+
                 rowIndex = row.Patterns.GridItem.Pattern.Row.Value;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (IsTransientGridObservationError(ex))
             {
-                unindexedRows.Add($"{automationId}:{ex.GetType().Name}");
+                rejectedUnindexedObservations.Add(
+                    $"automationId={automationId ?? "<unavailable>"}:GridItem.Row:{ex.GetType().Name}");
                 continue;
             }
 
             if (rowIndex < 0 || rowIndex >= reportedRows)
             {
-                conflicts.Add(new IndexConflict(rowIndex, "<outside grid>", row.Name ?? string.Empty));
+                conflicts.Add(new IndexConflict(rowIndex, "<outside grid>", "<invalid row index>"));
                 continue;
             }
 
-            if (automationId.StartsWith(rowPrefix, StringComparison.Ordinal)
+            if (!automationIdAvailable)
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add(
+                    $"index={rowIndex}:AutomationIdUnavailable:{automationIdError ?? "null"}");
+                continue;
+            }
+
+            if (automationId is not null
+                && automationId.StartsWith(rowPrefix, StringComparison.Ordinal)
                 && int.TryParse(automationId[rowPrefix.Length..], out int automationIndex)
                 && automationIndex != rowIndex)
             {
                 rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add(
+                    $"index={rowIndex}:AutomationIdIndexMismatch:{automationIndex}");
                 continue;
             }
 
             visibleIndices.Add(rowIndex);
             realizationCounts[rowIndex] = realizationCounts.GetValueOrDefault(rowIndex) + 1;
-            string rowName = row.Name ?? string.Empty;
+            string? rowName;
+            try
+            {
+                rowName = row.Name;
+            }
+            catch (Exception ex) when (IsTransientGridObservationError(ex))
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add($"index={rowIndex}:Name:{ex.GetType().Name}");
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(rowName))
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add($"index={rowIndex}:Name:{(rowName is null ? "null" : "empty")}");
+                continue;
+            }
+
             if (namesByIndex.TryGetValue(rowIndex, out string? previous))
             {
                 if (!string.Equals(previous, rowName, StringComparison.Ordinal))
@@ -793,7 +859,7 @@ public sealed class ServicesShipReadOnlyTests
                 continue;
             }
 
-            string displayName;
+            string? displayName;
             try
             {
                 AutomationElement cell = gridPattern.GetItem(rowIndex, 0);
@@ -804,17 +870,26 @@ public sealed class ServicesShipReadOnlyTests
                     continue;
                 }
 
-                displayName = cell.Name ?? string.Empty;
+                displayName = cell.Name;
             }
-            catch (Exception)
+            catch (Exception ex) when (IsTransientGridObservationError(ex))
             {
                 rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add($"index={rowIndex}:GridCell:{ex.GetType().Name}");
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(displayName))
+            {
+                rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add($"index={rowIndex}:GridCell.Name:{(displayName is null ? "null" : "empty")}");
                 continue;
             }
 
             if (!string.Equals(displayName, rowName, StringComparison.Ordinal))
             {
                 rejectedCellReads[rowIndex] = rejectedCellReads.GetValueOrDefault(rowIndex) + 1;
+                rejectedGridObservations.Add($"index={rowIndex}:GridCell.NameMismatch");
                 continue;
             }
 
@@ -823,6 +898,10 @@ public sealed class ServicesShipReadOnlyTests
 
         return visibleIndices;
     }
+
+    private static bool IsTransientGridObservationError(Exception exception) =>
+        exception is FlaUI.Core.Exceptions.PropertyNotSupportedException
+            or FlaUI.Core.Exceptions.ElementNotAvailableException;
 
     private static PropertiesObservation InspectPropertiesPagesAndCancel(
         E2EConfig config,
@@ -1156,6 +1235,7 @@ public sealed class ServicesShipReadOnlyTests
         bool queryTimedOut,
         long queryElapsedMilliseconds,
         string? queryError,
+        string? gridScanError,
         int gridRowCount,
         GridScanMetrics gridScan,
         IReadOnlyList<IndexedName> rows,
@@ -1163,6 +1243,8 @@ public sealed class ServicesShipReadOnlyTests
         IReadOnlyDictionary<int, int> rejectedCellReads,
         IReadOnlyList<IndexConflict> indexConflicts,
         IReadOnlyList<string> unindexedRows,
+        IReadOnlyList<string> rejectedGridObservations,
+        IReadOnlyList<string> rejectedUnindexedObservations,
         IReadOnlyList<NameDifference> multisetDifferences,
         PropertiesObservation? properties,
         string screenshotPath,
@@ -1203,6 +1285,7 @@ public sealed class ServicesShipReadOnlyTests
             ui = new
             {
                 gridRowCount,
+                gridScanError,
                 gridScan = new
                 {
                     elapsedMilliseconds = gridScan.ElapsedMilliseconds,
@@ -1220,6 +1303,7 @@ public sealed class ServicesShipReadOnlyTests
                     stagnationRecoveryAttempts = gridScan.StagnationRecoveryAttempts,
                     stagnationSmallMoves = gridScan.StagnationSmallMoves,
                     stagnantMoves = gridScan.StagnantMoves,
+                    automationIdUnavailableObservations = gridScan.AutomationIdUnavailableObservations,
                 },
                 indexedRows = rows,
                 gridRowRealizationCounts = rowRealizations.OrderBy(pair => pair.Key)
@@ -1229,6 +1313,9 @@ public sealed class ServicesShipReadOnlyTests
                 indexConflicts,
                 unindexedRowCount = unindexedRows.Count,
                 unindexedRows,
+                rejectedGridObservations,
+                rejectedUnindexedObservationCount = rejectedUnindexedObservations.Count,
+                rejectedUnindexedObservations,
                 multisetDifferences,
                 uiNamesSha256 = HashRows(rows),
             },
@@ -1339,6 +1426,8 @@ public sealed class ServicesShipReadOnlyTests
         public int StagnationSmallMoves { get; set; }
 
         public int StagnantMoves { get; set; }
+
+        public int AutomationIdUnavailableObservations { get; set; }
     }
 
     private sealed record PropertiesObservation(
