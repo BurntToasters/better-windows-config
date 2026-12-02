@@ -2,7 +2,7 @@
 
 | Case | Failure | Required behavior | Evidence |
 | --- | --- | --- | --- |
-| DP-01 | The service has no dependencies in one or both directions. | Show the localized `<No Dependencies>` empty text for each empty tree and leave the page navigable. | Fake E2E checks the empty state and both DenseTree controls. |
+| DP-01 | The service has no prerequisites, no dependents, or neither. | Keep the service display name in classic control 1009. Add one inert localized `<No Dependencies>` leaf inside each successfully empty DenseTree and dim only that tree's corresponding heading; do not add placeholders for failed reads. | Fake E2E checks the service heading, both-empty and one-sided placeholder rows, populated sibling tree, and existing read-failure atomicity. |
 | DP-02 | A service has one or more transitive dependencies or dependents. | Display direct nodes first, load descendants on expansion, cache the result, and keep each tree rooted at the captured service. | Fake E2E expands both trees and checks names/row counts and lazy load evidence. |
 | DP-03 | A direct or expanded child configuration/dependent query fails. | Keep the tree stable, show an owned error, do not install a partial child list, and allow later page navigation. | Fake E2E fails the second direct configuration read and checks no partial nodes, continued navigation, and no writes. |
 | DP-04 | Dependencies is shown for an explicitly read-only remote target. | Keep both trees available for inspection, with no editing or write path. | Remote-mode E2E is supplied when the V8 remote target is integrated. |

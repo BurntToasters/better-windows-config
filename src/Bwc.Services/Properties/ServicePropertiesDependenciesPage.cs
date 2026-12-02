@@ -14,7 +14,9 @@ internal sealed class ServicePropertiesDependenciesPage
     private readonly ServicePropertiesData _data;
     private readonly DenseTree _prerequisites;
     private readonly DenseTree _dependents;
-    private readonly TextBlock _emptyText;
+    private readonly TextBlock _serviceNameHeading;
+    private readonly TextBlock _prerequisitesLabel;
+    private readonly TextBlock _dependentsLabel;
     private int _generation;
     private bool _active;
     private bool _directNodesLoaded;
@@ -27,11 +29,13 @@ internal sealed class ServicePropertiesDependenciesPage
         _data = data ?? throw new ArgumentNullException(nameof(data));
         _prerequisites = sheet.RequireSheetControl<DenseTree>("ServicesDependenciesPrerequisites");
         _dependents = sheet.RequireSheetControl<DenseTree>("ServicesDependenciesDependents");
-        _emptyText = sheet.RequireSheetControl<TextBlock>("ServicesDependenciesEmptyText");
+        _serviceNameHeading = sheet.RequireSheetControl<TextBlock>("ServicesDependenciesEmptyText");
+        _prerequisitesLabel = sheet.RequireSheetControl<TextBlock>("ServicesDependenciesPrerequisitesLabel");
+        _dependentsLabel = sheet.RequireSheetControl<TextBlock>("ServicesDependenciesDependentsLabel");
         _prerequisites.ExpandFailed += OnExpandFailed;
         _dependents.ExpandFailed += OnExpandFailed;
         _sheet.Closed += (_, _) => _generation++;
-        SetEmptyText(string.Empty);
+        SetServiceHeading(data.Service.DisplayName);
     }
 
     internal void Activate()
@@ -56,7 +60,7 @@ internal sealed class ServicePropertiesDependenciesPage
         218,
         [
             Control(ClassicControlKind.Label, 1007, "ServicesDependenciesOverview", ServicePropertiesStrings.Get("DependenciesOverview"), 7, 7, 241, 24, wrapText: true),
-            Control(ClassicControlKind.Label, 1009, "ServicesDependenciesEmptyText", string.Empty, 7, 38, 241, 12),
+            Control(ClassicControlKind.Label, 1009, "ServicesDependenciesEmptyText", LiteralText(data.Service.DisplayName), 7, 38, 241, 12),
             Control(ClassicControlKind.Label, 1006, "ServicesDependenciesPrerequisitesLabel", ServicePropertiesStrings.Get("DependenciesPrerequisites"), 7, 53, 241, 11),
             Control(ClassicControlKind.Tree, 1003, "ServicesDependenciesPrerequisites", "Prerequisites", 7, 64, 241, 68, tabStop: true),
             Control(ClassicControlKind.Label, 1005, "ServicesDependenciesDependentsLabel", ServicePropertiesStrings.Get("DependenciesDependents"), 7, 140, 241, 10),
@@ -80,25 +84,16 @@ internal sealed class ServicePropertiesDependenciesPage
 
         if (prerequisites.Nodes is not null)
         {
-            _prerequisites.SetRoots(prerequisites.Nodes);
+            SetTreeContent(_prerequisites, _prerequisitesLabel, prerequisites.Nodes);
         }
         if (dependents.Nodes is not null)
         {
-            _dependents.SetRoots(dependents.Nodes);
+            SetTreeContent(_dependents, _dependentsLabel, dependents.Nodes);
         }
 
         if (prerequisites.Error is not null || dependents.Error is not null)
         {
-            SetEmptyText(ServicePropertiesStrings.Get("DependenciesReadFailed"));
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("DependenciesReadFailed"), "ServicesPropertiesErrorText");
-        }
-        else if (prerequisites.Nodes is { Count: 0 } && dependents.Nodes is { Count: 0 })
-        {
-            SetEmptyText(ServicePropertiesStrings.Get("DependenciesEmpty"));
-        }
-        else
-        {
-            SetEmptyText(string.Empty);
         }
     }
 
@@ -210,11 +205,33 @@ internal sealed class ServicePropertiesDependenciesPage
 
     private static bool IsLoadOrderGroup(string dependency) => dependency.StartsWith("+", StringComparison.Ordinal);
 
-    private void SetEmptyText(string text)
+    private void SetServiceHeading(string text)
     {
-        _emptyText.Text = text;
-        AutomationProperties.SetName(_emptyText, text);
+        _serviceNameHeading.Text = text;
+        AutomationProperties.SetName(_serviceNameHeading, text);
     }
+
+    private static void SetTreeContent(DenseTree tree, TextBlock heading, IReadOnlyList<TreeNode> nodes)
+    {
+        bool empty = nodes.Count == 0;
+        if (empty)
+        {
+            tree.SetRoots([CreateEmptyNode()]);
+        }
+        else
+        {
+            tree.SetRoots(nodes);
+        }
+
+        heading.Opacity = empty ? 0.75 : 1.0;
+    }
+
+    private static TreeNode CreateEmptyNode() => new(ServicePropertiesStrings.Get("DependenciesEmpty"))
+    {
+        CanRename = false,
+    };
+
+    private static string LiteralText(string text) => text.Replace("&", "&&", StringComparison.Ordinal);
 
     private async void OnExpandFailed(object? sender, TreeNodeErrorEventArgs args)
     {

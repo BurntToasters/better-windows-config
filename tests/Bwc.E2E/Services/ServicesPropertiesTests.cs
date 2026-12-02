@@ -913,18 +913,19 @@ public sealed class ServicesPropertiesTests
             bool opened = OpenProperties(run, driver, "Dependency Root");
             bool pageSelected = opened && SelectPropertyPage(driver, 3);
             AutomationElement? overview = driver.WaitForElement("ServicesDependenciesOverview");
-            AutomationElement? emptyText = driver.WaitForElement("ServicesDependenciesEmptyText");
+            AutomationElement? serviceHeading = driver.WaitForElement("ServicesDependenciesEmptyText");
             System.Drawing.Rectangle overviewBounds = overview?.BoundingRectangle ?? System.Drawing.Rectangle.Empty;
-            System.Drawing.Rectangle emptyTextBounds = emptyText?.BoundingRectangle ?? System.Drawing.Rectangle.Empty;
+            System.Drawing.Rectangle headingBounds = serviceHeading?.BoundingRectangle ?? System.Drawing.Rectangle.Empty;
+            bool headingMatchesService = string.Equals(serviceHeading?.Name, "Dependency Root", StringComparison.Ordinal);
             bool overviewWrapReserved = overview is not null
                 && driver.TextOf("ServicesDependenciesOverview").Length > 100
                 && overviewBounds.Height >= 32
-                && emptyTextBounds.Top >= overviewBounds.Bottom - 2;
+                && headingBounds.Top >= overviewBounds.Bottom - 2;
             string dependenciesScreenshot = E2EResults.CaptureScreenshot("services-properties.dependencies-overview-wrap-144dpi", run.Session);
             E2EResults.Record(
                 "services.properties.dependencies-overview-wraps-before-trees",
-                pageSelected && overviewWrapReserved && File.Exists(dependenciesScreenshot),
-                $"Full overview has a two-line-height area before dependency controls={overviewWrapReserved}; settled screenshot={dependenciesScreenshot}.");
+                pageSelected && headingMatchesService && overviewWrapReserved && File.Exists(dependenciesScreenshot),
+                $"Control 1009 names the service={headingMatchesService}; full overview has a two-line-height area before dependency controls={overviewWrapReserved}; settled screenshot={dependenciesScreenshot}.");
             AutomationElement? dependencies = driver.WaitForElement("ServicesDependenciesPrerequisites");
             AutomationElement? dependents = driver.WaitForElement("ServicesDependenciesDependents");
             bool directNodes = pageSelected && dependencies is not null && dependents is not null
@@ -932,6 +933,9 @@ public sealed class ServicesPropertiesTests
                     () => FindTreeItem(dependencies, "Direct Dependency") is not null
                         && FindTreeItem(dependents, "Direct Dependent") is not null,
                     TimeSpan.FromSeconds(5));
+            bool populatedTreesHaveNoEmptyRow = directNodes
+                && FindTreeItem(dependencies, "<No Dependencies>") is null
+                && FindTreeItem(dependents, "<No Dependencies>") is null;
             AutomationElement? dependencyNode = FindTreeItem(dependencies, "Direct Dependency");
             AutomationElement? dependentNode = FindTreeItem(dependents, "Direct Dependent");
             int configReadsBeforeExpansion = sandbox.JournalCalls().Count(call => call.Operation == "QueryServiceConfig" && call.ServiceName == sandbox.ServiceNames[1]);
@@ -944,28 +948,60 @@ public sealed class ServicesPropertiesTests
             bool noWrites = !sandbox.JournalOperations().Any(operation => operation is "ChangeServiceConfig" or "ChangeServiceFailureActions" or "StartService" or "ControlService");
             E2EResults.Record(
                 "services.properties.dependencies-lazy-trees",
-                directNodes && dependencyExpanded && dependentExpanded && lazyConfigRead && noWrites,
-                $"Direct nodes present={directNodes}, expanded dependency/dependent trees={dependencyExpanded}/{dependentExpanded}, child config query was lazy={lazyConfigRead}, writes={noWrites}.");
+                directNodes && populatedTreesHaveNoEmptyRow && dependencyExpanded && dependentExpanded && lazyConfigRead && noWrites,
+                $"Direct nodes present={directNodes}, populated trees omit empty placeholders={populatedTreesHaveNoEmptyRow}, expanded dependency/dependent trees={dependencyExpanded}/{dependentExpanded}, child config query was lazy={lazyConfigRead}, writes={noWrites}.");
             _ = driver.Invoke("ServicesPropertySheetCancel");
         }
 
         ServicesSandbox emptySandbox = ServicesSandbox.Create(
             "properties-dependencies-empty",
-            new ServicesFixture("Empty Dependency Fixture"));
+            new ServicesFixture("Windows Font Cache Service"));
         WritePropertiesSeed(emptySandbox);
         using (ServicesRun emptyRun = ServicesRun.Open("properties-dependencies-empty", emptySandbox))
         using (var emptyDriver = new EditingDriver(emptyRun.Session))
         {
-            bool opened = OpenProperties(emptyRun, emptyDriver, "Empty Dependency Fixture");
+            bool opened = OpenProperties(emptyRun, emptyDriver, "Windows Font Cache Service");
             bool pageSelected = opened && SelectPropertyPage(emptyDriver, 3);
-            bool emptyText = WaitUntil(
-                () => emptyDriver.WaitForElement("ServicesDependenciesEmptyText", TimeSpan.FromMilliseconds(100))?.Name == "<No Dependencies>",
+            bool headingMatchesService = WaitUntil(
+                () => emptyDriver.WaitForElement("ServicesDependenciesEmptyText", TimeSpan.FromMilliseconds(100))?.Name == "Windows Font Cache Service",
+                TimeSpan.FromSeconds(5));
+            AutomationElement? emptyPrerequisites = emptyDriver.WaitForElement("ServicesDependenciesPrerequisites");
+            AutomationElement? emptyDependents = emptyDriver.WaitForElement("ServicesDependenciesDependents");
+            bool bothEmptyPlaceholders = WaitUntil(
+                () => HasInertNoDependenciesPlaceholder(emptyPrerequisites)
+                    && HasInertNoDependenciesPlaceholder(emptyDependents),
                 TimeSpan.FromSeconds(5));
             E2EResults.Record(
                 "services.properties.dependencies-empty-state",
-                pageSelected && emptyText,
-                $"Empty dependency page selected={pageSelected}, localized empty text present={emptyText}.");
+                pageSelected && headingMatchesService && bothEmptyPlaceholders,
+                $"Empty page selected={pageSelected}, heading matches service={headingMatchesService}, both trees have one inert localized placeholder={bothEmptyPlaceholders}.");
             _ = emptyDriver.Invoke("ServicesPropertySheetCancel");
+        }
+
+        ServicesSandbox oneSidedSandbox = ServicesSandbox.Create(
+            "properties-dependencies-one-sided-empty",
+            new ServicesFixture("Windows Event Log"),
+            new ServicesFixture("Event Log Dependent Fixture"));
+        WritePropertiesSeed(oneSidedSandbox, dependencyFactory: (seed, index) => index == 1 ? [seed.ServiceNames[0]] : []);
+        using (ServicesRun oneSidedRun = ServicesRun.Open("properties-dependencies-one-sided-empty", oneSidedSandbox))
+        using (var oneSidedDriver = new EditingDriver(oneSidedRun.Session))
+        {
+            bool opened = OpenProperties(oneSidedRun, oneSidedDriver, "Windows Event Log");
+            bool pageSelected = opened && SelectPropertyPage(oneSidedDriver, 3);
+            AutomationElement? heading = oneSidedDriver.WaitForElement("ServicesDependenciesEmptyText");
+            AutomationElement? prerequisites = oneSidedDriver.WaitForElement("ServicesDependenciesPrerequisites");
+            AutomationElement? dependents = oneSidedDriver.WaitForElement("ServicesDependenciesDependents");
+            bool headingMatchesService = string.Equals(heading?.Name, "Windows Event Log", StringComparison.Ordinal);
+            bool oneSidedLists = WaitUntil(
+                () => HasInertNoDependenciesPlaceholder(prerequisites)
+                    && FindTreeItem(dependents, "Event Log Dependent Fixture") is not null
+                    && FindTreeItem(dependents, "<No Dependencies>") is null,
+                TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "services.properties.dependencies-one-sided-empty-state",
+                pageSelected && headingMatchesService && oneSidedLists,
+                $"One-sided empty page selected={pageSelected}, heading matches service={headingMatchesService}, prerequisites placeholder/dependents populated={oneSidedLists}.");
+            _ = oneSidedDriver.Invoke("ServicesPropertySheetCancel");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
@@ -1008,7 +1044,8 @@ public sealed class ServicesPropertiesTests
             bool errorOwned = errorShown && driver.IsForegroundDialogOwnedByElement("ServicesPropertySheetCancel");
             bool noPartialNodes = tree is not null
                 && FindTreeItem(tree, "Readable Dependency") is null
-                && FindTreeItem(tree, "Denied Dependency") is null;
+                && FindTreeItem(tree, "Denied Dependency") is null
+                && FindTreeItem(tree, "<No Dependencies>") is null;
             bool errorDismissed = errorShown && DismissNestedMessage(driver, "ServicesPropertiesErrorText");
             bool laterNavigation = errorDismissed && SelectPropertyPage(driver, 0)
                 && driver.WaitForElement("ServicesGeneralServiceName") is not null;
@@ -1580,6 +1617,14 @@ public sealed class ServicesPropertiesTests
     private static AutomationElement? FindTreeItem(AutomationElement? tree, string name) =>
         tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem))
             .FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
+
+    private static bool HasInertNoDependenciesPlaceholder(AutomationElement? tree)
+    {
+        AutomationElement[] rows = tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem)) ?? [];
+        return rows.Length == 1
+            && string.Equals(rows[0].Name, "<No Dependencies>", StringComparison.Ordinal)
+            && rows[0].Patterns.ExpandCollapse.PatternOrDefault?.ExpandCollapseState.ValueOrDefault == ExpandCollapseState.LeafNode;
+    }
 
     private static bool ExpandTreeItem(AutomationElement? item)
     {

@@ -148,7 +148,12 @@ public sealed class ServicesAppearanceTests
                 && !string.IsNullOrWhiteSpace(staticLabel.Name),
             TimeSpan.FromSeconds(5));
         bool dependencyContentReady = page.Id != "dependencies" || ControlTestSupport.WaitUntil(
-            () => !string.IsNullOrWhiteSpace(driver.WaitForElement("ServicesDependenciesEmptyText", TimeSpan.FromMilliseconds(100))?.Name),
+            () => string.Equals(
+                    driver.WaitForElement("ServicesDependenciesEmptyText", TimeSpan.FromMilliseconds(100))?.Name,
+                    displayName,
+                    StringComparison.Ordinal)
+                && HasInertNoDependenciesPlaceholder(driver.WaitForElement("ServicesDependenciesPrerequisites", TimeSpan.FromMilliseconds(100)))
+                && HasInertNoDependenciesPlaceholder(driver.WaitForElement("ServicesDependenciesDependents", TimeSpan.FromMilliseconds(100))),
             TimeSpan.FromSeconds(5));
         contentReady &= dependencyContentReady;
 
@@ -305,10 +310,13 @@ public sealed class ServicesAppearanceTests
             string treeCheckId = $"{checkId}.tree-{id}";
             AutomationElement? tree = driver.WaitForElement(automationId, TimeSpan.FromSeconds(2));
             AutomationElement[] rows = tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem)) ?? [];
+            bool placeholderRow = rows.Length == 1
+                && string.Equals(rows[0].Name, "<No Dependencies>", StringComparison.Ordinal)
+                && rows[0].Patterns.ExpandCollapse.PatternOrDefault?.ExpandCollapseState.ValueOrDefault == ExpandCollapseState.LeafNode;
             E2EResults.Record(
-                treeCheckId + ".empty",
-                tree is not null && rows.Length == 0,
-                $"Tree '{automationId}' is present={tree is not null}; visible tree item count={rows.Length}. Empty Dependencies fixture expected zero items.");
+                treeCheckId + ".placeholder",
+                tree is not null && placeholderRow,
+                $"Tree '{automationId}' is present={tree is not null}; one inert '<No Dependencies>' leaf is present={placeholderRow}; visible item count={rows.Length}.");
 
             bool measured = false;
             string measurement = "No verified unfocused Dependencies image or tree bounds were available.";
@@ -337,6 +345,14 @@ public sealed class ServicesAppearanceTests
         windowHandle != IntPtr.Zero
         && driver.IsForegroundOwnedDialog()
         && Win32.RootWindowOf(Win32.GetForegroundWindow()) == windowHandle;
+
+    private static bool HasInertNoDependenciesPlaceholder(AutomationElement? tree)
+    {
+        AutomationElement[] rows = tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem)) ?? [];
+        return rows.Length == 1
+            && string.Equals(rows[0].Name, "<No Dependencies>", StringComparison.Ordinal)
+            && rows[0].Patterns.ExpandCollapse.PatternOrDefault?.ExpandCollapseState.ValueOrDefault == ExpandCollapseState.LeafNode;
+    }
 
     private static bool MeasureTreeSurface(
         Bitmap image,
