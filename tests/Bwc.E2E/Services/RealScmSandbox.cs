@@ -200,7 +200,7 @@ internal sealed class RealScmContractFixture : IScmContractFixture
     public ServiceStatusRecord ExpectedRunningStatus => new(
         RunningServiceName,
         ServiceState.Running,
-        ServiceAcceptedControls.Stop,
+        ServiceAcceptedControls.Stop | ServiceAcceptedControls.PauseContinue,
         CheckPoint: 0,
         WaitHint: TimeSpan.Zero,
         Win32ExitCode: 0,
