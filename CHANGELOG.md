@@ -32,7 +32,7 @@ This version is in development.
 
 Remote Services connections are read-only, including explicit connections to loopback. Local mode supports service commands through the current user's Windows permissions. Services uses font glyphs for toolbar commands and native controls for the Extended pane. Taskpads, Favorites, the action pane, and New Window from Here are outside the 0.3.0 scope.
 
-The Dependencies tree displays load-order groups by their Windows `+group` identifier. It expands individual services. The Log On page leaves legacy hardware profiles unavailable. The Recovery Browse button accepts a typed program path.
+The Dependencies tree displays load-order groups by their Windows `+group` identifier. It expands individual services. The Recovery Browse button accepts a typed program path.
 
 ## Changes in `v0.2.3:`
 
