@@ -1,8 +1,8 @@
 <Project>
 
   <PropertyGroup>
-    <Version>0.2.3</Version>
-    <FileVersion>0.2.3.0</FileVersion>
+    <Version>0.3.0</Version>
+    <FileVersion>0.3.0.0</FileVersion>
     <Company>Better Windows Config</Company>
     <Product>Better Windows Config</Product>
     <Copyright>Copyright (c) Better Windows Config contributors</Copyright>
@@ -21,10 +21,11 @@
   </PropertyGroup>
 
   <!--
-    These apphosts embed different manifests per flavor. Split both intermediate and output roots before SDK path
-    resolution so concurrent or incremental ship/E2E builds cannot reuse or copy the other flavor's apphost.
+    Every product project under src participates in ship and E2E publishes. Separate both roots before SDK path
+    resolution so concurrent builds cannot share generated assets, manifests, PRI data, apphosts, or dependencies.
+    Tools and tests live outside src and retain their existing output paths.
   -->
-  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Bwc.Gpedit.App' Or '$(MSBuildProjectName)' == 'Bwc.Regedit.App'">
+  <PropertyGroup Condition="$([System.String]::Copy('$(MSBuildProjectDirectory)').StartsWith('$(MSBuildThisFileDirectory)src\', System.StringComparison.OrdinalIgnoreCase))">
     <BaseIntermediateOutputPath>obj\$(BwcFlavor)\</BaseIntermediateOutputPath>
     <BaseOutputPath>bin\$(BwcFlavor)\</BaseOutputPath>
     <DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>

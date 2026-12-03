@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bwc.Policy.Admx;
+using Bwc.Update;
 
 namespace Bwc.Policy.Tests;
 
@@ -36,7 +37,7 @@ internal sealed class TempTemplates : IDisposable
     internal TempTemplates()
     {
         Root = Path.Combine(AppContext.BaseDirectory, "scratch", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Root);
+        new DirectoryInfo(Root).Create(ProtectedAcl.ForCurrentUser().NewSecurity());
     }
 
     internal string Root { get; }

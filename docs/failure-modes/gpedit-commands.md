@@ -285,8 +285,10 @@ keys have no meaning in BWC's single-window frame).
 
 ## Decisions of the code dispatch
 
-- A single modal reservation covers policy, filter, templates, frame, and Help dialogs. Entry points reserve it before async
-  setup and release it when the dialog returns; another modal cannot stack over the owner.
+- A single `ConsoleModalSlot` reservation covers policy, filter, templates, frame, and Help dialogs. Entry points reserve it
+  before async setup and release it when the dialog returns; another modal cannot stack over the owner. The slot owns only
+  exclusivity: the gpedit release path still drains the queued reload, clears it on close, and puts it back if loading cannot
+  start.
 - A Refresh while any modal is open is queued. A load that finishes while the modal is open is not applied under it; after the
   last modal closes, one fresh load applies the queued request. Closing the view drops the request and any pending template
   continuation.
@@ -298,7 +300,10 @@ keys have no meaning in BWC's single-window frame).
   step to a node that the tree cannot show (an ancestor was collapsed since) leaves the selection where it was and drops
   the entry.
 - The Action popup is built once with Edit, Refresh and Help; Edit is shown only while a policy row is selected (a removed
-  popup entry stays in the popup's visual tree, so hiding is used). The context menus are built new for each request.
+  popup entry stays in the popup's visual tree, so hiding is used). The context menus are built new for each request by the
+  shared `ConsoleContextMenu`; it retains the `ContextMenuCommand_` automation prefix and only an older flyout's own Closed
+  event may clear its reference. Nested popup widths follow the current rasterization scale, and tooltips do not count as an
+  open menu for the key handler.
 - Help in the ship flavor shows the native About box (DIFF-006, the Registry Editor's Help); in the E2E flavor it only counts.
 - Alt+Up goes up one level while the console tree holds the focus; with the focus in the result pane it does nothing (ACC-032).
 - The window placement is applied by the head before the first show with the shared `ToolWindowPlacement` in

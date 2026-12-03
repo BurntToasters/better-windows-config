@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="PropertiesCaptionFormat" xml:space="preserve"><value>{0} Properties ({1})</value></data>
+  <data name="PropertiesLocalComputer" xml:space="preserve"><value>Local Computer</value></data>
+  <data name="PropertiesTabGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="PropertiesTabLogOn" xml:space="preserve"><value>Log On</value></data>
+  <data name="PropertiesTabRecovery" xml:space="preserve"><value>Recovery</value></data>
+  <data name="PropertiesTabDependencies" xml:space="preserve"><value>Dependencies</value></data>
+  <data name="PropertiesOpenFailed" xml:space="preserve"><value>The Properties sheet could not be opened.</value></data>
+  <data name="PropertiesOk" xml:space="preserve"><value>&amp;OK</value></data>
+  <data name="PropertiesCancel" xml:space="preserve"><value>&amp;Cancel</value></data>
+  <data name="PropertiesApply" xml:space="preserve"><value>&amp;Apply</value></data>
+  <data name="MenuProperties" xml:space="preserve"><value>&amp;Properties...</value></data>
+  <data name="GeneralServiceName" xml:space="preserve"><value>Service name:</value></data>
+  <data name="GeneralDisplayName" xml:space="preserve"><value>Display name:</value></data>
+  <data name="GeneralDescription" xml:space="preserve"><value>Description:</value></data>
+  <data name="GeneralConfigurationUnavailable" xml:space="preserve"><value>Configuration unavailable:</value></data>
+  <data name="GeneralPath" xml:space="preserve"><value>Path to executable:</value></data>
+  <data name="GeneralStartupType" xml:space="preserve"><value>Startup typ&amp;e:</value></data>
+  <data name="GeneralServiceStatus" xml:space="preserve"><value>Service status:</value></data>
+  <data name="GeneralStart" xml:space="preserve"><value>&amp;Start</value></data>
+  <data name="GeneralStop" xml:space="preserve"><value>S&amp;top</value></data>
+  <data name="GeneralPause" xml:space="preserve"><value>&amp;Pause</value></data>
+  <data name="GeneralResume" xml:space="preserve"><value>&amp;Resume</value></data>
+  <data name="GeneralStartHelp" xml:space="preserve"><value>You can specify the start parameters that apply when you start the service from here.</value></data>
+  <data name="GeneralStartParameters" xml:space="preserve"><value>Start para&amp;meters:</value></data>
+  <data name="StartupAutomatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="StartupAutomaticDelayed" xml:space="preserve"><value>Automatic (Delayed Start)</value></data>
+  <data name="StartupManual" xml:space="preserve"><value>Manual</value></data>
+  <data name="StartupDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="StartupBoot" xml:space="preserve"><value>Boot</value></data>
+  <data name="StartupSystem" xml:space="preserve"><value>System</value></data>
+  <data name="StartupUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="ConfigurationUnavailableValue" xml:space="preserve"><value>Configuration is unavailable</value></data>
+  <data name="StatusUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="StatusStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="StatusStartPending" xml:space="preserve"><value>Start Pending</value></data>
+  <data name="StatusStopPending" xml:space="preserve"><value>Stop Pending</value></data>
+  <data name="StatusRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="StatusContinuePending" xml:space="preserve"><value>Continue Pending</value></data>
+  <data name="StatusPausePending" xml:space="preserve"><value>Pause Pending</value></data>
+  <data name="StatusPaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="ScmErrorFormat" xml:space="preserve"><value>Error {0}: {1}</value></data>
+  <data name="ActionErrorCaption" xml:space="preserve"><value>Service Control</value></data>
+  <data name="ActionErrorFormat" xml:space="preserve"><value>The service operation could not be completed. {0}</value></data>
+  <data name="ActionFailed" xml:space="preserve"><value>The service operation could not be completed.</value></data>
+  <data name="InvalidStartupSelection" xml:space="preserve"><value>Select a valid service startup type.</value></data>
+  <data name="ConfigurationApplyFailed" xml:space="preserve"><value>The startup type could not be changed.</value></data>
+  <data name="LogOnAs" xml:space="preserve"><value>Log on as:</value></data>
+  <data name="LogOnLocalSystem" xml:space="preserve"><value>&amp;Local System account</value></data>
+  <data name="LogOnThisAccount" xml:space="preserve"><value>&amp;This account:</value></data>
+  <data name="LogOnInteractDesktop" xml:space="preserve"><value>Allow &amp;service to interact with desktop</value></data>
+  <data name="LogOnBrowse" xml:space="preserve"><value>&amp;Browse...</value></data>
+  <data name="LogOnPassword" xml:space="preserve"><value>&amp;Password:</value></data>
+  <data name="LogOnConfirmPassword" xml:space="preserve"><value>Con&amp;firm password:</value></data>
+  <data name="LogOnConfigurationUnavailable" xml:space="preserve"><value>Account configuration is unavailable.</value></data>
+  <data name="LogOnInvalidAccount" xml:space="preserve"><value>Enter a valid service account name.</value></data>
+  <data name="LogOnPasswordsMismatch" xml:space="preserve"><value>The passwords do not match.</value></data>
+  <data name="LogOnRestartRequired" xml:space="preserve"><value>You must stop and restart the service before the new logon settings take effect.</value></data>
+  <data name="LogOnRightGrantFailed" xml:space="preserve"><value>The account could not be granted the Log On As A Service right. The service may not run correctly under this account.</value></data>
+  <data name="LogOnRightAccountLookupFailed" xml:space="preserve"><value>The selected account could not be identified, so its Log On As A Service right was not changed.</value></data>
+  <data name="LogOnRightGrantSucceeded" xml:space="preserve"><value>The account has the Log On As A Service right.</value></data>
+  <data name="LogOnBrowseTitle" xml:space="preserve"><value>Select Service Account</value></data>
+  <data name="LogOnBrowsePrompt" xml:space="preserve"><value>Enter the account name:</value></data>
+  <data name="RecoveryHelp" xml:space="preserve"><value>Select the computer's response if this service fails.</value></data>
+  <data name="RecoveryFirstFailure" xml:space="preserve"><value>&amp;First failure:</value></data>
+  <data name="RecoverySecondFailure" xml:space="preserve"><value>&amp;Second failure:</value></data>
+  <data name="RecoverySubsequentFailure" xml:space="preserve"><value>S&amp;ubsequent failures:</value></data>
+  <data name="RecoveryResetCount" xml:space="preserve"><value>R&amp;eset fail count after:</value></data>
+  <data name="RecoveryDays" xml:space="preserve"><value>days</value></data>
+  <data name="RecoveryRestartService" xml:space="preserve"><value>Restart ser&amp;vice after:</value></data>
+  <data name="RecoveryMinutes" xml:space="preserve"><value>minutes</value></data>
+  <data name="RecoveryRunOnNonCrash" xml:space="preserve"><value>Enable actions for stops with errors.</value></data>
+  <data name="RecoveryComputerOptions" xml:space="preserve"><value>&amp;Restart Computer Options...</value></data>
+  <data name="RecoveryRunProgram" xml:space="preserve"><value>Run program</value></data>
+  <data name="RecoveryProgram" xml:space="preserve"><value>&amp;Program:</value></data>
+  <data name="RecoveryBrowse" xml:space="preserve"><value>&amp;Browse...</value></data>
+  <data name="RecoveryBrowseTitle" xml:space="preserve"><value>Select Recovery Program</value></data>
+  <data name="RecoveryBrowsePrompt" xml:space="preserve"><value>Enter the program path:</value></data>
+  <data name="RecoveryParameters" xml:space="preserve"><value>Command line para&amp;meters:</value></data>
+  <data name="RecoveryAppendFailureCount" xml:space="preserve"><value>Appen&amp;d fail count to end of command line (/fail=%1%)</value></data>
+  <data name="RecoveryTakeNoAction" xml:space="preserve"><value>Take No Action</value></data>
+  <data name="RecoveryRestartServiceAction" xml:space="preserve"><value>Restart the Service</value></data>
+  <data name="RecoveryRunProgramAction" xml:space="preserve"><value>Run a Program</value></data>
+  <data name="RecoveryRestartComputerAction" xml:space="preserve"><value>Restart the Computer</value></data>
+  <data name="RecoveryResetPeriodInvalid" xml:space="preserve"><value>Enter a valid non-negative failure count reset period.</value></data>
+  <data name="RecoveryRestartDelayInvalid" xml:space="preserve"><value>Enter a valid non-negative service restart delay.</value></data>
+  <data name="RecoveryActionInvalid" xml:space="preserve"><value>Select a valid failure action.</value></data>
+  <data name="RecoveryConfigurationUnavailable" xml:space="preserve"><value>Failure action configuration is unavailable.</value></data>
+  <data name="RecoveryUnrepresentedAction" xml:space="preserve"><value>Current action (preserved)</value></data>
+  <data name="RecoveryComputerOptionsTitle" xml:space="preserve"><value>Restart Computer Options</value></data>
+  <data name="RecoveryComputerDelay" xml:space="preserve"><value>&amp;Restart computer after:</value></data>
+  <data name="RecoveryComputerMessageEnabled" xml:space="preserve"><value>&amp;Before restart, send this message to computers on the network:</value></data>
+  <data name="RecoveryComputerOptionsInvalid" xml:space="preserve"><value>Enter a valid non-negative restart delay.</value></data>
+  <data name="DependenciesPrerequisites" xml:space="preserve"><value>&amp;This service depends on the following system components:</value></data>
+  <data name="DependenciesDependents" xml:space="preserve"><value>The &amp;following system components depend on this service:</value></data>
+  <data name="DependenciesOverview" xml:space="preserve"><value>Some services depend on other services, system drivers or load order groups. If a system component is stopped, or is not running properly, dependent services can be affected.</value></data>
+  <data name="DependenciesEmpty" xml:space="preserve"><value>&lt;No Dependencies&gt;</value></data>
+  <data name="DependenciesReadFailed" xml:space="preserve"><value>The dependency list could not be read.</value></data>
+  <data name="RecoveryEmptyActions" xml:space="preserve"><value>Take No Action</value></data>
+  <data name="ProgressCaption" xml:space="preserve"><value>Service Control</value></data>
+  <data name="ProgressCancel" xml:space="preserve"><value>&amp;Cancel</value></data>
+  <data name="ProgressTitle" xml:space="preserve"><value>Updating service status</value></data>
+</root>

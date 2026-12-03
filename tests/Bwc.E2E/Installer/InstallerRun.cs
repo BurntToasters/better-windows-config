@@ -18,6 +18,7 @@ internal sealed class InstallerRun : IDisposable
     public const string HubExeName = "BetterWindowsConfig.exe";
     public const string RegeditExeName = "BwcRegedit.exe";
     public const string GpeditExeName = "BwcGpedit.exe";
+    public const string ServicesExeName = "BwcServices.exe";
     public const string UpdaterExeName = "BwcUpdate.exe";
     public const string UninstallerName = "Uninstall.exe";
 
@@ -28,19 +29,24 @@ internal sealed class InstallerRun : IDisposable
 
     /// <summary>
     /// The one table of the Start menu shortcuts the installer writes: file name, AppUserModelID, and the exe the shortcut
-    /// starts (and takes its icon from, index 0). Every installer check reads this table (installer.md M53 to M55,
-    /// installer-e2e.md 92 to 94), so a fourth tool is one row here and one in the installer.
+    /// starts (and takes its icon from, index 0). Every installer check reads this table, so a tool is one row here and one
+    /// in the installer.
     /// </summary>
     public static readonly IReadOnlyList<ProductShortcut> ProductShortcuts =
     [
         new("Better Windows Config.lnk", "BetterWindowsConfig.Hub", HubExeName),
         new("Registry Editor (BWC).lnk", "BetterWindowsConfig.Regedit", RegeditExeName),
         new("Local Group Policy Editor (BWC).lnk", "BetterWindowsConfig.Gpedit", GpeditExeName),
+        new("Services (BWC).lnk", "BetterWindowsConfig.Services", ServicesExeName),
     ];
 
-    /// <summary>The shortcuts of the 0.1.x layout: the table without the Local Group Policy Editor row (R1).</summary>
+    /// <summary>The shortcuts of the 0.1.x layout: the Hub and Registry Editor, before Gpedit and Services.</summary>
     public static readonly IReadOnlyList<ProductShortcut> OldLayoutShortcuts =
-        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != GpeditExeName)];
+        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != GpeditExeName && shortcut.ExeName != ServicesExeName)];
+
+    /// <summary>The shortcuts of the two-tool 0.2.x layout: the Hub and both tools, before Services.</summary>
+    public static readonly IReadOnlyList<ProductShortcut> TwoToolLayoutShortcuts =
+        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != ServicesExeName)];
 
     private const string RegistryParent = @"Software\BWC-E2E";
     private const string UninstallSubkey = @"Uninstall\BetterWindowsConfig";
@@ -111,6 +117,8 @@ internal sealed class InstallerRun : IDisposable
     public string RegeditExe => Path.Combine(InstallDir, RegeditExeName);
 
     public string GpeditExe => Path.Combine(InstallDir, GpeditExeName);
+
+    public string ServicesExe => Path.Combine(InstallDir, ServicesExeName);
 
     public string UpdaterExe => Path.Combine(InstallDir, UpdaterExeName);
 

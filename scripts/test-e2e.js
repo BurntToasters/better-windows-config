@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { elevationState } from "./elevated-runner/elevation.mjs";
@@ -12,8 +12,7 @@ const repoRoot = path.resolve(scriptDir, "..");
 const artifactsDir = path.join(repoRoot, "artifacts", "e2e");
 const dotnetFallback = "C:\\Program Files\\dotnet\\dotnet.exe";
 const NOT_RUN_EXIT_CODE = 3;
-// dotnet test exits with this code when the filter selects no tests.
-const DOTNET_ZERO_TESTS_EXIT_CODE = 8;
+const MTP_NO_TESTS_EXIT_CODE = 8;
 // The ship publish writes the real registry (ShippingWritePolicy), so it only runs tests that are
 // neither mutating, e2e-only, nor elevated. A user --filter can narrow this further but never widen it.
 const SHIP_FILTER = "TestCategory!=Mutating&TestCategory!=E2EOnly&TestCategory!=Elevated";
@@ -67,6 +66,7 @@ Options:
                             filter is combined with ${SHIP_FILTER}. Otherwise it is
                             combined with ${E2E_FILTER}, unless it names
                             TestCategory=Elevated.
+  --self-test                Exercise structured test-result verdicts without dotnet or a publish folder
   --help                    Show this help
 
 Elevated tests: --filter TestCategory=Elevated runs only the tests tagged Elevated.
@@ -105,6 +105,7 @@ function parseArgs(argv) {
     build: false,
     filter: undefined,
     help: false,
+    selfTest: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -116,6 +117,11 @@ function parseArgs(argv) {
 
     if (arg === "--build") {
       options.build = true;
+      continue;
+    }
+
+    if (arg === "--self-test") {
+      options.selfTest = true;
       continue;
     }
 
@@ -141,6 +147,144 @@ function parseArgs(argv) {
   }
 
   return options;
+}
+
+// Exercises the run-result outcome contract without starting a build, test host, or GUI process.
+function runSelfTest() {
+  const failures = [];
+  const check = (name, condition, detail) => {
+    if (!condition) failures.push(`${name}: ${detail}`);
+  };
+  const mixed = summarizeTestOutcomes({
+    checks: [
+      { id: "gate.acquire", pass: true, notes: "Acquired." },
+      { id: "test.ImportComputerList_IsNamedByItsLabel.outcome", pass: true, notes: "Passed." },
+    ],
+    notes: [{ id: "test.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" }],
+  });
+  check(
+    "one passed plus one skipped counts as a run",
+    mixed.total === 2 && mixed.passed === 1 && mixed.failed === 0 && mixed.skipped === 1 && classifyTestRun(0, mixed) === "pass",
+    JSON.stringify(mixed),
+  );
+  const skipped = summarizeTestOutcomes({
+    checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }],
+    notes: [
+      { id: "test.ImportComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
+      { id: "test.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
+    ],
+  });
+  check(
+    "all skipped or inconclusive is not run",
+    skipped.total === 2 && skipped.passed === 0 && skipped.failed === 0 && skipped.skipped === 2 && classifyTestRun(0, skipped) === "not-run",
+    JSON.stringify(skipped),
+  );
+  const zero = summarizeTestOutcomes({ checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }], notes: [] });
+  check(
+    "guard-only result is not run",
+    zero.total === 0 && zero.passed === 0 && zero.failed === 0 && classifyTestRun(0, zero) === "not-run",
+    JSON.stringify(zero),
+  );
+  const failedOutcomes = summarizeTestOutcomes({
+    checks: [
+      { id: "test.FirstCase.outcome", pass: true, notes: "Passed." },
+      { id: "test.SecondCase.outcome", pass: false, notes: "Failed: assertion." },
+    ],
+    notes: [],
+  });
+  check(
+    "an actual failed test fails even when another test passed",
+    failedOutcomes.total === 2 && failedOutcomes.passed === 1 && failedOutcomes.failed === 1 && classifyTestRun(0, failedOutcomes) === "fail",
+    JSON.stringify(failedOutcomes),
+  );
+  check("a nonzero test process fails even with a passed test", classifyTestRun(1, mixed) === "fail", JSON.stringify(mixed));
+  const malformed = summarizeTestOutcomes({
+    checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }],
+    notes: [{ id: "test.UnknownCase.outcome", text: "unexpected note" }],
+  });
+  check("a malformed outcome note fails closed", malformed.failed === 1 && classifyTestRun(0, malformed) === "fail", JSON.stringify(malformed));
+  check("a missing result has no passing outcome", classifyTestRun(0, summarizeTestOutcomes(null)) === "not-run", "no run result");
+  check(
+    "MTP no-tests exit with no run-owned result is not run",
+    missingRunResultDisposition(8, false) === "not-run",
+    "exit 8 and no run result",
+  );
+  check(
+    "MTP no-tests exit with an unexpected run result fails",
+    missingRunResultDisposition(8, true) === "fail",
+    "exit 8 and a run-owned result",
+  );
+  check(
+    "ordinary nonzero process without a result remains a failure",
+    missingRunResultDisposition(1, false) === "fail",
+    "exit 1 and no run result",
+  );
+  const noSelectionReport = emptySelectionReport();
+  check(
+    "empty selection report is NOT RUN rather than PASS",
+    noSelectionReport.headline === "E2E NOT RUN" && !noSelectionReport.headline.includes("PASS"),
+    JSON.stringify(noSelectionReport),
+  );
+  return failures;
+}
+
+function summarizeTestOutcomes(result) {
+  const outcomes = { total: 0, passed: 0, failed: 0, skipped: 0, error: null };
+  const testOutcomeId = /^test\..+\.outcome$/;
+  const checks = Array.isArray(result?.checks) ? result.checks : [];
+  const notes = Array.isArray(result?.notes) ? result.notes : [];
+
+  for (const check of checks) {
+    if (typeof check?.id !== "string" || !testOutcomeId.test(check.id)) continue;
+    outcomes.total += 1;
+    if (check.pass === true) {
+      outcomes.passed += 1;
+    } else {
+      outcomes.failed += 1;
+      outcomes.error ??= `test outcome check did not pass: ${check.id}`;
+    }
+  }
+
+  for (const note of notes) {
+    if (typeof note?.id !== "string" || !testOutcomeId.test(note.id)) continue;
+    outcomes.total += 1;
+    if (typeof note.text === "string" && note.text.startsWith("Inconclusive:")) {
+      outcomes.skipped += 1;
+    } else {
+      outcomes.failed += 1;
+      outcomes.error ??= `test outcome note is malformed: ${note.id}`;
+    }
+  }
+
+  return outcomes;
+}
+
+function classifyTestRun(exitCode, outcomes) {
+  if (exitCode !== 0 || outcomes.failed > 0) {
+    return "fail";
+  }
+  if (!Number.isSafeInteger(outcomes.passed) || outcomes.passed < 1) {
+    return "not-run";
+  }
+  return "pass";
+}
+
+function missingRunResultDisposition(exitCode, runOwnedResultExists) {
+  return exitCode === MTP_NO_TESTS_EXIT_CODE && !runOwnedResultExists ? "not-run" : "fail";
+}
+
+function emptySelectionReport() {
+  return {
+    headline: "E2E NOT RUN",
+    detail: "NOT RUN: Microsoft.Testing.Platform selected zero tests (dotnet test exit code 8).",
+  };
+}
+
+function writeResultEvidence(result, destinations) {
+  const serialized = `${JSON.stringify(result, null, 2)}\n`;
+  for (const destination of new Set(destinations)) {
+    writeFileSync(destination, serialized, "utf8");
+  }
 }
 
 function defaultRid() {
@@ -246,15 +390,24 @@ function printResult(result, verdict = result.pass === true) {
   const checks = Array.isArray(result.checks) ? result.checks : [];
   const notes = Array.isArray(result.notes) ? result.notes : [];
   const knownGaps = Array.isArray(result.knownGaps) ? result.knownGaps : [];
+  const verdictLabel = typeof verdict === "string" ? verdict : verdict ? "PASS" : "FAIL";
   const passed = checks.filter((check) => check?.pass === true);
   const failed = checks.filter((check) => check?.pass !== true);
 
   console.log("");
-  console.log(`E2E ${verdict ? "PASS" : "FAIL"}`);
+  console.log(`E2E ${verdictLabel}`);
   console.log(`runId: ${result.runId}`);
   console.log(`rid: ${result.rid}  flavor: ${result.flavor}`);
   console.log(`publishDir: ${result.publishDir}`);
   console.log(`checks: ${passed.length} passed, ${failed.length} failed, ${checks.length} total`);
+  if (result.testRun) {
+    console.log(
+      `tests: ${result.testRun.passed} passed, ${result.testRun.failed} failed, ${result.testRun.skipped} skipped, ${result.testRun.total} total (${result.testRun.verdict})`,
+    );
+    if (result.testRun.error) {
+      console.log(`test result detail: ${result.testRun.error}`);
+    }
+  }
   console.log(`known gaps: ${knownGaps.length} (documented differences from the oracle; not passes, do not fail the run)`);
   for (const workPackage of groupedWorkPackages(knownGaps)) {
     const gaps = knownGaps.filter((gap) => gap.workPackage === workPackage);
@@ -308,6 +461,19 @@ try {
 if (options.help) {
   console.log(usage);
   process.exit(0);
+}
+
+if (options.selfTest) {
+  const failures = runSelfTest();
+  for (const failure of failures) {
+    console.error(`FAIL ${failure}`);
+  }
+  if (failures.length === 0) {
+    console.log("test-e2e: self-test passed (11 cases)");
+  } else {
+    console.error(`test-e2e: self-test failed (${failures.length} case(s))`);
+  }
+  process.exit(failures.length === 0 ? 0 : 1);
 }
 
 const rid = options.rid ?? defaultRid();
@@ -512,9 +678,27 @@ try {
   process.exit(1);
 }
 
-if (elevatedRun && testRun.code === DOTNET_ZERO_TESTS_EXIT_CODE) {
-  console.error("NOT RUN: no E2E test is tagged TestCategory=Elevated, so no elevated test ran.");
-  process.exit(NOT_RUN_EXIT_CODE);
+if (testRun.code === MTP_NO_TESTS_EXIT_CODE) {
+  const runOwnedResultExists = existsSync(runResultPath);
+  if (missingRunResultDisposition(testRun.code, runOwnedResultExists) === "not-run") {
+    const report = emptySelectionReport();
+    console.log("");
+    console.log(report.headline);
+    console.log(`runId: ${runId}`);
+    console.log(`rid: ${rid}  flavor: ${flavor}`);
+    console.log(`publishDir: ${publishDir}`);
+    console.log("tests: 0 passed, 0 failed, 0 skipped, 0 total (not-run)");
+    console.log("artifact: no current-run result was written");
+    console.error(report.detail);
+    console.error("Test output tail:");
+    console.error(tail(testRun.output));
+    process.exit(NOT_RUN_EXIT_CODE);
+  }
+
+  console.error(`dotnet test returned MTP no-tests exit code 8 but a run-owned result exists at ${runResultPath}; refusing inconsistent evidence.`);
+  console.error("Test output tail:");
+  console.error(tail(testRun.output));
+  process.exit(1);
 }
 
 let result;
@@ -536,11 +720,44 @@ const expectedIdentity = { runId, rid, flavor, scope: runScope };
 const identityMismatches = Object.entries(expectedIdentity)
   .filter(([field, expected]) => result[field] !== expected)
   .map(([field, expected]) => `${field}=${JSON.stringify(result[field])} (expected ${JSON.stringify(expected)})`);
+const identityValid = identityMismatches.length === 0;
 const hasChecks = Array.isArray(result.checks) && result.checks.length > 0;
 const checksPassed = hasChecks && result.checks.every((check) => check?.pass === true);
-const artifactPass = identityMismatches.length === 0 && checksPassed && result.pass === true;
+const artifactPass = identityValid && checksPassed && result.pass === true;
+const testOutcomes = identityValid
+  ? summarizeTestOutcomes(result)
+  : { total: 0, passed: 0, failed: 0, skipped: 0, error: "run result identity does not match this invocation" };
+const testVerdict = classifyTestRun(testRun.code, testOutcomes);
+const overallVerdict =
+  testVerdict === "fail" || !artifactPass
+    ? "fail"
+    : testVerdict === "not-run"
+      ? "not-run"
+      : "pass";
+result.testRun = {
+  exitCode: testRun.code,
+  passed: testOutcomes.passed,
+  failed: testOutcomes.failed,
+  skipped: testOutcomes.skipped,
+  total: testOutcomes.total,
+  verdict: testVerdict,
+  error: testOutcomes.error,
+};
+result.pass = overallVerdict === "pass";
+try {
+  mkdirSync(artifactsDir, { recursive: true });
+  const evidencePaths = [runResultPath, resultPath];
+  if (runScope === "full") {
+    evidencePaths.push(fullResultPath);
+  }
+  writeResultEvidence(result, evidencePaths);
+} catch (error) {
+  console.error(`Could not retain the E2E result evidence: ${error.message}`);
+  printResult(result, "FAIL");
+  process.exit(1);
+}
 
-printResult(result, testRun.code === 0 && artifactPass);
+printResult(result, overallVerdict === "not-run" ? "NOT RUN" : overallVerdict.toUpperCase());
 
 if (identityMismatches.length > 0) {
   console.error("Run result artifact does not match this invocation:");
@@ -556,10 +773,18 @@ if ((testRun.code === 0) !== artifactPass) {
       "Neither result is trusted until the failed checks above are explained.",
   );
 }
+if (testRun.code === 0 && testOutcomes.failed > 0) {
+  console.error(`Run result reports ${testOutcomes.failed} failed test outcome(s) despite dotnet test exiting 0.`);
+}
 
 if (testRun.code !== 0) {
   console.error(`dotnet test exited with code ${testRun.code}.`);
   process.exit(testRun.code ?? 1);
+}
+
+if (testOutcomes.failed > 0) {
+  console.error(`Run result reports ${testOutcomes.failed} failed test outcome(s).`);
+  process.exit(1);
 }
 
 if (!Array.isArray(result.checks) || result.checks.length === 0) {
@@ -574,6 +799,16 @@ if (!checksPassed) {
 
 if (identityMismatches.length > 0) {
   process.exit(1);
+}
+
+if (overallVerdict === "not-run") {
+  console.error("NOT RUN: no selected E2E test reported a Passed outcome in the run result.");
+  if (testOutcomes.error) {
+    console.error(`test result detail: ${testOutcomes.error}`);
+  }
+  console.error("Test output tail:");
+  console.error(tail(testRun.output));
+  process.exit(NOT_RUN_EXIT_CODE);
 }
 
 if (result.pass !== true) {

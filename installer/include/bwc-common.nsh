@@ -13,14 +13,17 @@
 !define BWC_HUB_EXE "BetterWindowsConfig.exe"
 !define BWC_REGEDIT_EXE "BwcRegedit.exe"
 !define BWC_GPEDIT_EXE "BwcGpedit.exe"
+!define BWC_SERVICES_EXE "BwcServices.exe"
 !define BWC_UPDATER_EXE "BwcUpdate.exe"
 !define BWC_HUB_SHORTCUT "Better Windows Config.lnk"
 !define BWC_REGEDIT_SHORTCUT "Registry Editor (BWC).lnk"
 !define BWC_GPEDIT_SHORTCUT "Local Group Policy Editor (BWC).lnk"
-; Must match Bwc.Core AppIdentity (HubAppUserModelId, RegeditAppUserModelId, GpeditAppUserModelId) and ShortcutAumidRules.
+!define BWC_SERVICES_SHORTCUT "Services (BWC).lnk"
+; Must match Bwc.Core AppIdentity and ShortcutAumidRules.
 !define BWC_HUB_AUMID "BetterWindowsConfig.Hub"
 !define BWC_REGEDIT_AUMID "BetterWindowsConfig.Regedit"
 !define BWC_GPEDIT_AUMID "BetterWindowsConfig.Gpedit"
+!define BWC_SERVICES_AUMID "BetterWindowsConfig.Services"
 ; Uninstall key of ship builds (HKLM, 64-bit view). E2E builds use a key under BWC-E2E\<RUNID>, in HKCU for the
 ; per-user sandbox and in HKLM for the E2E-only /MACHINE mode. Registry code uses SHCTX, so SetShellVarContext
 ; picks the hive.
@@ -311,6 +314,9 @@ Function BwcCheckShortcutPathDirectories
   Call BwcIsPathDirectory
   StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
   StrCpy $R9 "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  StrCpy $R9 "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}"
   Call BwcIsPathDirectory
   StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
   Return
@@ -1522,10 +1528,17 @@ Function BwcSaveShellState
   IfErrors BwcSaveShell_failed 0
   BwcSaveShell_gpeditCheck:
   IfFileExists "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" BwcSaveShell_gpedit 0
-  Goto BwcSaveShell_done
+  Goto BwcSaveShell_servicesCheck
   BwcSaveShell_gpedit:
   ClearErrors
   CopyFiles /SILENT "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_servicesCheck:
+  IfFileExists "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" BwcSaveShell_services 0
+  Goto BwcSaveShell_done
+  BwcSaveShell_services:
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
   IfErrors BwcSaveShell_failed 0
   Goto BwcSaveShell_done
   BwcSaveShell_failed:
@@ -1574,6 +1587,7 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_HUB_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   Goto BwcRestoreShell_done
   BwcRestoreShell_shortcutDirFailedNeeded:
   StrCpy $BwcShellRestoreFailed "1"
@@ -1582,6 +1596,11 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_HUB_SHORTCUT}" BwcRestoreShell_hubCopy 0
   ClearErrors
   Delete "$BwcShortcutDir\${BWC_HUB_SHORTCUT}"
+  IfFileExists "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" BwcRestoreShell_hubDeleteFailed 0
+  Goto BwcRestoreShell_regeditCheck
+  BwcRestoreShell_hubDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_HUB_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
   Goto BwcRestoreShell_regeditCheck
   BwcRestoreShell_hubCopy:
   ClearErrors
@@ -1594,6 +1613,11 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_regeditCopy 0
   ClearErrors
   Delete "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}"
+  IfFileExists "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_regeditDeleteFailed 0
+  Goto BwcRestoreShell_gpeditCheck
+  BwcRestoreShell_regeditDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_REGEDIT_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
   Goto BwcRestoreShell_gpeditCheck
   BwcRestoreShell_regeditCopy:
   ClearErrors
@@ -1606,13 +1630,35 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_gpeditCopy 0
   ClearErrors
   Delete "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
-  Goto BwcRestoreShell_done
+  IfFileExists "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_gpeditDeleteFailed 0
+  Goto BwcRestoreShell_servicesCheck
+  BwcRestoreShell_gpeditDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_GPEDIT_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
+  Goto BwcRestoreShell_servicesCheck
   BwcRestoreShell_gpeditCopy:
   ClearErrors
   CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" "$BwcShortcutDir"
   IfErrors BwcRestoreShell_gpeditFailed 0
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_servicesCheck
   BwcRestoreShell_gpeditFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_servicesCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_servicesCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}"
+  IfFileExists "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_servicesDeleteFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_servicesDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_SERVICES_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_servicesCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_servicesFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_servicesFailed:
   StrCpy $BwcShellRestoreFailed "1"
   BwcRestoreShell_done:
 FunctionEnd

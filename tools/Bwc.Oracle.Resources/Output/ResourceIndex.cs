@@ -5,8 +5,8 @@ using Bwc.Oracle.Resources.Native;
 
 namespace Bwc.Oracle.Resources.Output;
 
-// The tracked gpedit-resource-index.json. It is built only from ids, counts, resource type names and identifier-like
-// entry names. No field of the golden model that can hold Microsoft text (titles, menu text, strings, values) is read.
+// Tracked per-tool indexes are built only from ids, counts, resource type names and identifier-like entry names. No
+// field of the golden model that can hold Microsoft text (titles, menu text, strings, values) is read.
 
 internal sealed class IndexFile
 {
@@ -15,7 +15,7 @@ internal sealed class IndexFile
     public string Tool { get; set; } = "gpedit";
     public IndexDefinitions Definitions { get; set; } = new();
     public List<IndexModule> Modules { get; set; } = [];
-    public List<IndexWinFormsFile> WinForms { get; set; } = [];
+    public List<IndexWinFormsFile>? WinForms { get; set; }
 }
 
 internal sealed class IndexDefinitions
@@ -175,19 +175,26 @@ internal static partial class ResourceIndex
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();
 
-    public static IndexFile Build(GoldenFile golden, FormsFile forms)
+    public static IndexFile Build(GoldenFile golden, string tool)
     {
-        var index = new IndexFile();
+        var index = new IndexFile { Tool = tool };
         foreach (ModuleDump module in golden.Modules)
         {
             index.Modules.Add(BuildModule(module));
         }
 
+        return index;
+    }
+
+    /// Preserves gpedit's existing WinForms metadata without coupling the common resource index builder to forms.
+    public static void AddWinForms(IndexFile index, FormsFile forms)
+    {
+        var winForms = new List<IndexWinFormsFile>();
         foreach (ManagedResourceFile file in forms.ResourceFiles
                      .OrderBy(f => f.Assembly, StringComparer.Ordinal)
                      .ThenBy(f => f.Name, StringComparer.Ordinal))
         {
-            index.WinForms.Add(new IndexWinFormsFile
+            winForms.Add(new IndexWinFormsFile
             {
                 Assembly = file.Assembly,
                 Resource = file.Name,
@@ -197,7 +204,7 @@ internal static partial class ResourceIndex
                     .ToList(),
             });
         }
-        return index;
+        index.WinForms = winForms;
     }
 
     private static IndexModule BuildModule(ModuleDump module)

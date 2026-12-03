@@ -1,9 +1,10 @@
 using System.Diagnostics;
+using Bwc.Oracle.Capture.Mmc;
 
 namespace Bwc.Oracle.Capture.Gpedit.Session;
 
 // What a session body gets: the paths, a cancellation token that Ctrl+C sets, and the only way to start mmc.exe.
-internal sealed class GpeditContext
+internal sealed class GpeditContext : IMmcContext
 {
     private readonly Manifest manifest;
 
@@ -21,9 +22,13 @@ internal sealed class GpeditContext
 
     internal CancellationToken Token { get; }
 
+    CancellationToken IMmcContext.Token => Token;
+
     internal void Log(string message) => Console.WriteLine($"{Name}: {message}");
 
     internal void ThrowIfCancelled() => Token.ThrowIfCancellationRequested();
+
+    void IMmcContext.ThrowIfCancelled() => ThrowIfCancelled();
 
     // Starts mmc.exe with UseShellExecute false, so it inherits this process's elevation and no UAC prompt can appear. The process id and
     // start time go into the manifest on disk before this returns, so `gpedit restore` can close it after a crash.

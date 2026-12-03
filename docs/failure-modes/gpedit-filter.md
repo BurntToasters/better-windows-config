@@ -348,6 +348,11 @@ comments in two nodes decides it.
 - The newest sort is not the one saved (the third run reads the second run's choice).
 - A corrupt sort value in the settings file stops the window (the persistence tests cover the corrupt file as a whole).
 
+The common sort-stack reader skips null and malformed entries and keeps the original `columnId:Direction` values when saving;
+one bad entry must not stop the other sort keys from loading. An unresolved legacy caption path stays round-trippable until
+the gpedit model proves it is unique or ambiguous; losing it early could discard a valid old sort or apply an ambiguous sort
+to the wrong node.
+
 Check: `Gpedit_Sort_StateSavedAcrossRestart` (`first.descending`, `settingsFile`, `second.order`, `second.mark`,
 `second.header`, `second.changed`, `third.mark`, `third.rowsSorted`).
 

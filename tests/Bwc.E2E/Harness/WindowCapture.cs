@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Bwc.E2E.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Harness;
@@ -29,6 +30,7 @@ internal static class WindowCapture
     private const int GridPoints = 5;
     private const int GridInset = 8;
     private const uint GaRoot = 2;
+    private static readonly IntPtr PerMonitorV2 = new(-4);
     private const int SettleCopies = 5;
     private const double UnpaintedBlackShare = 0.40;
     private const string DumpEnvironmentVariable = "BWC_E2E_DUMP_JUDGED";
@@ -43,8 +45,8 @@ internal static class WindowCapture
     private static bool t_unsettled;
 
     /// <summary>
-    /// The window could not be seen unobscured by the app, so no pixel check can be judged. The test is
-    /// inconclusive, which is neither a pass nor a failure. The note names the foreign process that covered it.
+    /// The capture could not be verified, so no pixel check can be judged. The test is inconclusive, which is
+    /// neither a pass nor a failure. The note describes the obstruction or coordinate context problem.
     /// </summary>
     internal sealed class NotJudgedException : AssertInconclusiveException
     {
@@ -63,6 +65,7 @@ internal static class WindowCapture
 
     private static Bitmap CaptureWindowCore(IntPtr hwnd)
     {
+        EnsurePhysicalPixelContext();
         Rectangle area = WindowArea(hwnd);
         return CaptureAreaCore(area, ProcessIdOfWindow(hwnd), hwnd);
     }
@@ -98,6 +101,7 @@ internal static class WindowCapture
 
     private static Bitmap CaptureAreaCore(Rectangle area, uint processId, IntPtr reassertTarget)
     {
+        EnsurePhysicalPixelContext();
         if (area.Width <= 0 || area.Height <= 0)
         {
             throw new InvalidOperationException($"The capture area {area} has no size.");
@@ -168,6 +172,7 @@ internal static class WindowCapture
     /// </summary>
     private static Bitmap CopyVerified(Rectangle area, uint expected)
     {
+        EnsurePhysicalPixelContext();
         var bitmap = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb);
         using (Graphics graphics = Graphics.FromImage(bitmap))
         {
@@ -383,6 +388,7 @@ internal static class WindowCapture
     /// Reports the first foreign owner.</summary>
     private static bool Unobscured(Rectangle area, uint processId, out uint foreignPid, out string foreignName)
     {
+        EnsurePhysicalPixelContext();
         foreignPid = 0;
         foreignName = string.Empty;
         int left = area.Left + GridInset;
@@ -454,6 +460,36 @@ internal static class WindowCapture
         return new Rectangle(rect.Left, rect.Top, width, height);
     }
 
+    /// <summary>
+    /// Establishes the coordinate basis used by GetWindowRect, WindowFromPoint and CopyFromScreen on this thread.
+    /// In particular this runs before WindowArea reads the rectangle; a later switch cannot repair virtualized bounds.
+    /// </summary>
+    private static void EnsurePhysicalPixelContext()
+    {
+        try
+        {
+            ControlTestSupport.PrepareDpi();
+            IntPtr context = GetThreadDpiAwarenessContext();
+            if (context != IntPtr.Zero && AreDpiAwarenessContextsEqual(context, PerMonitorV2))
+            {
+                return;
+            }
+
+            throw PhysicalPixelContextFailure("the current thread did not enter PerMonitorV2");
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            throw PhysicalPixelContextFailure($"the Windows DPI API is unavailable ({ex.Message})");
+        }
+    }
+
+    private static NotJudgedException PhysicalPixelContextFailure(string detail)
+    {
+        string message = $"The physical-pixel capture context could not be verified because {detail}; no image was captured.";
+        E2EResults.Note("harness.capture.dpi", message);
+        return new NotJudgedException(message);
+    }
+
     private static NotJudgedException Foreign(Rectangle area, string foreignName)
     {
         E2EResults.Note(
@@ -468,5 +504,12 @@ internal static class WindowCapture
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetThreadDpiAwarenessContext();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AreDpiAwarenessContextsEqual(IntPtr dpiContextA, IntPtr dpiContextB);
 #pragma warning restore SYSLIB1054
 }

@@ -325,42 +325,75 @@ check("quality gate proof: missing, failed, or wrong-commit gates are refused", 
 });
 
 check("quality gate proof: quick+release-gate or full passes; plain quick, missing rid, or failed step refuses", () => {
-  const e2eStep = (name, rid) => ({ name, rid, pass: true, exitCode: 0, e2eResult: { exists: true, pass: true, failed: 0 } });
+  const cleanGit = () => ({
+    commit: HEAD,
+    dirty: false,
+    start: { commit: HEAD, clean: true },
+    end: { commit: HEAD, clean: true },
+  });
+  const e2eStep = (name, rid) => {
+    const flavor = name === "e2e-ship" ? "ship" : "e2e";
+    return {
+      name,
+      rid,
+      pass: true,
+      exitCode: 0,
+      e2eResult: {
+        path: `artifacts/e2e/result-${rid}-${flavor}.json`,
+        exists: true,
+        pass: true,
+        passed: 4,
+        failed: 0,
+        total: 4,
+        error: null,
+      },
+    };
+  };
   const rids = ["win-arm64", "win-x64"];
   const releaseStep = (pass) => ({ name: "test-policy-release-gate", rid: null, pass, exitCode: pass ? 0 : 1, e2eResult: null });
 
-  const plainQuick = qualityGateProof({ pass: true, quick: true, git: { commit: HEAD }, steps: [] }, HEAD);
+  const plainQuick = qualityGateProof({ pass: true, quick: true, git: cleanGit(), steps: [] }, HEAD);
   assertEqual(plainQuick.ok, false, "plain quick refused");
   assertEqual(plainQuick.reason, "gate-release-step-not-run", "plain quick reason");
 
-  const missingQuick = qualityGateProof({ pass: true, git: { commit: HEAD }, steps: [releaseStep(true)] }, HEAD);
+  const missingQuick = qualityGateProof({ pass: true, git: cleanGit(), steps: [releaseStep(true)] }, HEAD);
   assertEqual(missingQuick.reason, "gate-quick", "missing quick boolean");
 
-  const quickRelease = qualityGateProof({ pass: true, quick: true, git: { commit: HEAD }, steps: [releaseStep(true)] }, HEAD);
+  const quickRelease = qualityGateProof({ pass: true, quick: true, git: cleanGit(), steps: [releaseStep(true)] }, HEAD);
   assertEqual(quickRelease.ok, true, "quick+release-gate ok");
   assertEqual(quickRelease.record.mode, "quick", "quick mode");
   assertEqual(quickRelease.record.e2e, "skipped", "quick e2e");
   assertEqual(quickRelease.record.rids, rids, "quick rids");
+  const missingEnd = cleanGit();
+  delete missingEnd.end;
+  assertEqual(
+    qualityGateProof({ pass: true, quick: true, git: missingEnd, steps: [releaseStep(true)] }, HEAD).reason,
+    "gate-dirty-tree",
+    "missing end source identity",
+  );
 
   const oneRid = qualityGateProof(
-    { pass: true, quick: false, git: { commit: HEAD }, rids: [{ rid: "win-x64", status: "pass" }], steps: [] },
+    { pass: true, quick: false, git: cleanGit(), rids: [{ rid: "win-x64", status: "pass" }], steps: [] },
     HEAD,
   );
   assertEqual(oneRid.reason, "gate-rid-missing", "one rid");
   const gateOf = (last) => ({
     pass: true,
     quick: false,
-    git: { commit: HEAD },
+    git: cleanGit(),
     rids: rids.map((rid) => ({ rid, status: "pass" })),
     steps: [...rids.flatMap((rid) => [e2eStep("e2e-ship", rid), e2eStep("e2e-flavor", rid)]), ...last],
   });
+  const changedSource = gateOf([releaseStep(true)]);
+  changedSource.git.end.commit = "f".repeat(40);
+  assertEqual(qualityGateProof(changedSource, HEAD).reason, "gate-commit-mismatch", "source changed during run");
   assertEqual(qualityGateProof(gateOf([releaseStep(false)]), HEAD).reason, "gate-failed", "release gate step failed after the rids passed");
   assertEqual(qualityGateProof(gateOf([]), HEAD).reason, "gate-release-step-not-run", "release gate step did not run");
   const full = qualityGateProof(
     {
       pass: true,
       quick: false,
-      git: { commit: HEAD },
+      git: cleanGit(),
       rids: rids.map((rid) => ({ rid, status: "pass" })),
       steps: [...rids.flatMap((rid) => [e2eStep("e2e-ship", rid), e2eStep("e2e-flavor", rid)]), releaseStep(true)],
     },

@@ -18,7 +18,7 @@ public enum ClassicControlKind
     /// <summary>Check box with a mnemonic.</summary>
     CheckBox,
 
-    /// <summary>Radio button with a mnemonic. Buttons in one dialog form one group.</summary>
+    /// <summary>Radio button with a mnemonic. Buttons in one control surface form one group.</summary>
     RadioButton,
 
     /// <summary>Etched frame with a caption. Never a tab stop.</summary>
@@ -51,6 +51,27 @@ public enum ClassicControlKind
     /// is its accessible name.
     /// </summary>
     EditableGrid,
+
+    /// <summary>A masked password edit whose plaintext is not exposed through UI Automation.</summary>
+    PasswordEdit,
+
+    /// <summary>A classic tree hosted by <see cref="Bwc.UI.Tree.DenseTree"/>.</summary>
+    Tree,
+
+    /// <summary>A progress indicator with a range and optional indeterminate state.</summary>
+    ProgressBar,
+
+    /// <summary>A named system stock icon.</summary>
+    Icon,
+}
+
+/// <summary>The system stock icon used by a classic <see cref="ClassicControlKind.Icon"/>.</summary>
+public enum ClassicIconKind
+{
+    Information,
+    Warning,
+    Error,
+    Question,
 }
 
 /// <summary>
@@ -81,8 +102,14 @@ public sealed record ClassicControlDefinition(
     /// <summary>True for a read-only edit (ES_READONLY).</summary>
     public bool ReadOnly { get; init; }
 
+    /// <summary>True for a native edit without the WS_BORDER frame.</summary>
+    public bool Borderless { get; init; }
+
     /// <summary>True for a multi-line edit (ES_MULTILINE). Enter inserts a line break.</summary>
     public bool Multiline { get; init; }
+
+    /// <summary>True when a label wraps its text within the template rectangle.</summary>
+    public bool WrapText { get; init; }
 
     /// <summary>True for the default push button (BS_DEFPUSHBUTTON). Enter invokes it.</summary>
     public bool IsDefault { get; init; }
@@ -122,6 +149,21 @@ public sealed record ClassicControlDefinition(
 
     /// <summary>Unsigned change of one Up, Down, or button press for a policy number spinner. Positive.</summary>
     public ulong? UnsignedStep { get; init; }
+
+    /// <summary>Lower bound of a <see cref="ClassicControlKind.ProgressBar"/>.</summary>
+    public double ProgressMinimum { get; init; }
+
+    /// <summary>Upper bound of a <see cref="ClassicControlKind.ProgressBar"/>.</summary>
+    public double ProgressMaximum { get; init; } = 100;
+
+    /// <summary>Current value of a <see cref="ClassicControlKind.ProgressBar"/>.</summary>
+    public double ProgressValue { get; init; }
+
+    /// <summary>True when a <see cref="ClassicControlKind.ProgressBar"/> has no known completion estimate.</summary>
+    public bool ProgressIsIndeterminate { get; init; }
+
+    /// <summary>The stock icon shown by a <see cref="ClassicControlKind.Icon"/>.</summary>
+    public ClassicIconKind IconKind { get; init; } = ClassicIconKind.Information;
 }
 
 /// <summary>

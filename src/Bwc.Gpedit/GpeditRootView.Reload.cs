@@ -105,7 +105,7 @@ public sealed partial class GpeditRootView
             return;
         }
 
-        if (_modalBusy)
+        if (_modalSlot.IsReserved)
         {
             _reloadPending = true;
             UpdateReadout();
@@ -172,7 +172,7 @@ public sealed partial class GpeditRootView
         }
 
         _loadInFlight = false;
-        if (_modalBusy)
+        if (_modalSlot.IsReserved)
         {
             _reloadPending = true;
             StateChanged();
@@ -255,8 +255,8 @@ public sealed partial class GpeditRootView
 
         RowKey? row = CaptureSelectedRow();
         bool listFocused = Shell.FocusedPane == ConsolePane.Result;
-        List<List<GpeditNodeIdentity>> historyIdentities = _history.Select(GpeditTreeSource.IdentitiesOf).ToList();
-        int oldIndex = _historyIndex;
+        List<List<GpeditNodeIdentity>> historyIdentities = _history.Entries.Select(GpeditTreeSource.IdentitiesOf).ToList();
+        int oldIndex = _history.Index;
 
         if (reloaded)
         {
@@ -284,20 +284,15 @@ public sealed partial class GpeditRootView
             UpdateTemplateNotice(model);
         }
 
-        TreeNode current;
-        bool exact;
-        _navigating = true;
-        try
+        TreeNode current = source.Root;
+        bool exact = false;
+        _history.RunWithoutRecording(() =>
         {
             Shell.TreeContent.SetRoots([source.Root]);
             TreeNode? found = source.Resolve(selectedIdentities, model, out int matched);
             exact = found is not null && matched == selectedIdentities.Count;
             current = SelectNearest(found, source.Root);
-        }
-        finally
-        {
-            _navigating = false;
-        }
+        });
 
         RemapHistory(source, model, historyIdentities, oldIndex, current);
         if (exact && row is { } key)
@@ -516,15 +511,6 @@ public sealed partial class GpeditRootView
             newIndex = mapped.Count - 1;
         }
 
-        if (mapped.Count > HistoryLimit)
-        {
-            int excess = mapped.Count - HistoryLimit;
-            mapped.RemoveRange(0, excess);
-            newIndex = Math.Max(0, newIndex - excess);
-        }
-
-        _history.Clear();
-        _history.AddRange(mapped);
-        _historyIndex = newIndex;
+        _history.Replace(mapped, newIndex);
     }
 }

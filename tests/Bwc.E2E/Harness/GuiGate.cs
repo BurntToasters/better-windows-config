@@ -37,8 +37,9 @@ public sealed class GuiGate
         _resultsStarted = true;
         _runStartedUtc = DateTime.UtcNow;
 
-        // Before any test can run: the hash of the real Local Group Policy folder (read only, never throws).
+        // Before any test can run: read-only baselines of the real GPO folder and SCM configuration.
         GpoGuard.Begin();
+        ScmGuard.Begin();
 
         _sandbox = new SandboxRegistry(_config);
         try
@@ -56,7 +57,11 @@ public sealed class GuiGate
 
     /// <summary>Starts the clock of one test. The matching stop is in <see cref="RecordTestOutcome"/>.</summary>
     [GlobalTestInitialize]
-    public static void StartTestClock(TestContext testContext) => E2ETimings.Current.TestStarted(testContext);
+    public static void StartTestClock(TestContext testContext)
+    {
+        ControlTestSupport.PrepareDpi();
+        E2ETimings.Current.TestStarted(testContext);
+    }
 
     /// <summary>
     /// Runs after every test method. It records one outcome check per test, so the artifact fails when dotnet
@@ -66,6 +71,8 @@ public sealed class GuiGate
     [GlobalTestCleanup]
     public static void RecordTestOutcome(TestContext testContext)
     {
+        // A failed check can capture a screenshot here, on the cleanup thread.
+        ControlTestSupport.PrepareDpi();
         E2ETimings.Current.TestFinished(testContext);
         string className = testContext.FullyQualifiedTestClassName ?? "UnknownClass";
         string id = $"test.{className[(className.LastIndexOf('.') + 1)..]}.{testContext.TestName}.outcome";
@@ -108,6 +115,7 @@ public sealed class GuiGate
         {
             // After the last test and before the artifact is written (never throws).
             GpoGuard.Finish();
+            ScmGuard.Finish();
         }
 
         try

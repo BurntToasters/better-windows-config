@@ -17,6 +17,7 @@ import {
   publishFolderName,
 } from "./flavor-metadata.js";
 import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
+import { sameCleanSourceState } from "./lib/release-policy.js";
 
 const SCRIPT = "scripts/test-all.js";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -64,12 +65,12 @@ artifacts/gate/logs/<NN>-<step-name>.log; logs from earlier runs are removed fir
 The default RID comes from process.arch, never PROCESSOR_ARCHITECTURE.
 
 Steps: sync-version, sync-version-selftest, registry-writer, registry-writer-selftest, policy-writer,
-policy-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings, tracked-paths-selftest,
+policy-writer-selftest, scm-writer, scm-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings, tracked-paths-selftest,
 tracked-paths, oracle-json-selftest, oracle-json, e2e-timing-selftest, changelog-version, comment-lint, release-selftest,
 release-flow-selftest,
 release-assets-selftest, embed-key-selftest, signing-selftest, build-arm64, build-x64,
 test-core, test-gpo, test-policy, test-registry-e2e, test-registry-shipping, test-update,
-test-update-e2e.
+test-update-e2e, test-scm, test-scm-e2e.
 policy-writer is the static guard for the local group policy writer
 (scripts/check-policy-writer.js). The -selftest steps run the --self-test of the
 writer guards, the em dash validator, and scripts/check-tracked-paths.js, so a guard that
@@ -246,6 +247,8 @@ function sharedSteps(testPlatform) {
     nodeStep("registry-writer-selftest", "scripts/check-registry-writer.js", ["--self-test"]),
     nodeStep("policy-writer", "scripts/check-policy-writer.js", []),
     nodeStep("policy-writer-selftest", "scripts/check-policy-writer.js", ["--self-test"]),
+    nodeStep("scm-writer", "scripts/check-scm-writer.js", []),
+    nodeStep("scm-writer-selftest", "scripts/check-scm-writer.js", ["--self-test"]),
     // Walk the working tree, not only git-tracked files, so new files are checked before commit.
     nodeStep("no-em-dash", "scripts/validate-no-em-dash.js", ["--root", ROOT]),
     nodeStep("no-em-dash-selftest", "scripts/validate-no-em-dash.js", ["--self-test"]),
@@ -371,6 +374,33 @@ function sharedSteps(testPlatform) {
         NORMAL_TEST_FILTER,
       ]),
       project: "tests/Bwc.Update.Tests/Bwc.Update.Tests.csproj",
+    },
+    {
+      ...dotnetStep("test-scm", [
+        "test",
+        "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj",
+        "-c",
+        "Release",
+        `-p:Platform=${testPlatform}`,
+        "--nologo",
+        "--filter",
+        NORMAL_TEST_FILTER,
+      ]),
+      project: "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj",
+    },
+    {
+      ...dotnetStep("test-scm-e2e", [
+        "test",
+        "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj",
+        "-c",
+        "Release",
+        `-p:Platform=${testPlatform}`,
+        "-p:BwcFlavor=E2E",
+        "--nologo",
+        "--filter",
+        NORMAL_TEST_FILTER,
+      ]),
+      project: "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj",
     },
   ].map((step) => ({ ...step, rid: null }));
 }
@@ -898,7 +928,7 @@ function main(argv = process.argv.slice(2)) {
   const elevation = elevationState();
   const needDeelevate =
     process.platform === "win32" && (!elevation.known || elevation.elevated);
-  const git = collectGitState();
+  const gitStart = collectGitState();
   const environment = collectEnvironment(elevation);
   const results = [];
   let pass = true;
@@ -931,6 +961,28 @@ function main(argv = process.argv.slice(2)) {
       break;
     }
   }
+
+  const gitEnd = collectGitState();
+  const sourceStart = {
+    commit: gitStart.commit,
+    clean: gitStart.dirty === null ? null : gitStart.dirty === false,
+  };
+  const sourceEnd = {
+    commit: gitEnd.commit,
+    clean: gitEnd.dirty === null ? null : gitEnd.dirty === false,
+  };
+  const git = {
+    ...gitStart,
+    start: sourceStart,
+    end: sourceEnd,
+    sourceStable: sameCleanSourceState(sourceStart, sourceEnd),
+    endDetails: {
+      branch: gitEnd.branch,
+      dirty: gitEnd.dirty,
+      dirtyPaths: gitEnd.dirtyPaths,
+      error: gitEnd.error,
+    },
+  };
 
   const durationMs = Date.now() - startedMs;
   const artifact = {

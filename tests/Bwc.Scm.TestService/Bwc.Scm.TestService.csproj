@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Bwc.Scm.TestService</RootNamespace>
+    <AssemblyName>BwcScmTestService</AssemblyName>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'x64'">win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!--
+    Publish the SCM fixture as a single executable beside the source tree's explicit E2E artifacts.
+    Both copies are self-contained so the LocalService fixture does not resolve a runtime from a
+    user-writable location during service startup.
+  -->
+  <Target Name="BwcPublishStandIns" AfterTargets="Build" Condition="'$(BwcStandInInner)' != 'true'">
+    <PropertyGroup>
+      <BwcStandInOut>$(MSBuildProjectDirectory)\..\..\artifacts\e2e\scm-test-service</BwcStandInOut>
+    </PropertyGroup>
+    <MSBuild
+      Projects="$(MSBuildProjectFullPath)"
+      Targets="Publish"
+      Properties="BwcStandInInner=true;Platform=x64;RuntimeIdentifier=win-x64;PublishSingleFile=true;SelfContained=true;PublishDir=$(BwcStandInOut)\win-x64\" />
+    <MSBuild
+      Projects="$(MSBuildProjectFullPath)"
+      Targets="Publish"
+      Properties="BwcStandInInner=true;Platform=ARM64;RuntimeIdentifier=win-arm64;PublishSingleFile=true;SelfContained=true;PublishDir=$(BwcStandInOut)\win-arm64\" />
+  </Target>
+</Project>

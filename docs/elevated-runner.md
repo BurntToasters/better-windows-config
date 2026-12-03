@@ -64,8 +64,9 @@ When the task runs, `run-elevated.ps1` does only this:
    editor from that folder;
 5. runs `node scripts/test-e2e.js --rid <rid> --flavor e2e --filter "TestCategory=Elevated"` from
    that repo, and nothing else;
-6. disables the scheduled task "BWC Elevated E2E", on every path including a refused run, and
-   records `taskDisabled=yes` (or `no`) in `last-run.txt`;
+6. disables the scheduled task "BWC Elevated E2E", on every path including startup errors when
+   possible, and records `taskDisabled=yes` (or `no`) in `last-run.txt`. If disabling fails, a
+   passing test is finalized as `fail`;
 7. writes its log to `%ProgramData%\BwcElevatedRunner\logs\<runId>.log` and its state to
    `%ProgramData%\BwcElevatedRunner\last-run.txt`, then exits.
 
@@ -80,7 +81,7 @@ When the task runs, `run-elevated.ps1` does only this:
 4. starts the task with `schtasks /Run /TN "BWC Elevated E2E"`, polls the task state and
    `last-run.txt`, and stops after 60 minutes. The task disables itself before it writes its final
    record, so a stop is followed by a 60 second wait for that record before the run counts as
-   NOT RUN;
+   NOT RUN. A `pass` record is accepted only when `taskDisabled=yes`; missing or `no` is a failure;
 5. prints the result and the artifact summary from `artifacts/e2e/result-<rid>-e2e.json`.
 
 ## Commands
@@ -134,7 +135,7 @@ only Administrators and SYSTEM can write it, so only an elevated install can cre
 
 | Exit | Meaning |
 |---|---|
-| 0 | Every Elevated test passed. |
+| 0 | At least one selected test passed, all recorded checks passed, and the task disabled itself. See `testRun.skipped` for prerequisites that prevented individual tests from running. |
 | 1 | An Elevated test failed, or the task stopped without a final result. |
 | 2 | Not set up, or the runner refused before any test ran. The message says what to do. |
 | 3 | NOT RUN. The task did not start or timed out, or no Elevated test ran. |
@@ -144,12 +145,11 @@ run from a normal shell exits 3 with NOT RUN.
 
 ## Which tests are Elevated
 
-Tests tagged `[TestCategory("Elevated")]` are the only ones the runner runs. Each one reports Inconclusive
-(not run) unless its process is elevated and holds the privileges it needs, so a normal run never shows
-them as passed.
+The runner selects tests tagged `[TestCategory("Elevated")]`. Its preflight checks elevation before starting the test host. Individual tests also check the privileges and fixtures they require.
 
 The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`:
 
+- `Services/RealScmContractTests.cs` runs four shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for four passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
 - `Permissions/PermissionsTests.cs`: `Permissions_ElevatedAddAndRemoveAudit` (adds and removes an audit entry on
   a sandbox key; SeSecurityPrivilege) and `Permissions_ElevatedOwnerToAdministratorsAndBack` (owner to
   Administrators and back; SeRestorePrivilege and SeTakeOwnershipPrivilege).
@@ -173,8 +173,8 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
   - `InstallerMachine_LaunchHubStartsAtMediumIntegrity`: `--launch-hub` from the elevated test starts the (stand-in)
     Hub at medium integrity through the desktop shell.
   - `InstallerMachine_CloseRunningClosesElevatedRegedit`: `--close-running` closes an elevated Registry Editor of the
-    test install (the shortcut checks of the other tests read all three product shortcuts, including the Local Group
-    Policy Editor, with their AUMIDs), and the helper's token shows SeDebugPrivilege enabled while it scans.
+    test install (the shortcut checks of the other tests read all four product shortcuts and their AUMIDs),
+    and the helper's token shows SeDebugPrivilege enabled while it scans.
   - `InstallerMachine_UninstallThroughTheUninstallString`: the QuietUninstallString (in place, `_?=`) removes the key,
     shortcuts, files, and `.upd`. Only `Uninstall.exe` may be left, queued for the restart.
   - `InstallerMachine_DowngradeIsRefusedAndSameVersionRepairs`: A over B is refused with no change, and B over B

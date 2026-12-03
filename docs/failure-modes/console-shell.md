@@ -2,7 +2,7 @@
 
 Scope: piece U2a of release 0.2.0. `ConsoleShell` in `src/Bwc.UI/Console/Shell/`: the MMC 3.0 user-mode frame (menu bar,
 standard toolbar, console tree, vertical splitter, result pane slot, status bar) that the Local Group Policy Editor hosts
-and Local Security Policy (0.3.0) reuses. The frame knows nothing about policies: the caller supplies the menu table,
+and Local Security Policy (0.4.0) reuses. The frame knows nothing about policies: the caller supplies the menu table,
 the tree nodes, the result content, the toolbar enable states and the status text. The result list, the description pane,
 Customize View, Export List and Favorites are later pieces (U2b to U3b) and are not covered here.
 

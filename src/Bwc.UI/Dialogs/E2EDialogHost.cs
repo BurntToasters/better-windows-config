@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Bwc.Core;
+using Bwc.UI.Tree;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -79,7 +80,7 @@ internal static class E2EDialogHost
         timer.Tick -= OnTick;
         try
         {
-            HostDialog dialog = Create(_scenario);
+            ClassicDialog dialog = Create(_scenario);
             dialog.ShowAsync(owner).Forget("E2E host dialog");
         }
         catch (Exception ex)
@@ -88,7 +89,7 @@ internal static class E2EDialogHost
         }
     }
 
-    private static HostDialog Create(string scenario) => scenario switch
+    private static ClassicDialog Create(string scenario) => scenario switch
     {
         "fixed" => new FixedDialog(),
         "resize" => new ResizableDialog(),
@@ -98,6 +99,10 @@ internal static class E2EDialogHost
         "unsigned-spinner" => new UnsignedSpinnerDialog(),
         "grid2" => new GridDialog(["Value name", "Value"], [["alpha", "1"], ["beta", "2"]]),
         "grid1" => new GridDialog(["Value"], []),
+        "kinds" => new ControlKindsDialog(),
+        "sheet" => new SheetDialog(CreateSheetDefinition()),
+        "sheet-duplicate-id" => new SheetDialog(CreateSheetDefinition(duplicatePageAutomationId: true)),
+        "sheet-mnemonic-collision" => new SheetDialog(CreateSheetDefinition(frameMnemonicCollision: true)),
         _ => throw new ArgumentException("Unknown dialog host scenario '" + scenario + "'."),
     };
 
@@ -188,6 +193,67 @@ internal static class E2EDialogHost
         Button(1, "DialogPrimary", "OK", x, y, isDefault: true),
         Button(2, "DialogSecondary", "Cancel", x + 55, y),
     ];
+
+    private static ClassicPropertySheetDefinition CreateSheetDefinition(
+        bool duplicatePageAutomationId = false,
+        bool frameMnemonicCollision = false)
+    {
+        string cancelText = frameMnemonicCollision ? "&Cancel" : "Cancel";
+        ClassicDialogDefinition frame = new(
+            "E2E Property Sheet",
+            "E2E host",
+            260,
+            175,
+            [
+                Button(1, "SheetOk", "OK", 95, 151, isDefault: true),
+                Button(2, "SheetCancel", cancelText, 150, 151),
+                new(ClassicControlKind.Button, ClassicPropertySheet.ApplyButtonId, "SheetApply", "Apply", 205, 151, 50, 14)
+                {
+                    TabStop = true,
+                    Disabled = true,
+                },
+            ]);
+
+        ClassicDialogDefinition firstPage = CreateSheetPage("PageOne", "&Value:", "&Alpha", "&Beta");
+        ClassicDialogDefinition secondPage = CreateSheetPage(
+            "PageTwo",
+            frameMnemonicCollision ? "&Color:" : "&Volume:",
+            "&Gamma",
+            "&Delta",
+            duplicatePageAutomationId ? "PageOneEdit" : null);
+
+        return new ClassicPropertySheetDefinition(
+            frame,
+            [
+                new("First", firstPage, 7, 25),
+                new("Second", secondPage, 7, 25),
+            ]);
+    }
+
+    private static ClassicDialogDefinition CreateSheetPage(
+        string prefix,
+        string label,
+        string radioA,
+        string radioB,
+        string? editAutomationId = null) =>
+        new(
+            prefix,
+            "E2E host page",
+            246,
+            112,
+            [
+                Label(prefix + "Label", label, 7, 7, 45, 8),
+                Edit(editAutomationId ?? prefix + "Edit", 55, 5, 170, 13),
+                new(ClassicControlKind.RadioButton, 1400, prefix + "RadioA", radioA, 7, 27, 75, 10)
+                {
+                    TabStop = true,
+                    Checked = true,
+                },
+                new(ClassicControlKind.RadioButton, 1401, prefix + "RadioB", radioB, 7, 43, 75, 10)
+                {
+                    TabStop = true,
+                },
+            ]);
 
     /// <summary>The dialog base of the host: Enter and Escape through the template, a report when it closes.</summary>
     private abstract class HostDialog : ClassicDialog
@@ -459,6 +525,95 @@ internal static class E2EDialogHost
             report["columns"] = grid.ColumnCount;
             report["rowCount"] = grid.RowCount;
             report["rows"] = grid.Rows;
+        }
+    }
+
+    /// <summary>The four new classic control kinds and their automation names and values.</summary>
+    private sealed class ControlKindsDialog : HostDialog
+    {
+        internal ControlKindsDialog()
+            : base(new ClassicDialogDefinition(
+                "E2E Control Kinds",
+                "E2E host",
+                240,
+                160,
+                [
+                    new(ClassicControlKind.PasswordEdit, 1300, "KindsPassword", "Password", 7, 7, 130, 14) { TabStop = true },
+                    new(ClassicControlKind.Tree, 1301, "KindsTree", "Computer tree", 7, 27, 150, 80) { TabStop = true },
+                    new(ClassicControlKind.ProgressBar, 1302, "KindsProgress", "Transfer progress", 7, 111, 150, 12)
+                    {
+                        ProgressMinimum = 0,
+                        ProgressMaximum = 100,
+                        ProgressValue = 37.5,
+                    },
+                    new(ClassicControlKind.Icon, 1303, "KindsIcon", "Warning", 175, 106, 32, 32)
+                    {
+                        IconKind = ClassicIconKind.Warning,
+                    },
+                    .. OkCancel(128, 137),
+                ]))
+        {
+            RequireControl<PasswordBox>("KindsPassword").Password = "e2e-password";
+            var computer = new TreeNode("Computer");
+            computer.AddChild(new TreeNode("System"));
+            RequireControl<DenseTree>("KindsTree").SetRoots([computer]);
+        }
+
+        protected override void Describe(Dictionary<string, object?> report)
+        {
+            report["passwordPresent"] = RequireControl<PasswordBox>("KindsPassword").Password.Length > 0;
+            report["treeRoot"] = RequireControl<DenseTree>("KindsTree").Roots.FirstOrDefault()?.Name;
+            report["progressValue"] = RequireControl<ProgressBar>("KindsProgress").Value;
+            ClassicIconControl icon = RequireControl<ClassicIconControl>("KindsIcon");
+            report["iconVisible"] = icon.ActualWidth > 0 && icon.ActualHeight > 0;
+        }
+    }
+
+    /// <summary>The shared property sheet surface, with reports for its frame and page hooks.</summary>
+    private sealed class SheetDialog : ClassicPropertySheet
+    {
+        private readonly List<int> _appliedPages = [];
+        private int _cancelCount;
+        private int _okCount;
+
+        internal SheetDialog(ClassicPropertySheetDefinition definition)
+            : base(definition)
+        {
+            RequireControl<TextBox>("PageOneEdit").TextChanged += (_, _) => SetPageDirty(0);
+            RequireControl<TextBox>("PageTwoEdit").TextChanged += (_, _) => SetPageDirty(1);
+            Closed += OnSheetClosed;
+        }
+
+        protected override bool OnApplyPage(int pageIndex)
+        {
+            _appliedPages.Add(pageIndex);
+            return true;
+        }
+
+        protected override bool OnOk()
+        {
+            _okCount++;
+            return true;
+        }
+
+        protected override bool OnCancel()
+        {
+            _cancelCount++;
+            return true;
+        }
+
+        private void OnSheetClosed(object sender, WindowEventArgs args)
+        {
+            WriteReport(new Dictionary<string, object?>
+            {
+                ["scenario"] = _scenario,
+                ["state"] = "closed",
+                ["accepted"] = Accepted,
+                ["activePage"] = ActivePageIndex,
+                ["cancelCount"] = _cancelCount,
+                ["okCount"] = _okCount,
+                ["appliedPages"] = _appliedPages.ToArray(),
+            });
         }
     }
 }

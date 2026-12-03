@@ -1154,3 +1154,22 @@ it. The self test checks that the handle is dropped and the menu items are kept.
 
 The other changes of that rerun are expected (section 40): at All Settings the old route returned no toolbars and the main window at a
 different place than at every other node. The new route gives the same toolbars and the same window place as the other nodes.
+
+## 47. A shared MMC attach loses cancellation or enters a gpedit-only path
+
+Evidence: the generic MMC UI driver is reused by another console, whose session has no gpedit paths, manifest, or policy file snapshot. If attach
+requires a `GpeditContext`, the reuse cannot compile; if the driver silently casts its context, a later property or policy operation fails far
+from the misuse. If UI waits use a context without checking its cancellation token, cancellation can leave a read blocked for its full timeout.
+
+What the driver does: attach accepts `IMmcContext`, whose only contract is cancellation. The shared attach and UI-read paths poll it as before.
+Starting gpedit, its manifest registration, policy snapshots and policy operations stay on `GpeditContext`; asking the gpedit-only context
+accessor on another console throws a precise `InvalidOperationException` before reading gpedit state.
+
+What can go wrong and the guard of each:
+
+- A gpedit start accidentally uses a non-gpedit context. `Start` still accepts only `GpeditContext`, so the path and manifest are available
+  before mmc starts.
+- A service context reaches a gpedit policy-only path. The guarded accessor names the required context instead of an unchecked cast producing
+  an unhelpful `InvalidCastException`.
+- A cancellation arrives while waiting for the main window, tree, or stable list. The wait checks the shared token and throws cancellation;
+  no operation result is reported as a successful read.

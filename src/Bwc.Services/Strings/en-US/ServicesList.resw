@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ServicesNameColumn" xml:space="preserve"><value>Name</value></data>
+  <data name="ServicesDescriptionColumn" xml:space="preserve"><value>Description</value></data>
+  <data name="ServicesStatusColumn" xml:space="preserve"><value>Status</value></data>
+  <data name="ServicesStartupColumn" xml:space="preserve"><value>Startup Type</value></data>
+  <data name="ServicesLogOnColumn" xml:space="preserve"><value>Log On As</value></data>
+  <data name="ServicesDescriptionLabel" xml:space="preserve"><value>Description</value></data>
+  <data name="ServicesStateLabel" xml:space="preserve"><value>Status</value></data>
+  <data name="ServicesStartupLabel" xml:space="preserve"><value>Startup Type</value></data>
+  <data name="ServicesAccountLabel" xml:space="preserve"><value>Log On As</value></data>
+  <data name="ServicesReadUnavailable" xml:space="preserve"><value>Service details are unavailable. Error {0}: {1}</value></data>
+  <data name="ServicesReadFailed" xml:space="preserve"><value>Service details could not be read.</value></data>
+  <data name="ServicesLoading" xml:space="preserve"><value>Reading services...</value></data>
+  <data name="ServicesCount" xml:space="preserve"><value>{0} services</value></data>
+  <data name="ServicesEnumerationFailedStatus" xml:space="preserve"><value>Services could not be refreshed</value></data>
+  <data name="ServicesDelayedStart" xml:space="preserve"><value>Delayed Start</value></data>
+  <data name="ServicesStateUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="ServicesStateStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="ServicesStateStartPending" xml:space="preserve"><value>Start Pending</value></data>
+  <data name="ServicesStateStopPending" xml:space="preserve"><value>Stop Pending</value></data>
+  <data name="ServicesStateRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="ServicesStateContinuePending" xml:space="preserve"><value>Continue Pending</value></data>
+  <data name="ServicesStatePausePending" xml:space="preserve"><value>Pause Pending</value></data>
+  <data name="ServicesStatePaused" xml:space="preserve"><value>Paused</value></data>
+  <data name="ServicesStartModeUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="ServicesStartModeBoot" xml:space="preserve"><value>Boot</value></data>
+  <data name="ServicesStartModeSystem" xml:space="preserve"><value>System</value></data>
+  <data name="ServicesStartModeAutomatic" xml:space="preserve"><value>Automatic</value></data>
+  <data name="ServicesStartModeManual" xml:space="preserve"><value>Manual</value></data>
+  <data name="ServicesStartModeDisabled" xml:space="preserve"><value>Disabled</value></data>
+</root>

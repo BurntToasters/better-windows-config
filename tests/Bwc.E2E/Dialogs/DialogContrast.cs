@@ -41,6 +41,12 @@ internal static class DialogContrast
     /// <summary>The dialog face the palette paints: the dark face, or the system 3D face on the light palette.</summary>
     internal static Color FaceFor(bool dark) => dark ? DarkFace : SystemFace();
 
+    /// <summary>The window-fill color used by the selected test palette.</summary>
+    internal static Color WindowFor(bool dark) => dark ? DarkWindow : SystemWindow();
+
+    /// <summary>The persistent edge color used by the selected test palette.</summary>
+    internal static Color ShadowFor(bool dark) => dark ? DarkShadow : SystemShadow();
+
     /// <summary>The face for a run with no theme override, which follows the Windows app mode.</summary>
     internal static Color FaceForSystem() => FaceFor(AppsUseDarkTheme());
 
@@ -50,7 +56,13 @@ internal static class DialogContrast
     /// The capture is a verified, settled screen copy of the dialog (see <see cref="WindowCapture"/>), so a window that
     /// covers the dialog makes the check not judged instead of changing the sample, and nothing is raised or activated for it.
     /// </summary>
-    internal static void Check(string checkId, AutomationElement window, IntPtr hwnd, Color expectedFace, Color? expectedWindow = null)
+    internal static void Check(
+        string checkId,
+        AutomationElement window,
+        IntPtr hwnd,
+        Color expectedFace,
+        Color? expectedWindow = null,
+        IReadOnlyList<string>? faceExclusionAutomationIds = null)
     {
         if (!GetClientRect(hwnd, out Win32.NativeRect client) || client.Right <= 0 || client.Bottom <= 0)
         {
@@ -83,30 +95,31 @@ internal static class DialogContrast
         }
 
         List<Rectangle> edits = EditRectangles(window, origin, width, height);
-        CheckFace(checkId, pixels, width, height, expectedFace, edits);
+        List<Rectangle> faceExclusions = [.. edits, .. ControlRectangles(window, origin, width, height, faceExclusionAutomationIds)];
+        CheckFace(checkId, pixels, width, height, expectedFace, faceExclusions);
         CheckEdits(checkId, pixels, width, edits, expectedFace, expectedWindow);
         CheckText(checkId, window, pixels, width, height, origin, GetDpiForWindow(hwnd));
     }
 
     /// <summary>
-    /// The face is the most common color outside the edit boxes. An edit box is painted in the palette window
-    /// color, so it is checked on its own in <see cref="CheckEdits"/>.
+    /// The face is the most common color outside edit boxes and any caller-specified controls excluded from the face
+    /// histogram. Edit boxes and excluded controls are checked separately.
     /// </summary>
-    private static void CheckFace(string checkId, int[] pixels, int width, int height, Color expectedFace, List<Rectangle> edits)
+    private static void CheckFace(string checkId, int[] pixels, int width, int height, Color expectedFace, List<Rectangle> faceExclusions)
     {
-        int dominant = MostCommonOutside(pixels, width, height, edits);
+        int dominant = MostCommonOutside(pixels, width, height, faceExclusions);
         Color actual = FromRgb(dominant);
         bool matches = Within(actual, expectedFace, FaceTolerance);
         E2EResults.Record(
             checkId + ".background",
             matches,
-            $"Most common client color outside the edit boxes is {Hex(actual)}, expected the palette face {Hex(expectedFace)} within {FaceTolerance} per channel.");
+            $"Most common client color outside excluded controls is {Hex(actual)}, expected the palette face {Hex(expectedFace)} within {FaceTolerance} per channel.");
     }
 
     /// <summary>Each edit box must be painted in the palette window color (COLOR_WINDOW on the light palette).</summary>
     private static void CheckEdits(string checkId, int[] pixels, int width, List<Rectangle> edits, Color expectedFace, Color? windowOverride)
     {
-        Color expectedWindow = windowOverride ?? (expectedFace == DarkFace ? DarkWindow : SystemWindow());
+        Color expectedWindow = windowOverride ?? WindowFor(expectedFace == DarkFace);
         var problems = new List<string>();
         foreach (Rectangle edit in edits)
         {
@@ -136,22 +149,58 @@ internal static class DialogContrast
         var result = new List<Rectangle>();
         foreach (AutomationElement edit in window.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Edit)))
         {
-            System.Drawing.Rectangle screen = edit.BoundingRectangle;
-            if (screen.Width <= 0 || screen.Height <= 0)
-            {
-                continue;
-            }
-
-            Rectangle local = Rectangle.Intersect(
-                new Rectangle(screen.Left - origin.X, screen.Top - origin.Y, screen.Width, screen.Height),
-                new Rectangle(0, 0, width, height));
-            if (local.Width > 0 && local.Height > 0)
+            if (TryClientRectangle(edit.BoundingRectangle, origin, width, height, out Rectangle local))
             {
                 result.Add(local);
             }
         }
 
         return result;
+    }
+
+    /// <summary>Caller-selected control bounds to omit from the page-face histogram.</summary>
+    private static List<Rectangle> ControlRectangles(
+        AutomationElement window,
+        Point origin,
+        int width,
+        int height,
+        IReadOnlyList<string>? automationIds)
+    {
+        if (automationIds is null || automationIds.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<Rectangle>();
+        foreach (string automationId in automationIds)
+        {
+            AutomationElement? control = window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+            if (control is null)
+            {
+                continue;
+            }
+
+            if (TryClientRectangle(control.BoundingRectangle, origin, width, height, out Rectangle local))
+            {
+                result.Add(local);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool TryClientRectangle(Rectangle screen, Point origin, int width, int height, out Rectangle local)
+    {
+        if (screen.Width <= 0 || screen.Height <= 0)
+        {
+            local = Rectangle.Empty;
+            return false;
+        }
+
+        local = Rectangle.Intersect(
+            new Rectangle(screen.Left - origin.X, screen.Top - origin.Y, screen.Width, screen.Height),
+            new Rectangle(0, 0, width, height));
+        return local.Width > 0 && local.Height > 0;
     }
 
     private static int MostCommonOutside(int[] pixels, int width, int height, List<Rectangle> excluded)
@@ -391,12 +440,24 @@ internal static class DialogContrast
     /// <summary>The palette window color of the dark palette (BwcSystemColors.DarkWindow).</summary>
     private static readonly Color DarkWindow = Color.FromArgb(0xFF, 0x1E, 0x1E, 0x1E);
 
+    /// <summary>The palette shadow color of the dark palette (BwcSystemColors.DarkShadow).</summary>
+    private static readonly Color DarkShadow = Color.FromArgb(0xFF, 0x4A, 0x4A, 0x4A);
+
     /// <summary>COLOR_WINDOW, the edit box color on the light palette.</summary>
     private const int ColorWindow = 5;
+
+    /// <summary>COLOR_3DSHADOW, the classic control edge on the light palette.</summary>
+    private const int Color3DShadow = 16;
 
     private static Color SystemWindow()
     {
         uint colorRef = GetSysColor(ColorWindow);
+        return Color.FromArgb(0xFF, (int)(colorRef & 0xFF), (int)((colorRef >> 8) & 0xFF), (int)((colorRef >> 16) & 0xFF));
+    }
+
+    private static Color SystemShadow()
+    {
+        uint colorRef = GetSysColor(Color3DShadow);
         return Color.FromArgb(0xFF, (int)(colorRef & 0xFF), (int)((colorRef >> 8) & 0xFF), (int)((colorRef >> 16) & 0xFF));
     }
 
@@ -406,7 +467,7 @@ internal static class DialogContrast
         return key?.GetValue("AppsUseLightTheme") is int light && light == 0;
     }
 
-    private static bool Within(Color actual, Color expected, int tolerance) =>
+    internal static bool Within(Color actual, Color expected, int tolerance) =>
         Math.Abs(actual.R - expected.R) <= tolerance &&
         Math.Abs(actual.G - expected.G) <= tolerance &&
         Math.Abs(actual.B - expected.B) <= tolerance;

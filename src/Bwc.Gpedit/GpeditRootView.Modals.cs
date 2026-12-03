@@ -1,4 +1,5 @@
 using Bwc.Core;
+using Bwc.UI.Console.Host;
 
 namespace Bwc.Gpedit;
 
@@ -9,32 +10,25 @@ namespace Bwc.Gpedit;
 /// </summary>
 public sealed partial class GpeditRootView
 {
-    private bool _modalBusy;
+    private readonly ConsoleModalSlot _modalSlot = new();
 
     /// <summary>Whether an entrypoint may reserve the modal owner.</summary>
-    private bool ModalCommandsAllowed => !_closed && !_modalBusy && (!IsEditorHost || _model is not null);
+    private bool ModalCommandsAllowed => !_closed && !_modalSlot.IsReserved && (!IsEditorHost || _model is not null);
 
     /// <summary>Reserves the owner for one policy, filter, template, frame or Help dialog.</summary>
     private bool TryReserveModal()
     {
-        if (!ModalCommandsAllowed)
-        {
-            return false;
-        }
-
-        _modalBusy = true;
-        return true;
+        return _modalSlot.TryReserve(() => !_closed && (!IsEditorHost || _model is not null));
     }
 
     /// <summary>Releases one dialog's reservation and starts any reload queued behind it.</summary>
     private void ReleaseModal()
     {
-        if (!_modalBusy)
+        if (!_modalSlot.Release())
         {
             return;
         }
 
-        _modalBusy = false;
         if (_closed)
         {
             _reloadPending = false;

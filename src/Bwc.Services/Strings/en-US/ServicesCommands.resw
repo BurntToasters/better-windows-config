@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ServicesCommandStart" xml:space="preserve"><value>&amp;Start</value></data>
+  <data name="ServicesCommandStop" xml:space="preserve"><value>S&amp;top</value></data>
+  <data name="ServicesCommandPause" xml:space="preserve"><value>&amp;Pause</value></data>
+  <data name="ServicesCommandResume" xml:space="preserve"><value>&amp;Resume</value></data>
+  <data name="ServicesCommandRestart" xml:space="preserve"><value>Restar&amp;t</value></data>
+  <data name="ServicesCommandAllTasks" xml:space="preserve"><value>All &amp;Tasks</value></data>
+  <data name="ServicesCommandRefresh" xml:space="preserve"><value>&amp;Refresh</value></data>
+  <data name="ServicesCommandViewLargeIcons" xml:space="preserve"><value>Lar&amp;ge Icons</value></data>
+  <data name="ServicesCommandViewSmallIcons" xml:space="preserve"><value>S&amp;mall Icons</value></data>
+  <data name="ServicesCommandViewList" xml:space="preserve"><value>&amp;List</value></data>
+  <data name="ServicesCommandViewDetail" xml:space="preserve"><value>&amp;Detail</value></data>
+  <data name="ServicesCommandHelpTopics" xml:space="preserve"><value>Help &amp;Topics</value></data>
+  <data name="ServicesCommandWebSite" xml:space="preserve"><value>Project &amp;Website</value></data>
+  <data name="ServicesAboutVersion" xml:space="preserve"><value>Version {0}</value></data>
+  <data name="ServicesUnknownVersion" xml:space="preserve"><value>Unknown version</value></data>
+  <data name="ServicesHelpUri" xml:space="preserve"><value>https://learn.microsoft.com/en-us/windows/win32/services/about-services</value></data>
+  <data name="ServicesProjectUri" xml:space="preserve"><value>https://github.com/BurntToasters/better-windows-config</value></data>
+  <data name="ServicesHelpOpenFailed" xml:space="preserve"><value>The requested help page could not be opened.</value></data>
+</root>

@@ -81,3 +81,18 @@ piece that holds the token.
   `Strings/en-US/Filter.resw`). Workers do not edit a shared `Resources.resw` and never share one
   `.resw` file.
 - **Commits.** Workers never commit. The manager commits a checkpoint after each accepted batch.
+
+## 0.3.0 additions (Services)
+
+| Lane | Owns | Pieces |
+| --- | --- | --- |
+| Services oracle | Resource extraction, the Services capture session and its evidence | D1 to D5 |
+| Shared dialogs | Classic dialog control sets, tab navigation and property sheets | A1 to A3 |
+| Console host | Shared modal, navigation, frame and view settings behavior | B1 to B4 |
+| SCM engine | `src/Bwc.Scm`, SCM contract tests, test service and writer guard | C1 to C5 |
+| Scaffold and distribution | Services head, Hub catalog, installer, shortcuts and build inventory | S1, S2 |
+| Services UI | List, commands, operations, Properties pages and computer selection | V1 to V8 |
+
+The manager owns solution membership, version files, gate wiring, the service-engine contract,
+the Services app resources and native method list. Each UI piece owns its own resource file and
+E2E cases. One piece at a time owns the shared publish folder and desktop.

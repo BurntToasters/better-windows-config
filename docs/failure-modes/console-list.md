@@ -3,7 +3,7 @@
 Scope: piece U2b of release 0.2.0. `ConsoleList` in `src/Bwc.UI/Console/List/`: the result list of the MMC 3.0 user-mode
 frame (`ConsoleShell` result pane slot). Caller-defined columns, caller-supplied rows, header sort, column resize and
 auto-fit, four view modes (Large Icons, Small Icons, List, Detail), single and extended selection, keyboard, type-ahead,
-activate and context events, UIA. It knows no snap-in, so Local Security Policy (0.3.0) reuses it. The registry value
+activate and context events, UIA. It knows no snap-in, so Local Security Policy (0.4.0) reuses it. The registry value
 list (`src/Bwc.UI/List`) is a different control and is not touched. Add/Remove Columns, Export List and the description
 pane are later pieces; they use the column state API defined here.
 

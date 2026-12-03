@@ -85,22 +85,26 @@ internal sealed class ClassicHostedControl
 
 /// <summary>
 /// Creates the WinUI control for one template row. Each control gets the classic style for its
-/// kind, the template font, an automation id, and its name. Radio buttons in one dialog share one
+/// kind, the template font, an automation id, and its name. Radio buttons in one surface share one
 /// group, and check and radio buttons carry their mnemonic text.
 /// </summary>
 internal static class ClassicControlFactory
 {
-    private const string RadioGroupName = "BwcClassicGroup";
+    internal const string DefaultRadioGroupName = "BwcClassicGroup";
+    private const string TextControlThemeMinHeight = "TextControlThemeMinHeight";
+    private const string TextControlBorderThemeThicknessFocused = "TextControlBorderThemeThicknessFocused";
 
     internal static ClassicHostedControl Create(
         ClassicControlDefinition definition,
         ClassicMnemonicText? mnemonic,
         ResourceDictionary styles,
         ClassicFontSpec font,
+        string radioGroup,
         Action<int, string> onCommand)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(styles);
+        ArgumentException.ThrowIfNullOrEmpty(radioGroup);
         ArgumentNullException.ThrowIfNull(onCommand);
 
         FrameworkElement element;
@@ -111,6 +115,7 @@ internal static class ClassicControlFactory
         {
             case ClassicControlKind.Label:
                 textView = TextFor(RequireText(mnemonic, definition), font, styles, "BwcClassicLabelStyle");
+                textView.TextWrapping = definition.WrapText ? TextWrapping.Wrap : TextWrapping.NoWrap;
                 element = definition.Disabled ? new ClassicDisabledText(textView) : textView;
                 break;
 
@@ -132,6 +137,20 @@ internal static class ClassicControlFactory
                 element = CreateEdit(definition, font, styles);
                 break;
 
+            case ClassicControlKind.PasswordEdit:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                var password = new PasswordBox();
+                SetClassicSingleLineHeight(password);
+                password.Style = StyleOf(styles, "BwcClassicPasswordBoxStyle");
+                password.Background = BwcBrushes.Window;
+                password.FontFamily = new FontFamily(font.Face);
+                password.FontSize = font.DipSize;
+                password.PasswordChar = "\u25CF";
+                password.PasswordRevealMode = PasswordRevealMode.Hidden;
+                password.IsTabStop = definition.TabStop;
+                element = password;
+                break;
+
             case ClassicControlKind.CheckBox:
                 textView = TextFor(RequireText(mnemonic, definition), font, styles, null);
                 var check = new ClassicCheckBox
@@ -151,7 +170,7 @@ internal static class ClassicControlFactory
                 var radio = new ClassicRadioButton
                 {
                     Content = textView,
-                    GroupName = RadioGroupName,
+                    GroupName = radioGroup,
                     Style = StyleOf(styles, "BwcClassicRadioButtonStyle"),
                     FontFamily = new FontFamily(font.Face),
                     FontSize = font.DipSize,
@@ -230,6 +249,30 @@ internal static class ClassicControlFactory
                 element = grid;
                 break;
 
+            case ClassicControlKind.Tree:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = ClassicTreeHost.Create(definition, font, styles);
+                break;
+
+            case ClassicControlKind.ProgressBar:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                ValidateProgress(definition);
+                element = new ProgressBar
+                {
+                    Style = StyleOf(styles, "BwcClassicProgressBarStyle"),
+                    Minimum = definition.ProgressMinimum,
+                    Maximum = definition.ProgressMaximum,
+                    Value = definition.ProgressValue,
+                    IsIndeterminate = definition.ProgressIsIndeterminate,
+                    IsTabStop = definition.TabStop,
+                };
+                break;
+
+            case ClassicControlKind.Icon:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = new ClassicIconControl(definition.IconKind, styles, font);
+                break;
+
             case ClassicControlKind.ComboBox:
                 element = new ComboBox
                 {
@@ -257,6 +300,19 @@ internal static class ClassicControlFactory
     private static ClassicMnemonicText RequireText(ClassicMnemonicText? mnemonic, ClassicControlDefinition definition) =>
         mnemonic ?? throw new InvalidOperationException($"Control '{definition.AutomationId}' needs parsed text.");
 
+    private static void ValidateProgress(ClassicControlDefinition definition)
+    {
+        if (!double.IsFinite(definition.ProgressMinimum) ||
+            !double.IsFinite(definition.ProgressMaximum) ||
+            !double.IsFinite(definition.ProgressValue) ||
+            definition.ProgressMaximum <= definition.ProgressMinimum ||
+            definition.ProgressValue < definition.ProgressMinimum ||
+            definition.ProgressValue > definition.ProgressMaximum)
+        {
+            throw new ArgumentOutOfRangeException(nameof(definition), "A progress bar needs a finite value within a positive range.");
+        }
+    }
+
     private static TextBlock TextFor(ClassicMnemonicText text, ClassicFontSpec font, ResourceDictionary styles, string? styleKey)
     {
         var view = new TextBlock
@@ -277,20 +333,32 @@ internal static class ClassicControlFactory
 
     private static TextBox CreateEdit(ClassicControlDefinition definition, ClassicFontSpec font, ResourceDictionary styles)
     {
-        var box = new TextBox
+        var box = new TextBox();
+
+        if (!definition.Multiline)
         {
-            Style = StyleOf(styles, "BwcClassicTextBoxStyle"),
-            // A classic edit is painted in COLOR_WINDOW (the window color), not in the dialog face.
-            Background = BwcBrushes.Window,
-            FontFamily = new FontFamily(font.Face),
-            FontSize = font.DipSize,
-            AcceptsReturn = definition.Multiline,
-            TextWrapping = definition.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-            IsReadOnly = definition.ReadOnly,
-            IsSpellCheckEnabled = false,
-            IsTextPredictionEnabled = false,
-            IsTabStop = definition.TabStop,
-        };
+            SetClassicSingleLineHeight(box);
+        }
+
+        if (definition.Borderless)
+        {
+            // A native ES_READONLY edit can omit WS_BORDER; preserve the default text template but suppress its
+            // focused frame as well so selection/caret behavior stays native without drawing a frame.
+            box.Resources[TextControlBorderThemeThicknessFocused] = new Thickness(0);
+            box.BorderThickness = new Thickness(0);
+        }
+
+        box.Style = StyleOf(styles, "BwcClassicTextBoxStyle");
+        // A classic edit is painted in COLOR_WINDOW (the window color), not in the dialog face.
+        box.Background = BwcBrushes.Window;
+        box.FontFamily = new FontFamily(font.Face);
+        box.FontSize = font.DipSize;
+        box.AcceptsReturn = definition.Multiline;
+        box.TextWrapping = definition.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        box.IsReadOnly = definition.ReadOnly;
+        box.IsSpellCheckEnabled = false;
+        box.IsTextPredictionEnabled = false;
+        box.IsTabStop = definition.TabStop;
 
         if (definition.Multiline)
         {
@@ -301,6 +369,14 @@ internal static class ClassicControlFactory
         Bwc.UI.Menu.TextEditMenu.Attach(box);
         return box;
     }
+
+    /// <summary>
+    /// The stock WinUI text templates give their inner border a 32-DIP minimum even when the classic dialog has
+    /// supplied a shorter DLU rectangle. Override that theme resource on the individual classic control so its native
+    /// TextBox or PasswordBox template keeps its editing and accessibility behavior inside the assigned rectangle.
+    /// </summary>
+    private static void SetClassicSingleLineHeight(Control control) =>
+        control.Resources[TextControlThemeMinHeight] = 0d;
 
     /// <summary>Fills a static text field. Its UI Automation Name follows the text, so the field reads as filled.</summary>
     internal static void SetStaticText(FrameworkElement element, string text)

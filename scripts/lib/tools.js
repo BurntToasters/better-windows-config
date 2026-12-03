@@ -7,6 +7,7 @@
  * in its own code. BWC_UPDATE is the NativeAOT helper. It is an exe head too, but the scripts treat it apart, so it is
  * exported on its own and is not in TOOLS.
  *
+ * `flavorIsolated` means this product project uses `obj/<flavor>` and `bin/<flavor>` roots in Directory.Build.props.
  * Paths are relative to the repository root and use forward slashes.
  */
 
@@ -32,7 +33,7 @@ const TOOL_ROWS = [
     // The requested level the isolation check expects after a publish, per flavor. The ship folder must match the
     // source manifest; the E2E folder must be asInvoker.
     executionLevel: { ship: "asInvoker", e2e: "asInvoker" },
-    flavorIsolated: false,
+    flavorIsolated: true,
   },
   {
     id: "regedit",
@@ -58,6 +59,18 @@ const TOOL_ROWS = [
     executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
     flavorIsolated: true,
   },
+  {
+    id: "services",
+    project: "Bwc.Services.App",
+    projectFile: "src/Bwc.Services.App/Bwc.Services.App.csproj",
+    projectDir: "src/Bwc.Services.App",
+    exe: "BwcServices.exe",
+    assembly: "BwcServices.dll",
+    sourceManifest: "src/Bwc.Services.App/app.manifest",
+    icon: { png: "resources/bwc-services.png", ico: "resources/bwc-services.ico" },
+    executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
+    flavorIsolated: true,
+  },
 ];
 
 const UPDATE_ROW = {
@@ -71,7 +84,7 @@ const UPDATE_ROW = {
   sourceManifest: "src/Bwc.Update/app.manifest",
   icon: null,
   executionLevel: { ship: "asInvoker", e2e: "asInvoker" },
-  flavorIsolated: false,
+  flavorIsolated: true,
   // Published into its own folder, then only the exe is copied to the shared folder (update-elevation.md HN25).
   staged: true,
 };

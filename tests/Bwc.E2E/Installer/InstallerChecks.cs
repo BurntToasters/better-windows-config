@@ -5,7 +5,7 @@ namespace Bwc.E2E.Installer;
 
 /// <summary>
 /// The checks of the installer E2E run: an id, a pass state, and a note each. The list and the step timings are
-/// written to artifacts/e2e/installer-update.json, the evidence scripts/test-installer-e2e.js reads for its verdict.
+/// written to the run-owned result path, the evidence scripts/test-installer-e2e.js reads for its verdict.
 /// </summary>
 internal static class InstallerChecks
 {
@@ -38,6 +38,10 @@ internal static class InstallerChecks
         {
             versions["oldLayout"] = inputs.OldVersion;
         }
+        if (inputs.OldTwoToolVersion is not null)
+        {
+            versions["oldTwoToolLayout"] = inputs.OldTwoToolVersion;
+        }
 
         var document = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -45,6 +49,7 @@ internal static class InstallerChecks
             ["product"] = "Better Windows Config",
             ["rid"] = rid,
             ["flavor"] = "e2e",
+            ["runId"] = inputs.ResultRunId,
             ["versions"] = versions,
             ["startedUtc"] = StartedUtc.ToString("o"),
             ["durationMs"] = Clock.ElapsedMilliseconds,

@@ -19,7 +19,7 @@ internal sealed class TemplateStoreSandbox : IDisposable
     internal TemplateStoreSandbox()
     {
         Root = Path.Combine(Path.GetTempPath(), "bwc-e5-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Root);
+        new DirectoryInfo(Root).Create(Acl.NewSecurity());
         SystemFolder = Path.Combine(Root, "sys");
         StoreFolder = Path.Combine(Root, "store");
         Directory.CreateDirectory(SystemFolder);

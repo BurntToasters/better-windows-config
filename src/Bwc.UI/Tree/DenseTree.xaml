@@ -16,7 +16,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid>
+    <Grid x:Name="SurfaceGrid">
         <ScrollViewer
             x:Name="Scroller"
             HorizontalScrollBarVisibility="Auto"

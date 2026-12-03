@@ -9,7 +9,7 @@ using Bwc.Gpedit.Tree;
 using Bwc.Gpo.Store;
 using Bwc.Policy.Admx;
 using Bwc.UI.Console.Extended;
-using Bwc.UI.Console.Frame;
+using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Shell;
 using Bwc.UI.Tree;
@@ -38,7 +38,6 @@ public sealed partial class GpeditRootView
     private const double NameColumnWidth = 180;
     private const double MinSavedColumnWidth = ConsoleList.MinColumnWidth;
     private const double MaxSavedColumnWidth = ConsoleList.MaxColumnWidth;
-    private const double MaxSavedTreeWidth = 4096;
     private const int PolicyEditSteps = 3;
 
     private readonly SettingsStore<GpeditSettings> _settingsStore =
@@ -46,6 +45,7 @@ public sealed partial class GpeditRootView
 
     private readonly Dictionary<string, double> _columnWidths = new(StringComparer.Ordinal);
     private readonly GpeditPlaceholderPage _placeholder = new();
+    private ConsoleViewStateBinder? _viewStateBinder;
 
     private GpeditSettings _settings = new();
     private GpeditTreeSource _source = null!;
@@ -62,6 +62,9 @@ public sealed partial class GpeditRootView
     private PolicySettingDialog? _policyDialog;
     private GpoStore? _gpoStore;
 
+    private ConsoleViewStateBinder ViewStateBinder => _viewStateBinder ??=
+        new ConsoleViewStateBinder(Shell, _list, _extended, _frameCommands);
+
     /// <summary>
     /// Raised when the user asks to edit a policy: the Edit policy setting link, Enter or a double click on a policy row.
     /// The view itself subscribes and opens the setting dialog (piece G3a, <see cref="OpenPolicyDialog"/>).
@@ -72,9 +75,9 @@ public sealed partial class GpeditRootView
     /// The window rectangle saved at the last close, for the head to apply before the first show. Null when none was saved.
     /// Whether the rectangle is usable is for the head to decide.
     /// </summary>
-    public GpeditSavedPlacement? SavedPlacement =>
+    public ConsoleSavedPlacement? SavedPlacement =>
         _settings.WindowX is { } x && _settings.WindowY is { } y && _settings.WindowWidth is { } width && _settings.WindowHeight is { } height
-            ? new GpeditSavedPlacement(x, y, width, height, _settings.WindowMaximized)
+            ? new ConsoleSavedPlacement(x, y, width, height, _settings.WindowMaximized)
             : null;
 
     /// <summary>
@@ -96,7 +99,7 @@ public sealed partial class GpeditRootView
         }
 
         LoadSortStacks();
-        _columnChoice = ConsoleColumnChoice.From(_settings.ColumnOrder, _settings.HiddenColumns);
+        ViewStateBinder.ApplySavedColumnChoice(_settings);
         ConfigureEditorResultPane();
         StartModelLoad();
         PolicyEditRequested += OnPolicyEditRequested;
@@ -556,54 +559,19 @@ public sealed partial class GpeditRootView
         !double.IsNaN(width) && !double.IsInfinity(width) && width >= MinSavedColumnWidth && width <= MaxSavedColumnWidth;
 
     /// <summary>Applies the saved tree width, view mode and tab. A value that is out of range or unknown is ignored.</summary>
-    private void ApplySavedView()
-    {
-        if (_settings.TreePaneWidth is { } width && !double.IsNaN(width) && width > 0 && width <= MaxSavedTreeWidth)
-        {
-            Shell.TreePaneWidth = width;
-        }
-
-        if (Enum.TryParse(_settings.ViewMode, ignoreCase: false, out ConsoleListViewMode mode) && Enum.IsDefined(mode))
-        {
-            _list.ViewMode = mode;
-        }
-
-        if (Enum.TryParse(_settings.ExtendedTab, ignoreCase: false, out ConsoleViewTab tab) && Enum.IsDefined(tab))
-        {
-            _extended.SelectedTab = tab;
-        }
-    }
+    private void ApplySavedView() => ViewStateBinder.ApplySavedView(_settings);
 
     private GpeditSettings CaptureSettings()
     {
         var snapshot = new GpeditSettings
         {
-            TreePaneWidth = Shell.TreePaneWidth,
-            ViewMode = _list.ViewMode.ToString(),
-            ExtendedTab = _extended.SelectedTab.ToString(),
             WindowX = _settings.WindowX,
             WindowY = _settings.WindowY,
             WindowWidth = _settings.WindowWidth,
             WindowHeight = _settings.WindowHeight,
             WindowMaximized = _settings.WindowMaximized,
-            ColumnOrder = [.. _columnChoice.Order],
-            HiddenColumns = [.. _columnChoice.Hidden],
-            ViewConsoleTree = Shell.IsTreeVisible,
-            ViewStandardToolbar = Shell.IsToolbarVisible,
-            ViewSnapInToolbars = Shell.AreSnapInToolbarsVisible,
-            ViewStatusBar = Shell.IsStatusBarVisible,
-            ViewDescriptionBar = _extended.IsDescriptionBarShown,
-            AllowCustomizeViews = _options.AllowCustomizeViews,
         };
-        foreach (KeyValuePair<string, double> pair in _columnWidths)
-        {
-            snapshot.ColumnWidths[pair.Key] = pair.Value;
-        }
-
-        foreach (KeyValuePair<string, List<ConsoleListSortKey>> pair in _sortStacks)
-        {
-            snapshot.Sorts[pair.Key] = pair.Value.Select(key => $"{key.ColumnId}:{key.Direction}").ToList();
-        }
+        ViewStateBinder.Capture(snapshot, _columnWidths, _sortStacks);
 
         if (_appWindow is not null && _placement is { } placement)
         {

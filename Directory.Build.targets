@@ -1,0 +1,33 @@
+<Project>
+
+  <!--
+    The Windows App SDK's _GenerateProjectPriConfigurationFiles target consumes @(PRIResource) but does not list
+    that item set as an incremental input. Track the map paths separately so adding or removing a .resw invalidates
+    only the generated resource list; the SDK then rebuilds its normal PRI inputs from the current item set.
+  -->
+  <Target Name="BwcRefreshPriResourceMapSet"
+          BeforeTargets="_GenerateProjectPriConfigurationFiles"
+          Condition="'@(PRIResource)' != '' Or Exists('$(IntermediateOutputPath)Bwc.PriResourceMapSet.txt')">
+    <ReadLinesFromFile File="$(IntermediateOutputPath)Bwc.PriResourceMapSet.txt"
+                       Condition="Exists('$(IntermediateOutputPath)Bwc.PriResourceMapSet.txt')">
+      <Output TaskParameter="Lines" ItemName="_BwcPriorPriResourceMap" />
+    </ReadLinesFromFile>
+
+    <ItemGroup>
+      <_BwcCurrentPriResourceMap Include="@(PRIResource->'%(FullPath)')" />
+      <_BwcAddedPriResourceMap Include="@(_BwcCurrentPriResourceMap)" />
+      <_BwcAddedPriResourceMap Remove="@(_BwcPriorPriResourceMap)" />
+      <_BwcRemovedPriResourceMap Include="@(_BwcPriorPriResourceMap)" />
+      <_BwcRemovedPriResourceMap Remove="@(_BwcCurrentPriResourceMap)" />
+    </ItemGroup>
+
+    <Delete Files="$(_ResourcesResfilesPath);$(_ResourcesResfilesPath)$(AppxIntermediateExtension)"
+            Condition="'@(_BwcAddedPriResourceMap)' != '' Or '@(_BwcRemovedPriResourceMap)' != ''" />
+
+    <WriteLinesToFile File="$(IntermediateOutputPath)Bwc.PriResourceMapSet.txt"
+                      Lines="@(_BwcCurrentPriResourceMap)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+</Project>

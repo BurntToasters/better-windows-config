@@ -15,14 +15,18 @@ namespace Bwc.Oracle.Resources;
 ///   --tool gpedit: gpedit.dll, admtmpl.dll, mmc.exe, mmcndmgr.dll, mmcbase.dll and their en-US MUI, the managed WinForms
 ///   resources of the policy-setting dialog, and gpedit.msc, into docs/parity/oracle/gpedit (see
 ///   docs/failure-modes/oracle-gpedit-static.md).
+///   --tool services: filemgmt.dll, the MMC modules and their en-US MUI, ServDeps.dll and its en-US MUI, and services.msc into
+///   docs/parity/oracle/services (see docs/failure-modes/oracle-services.md).
 internal static class Program
 {
     private const string DefaultOutRelative = "docs/parity/oracle";
     private const string GpeditOutRelative = "docs/parity/oracle/gpedit";
+    private const string ServicesOutRelative = "docs/parity/oracle/services";
     private const string JsonFileName = "regedit-resources.json";
     private const string MarkdownFileName = "regedit-resources.md";
 
     private static readonly string[] GpeditModules = ["gpedit.dll", "admtmpl.dll", "mmc.exe", "mmcndmgr.dll", "mmcbase.dll"];
+    private static readonly string[] ServicesModules = ["filemgmt.dll", "mmc.exe", "mmcndmgr.dll", "mmcbase.dll"];
     private const string EditorAssembly = "Microsoft.GroupPolicy.AdmTmplEditor";
     private const string EditorSatellite = "Microsoft.GroupPolicy.AdmTmplEditor.Resources";
 
@@ -55,17 +59,27 @@ internal static class Program
                 }
             }
 
-            if (tool is not ("regedit" or "gpedit"))
+            if (tool is not ("regedit" or "gpedit" or "services"))
             {
-                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit)");
+                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit, services)");
                 PrintUsage();
                 return 2;
             }
 
             string repoRoot = FindRepoRoot();
-            string defaultOut = tool == "gpedit" ? GpeditOutRelative : DefaultOutRelative;
+            string defaultOut = tool switch
+            {
+                "gpedit" => GpeditOutRelative,
+                "services" => ServicesOutRelative,
+                _ => DefaultOutRelative,
+            };
             string outDir = Path.GetFullPath(Path.Combine(repoRoot, outArg ?? defaultOut));
-            return tool == "gpedit" ? RunGpedit(outDir) : RunRegedit(outDir);
+            return tool switch
+            {
+                "gpedit" => RunGpedit(outDir),
+                "services" => RunServices(outDir),
+                _ => RunRegedit(outDir),
+            };
         }
         catch (Exception ex)
         {
@@ -168,7 +182,8 @@ internal static class Program
         CheckForms(forms);
 
         var msc = ConsoleFileParser.Parse(mscPath);
-        IndexFile index = ResourceIndex.Build(golden, forms);
+        IndexFile index = ResourceIndex.Build(golden, "gpedit");
+        ResourceIndex.AddWinForms(index, forms);
         // Checked before anything is written: a failed check leaves every output file as it was.
         string indexText = ResourceIndex.Serialize(index);
 
@@ -205,6 +220,72 @@ internal static class Program
         return 0;
     }
 
+    private static int RunServices(string outDir)
+    {
+        string systemDir = Environment.SystemDirectory;
+        string mscPath = Path.Combine(systemDir, "services.msc");
+        var sources = new List<(string Module, string Path)>();
+        foreach (string name in ServicesModules)
+        {
+            sources.Add((name, Path.Combine(systemDir, name)));
+            sources.Add((name + ".mui", Path.Combine(systemDir, "en-US", name + ".mui")));
+        }
+        sources.Add(("ServDeps.dll", Path.Combine(systemDir, "wbem", "ServDeps.dll")));
+        sources.Add(("ServDeps.dll.mui", Path.Combine(systemDir, "wbem", "en-US", "ServDeps.dll.mui")));
+
+        var problems = new List<string>();
+        problems.AddRange(sources.Where(s => !File.Exists(s.Path)).Select(s => $"required module not found: {s.Path}"));
+        if (!File.Exists(mscPath))
+        {
+            problems.Add($"required console file not found: {mscPath}");
+        }
+        if (problems.Count > 0)
+        {
+            throw new FileNotFoundException("Services static oracle inputs are missing:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", problems));
+        }
+
+        var golden = new GoldenFile();
+        var htmlResources = new List<(string Module, ResourceEntry Entry)>();
+        foreach (var (module, path) in sources)
+        {
+            List<ResourceEntry> entries = AddModule(golden, module, path);
+            htmlResources.AddRange(entries.Where(entry => entry.Type.Number == 23).Select(entry => (module, entry)));
+        }
+
+        var msc = ConsoleFileParser.Parse(mscPath);
+        IndexFile index = ResourceIndex.Build(golden, "services");
+        // Checked before anything is written: a failed check leaves every output file as it was.
+        string indexText = ResourceIndex.Serialize(index);
+
+        Directory.CreateDirectory(outDir);
+        int htmlCount = WriteHtmlResources(outDir, htmlResources);
+        string[] written =
+        [
+            Path.Combine(outDir, "services-resources.json"),
+            Path.Combine(outDir, "services-resources.md"),
+            Path.Combine(outDir, "services-msc.json"),
+            Path.Combine(outDir, "services-resource-index.json"),
+        ];
+        WriteAtomic(written[0], GoldenJson.Serialize(golden));
+        WriteAtomic(
+            written[1],
+            GoldenMarkdown.Render(
+                golden,
+                title: "Classic Services resource oracle",
+                source: "classic `filemgmt.dll`, MMC modules and their `en-US` MUI resource files, and the Services Dependencies extension",
+                regenerate: "npm run oracle -- --tool services --only resources"));
+        WriteAtomic(written[2], GoldenJson.Serialize(msc));
+        WriteAtomic(written[3], indexText);
+
+        foreach (string path in written)
+        {
+            Console.WriteLine($"wrote {path}");
+        }
+        PrintModuleSummary(golden);
+        Console.WriteLine($"wrote {htmlCount} RT_HTML resource bodies to {Path.Combine(outDir, "services-html")}");
+        return 0;
+    }
+
     /// The Editor form is the reason the extractor exists, so its absence or failure fails the run.
     private static void CheckForms(FormsFile forms)
     {
@@ -225,7 +306,7 @@ internal static class Program
         }
     }
 
-    private static void AddModule(GoldenFile golden, string module, string path)
+    private static List<ResourceEntry> AddModule(GoldenFile golden, string module, string path)
     {
         golden.Header.Sources.Add(DescribeSource(module, path));
 
@@ -234,11 +315,37 @@ internal static class Program
         {
             var entries = ResourceModule.EnumerateAll(handle);
             golden.Modules.Add(GoldenBuilder.Build(module, path, entries));
+            return entries;
         }
         finally
         {
             ResourceModule.Unload(handle);
         }
+    }
+
+    private static int WriteHtmlResources(string outDir, IEnumerable<(string Module, ResourceEntry Entry)> resources)
+    {
+        var available = resources.Where(resource => resource.Entry.LoadError is null).ToList();
+        if (available.Count == 0)
+        {
+            return 0;
+        }
+
+        string htmlDir = Path.Combine(outDir, "services-html");
+        Directory.CreateDirectory(htmlDir);
+        foreach (var (module, entry) in available)
+        {
+            string resourceName = entry.Name.Name ?? entry.Name.Number?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unnamed";
+            resourceName = Path.GetFileName(resourceName);
+            foreach (char invalid in Path.GetInvalidFileNameChars())
+            {
+                resourceName = resourceName.Replace(invalid, '_');
+            }
+
+            string fileName = $"{module}.{entry.Language}.{resourceName}";
+            WriteAtomic(Path.Combine(htmlDir, fileName), entry.Data);
+        }
+        return available.Count;
     }
 
     private static void PrintModuleSummary(GoldenFile golden)
@@ -257,6 +364,13 @@ internal static class Program
         var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
         string temp = path + ".tmp";
         File.WriteAllText(temp, text, utf8NoBom);
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private static void WriteAtomic(string path, byte[] bytes)
+    {
+        string temp = path + ".tmp";
+        File.WriteAllBytes(temp, bytes);
         File.Move(temp, path, overwrite: true);
     }
 
@@ -299,8 +413,8 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit] [--out <dir>]");
-        Console.Error.WriteLine("  --tool <name>  regedit (default) or gpedit");
-        Console.Error.WriteLine($"  --out <dir>    output folder, relative to the repository root (default: {DefaultOutRelative}, or {GpeditOutRelative} for gpedit)");
+        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit|services] [--out <dir>]");
+        Console.Error.WriteLine("  --tool <name>  regedit (default), gpedit, or services");
+        Console.Error.WriteLine($"  --out <dir>    output folder, relative to the repository root (default: {DefaultOutRelative}, {GpeditOutRelative} for gpedit, or {ServicesOutRelative} for services)");
     }
 }

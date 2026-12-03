@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.3/BetterWindowsConfig-0.2.3-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.3/BetterWindowsConfig-0.2.3-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.3.0/BetterWindowsConfig-0.3.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.3.0/BetterWindowsConfig-0.3.0-win-arm64-setup.exe) | | |
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -16,6 +16,23 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.3.0:`
+
+This version is in development.
+
+- **Services** adds a sortable local service list, Extended and Standard views, and Start, Stop, Pause, Resume, and Restart commands. Before stopping or restarting a service with active dependents, the console asks for confirmation. A restart brings those dependents back in dependency order. The console saves its window placement, selected view, column widths, and sort order. See the [parity audit](docs/parity/services-audit.md) for verification details.
+- The Hub and installer include Services. The upgrade from 0.2.x keeps saved settings and adds the Services shortcut.
+- Services can browse another computer's service list. The title and root node show the connected computer. A failed connection keeps the previous service list available.
+- Service Properties has General, Log On, Recovery, and Dependencies tabs. On a local service you can change the startup type, enter parameters for a manual start, set the logon account, or edit failure actions. The Dependencies tab shows what a service needs and which services depend on it. All four pages support read-only inspection on a remote computer.
+- Browse on the Log On tab opens the Windows user picker. If Windows cannot open it or identify the selected account unambiguously, you can enter the account manually. Cancel keeps the current account. Apply saves the edit.
+- The test runner reports when all selected tests were skipped. Release verification also checks the source commit and working tree at the start and end of the gate.
+
+### Known differences from the classic console
+
+Remote Services connections are read-only, including explicit connections to loopback. Local mode supports service commands through the current user's Windows permissions. Services uses font glyphs for toolbar commands and native controls for the Extended pane. Taskpads, Favorites, the action pane, and New Window from Here are outside the 0.3.0 scope.
+
+The Dependencies tree displays load-order groups by their Windows `+group` identifier. It expands individual services. The Recovery Browse button accepts a typed program path.
 
 ## Changes in `v0.2.3:`
 

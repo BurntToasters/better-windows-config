@@ -141,10 +141,16 @@ successful artifact from masking a crashed run.
 
 ## 13. Screenshot failure
 
-Failed checks try to capture the application window, falling back to the full screen. A capture
-can fail because the window closed, the desktop is locked, or the screenshot folder cannot be
-written. Screenshot errors are appended to the check notes and never replace the original
-failure message. The test still fails for the original reason.
+Failed checks capture only a live window verified to belong to the current `AppSession`. A missing,
+disposed, closed, or mismatched session means no screen sampling and no PNG; the check note says
+that the screenshot was unavailable and why. If the screenshot folder cannot be written, that
+error is appended beside the original failure. Screenshot handling never replaces the original
+failure message, and the test still fails for the original reason.
+
+| Failure | Guard |
+| --- | --- |
+| A test fails after its `AppSession` has been disposed, and an automatic screenshot would otherwise capture the unrelated foreground desktop | Automatic failure capture requires a current session and a live main HWND whose process id matches that session. A foreground window is selected only when it belongs to that process and is the main window or owned by it; otherwise the verified main window is used. With no verified target, the harness neither samples the screen nor creates a PNG and appends an unavailable reason beside the original failure. The harness E2E requests an explicit screenshot without a session and verifies refusal with no file, while the existing owned-window test verifies the positive path. |
+| An HWND closes or is reused between session creation and failure recording | The capture path rechecks `IsWindow` and the owning process id immediately before selecting the target. A stale or foreign HWND is refused before the screenshot directory or PNG path is created. |
 
 Captures come from `WindowCapture` (`Harness/WindowCapture.cs`). `PrintWindow` was tried first and
 does not paint WinUI 3 content reliably on this host (it returned false for the main window, and
@@ -163,6 +169,21 @@ rectangle, and it is taken only after the area is verified:
   and the test goes on.
 
 A capture never raises, topmosts or activates a window except for that single re-assert.
+
+### DPI-virtualized screen coordinates
+
+`GetWindowRect`, `WindowFromPoint`, and `CopyFromScreen` must use the same physical-pixel coordinate basis. If
+PerMonitorV2 is prepared only in a class initializer, a test or cleanup can run on another thread: the rectangle and
+ownership probes can then be virtualized while the screen copy uses physical pixels. A displaced crop is not evidence
+that the app window was captured, even when the sampled points happen to land inside it.
+
+- Intended: every test thread prepares PerMonitorV2, and each capture re-establishes and verifies it before measuring
+  `GetWindowRect`, probing ownership, or copying screen pixels. If the context cannot be verified, capture is not
+  judged and no PNG is written.
+- `HarnessTests.ScreenshotHelperWritesAPng` launches the published Hub, pairs its Services row's UIA bounds with a
+  PerMonitorV2 `GetWindowRect`, then deliberately switches to an unaware thread context before capture. It checks that
+  the capture used the physical rectangle and that the saved image's dimensions and mapped UIA row agree with it. Run
+  this case on a scaled monitor for the regression check. A mismatched or unverified area fails closed.
 
 Writing a screenshot is not a pass or fail claim about the product. Every "screenshot written"
 check is a `Note` that names the path, and the PNG stays as an artifact under
@@ -548,16 +569,16 @@ publish it compares every file with the earlier publishes, and it fails the buil
 `file collision: Bwc.UI.dll differs between Bwc.Hub and Regedit.App` when two copies differ.
 
 Cause (verified on the build tree): Bwc.UI.dll is copied into each app's bin folder by copy-local, and copy-local
-skips a file whose size and timestamp match. A Bwc.UI.dll from an earlier ship build (`BwcFlavor` ship) can
-therefore survive in `src/Bwc.Hub/bin/<platform>/Release/<tfm>/<rid>` while the E2E build of the same
-source carries `BwcFlavor` E2E. The stale ReadyToRun intermediates were already removed before each publish,
-but the copy-local output was not, so the two apps could disagree on the shared file.
+skips a file whose size and timestamp match. Before the flavor roots were expanded to every product project, a
+Bwc.UI.dll from an earlier ship build (`BwcFlavor` ship) could survive in `src/Bwc.Hub/bin/<platform>/Release/<tfm>/<rid>`
+while the E2E build of the same source carried `BwcFlavor` E2E. The stale ReadyToRun intermediates were already
+removed before each publish, but the copy-local output was not, so app publishes could disagree on a shared file.
 
-Guard: before each project publishes, `dotnet-build.js` also deletes that project's rid-specific copy-local
-folder (`bin/<platform>/Release/<tfm>/<rid>`) and logs it. The publish copies every referenced assembly again,
-and the result records `staleCopyLocalRemoved` for each project. The shared-folder check and the flavor check
-are unchanged. The exact timing that produced the collision was not reproduced; the guard removes the input
-that the verified tree shows to be stale.
+Guard: every product project under `src/` now has flavor-specific `obj` and `bin` roots from the start of MSBuild
+path resolution. Before each direct project publishes, `dotnet-build.js` also deletes that flavor's RID-specific
+copy-local folder (`bin/<flavor>/<platform>/Release/<tfm>/<rid>`) and logs it. The publish copies every referenced
+assembly again, and the result records `staleCopyLocalRemoved` for each project. The shared-folder check and flavor
+check are unchanged. The optional concurrent publish-flavor proof exercises the shared-dependency race directly.
 
 ## 44. The real Local Group Policy store changed during a run (G0b)
 

@@ -42,7 +42,7 @@ beside `Bwc.Regedit.dll`.
 
 ### Engine projects reference the UI
 
-`Bwc.Gpo` and `Bwc.Policy` run elevated and are reused by Local Security Policy in 0.3.0. A reference to WinUI,
+`Bwc.Gpo` and `Bwc.Policy` run elevated and are reused by Local Security Policy in 0.4.0. A reference to WinUI,
 `Bwc.UI` or the Windows App SDK would drag the UI stack into the engine and into its test projects.
 
 - Both targets are plain `net10.0-windows` class libraries with no `UseWinUI` and no `Microsoft.WindowsAppSDK`.
@@ -125,6 +125,14 @@ icon file leaves the default icon and does not stop startup, as in the Hub. The 
 with `CopyToOutputDirectory`; a build that forgets it leaves the default icon. The icon file itself is verified by
 `normalize-icons.js --check`, and the exe icon comes from `ApplicationIcon` at build time.
 Persisted window placement is not part of this piece.
+
+### Shared saved placement value
+
+The head and the view pass the saved window rectangle through `ConsoleSavedPlacement`. If a field is dropped, renamed, or
+changes from physical pixels, or the maximized flag is lost, the window opens at a different size or position. The record
+keeps the same X, Y, Width, Height and Maximized values; `GpeditSettings` keeps the same JSON property names and the head
+still applies placement before the first show. `Gpedit_Window_PlacementBeforeShow` and `Gpedit_Persistence_Restart` remain
+the detectors.
 
 ## Icon
 

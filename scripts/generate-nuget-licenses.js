@@ -2,9 +2,9 @@
 /**
  * Writes THIRD-PARTY-NOTICES.txt for the NuGet packages that ship in the published apps.
  *
- * Inputs: obj/project.assets.json of Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App, and Bwc.Update (written by restore
- * or build). A package ships when its target for the chosen RID has runtime, native, resource, or
- * runtimeTargets assets. Build-only and compile-only packages are left out.
+ * Inputs: each product exe project's project.assets.json (written by restore or build).
+ * Every product project under src uses only the assets for the selected flavor. A package ships when its target for
+ * the chosen RID has runtime, native, resource, or runtimeTargets assets. Build-only and compile-only packages are left out.
  *
  * License text: read from the local NuGet package cache (NUGET_PACKAGES if set, otherwise
  * %USERPROFILE%\.nuget\packages). The nuspec <license> element names the expression or the file.
@@ -25,9 +25,10 @@ const SCRIPT = "scripts/generate-nuget-licenses.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_OUTPUT = path.join(REPO_ROOT, "artifacts", "notices", "THIRD-PARTY-NOTICES.txt");
 const RID_VALUES = ["win-x64", "win-arm64"];
+const FLAVOR_VALUES = ["ship", "e2e"];
 const PROJECTS = [
   ...TOOLS.map((tool) => ({ name: tool.project, dir: tool.projectDir, flavorIsolated: tool.flavorIsolated })),
-  { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir },
+  { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir, flavorIsolated: BWC_UPDATE.flavorIsolated },
 ];
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice|third[-_ ]?party)/i;
 const RULE = "-".repeat(80);
@@ -43,6 +44,9 @@ Options:
   --rid <rid>     Only packages that ship for this RID. Default: packages for both RIDs.
   --out <file>    Output file. Default: artifacts/notices/THIRD-PARTY-NOTICES.txt.
   --help          Show this help.
+
+Standalone use selects the ship build assets and publish folders. The installer and E2E installer fixture supply
+their selected flavor and publish directory.
 
 Exit codes: 0 written, 1 missing assets or license data, 2 argument error.`);
 }
@@ -267,9 +271,16 @@ export function renderNotices(packages, { rids }) {
   return `${lines.join("\n").replace(/\n+$/, "")}\n`;
 }
 
+/** The default publish folder for one flavor and RID. */
+function defaultPublishDirectory(root, rid, flavor) {
+  const folder = flavor === "e2e" ? `${rid}-e2e` : rid;
+  return path.join(root, "publish", folder);
+}
+
 /** The .NET runtime version the published app ships, from its runtimeconfig. Null when not published. */
-export function publishedRuntimeVersion(root, rid) {
-  const configPath = path.join(root, "publish", rid, "BetterWindowsConfig.runtimeconfig.json");
+export function publishedRuntimeVersion(root, rid, publishDir = null, flavor = "ship") {
+  const configDirectory = publishDir ?? defaultPublishDirectory(root, rid, flavor);
+  const configPath = path.join(configDirectory, "BetterWindowsConfig.runtimeconfig.json");
   if (!existsSync(configPath)) return null;
   const config = JSON.parse(readFileSync(configPath, "utf8"));
   const frameworks = config?.runtimeOptions?.includedFrameworks ?? [];
@@ -278,7 +289,7 @@ export function publishedRuntimeVersion(root, rid) {
 }
 
 /**
- * Collects the shipped packages across the three apps, reads their licenses, and writes the
+ * Collects the shipped packages across the product app projects, reads their licenses, and writes the
  * notices file. Returns the summary. Throws with a message a user can act on.
  */
 export function generateNugetNotices({
@@ -286,7 +297,15 @@ export function generateNugetNotices({
   rid = null,
   outPath = DEFAULT_OUTPUT,
   cacheRoot = packagesRoot(),
+  flavor = "ship",
+  publishDir = null,
 } = {}) {
+  if (!FLAVOR_VALUES.includes(flavor)) {
+    throw new Error(`flavor must be one of ${FLAVOR_VALUES.join(", ")}; received ${flavor}`);
+  }
+  if (publishDir !== null && (!rid || typeof publishDir !== "string" || !publishDir.trim())) {
+    throw new Error("publishDir requires a nonempty rid and directory");
+  }
   const rids = rid ? [rid] : RID_VALUES;
   const byKey = new Map();
   const windowsAppSdkVersions = new Map();
@@ -297,16 +316,20 @@ export function generateNugetNotices({
     byKey.set(key, existing);
   };
   for (const project of PROJECTS) {
-    const objDir = path.join(root, project.dir, "obj");
-    const assetCandidates = project.flavorIsolated
-      ? ["ship", "E2E", null].map((flavor) =>
-          path.join(objDir, ...(flavor ? [flavor] : []), "project.assets.json"),
-        )
-      : [path.join(objDir, "project.assets.json")];
-    const assetsPath = assetCandidates.find((candidate) => existsSync(candidate)) ?? assetCandidates[0];
+    const flavorDirectory = project.flavorIsolated ? (flavor === "e2e" ? "E2E" : "ship") : null;
+    const assetsPath = path.join(
+      root,
+      project.dir,
+      "obj",
+      ...(flavorDirectory ? [flavorDirectory] : []),
+      "project.assets.json",
+    );
     if (!existsSync(assetsPath)) {
+      const restoreHint = rid
+        ? `Run node scripts/dotnet-build.js --rid ${rid} --flavor ${flavor} first, or dotnet restore.`
+        : `Restore both RIDs, or run node scripts/dotnet-build.js separately for each RID with --flavor ${flavor}.`;
       throw new Error(
-        `${project.name}: ${path.relative(root, assetsPath)} is missing. Run node scripts/dotnet-build.js first, or dotnet restore.`,
+        `${project.name}: ${path.relative(root, assetsPath)} is missing for ${flavor} flavor. ${restoreHint}`,
       );
     }
     const assets = JSON.parse(readFileSync(assetsPath, "utf8"));
@@ -338,16 +361,23 @@ export function generateNugetNotices({
     addEntry("Microsoft.WindowsAppSDK.Runtime", version, [...users].sort(compareStrings).join(", "));
   }
   const runtimePackNotes = [];
+  const runtimeVersions = new Map();
   for (const targetRid of rids) {
-    const version = publishedRuntimeVersion(root, targetRid);
+    const selectedPublishDir = publishDir ?? defaultPublishDirectory(root, targetRid, flavor);
+    const runtimeConfigPath = path.join(selectedPublishDir, "BetterWindowsConfig.runtimeconfig.json");
+    const version = publishedRuntimeVersion(root, targetRid, selectedPublishDir, flavor);
+    runtimeVersions.set(targetRid, version);
     if (version) {
       addEntry(`Microsoft.NETCore.App.Runtime.${targetRid}`, version, `${targetRid} published output`);
     } else if (rid) {
+      const reason = existsSync(runtimeConfigPath)
+        ? "does not include Microsoft.NETCore.App"
+        : "is missing";
       throw new Error(
-        `publish/${targetRid}/BetterWindowsConfig.runtimeconfig.json is missing, so the .NET runtime version is unknown. Run node scripts/dotnet-build.js --rid ${targetRid} first.`,
+        `${path.relative(root, runtimeConfigPath)} ${reason}, so the ${flavor} .NET runtime version is unknown. Run node scripts/dotnet-build.js --rid ${targetRid} --flavor ${flavor} first.`,
       );
     } else {
-      runtimePackNotes.push(`${targetRid}: .NET runtime pack skipped (publish/${targetRid} not built)`);
+      runtimePackNotes.push(`${targetRid}: .NET runtime pack skipped (${path.relative(root, runtimeConfigPath)} not built)`);
     }
   }
 
@@ -358,7 +388,7 @@ export function generateNugetNotices({
       usedBy: [...entry.usedBy].sort(compareStrings),
     }));
 
-  const publishedRids = rids.filter((targetRid) => publishedRuntimeVersion(root, targetRid));
+  const publishedRids = rids.filter((targetRid) => runtimeVersions.get(targetRid));
   const text = renderNotices(packages, { rids: publishedRids.length > 0 ? publishedRids : rids });
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, text, "utf8");

@@ -39,7 +39,7 @@ signing variables and the Artifact Signing Client Tools (unless `SKIP_WIN_CODESI
 flavor, and exact HEAD commit with a clean worktree at both build start and finish. A legacy record
 without that proof, a dirty or changed source state, or any mismatch triggers
 `scripts/dotnet-build.js` again. The installer then requires
-`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, and `BwcUpdate.exe` in the publish folder, signs the BWC
+`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, and `BwcUpdate.exe` in the publish folder, signs the BWC
 binaries in that folder, generates the notices, writes the payload include, checks the NSIS source,
 runs `makensis` (which signs the setup EXE and the uninstaller), audits the manifest level of the built
 EXE (below), verifies every signed file, and writes a JSON record next to the EXE. The record holds the
@@ -78,8 +78,9 @@ node scripts/build-installer.js --rid win-arm64 --dry-run
 
 ## Third-party notices
 
-`scripts/generate-nuget-licenses.js` reads `obj/project.assets.json` for `Bwc.Hub` and `Bwc.Update`, and the
-available flavor-specific `obj/<flavor>/project.assets.json` for `Bwc.Regedit.App` and `Bwc.Gpedit.App`. It keeps
+`scripts/generate-nuget-licenses.js` reads the selected flavor's `obj/<flavor>/project.assets.json` for `Bwc.Hub`,
+`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, and `Bwc.Update`. Every product project under `src/` uses
+flavor-specific intermediate and output roots; the legacy unflavored `obj/project.assets.json` files are not read. It keeps
 the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
 cache. Two shipped components are not library entries in the assets, so they are added explicitly:
@@ -117,12 +118,13 @@ or a build first.
   The same version is a repair and installs again. A recorded version that is not `X.Y.Z` or
   `X.Y.Z-beta.N` never blocks.
 - Copies the whole published folder, plus `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and the uninstaller.
-- Writes three all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
+- Writes four all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
   - `Better Windows Config` runs `BetterWindowsConfig.exe`.
   - `Registry Editor (BWC)` runs `BwcRegedit.exe`.
   - `Local Group Policy Editor (BWC)` runs `BwcGpedit.exe` and shows the gpedit icon (`resources/bwc-gpo.ico`, embedded in the exe).
+  - `Services (BWC)` runs `BwcServices.exe` and shows the Services icon (`resources/bwc-services.ico`, embedded in the exe).
   The shortcuts carry the AppUserModelIDs the apps set at startup (`BetterWindowsConfig.Hub`,
-  `BetterWindowsConfig.Regedit`, and `BetterWindowsConfig.Gpedit`). Failing to write the AppUserModelID is a logged warning. Failing to
+  `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, and `BetterWindowsConfig.Services`). Failing to write the AppUserModelID is a logged warning. Failing to
   write a shortcut is an error: the install rolls back. The AppUserModelID script is written into
   `<install folder>.new` (under Program Files) and run from there, never from `%TEMP%`, because the
   setup is elevated.
@@ -240,7 +242,7 @@ starts the Hub through the helper. The updater does not start the Hub.
 The uninstaller closes running BWC processes with the `BwcUpdate.exe` in the install folder, with the
 same exit-code rules. If that copy is missing, the uninstall stops and changes nothing.
 
-It deletes the installed files listed at build time, the three all-users shortcuts (the Hub, the Registry Editor, and the Local Group Policy Editor), `LICENSE`,
+It deletes the installed files listed at build time, the four all-users shortcuts (the Hub, Registry Editor, Local Group Policy Editor, and Services), `LICENSE`,
 `THIRD-PARTY-NOTICES.txt`, `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. It removes folders only when they are empty. It removes the
 protected folder of the elevated updater, `<install folder>.upd`: only the `<32 hex>` folders in it, never
 through a link or junction, then the folder itself when it is empty. It no longer removes `%TEMP%\BWC-Update`
@@ -304,10 +306,9 @@ the variables are in `docs/RELEASE.md`, "Windows code signing (Azure Artifact Si
 `SKIP_WIN_CODESIGN=1` (exactly) builds an unsigned installer for testing. A build for release must not
 set it. The record then shows `signed: false`.
 
-Status and what remains. NSIS 3.13 is installed on this machine. The E2E flavor compiles, and an
-unsigned E2E run passed on Windows 11 ARM64: a fresh install, an install over the top, an install
-after a leftover backup with the marker, the refusal of a leftover backup without the marker, and a
-silent uninstall. The steps below are still open.
+Status and what remains. NSIS 3.13 is installed on this machine. The E2E flavor compiles. The repeatable
+installer suite is `node scripts/test-installer-e2e.js --rid win-x64|win-arm64`; it writes a run-owned result and a stable
+summary alias under `artifacts/e2e/`. The steps below need signing or an elevated/disposable machine.
 
 1. Compile the signed flavor (`BWC_SIGN` defined). Only the unsigned build (`SKIP_WIN_CODESIGN=1`)
    has been compiled, so the `!finalize` and `!uninstfinalize` lines of the signing hook are not
@@ -318,15 +319,13 @@ silent uninstall. The steps below are still open.
    (E2E flavor: `docs/failure-modes/installer-e2e.md` 124).
 3. Test the upgrade rollback on a disposable machine: make one file in the new payload unwritable
    during the swap and confirm that the previous version runs again.
-4. Turn the manual E2E run into a repeatable test that writes a verifiable artifact. It should run the
-   E2E installer with a unique `/RUNID=` and a temporary `/SHORTCUTS=` and `/D=` folder, then check the
-   shortcuts, the uninstall key, the AUMIDs, and the uninstall. The relaunch paths (`/RELAUNCH` on success
-   and on failure) are not yet exercised, because they start a Hub.
+4. The unelevated run is automated by `node scripts/test-installer-e2e.js --rid win-x64|win-arm64`; its owned result and summary
+   alias are documented in `docs/failure-modes/installer-e2e.md`. The failure relaunch path still needs a focused run because it
+   starts the previously installed Hub after rollback.
 5. Run the Authenticode signing once on the release VM (`npm run setup:win:artifact-signing`, as
    Administrator), then build a signed installer and confirm the verify step passes. The minisign
    signatures of the manifest and the installer are separate (D8, `docs/RELEASE.md`).
 6. Run the per-machine installer on a disposable VM by hand once (docs/RELEASE.md checklist): the real
    consent prompt, an install and an update as a standard user over the shoulder.
-7. Test the updater end to end against a real installer, including the case where an app stays
-   open (done in the per-user sandbox by `scripts/test-installer-e2e.js`; the per-machine run needs the
-   elevated runner).
+7. The unelevated suite exercises the updater against a real E2E installer, including an app that stays open. Run the per-machine
+   updater path through the elevated runner before release.

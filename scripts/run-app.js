@@ -10,12 +10,13 @@ const SCRIPT = "scripts/run-app.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 const APPS = new Map(TOOLS.map((tool) => [tool.id, tool.exe]));
+const APP_ARGUMENTS = [...APPS.keys()].join("|");
 const RIDS = new Set(["win-x64", "win-arm64"]);
 const FLAVORS = new Set(["ship", "e2e"]);
 
 function printHelp() {
   console.log(`Usage:
-  node ${SCRIPT} <hub|regedit|gpedit> [--build] [--elevated] [--rid win-x64|win-arm64] [--flavor ship|e2e]
+  node ${SCRIPT} <${APP_ARGUMENTS}> [--build] [--elevated] [--rid win-x64|win-arm64] [--flavor ship|e2e]
 
 Options:
   --build            Run scripts/dotnet-build.js first.

@@ -145,25 +145,38 @@ function printArtifactSummary(artifactPath) {
   }
 }
 
+export function recordExitCode(record) {
+  if (record?.status === "pass" && record.taskDisabled !== "yes") {
+    return EXIT_FAIL;
+  }
+  const exitCodes = { pass: EXIT_PASS, fail: EXIT_FAIL, refused: EXIT_SETUP, "not-run": EXIT_NOT_RUN };
+  return exitCodes[record?.status] ?? EXIT_FAIL;
+}
+
 function reportRecord(record) {
   const status = record.status;
-  const headline = {
+  const headline = status === "pass" && record.taskDisabled !== "yes"
+    ? "FAIL (task disable was not confirmed)"
+    : {
     pass: "PASS",
     fail: "FAIL",
     refused: "REFUSED (no tests ran)",
     "not-run": "NOT RUN",
-  }[status] ?? `UNKNOWN (${status})`;
+    }[status] ?? `UNKNOWN (${status})`;
 
   console.log("");
   console.log(`elevated E2E: ${headline}`);
   console.log(`runId: ${record.runId}`);
   console.log(`rid: ${record.rid || "(none)"}  repo: ${record.repo || "(none)"}`);
   console.log(`message: ${record.message || "(none)"}`);
+  console.log(`taskDisabled: ${record.taskDisabled ?? "(missing)"}`);
+  if (status === "pass" && record.taskDisabled !== "yes") {
+    console.log("pass rejected: the task did not confirm that it disabled itself");
+  }
   console.log(`log: ${record.log || "(none)"}`);
   printArtifactSummary(record.resultArtifact);
 
-  const exitCodes = { pass: EXIT_PASS, fail: EXIT_FAIL, refused: EXIT_SETUP, "not-run": EXIT_NOT_RUN };
-  return exitCodes[status] ?? EXIT_FAIL;
+  return recordExitCode(record);
 }
 
 function printInstallHelp(reason) {

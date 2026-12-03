@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regenerates the classic oracle on this Windows desktop, for one tool at a time (--tool regedit, the default,
- * or --tool gpedit).
+ * --tool gpedit, or --tool services).
  *
  * Tool regedit. Steps, in order:
  *   1. Build tools/Bwc.Oracle.Resources and tools/Bwc.Oracle.Capture (Release, host platform).
@@ -18,12 +18,18 @@
  *     from an administrator terminal (see docs/failure-modes/oracle-gpedit-static.md).
  *   Only the projects that the chosen steps need are built. The run record goes to artifacts/oracle/gpedit/last-run.json.
  *
+ * Tool services. Steps, in order:
+ *   resources: dump filemgmt.dll, the MMC modules and their en-US MUI, and services.msc into
+ *     docs/parity/oracle/services. Microsoft text is ignored locally; only services-resource-index.json is tracked.
+ *   The run record goes to artifacts/oracle/services/last-run.json.
+ *
  * Usage:
  *   npm run oracle
  *   npm run oracle -- --only dialogs
  *   npm run oracle -- --only metrics,menus --skip-build
  *   npm run oracle -- --list
  *   npm run oracle -- --tool gpedit --only resources
+ *   npm run oracle -- --tool services --only resources
  *   npm run oracle -- --tool gpedit --list
  *
  * Safety rules, enforced by the tools this script runs (see docs/failure-modes/oracle.md):
@@ -78,6 +84,11 @@ const TOOLS = {
     runRecord: path.join(ROOT, "artifacts", "oracle", "gpedit", "last-run.json"),
     resourcesOut: "docs/parity/oracle/gpedit",
   },
+  services: {
+    steps: ["resources"],
+    runRecord: path.join(ROOT, "artifacts", "oracle", "services", "last-run.json"),
+    resourcesOut: "docs/parity/oracle/services",
+  },
 };
 
 const RESOURCES_PROJECT = "tools/Bwc.Oracle.Resources/Bwc.Oracle.Resources.csproj";
@@ -85,7 +96,7 @@ const CAPTURE_PROJECT = "tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj";
 
 function printHelp() {
   const stepLines = Object.entries(TOOLS).map(([name, tool]) => `  ${name}: ${tool.steps.join(", ")}`);
-  console.log(`Usage: node ${SCRIPT} [--tool regedit|gpedit] [--only <step>[,<step>...]] [--skip-build] [--list]
+  console.log(`Usage: node ${SCRIPT} [--tool ${Object.keys(TOOLS).join("|")}] [--only <step>[,<step>...]] [--skip-build] [--list]
 
 Tools: ${Object.keys(TOOLS).join(", ")} (default regedit)
 Steps:
@@ -177,6 +188,22 @@ function toolPath(project, tfm, name) {
   return path.join(ROOT, dir, "bin", platform, "Release", tfm, `${name}.exe`);
 }
 
+function projectsForSteps(toolName, steps) {
+  if (toolName === "regedit") {
+    return [
+      ...(steps.includes("resources") ? [RESOURCES_PROJECT] : []),
+      ...(steps.some((step) => CAPTURES.includes(step)) ? [CAPTURE_PROJECT] : []),
+    ];
+  }
+
+  if (toolName === "gpedit") {
+    // Keep GPEDIT's established probe build inputs; resources-only still needs only the resource project.
+    return [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
+  }
+
+  return [RESOURCES_PROJECT];
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
@@ -199,14 +226,10 @@ function main() {
   const record = { script: SCRIPT, tool: options.tool, startedAt: new Date().toISOString(), platform, steps: [], result: "running" };
   const results = [];
   const finishRun = (exitCode) => finish(record, results, exitCode, tool.runRecord);
+  let regeditCaptureStarted = false;
 
   if (!options.skipBuild) {
-    // regedit builds both projects as before. gpedit builds only what its chosen steps run.
-    const projects =
-      options.tool === "regedit"
-        ? [RESOURCES_PROJECT, CAPTURE_PROJECT]
-        : [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
-    for (const project of projects) {
+    for (const project of projectsForSteps(options.tool, steps)) {
       const build = dotnetBuild(project, platform);
       results.push(build);
       if (build.status !== 0) {
@@ -243,13 +266,16 @@ function main() {
     // in every output, so a non-96 value is visible in the data rather than hidden.
     const outcome = run(captureExe, [step, "--allow-dpi"], `capture ${step}`);
     results.push(outcome);
+    if (options.tool === "regedit" && !outcome.error) {
+      regeditCaptureStarted = true;
+    }
     if (outcome.status !== 0) {
       // Keep going: a failed capture does not stop the others, and the cleanup below still runs.
       console.error(`oracle: step '${step}' failed with status ${outcome.status}`);
     }
   }
 
-  if (options.tool === "regedit") {
+  if (options.tool === "regedit" && regeditCaptureStarted) {
     const cleanup = run(captureExe, ["cleanup"], "cleanup");
     results.push(cleanup);
   }

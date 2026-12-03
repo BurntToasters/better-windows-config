@@ -72,6 +72,22 @@ the e2e run proves the sandbox fail-closed path. Failures are uploaded as
 artifacts; do not mark the step `continue-on-error` to hide a flake. Fix the
 harness or quarantine the specific check.
 
+## Release gate proof integrity
+
+`scripts/lib/release-policy.js` accepts a quality-gate artifact as release proof
+only when it records the exact commit and an explicit clean-tree result. For a
+full gate, every required E2E result must also report a positive safe-integer
+total, all checks passed, and zero failures. Missing or malformed evidence is
+treated as an E2E step that did not run.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| G1 | `git.dirty` is missing, null, or not `false` | The artifact cannot prove that the gate ran on a clean checkout of HEAD | Refuse with `gate-dirty-tree`; require `git.dirty: false`. |
+| G2 | A full-gate E2E result has a missing, malformed, null, zero, negative, or unsafe `total`, `passed` differs from `total`, or `failed` is not zero | Empty or incomplete E2E evidence can be recorded as passing | Refuse with `gate-e2e-not-run`; require a positive safe-integer total, `passed === total`, and `failed === 0` for each required result. |
+| G3 | The checkout is dirty, unavailable, or changes commit between the start and end of `test-all.js` | Passing steps may describe different or uncommitted source than the artifact's single starting commit | Record both source identities and use `sameCleanSourceState` for release proof. A dirty developer quick run may finish its steps, but cannot certify release proof. |
+| G4 | `test-scm` or `test-scm-e2e` is missing from the quick gate | Ship and E2E SCM flavors can regress without the ordinary gate running the SCM test project | Run both `tests/Bwc.Scm.Tests` flavors as ordinary steps; a clean quick plan has 34 steps. |
+| G5 | Every selected E2E test is skipped or inconclusive while `dotnet test` exits 0, or Microsoft.Testing.Platform exits 8 with no run result because the filter selected zero tests | Passing setup checks can make an E2E artifact look successful even though no selected test ran; stale aliases can be mistaken for this invocation | Read `test.<class>.<method>.outcome` entries only from the identity-validated run result: a failed outcome or ordinary nonzero process remains failure; require at least one passed outcome for exit 0; all-skipped, all-inconclusive, or zero-outcome runs exit 3 as NOT RUN. MTP exit 8 is NOT RUN only when this run has no result file; an unexpected run file is refused, and prior aliases are never used. A real pass mixed with skips passes. |
+
 The harness only touches what it started. The test host gets a filtered environment (`BWC_E2E_*`, `BWC_DATA_ROOT`,
 `NODE_OPTIONS` from the parent shell are dropped), it only kills or adopts a Registry Editor from the publish folder
 under test that started after the run began, and the e2e flavor is read from the app binaries. See
@@ -127,6 +143,7 @@ no parameters, so nothing it runs may take a path or a setting from that environ
 | E4 | The installed copy in `%ProgramData%` predates this change | The fix is not in effect | Run `scripts/elevated-runner/install.ps1` again. The copy is not updated automatically. |
 | E5 | The task disables itself at the end before `last-run.txt` has the final record. `run.js` sees the state leave Running while the fresh record still says `running`, concludes "the task stopped without writing a final result", and reports NOT RUN for a run that passed (run 20261124-070514-917cdec9: `status=pass` in `last-run.txt`, NOT RUN in the console) | A passing elevated run is reported as not run, and the artifact is ignored | `run.js` waits a 60 s grace from the first poll that sees the task stopped, re-reads `last-run.txt` at the end of the grace, and reports the final record. A record that still says `running` after the grace is NOT RUN. |
 | E6 | A test that saves the real policy runs from a developer shell, or the administrator opt-in is missing | The real Local Group Policy files are written without an explicit administrator decision | `tests/Bwc.E2E/Gpedit/Interop` checks `%ProgramData%\BwcElevatedRunner\real-save.marker` after elevation and reports Inconclusive with the `install.ps1 -Marker` command. `install.ps1` writes the empty file with the same protected runner ACL, an install without `-Marker` removes it, and `uninstall.ps1` removes it. |
+| E7 | `Disable-RunnerTask` fails, or startup state/log writing fails before the disable routine is available | A one-shot elevated task stays enabled, and a successful test could be reported as `pass` | Make disable/finalization available before startup writes, attempt disable after startup errors when possible, mark disable failure as `fail`, and let `run.js` accept `status=pass` only with `taskDisabled=yes`. |
 
 ## Workflow permissions
 

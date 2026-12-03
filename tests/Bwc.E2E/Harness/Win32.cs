@@ -16,6 +16,7 @@ internal static class Win32
     internal const int GwHwndPrev = 3;
     internal const int GvOwner = 4;
     internal const int SwRestore = 9;
+    private const uint GaRoot = 2;
 
 #pragma warning disable SYSLIB1054 // LibraryImport requires unsafe/partial plumbing that this small helper does not need.
     [DllImport("user32.dll")]
@@ -35,6 +36,12 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetWindow(IntPtr hWnd, int uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr WindowFromPoint(NativePoint point);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -91,6 +98,9 @@ internal static class Win32
 
     internal static bool HasOwner(IntPtr hwnd, IntPtr expectedOwner) =>
         GetWindow(hwnd, GvOwner) == expectedOwner;
+
+    internal static IntPtr RootWindowOf(IntPtr hwnd) =>
+        hwnd == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hwnd, GaRoot);
 
     internal static bool IsVisible(IntPtr hwnd) => hwnd != IntPtr.Zero && IsWindowVisible(hwnd);
 
@@ -202,5 +212,19 @@ internal static class Win32
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativePoint
+    {
+        public NativePoint(int x, int y)
+        {
+            X = x;
+            Y = y;
+        }
+
+        public int X;
+
+        public int Y;
     }
 }
