@@ -28,7 +28,7 @@ import {
   sameCleanSourceState,
 } from "./lib/release-policy.js";
 import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
-import { buildPlan } from "./test-all.js";
+import { buildPlan, sshScmReleaseStep } from "./test-all.js";
 import { recordExitCode } from "./elevated-runner/run.js";
 import { copyPublishTreeToStage, publishIsGood, verifyPublishSigningDelta } from "./build-installer.js";
 import { inventoryPublishTree } from "./lib/publish-inventory.js";
@@ -2438,6 +2438,19 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
 
   const quickReleasePlan = buildPlan({ rid: "all", quick: true, releaseGate: true });
   const plainQuickPlan = buildPlan({ rid: "all", quick: true, releaseGate: false });
+  const ssh = { SSH_CONNECTION: "client 1 server 2" };
+  const release = { quick: true, releaseGate: true };
+  expectCheck(
+    "Only SCM steps of an SSH quick release gate can verify enumeration denial",
+    sshScmReleaseStep(release, "test-scm", ssh) &&
+      sshScmReleaseStep(release, "test-scm-e2e", { SSH_CLIENT: "client 1 2" }) &&
+      !sshScmReleaseStep(release, "test-policy-release-gate", ssh) &&
+      !sshScmReleaseStep(release, "test-scm", { BWC_SSH_SCM_RESULT: "stale" }) &&
+      !sshScmReleaseStep({ quick: true }, "test-scm", ssh) &&
+      !sshScmReleaseStep({ quick: false, releaseGate: true }, "test-scm-e2e", ssh),
+    "SSH release, desktop, full, plain quick and unrelated steps",
+    cases,
+  );
   expectCheck(
     "D5 buildPlan({quick:true, releaseGate:true}) includes test-policy-release-gate and no GUI E2E",
     quickReleasePlan.steps.some((s) => s.name === "test-policy-release-gate") &&

@@ -11,6 +11,7 @@ public sealed class NativeReadOnlyTests
     [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_QueriesRealServiceSnapshots()
     {
+        SshEnumeration.RequireSnapshot();
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
 
         IReadOnlyList<ServiceRecord> snapshot = manager.EnumerateServices();
@@ -65,6 +66,7 @@ public sealed class NativeReadOnlyTests
     [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_EnumeratesWin32ServicesOnly()
     {
+        SshEnumeration.RequireSnapshot();
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
         string[] nativeNames = manager.EnumerateServices()
             .Select(service => service.ServiceName)
@@ -81,6 +83,7 @@ public sealed class NativeReadOnlyTests
     [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_OptionalDescriptionResourcesDoNotHideConfiguration()
     {
+        SshEnumeration.RequireSnapshot();
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
         IReadOnlyList<ServiceRecord> snapshot = manager.EnumerateServices();
         string[] serviceNames = ["IsolationSession", "IsoSessionCore", "WaaSMedicSvc"];

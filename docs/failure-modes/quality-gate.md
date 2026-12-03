@@ -1,5 +1,12 @@
 # Quality gate failure modes
 
+## Service enumeration on the SSH release VM
+
+- An unelevated SSH test process may connect to the local service manager but lack enumeration rights. Check the exact read-only access mask independently in that process. Require the product to return the same OpenSCManager error 5 before marking the three snapshot tests unavailable.
+- A desktop run, a plain quick run or a full run must never inherit this exception. Scope it to the two SCM steps of a quick release gate launched from SSH.
+- When Windows grants access, run every snapshot assertion. A different operation, error, disagreement with Windows, missing result or stale result must fail. The missing-service, cancellation, credential and fake contract tests remain mandatory.
+- Report enumeration coverage separately for each flavor in the gate log and result. The desktop gate remains responsible for positive read coverage on releases from a restricted VM.
+
 The quality gate is `node scripts/test-all.js` plus the three validators it runs
 first. This page lists the ways the gate can lie, hang, or produce artifacts that
 look better than the tree they describe.

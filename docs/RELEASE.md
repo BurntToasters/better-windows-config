@@ -98,6 +98,14 @@ flow ends at the mirror. No step runs a git command.** Publishing and cleanup ar
 
 ### Recovery: resume, do not re-sign
 
+The quick release gate supports OpenSSH on the signing VM. Both SCM test processes
+check local enumeration rights independently of the app. If Windows grants access,
+all live reads run. Only matching Windows and app refusals at OpenSCManager (error 5)
+allow the three snapshot tests to skip. Each step reports its coverage in
+`artifacts/gate/result.json` and its log. The other tests still run. The full
+desktop gate requires the real snapshots. No administrator launch or SCM permission
+change is needed for these checks.
+
 Read the refusal reason, fix its cause, then resume from the failed step. Do not restart signing
 after a draft exists: re-signed bytes do not match the draft, and a stable draft is never replaced.
 
