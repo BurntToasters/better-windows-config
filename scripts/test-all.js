@@ -5,6 +5,7 @@
  * hide the cause. The full mode adds the ship publish and E2E steps.
  */
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -514,7 +515,13 @@ function pickSummary(output) {
   return truncate(lines[lines.length - 1]);
 }
 
-function spawnOptions() {
+export function sshScmReleaseStep(options, name, env = process.env) {
+  return Boolean(options.quick && options.releaseGate &&
+    (name === "test-scm" || name === "test-scm-e2e") &&
+    (env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim()));
+}
+
+function spawnOptions(scmResult) {
   return {
     cwd: ROOT,
     encoding: "utf8",
@@ -524,6 +531,7 @@ function spawnOptions() {
     timeout: STEP_TIMEOUT_MS,
     env: {
       ...process.env,
+      BWC_SSH_SCM_RESULT: scmResult ?? "",
       // A lingering build server can hold the child's output pipe open after the command
       // itself finishes, which makes spawnSync look hung. Disable node reuse for the gate.
       MSBUILDDISABLENODEREUSE: "1",
@@ -684,7 +692,7 @@ function readE2eResult(filePath) {
   return result;
 }
 
-function executeStep(step, { needDeelevate = false } = {}) {
+function executeStep(step, { needDeelevate = false, scmResult } = {}) {
   if (step.run) {
     return step.run();
   }
@@ -719,7 +727,7 @@ function executeStep(step, { needDeelevate = false } = {}) {
 
     const restricted = runRestrictedSync(resolved, step.args, {
       cwd: ROOT,
-      env: spawnOptions().env,
+      env: spawnOptions(scmResult).env,
       timeoutMs: STEP_TIMEOUT_MS,
     });
     if (!restricted.ok) {
@@ -753,14 +761,14 @@ function executeStep(step, { needDeelevate = false } = {}) {
     };
   }
 
-  let result = spawnSync(step.executable, step.args, spawnOptions());
+  let result = spawnSync(step.executable, step.args, spawnOptions(scmResult));
   if (
     result.error &&
     result.error.code === "ENOENT" &&
     step.executable === "dotnet" &&
     fs.existsSync(DOTNET_FALLBACK)
   ) {
-    result = spawnSync(DOTNET_FALLBACK, step.args, spawnOptions());
+    result = spawnSync(DOTNET_FALLBACK, step.args, spawnOptions(scmResult));
   }
   return {
     status: typeof result.status === "number" ? result.status : null,
@@ -786,7 +794,22 @@ function runStep(step, number, context = {}) {
 
   let outcome;
   try {
-    outcome = executeStep(step, context);
+    const scmResult = context.sshScm ? path.join(LOG_DIR, `scm-${randomUUID()}.txt`) : undefined;
+    outcome = executeStep(step, { ...context, scmResult });
+    if (scmResult) {
+      const coverage = fs.existsSync(scmResult) ? fs.readFileSync(scmResult, "utf8") : "";
+      fs.rmSync(scmResult, { force: true });
+      if (outcome.status === 0) {
+        if (coverage === "granted") {
+          outcome.summary = "SSH SCM enumeration granted. Live snapshot tests ran.";
+        } else if (coverage === "denied-5") {
+          outcome.summary = "SSH SCM enumeration denied by Windows and Bwc (OpenSCManager error 5). Three live snapshot tests skipped.";
+        } else {
+          outcome.status = 1;
+          outcome.summary = "Missing or invalid SCM access result from the SSH test process.";
+        }
+      }
+    }
   } catch (error) {
     outcome = {
       status: null,
@@ -945,7 +968,9 @@ function main(argv = process.argv.slice(2)) {
   }
 
   for (let index = 0; index < plan.steps.length; index += 1) {
-    const result = runStep(plan.steps[index], index + 1, { needDeelevate });
+    const sshScm = sshScmReleaseStep(options, plan.steps[index].name);
+    const result = runStep(plan.steps[index], index + 1, { needDeelevate, sshScm });
+    if (sshScm && result.pass) console.log(`  ${result.summary}`);
     results.push(result);
     const label = result.rid ? `${result.name} (${result.rid})` : result.name;
     const status = result.pass ? "PASS" : "FAIL";
