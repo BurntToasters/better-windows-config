@@ -46,7 +46,7 @@ function printHelp() {
   console.log(`Usage:
   node ${SCRIPT} --rid win-x64|win-arm64 [--flavor ship|e2e]
 
-Publishes Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App, Bwc.Services.App, then Bwc.Update into
+Publishes Bwc.Hub, Bwc.Regedit.App, Bwc.Gpedit.App, Bwc.Services.App, Bwc.Secpol.App, then Bwc.Update into
 publish/<rid> (ship) or publish/<rid>-e2e (e2e). Bwc.Update is NativeAOT: it is published
 into publish/<rid>[-e2e]-bwcupdate-aot, and only BwcUpdate.exe is copied into the shared
 folder (a publish with -o set to the shared folder deleted the Hub's runtime files).
@@ -55,7 +55,7 @@ System.Private.CoreLib.dll and BetterWindowsConfig.runtimeconfig.json, or the bu
 
 Before each project publishes, its stale ReadyToRun intermediates and rid-specific copy-local output are deleted
 under the selected flavor root and logged. Every product project under src/ uses flavor-specific roots
-(obj/<flavor>/<platform>/Release and bin/<flavor>/<platform>/Release), including the Hub, all three apphosts,
+(obj/<flavor>/<platform>/Release and bin/<flavor>/<platform>/Release), including the Hub, all four apphosts,
 shared libraries and the NativeAOT updater. Legacy obj/<platform> and bin/<platform> roots are not read or cleaned.
 
 After the publish, every managed Bwc* and BetterWindowsConfig* assembly in the

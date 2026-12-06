@@ -14,16 +14,19 @@
 !define BWC_REGEDIT_EXE "BwcRegedit.exe"
 !define BWC_GPEDIT_EXE "BwcGpedit.exe"
 !define BWC_SERVICES_EXE "BwcServices.exe"
+!define BWC_SECPOL_EXE "BwcSecpol.exe"
 !define BWC_UPDATER_EXE "BwcUpdate.exe"
 !define BWC_HUB_SHORTCUT "Better Windows Config.lnk"
 !define BWC_REGEDIT_SHORTCUT "Registry Editor (BWC).lnk"
 !define BWC_GPEDIT_SHORTCUT "Local Group Policy Editor (BWC).lnk"
 !define BWC_SERVICES_SHORTCUT "Services (BWC).lnk"
+!define BWC_SECPOL_SHORTCUT "Local Security Policy (BWC).lnk"
 ; Must match Bwc.Core AppIdentity and ShortcutAumidRules.
 !define BWC_HUB_AUMID "BetterWindowsConfig.Hub"
 !define BWC_REGEDIT_AUMID "BetterWindowsConfig.Regedit"
 !define BWC_GPEDIT_AUMID "BetterWindowsConfig.Gpedit"
 !define BWC_SERVICES_AUMID "BetterWindowsConfig.Services"
+!define BWC_SECPOL_AUMID "BetterWindowsConfig.Secpol"
 ; Uninstall key of ship builds (HKLM, 64-bit view). E2E builds use a key under BWC-E2E\<RUNID>, in HKCU for the
 ; per-user sandbox and in HKLM for the E2E-only /MACHINE mode. Registry code uses SHCTX, so SetShellVarContext
 ; picks the hive.
@@ -317,6 +320,9 @@ Function BwcCheckShortcutPathDirectories
   Call BwcIsPathDirectory
   StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
   StrCpy $R9 "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  StrCpy $R9 "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}"
   Call BwcIsPathDirectory
   StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
   Return
@@ -1535,10 +1541,17 @@ Function BwcSaveShellState
   IfErrors BwcSaveShell_failed 0
   BwcSaveShell_servicesCheck:
   IfFileExists "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" BwcSaveShell_services 0
-  Goto BwcSaveShell_done
+  Goto BwcSaveShell_secpolCheck
   BwcSaveShell_services:
   ClearErrors
   CopyFiles /SILENT "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_secpolCheck:
+  IfFileExists "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" BwcSaveShell_secpol 0
+  Goto BwcSaveShell_done
+  BwcSaveShell_secpol:
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
   IfErrors BwcSaveShell_failed 0
   Goto BwcSaveShell_done
   BwcSaveShell_failed:
@@ -1588,6 +1601,7 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_REGEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SECPOL_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   Goto BwcRestoreShell_done
   BwcRestoreShell_shortcutDirFailedNeeded:
   StrCpy $BwcShellRestoreFailed "1"
@@ -1648,17 +1662,34 @@ Function BwcRestoreShellState
   ClearErrors
   Delete "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}"
   IfFileExists "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_servicesDeleteFailed 0
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_secpolCheck
   BwcRestoreShell_servicesDeleteFailed:
   StrCpy $BwcShellRestoreFailed "1"
   DetailPrint "The ${BWC_SERVICES_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_secpolCheck
   BwcRestoreShell_servicesCopy:
   ClearErrors
   CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" "$BwcShortcutDir"
   IfErrors BwcRestoreShell_servicesFailed 0
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_secpolCheck
   BwcRestoreShell_servicesFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_secpolCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SECPOL_SHORTCUT}" BwcRestoreShell_secpolCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}"
+  IfFileExists "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" BwcRestoreShell_secpolDeleteFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_secpolDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_SECPOL_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_secpolCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SECPOL_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_secpolFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_secpolFailed:
   StrCpy $BwcShellRestoreFailed "1"
   BwcRestoreShell_done:
 FunctionEnd

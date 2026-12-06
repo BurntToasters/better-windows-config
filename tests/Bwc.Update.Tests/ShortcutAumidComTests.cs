@@ -45,6 +45,11 @@ public sealed unsafe class ShortcutAumidComTests
 
             Assert.IsTrue(fourth.Ok, fourth.Detail);
             Assert.AreEqual("BetterWindowsConfig.Services", ShortcutAumid.ReadAppId(shortcut), "the Services id is stored (M74)");
+
+            var fifth = ShortcutAumid.Write(shortcut, "BetterWindowsConfig.Secpol");
+
+            Assert.IsTrue(fifth.Ok, fifth.Detail);
+            Assert.AreEqual("BetterWindowsConfig.Secpol", ShortcutAumid.ReadAppId(shortcut), "the Secpol id is stored");
         }
         finally
         {

@@ -13,12 +13,14 @@ public static class ShortcutAumidRules
     public const string RegeditShortcutName = "Registry Editor (BWC).lnk";
     public const string GpeditShortcutName = "Local Group Policy Editor (BWC).lnk";
     public const string ServicesShortcutName = "Services (BWC).lnk";
+    public const string SecpolShortcutName = "Local Security Policy (BWC).lnk";
 
     // Must match AppIdentity and the installer defines.
     public const string HubAppId = "BetterWindowsConfig.Hub";
     public const string RegeditAppId = "BetterWindowsConfig.Regedit";
     public const string GpeditAppId = "BetterWindowsConfig.Gpedit";
     public const string ServicesAppId = "BetterWindowsConfig.Services";
+    public const string SecpolAppId = "BetterWindowsConfig.Secpol";
 
     /// <summary>The one table of the shortcuts the helper writes: each app id with the file name that belongs to it.</summary>
     public static IReadOnlyList<(string AppId, string ShortcutName)> Shortcuts { get; } =
@@ -27,6 +29,7 @@ public static class ShortcutAumidRules
         (RegeditAppId, RegeditShortcutName),
         (GpeditAppId, GpeditShortcutName),
         (ServicesAppId, ServicesShortcutName),
+        (SecpolAppId, SecpolShortcutName),
     ];
 
     /// <summary>

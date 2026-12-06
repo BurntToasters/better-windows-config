@@ -17,7 +17,7 @@
 //                           Registry.pol, gpt.ini, or comment.cmtx, unless allowlisted with a reason
 //   refresh-name            RefreshPolicy, RefreshPolicyEx, ForceSyncFgPolicy, the critical section calls, or
 //                           IGroupPolicyObject anywhere but PolicyRefresh.cs
-//   policy-process-launch   a launch of gpupdate, secedit, gpedit.msc, or mmc outside tools/Bwc.Oracle.Capture/Gpedit
+//   policy-process-launch   a launch of gpupdate, secedit, auditpol, gpedit.msc, or mmc outside tools/Bwc.Oracle.Capture/Gpedit
 //   writer-scope            a writer that names the other writer's folder
 //
 // Modeled on scripts/check-registry-writer.js: comments are stripped before matching, every allowlist entry
@@ -156,8 +156,8 @@ const nativeFileWritePatterns = [
   "IFileOperation",
 ];
 const nativeNameGroup = nativeFileWritePatterns.join("|");
-// A name used as a member of an unknown receiver (Directory.CreateDirectory) is not a P/Invoke. The generated
-// PInvoke class and the common wrapper class names are.
+// A member after :: can be a native interop call. Filter the one explicitly allowed managed directory API
+// after matching so that other static receivers such as [NativeMethods] remain covered.
 const nativeFileWriteIdentifier = new RegExp(
   `(?:(?<![.\\w])|(?<=\\b(?:PInvoke|NativeMethods|Native|Kernel32|Ntdll|Shell32)\\s*\\.\\s*))(${nativeNameGroup})\\b`,
   "g",
@@ -175,15 +175,18 @@ const groupPolicyGuid = /\bEA50272[23]-A23D-11D1-A7D3-0000F87571E3\b/i;
 // Keep this broad for shell-file-command detection: a process may use its instance StartInfo and Start method.
 const processLaunchReference = /\bProcess(?:StartInfo)?\b|\bShellExecute\b|\bCreateProcess\w*\b/;
 const directProcessLaunchReference = /\bProcess\s*\.\s*Start\b|\bProcessStartInfo\b|\bShellExecute\b|\bCreateProcess\w*\b/;
-const servicesObserverFile = "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs";
-const servicesObserverLaunchReference = /\.\s*Start\b|\bProcessStartInfo\b|\bShellExecute\b|\bCreateProcess\w*\b/;
+const processIdentityObserverFiles = new Set([
+  "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs",
+  "tools/Bwc.Oracle.Capture/Secpol/SecpolCapture.cs",
+  "tools/Bwc.Oracle.Capture/Secpol/SecpolInventory.cs",
+]);
+const observerLaunchReference = /\.\s*Start\b|\bProcessStartInfo\b|\bShellExecute\b|\bCreateProcess\w*\b/;
 const instanceProcessStart = /\.\s*Start\b/;
 const scriptProcessLaunch =
   /\bchild_process\b|\bspawn(?:Sync)?\b|\bexec(?:File|Sync|FileSync)?\s*\(|\bStart-Process\b|\bProcess(?:StartInfo)?\b|\bShellExecute\b/i;
-const policyToolExecutable = /^(?:.*[\\/])?(?:gpupdate|secedit|mmc)(?:\.exe)?$|^(?:.*[\\/])?gpedit\.msc$/i;
+const policyToolExecutable = /^(?:(?:gpupdate|secedit|auditpol|mmc)(?:\.exe)?|(?:.*[\\/])(?:gpupdate|secedit|auditpol|mmc)\.exe|(?:.*[\\/])?gpedit\.msc)$/i;
 const policyToolCommandLine =
-  /^\s*(?:(?:cmd|powershell|pwsh)(?:\.exe)?\s+)?(?:(?:\/[ck]|-c(?:ommand)?)\s+)?(?:\S*[\\/])?(?:(?:gpupdate|secedit|mmc)(?:\.exe)?|gpedit\.msc)(?:\s|$)/i;
-const policyToolCommandWord = /\b(?:gpupdate|secedit|mmc)(?:\.exe)?\b|\bgpedit\.msc\b/i;
+  /^\s*(?:(?:cmd|powershell|pwsh)(?:\.exe)?\s+)?(?:(?:\/[ck]|-c(?:ommand)?)\s+)?(?:(?:\S*[\\/])(?:gpupdate|secedit|auditpol|mmc)\.exe|(?:gpupdate|secedit|auditpol|mmc)(?:\.exe)?|(?:\S*[\\/])?gpedit\.msc)(?:\s|$)/i;
 
 // File commands handed to a shell. They count in a file that starts a process.
 const shellFileCommandLiteral =
@@ -194,6 +197,7 @@ const powerShellFileCmdlet =
   /\b(?:Set-Content|Add-Content|Out-File|Copy-Item|Move-Item|Remove-Item|New-Item|Rename-Item|Clear-Content|Set-Acl|Export-Clixml|Export-Csv|Tee-Object|Compress-Archive|Expand-Archive)\b/i;
 const powerShellFileAlias =
   /^\s*(?:&\s*)?(?:copy|cp|cpi|move|mv|mi|del|erase|rm|rmdir|rd|ri|ren|rni|rename|md|mkdir|ni|xcopy|robocopy|icacls|takeown|attrib|mklink)\s+\S/i;
+const powerShellDirectPolicyTool = /^\s*(?:&\s*)?(?:gpupdate(?:\.exe)?|secedit(?:\.exe)?|auditpol(?:\.exe)?|mmc(?:\.exe)?|gpedit\.msc)\b/i;
 const nodeFsImport = /\bnode:fs\b|\brequire\(\s*["']fs["']|\bfrom\s+["']fs(?:\/promises)?["']/;
 const nodeFileWriteCall =
   /\b(?:writeFile|appendFile|copyFile|cp|rm|rmdir|rename|unlink|mkdir|mkdtemp|truncate|symlink|link|chmod|utimes)(?:Sync)?\s*\(|\b(?:createWriteStream|openSync|writeSync)\s*\(/g;
@@ -228,6 +232,116 @@ const policyPathAllowlist = new Map([
     "Elevated interop tests: the five real GPO files are copied to memory and restored byte for byte, and the fixture templates are installed in PolicyDefinitions with the file they replace restored.",
   ],
 ]);
+const guardedSandboxPolicyPathFiles = new Set([
+  "scripts/e2e/check-secpol-template.ps1",
+  "scripts/e2e/check-secpol-account-policy-template.ps1",
+  "scripts/e2e/check-secpol-basic-audit-template.ps1",
+  "scripts/e2e/check-secpol-advanced-audit-store.ps1",
+  "scripts/e2e/check-secpol-advanced-audit-provider.ps1",
+  "scripts/e2e/check-secpol-user-rights-provider.ps1",
+]);
+const guardedSandboxReadOnlyArtifactFiles = new Set([
+  "scripts/e2e/check-secpol-security-options.ps1",
+]);
+
+function hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings) {
+  if (!guardedSandboxPolicyPathFiles.has(relative)) return false;
+  const isAdvancedAuditStore = relative === "scripts/e2e/check-secpol-advanced-audit-store.ps1" ||
+    relative === "scripts/e2e/check-secpol-advanced-audit-provider.ps1";
+  const isUserRightsProvider = relative === "scripts/e2e/check-secpol-user-rights-provider.ps1";
+  const requiredCode = [
+    "$ScriptRepositoryRoot",
+    "$AllowedArtifactRoot",
+    "$resolvedArtifactRoot",
+    "$artifactPrefix",
+    "$policy.EnsureWriteAllowed($gptPath)",
+    "Assert-NoReparseArtifactPath $RepositoryRoot $ArtifactRoot",
+    "Assert-ContainedSandbox",
+    isAdvancedAuditStore ? "$policy.EnsureWriteAllowed($audit)" : "$policy.EnsureWriteAllowed($templatePath)",
+  ];
+  if (!requiredCode.every((fragment) => code.includes(fragment))) return false;
+
+  // The rights check creates a unique fixture tree and its result artifact. Require reparse checks before
+  // each create/write, then again afterward, so a redirected path is rejected before the filesystem operation.
+  if (isUserRightsProvider) {
+    const runGuard = code.indexOf("Assert-NoReparseArtifactPath $RepositoryRoot $runRoot");
+    const runCreate = code.indexOf("[void][IO.Directory]::CreateDirectory((Join-Path $gpoRoot");
+    const templatePolicyCheck = code.indexOf("$policy.EnsureWriteAllowed($templatePath)");
+    const gptPolicyCheck = code.indexOf("$policy.EnsureWriteAllowed($gptPath)");
+    const artifactGuardBeforeCreate = code.indexOf("Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath");
+    const artifactCreate = code.indexOf("[void][IO.Directory]::CreateDirectory($ArtifactRoot)");
+    const artifactGuardBeforeWrite = code.indexOf("Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath", artifactCreate + 1);
+    const artifactWrite = code.indexOf("Set-Content -LiteralPath $artifactPath", artifactGuardBeforeWrite + 1);
+    const artifactGuardAfterWrite = code.indexOf("Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath", artifactWrite + 1);
+    if (runGuard < 0 || runCreate < 0 || runGuard > runCreate ||
+        templatePolicyCheck < 0 || templatePolicyCheck > runCreate || gptPolicyCheck < 0 || gptPolicyCheck > runCreate ||
+        artifactGuardBeforeCreate < 0 || artifactCreate < 0 || artifactGuardBeforeCreate > artifactCreate ||
+        artifactGuardBeforeWrite < 0 || artifactGuardBeforeWrite > artifactWrite ||
+        artifactGuardAfterWrite < 0) return false;
+  }
+
+  // This one script seeds exact, disposable fixture files. Its exemption is active only while the script pins its
+  // artifact root to the repository, verifies both GPO file paths with SandboxGpoStorePolicy, and rejects system roots.
+  return /\$resolvedArtifactRoot\.StartsWith\(\$artifactPrefix\s*,/i.test(code) &&
+    /GetFullPath\(\$RepositoryRoot\)\.Equals\(\$ScriptRepositoryRoot/i.test(code) &&
+    /\$resolvedGpo\.StartsWith\(\$resolvedRun/i.test(code) &&
+    /\$resolvedGpo\.StartsWith\(\$systemPrefix/i.test(code) &&
+    /SandboxGpoStorePolicy/.test(withStrings) &&
+    /System32\\GroupPolicy/.test(withStrings) &&
+    (isAdvancedAuditStore ? /audit\.csv/i.test(withStrings) : /GptTmpl\.inf/.test(withStrings)) &&
+    !/SystemGpoStorePolicy/.test(withStrings);
+}
+
+function hasGuardedSandboxReadOnlyArtifactWrites(relative, code, withStrings, writes) {
+  if (!guardedSandboxReadOnlyArtifactFiles.has(relative)) return false;
+
+  const writeCounts = new Map();
+  for (const hit of writes) {
+    writeCounts.set(hit.detail, (writeCounts.get(hit.detail) ?? 0) + 1);
+  }
+  if (writes.length !== 2 || writeCounts.get("Directory.CreateDirectory") !== 1 ||
+      writeCounts.get("File.WriteAllText") !== 1) return false;
+
+  const createCall = "[void][IO.Directory]::CreateDirectory($ArtifactRoot)";
+  const writeCall = "[IO.File]::WriteAllText($artifactPath, $json,";
+  if ((code.match(/\[void\]\[IO\.Directory\]::CreateDirectory\(\$ArtifactRoot\)/g) ?? []).length !== 1 ||
+      (code.match(/\[IO\.File\]::WriteAllText\(\$artifactPath,\s*\$json,/g) ?? []).length !== 1) return false;
+
+  const createOffset = code.indexOf(createCall);
+  const writeOffset = code.indexOf(writeCall);
+  const artifactRootGuard = code.lastIndexOf("Assert-NoReparsePath $repo $ArtifactRoot", createOffset);
+  const artifactBeforeWrite = code.lastIndexOf("Assert-NoReparsePath $repo $artifactPath", writeOffset);
+  const artifactAfterWrite = code.indexOf("Assert-NoReparsePath $repo $artifactPath", writeOffset + writeCall.length);
+  if (createOffset < 0 || writeOffset < 0 || artifactRootGuard < 0 || artifactRootGuard > createOffset ||
+      artifactBeforeWrite < 0 || artifactBeforeWrite > writeOffset || artifactAfterWrite < 0) return false;
+
+  const requiredCode = [
+    "$repo = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepositoryRoot).Path)",
+    "if (-not $repo.Equals($expectedRepo, [StringComparison]::OrdinalIgnoreCase))",
+    "$allowedPrefix = $allowedArtifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar)",
+    "$ArtifactRoot = [IO.Path]::GetFullPath($ArtifactRoot)",
+    "if (-not $ArtifactRoot.Equals($allowedArtifactRoot, [StringComparison]::OrdinalIgnoreCase) -and",
+    "$ArtifactRoot.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)",
+    "function Assert-NoReparsePath",
+    "$current = [IO.Path]::GetFullPath($Path)",
+    "while ($current.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase))",
+    "[IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint",
+    "$machineStateBefore = [ordered]@{",
+    "$machineStateAfter = [ordered]@{",
+    "function Get-FileState",
+    "[IO.File]::ReadAllBytes($Path)",
+    "($machineStateBefore.template.sha256 -ceq $machineStateAfter.template.sha256)",
+    "($machineStateBefore.gptIni.sha256 -ceq $machineStateAfter.gptIni.sha256)",
+  ];
+  if (!requiredCode.every((fragment) => code.includes(fragment))) return false;
+
+  const readsAndRoots = /artifacts\\e2e\\secpol-security-options/.test(withStrings) &&
+    /System32\\GroupPolicy/.test(withStrings) &&
+    /template\s*=\s*Get-FileState\s+\$machineTemplatePath/.test(code) &&
+    /gptIni\s*=\s*Get-FileState\s+\$machineIniPath/.test(code) &&
+    /Add-Comparison\s+"real-machine-gpo-unchanged"/.test(withStrings);
+  return readsAndRoots;
+}
 
 // Protected-scope writes that are allowed, by file. Unlike the whole-file allowlists above, an entry names exact hit
 // labels, the most hits of each label the file may have, and why. A hit of any other label in the file is still a
@@ -258,6 +372,36 @@ const countedWriteAllowlist = new Map([
       ],
       reason:
         "The write lock is a file in the protected backup root. It is opened with FileAccess.Read and FileShare.None, so it creates the empty lock file and writes no data; the single CreateDirectory makes a missing sandbox backup root after the write policy has checked the path. It writes no GPO file and no template.",
+    },
+  ],
+]);
+
+// The SRP and Public Key providers each have one authorized Registry.pol transaction, plus one exact Public Key E2E
+// sandbox seed. Every allowance requires its typed receiver and Machine-side callback, with a one-call bound.
+const exactGpoStoreSaveAllowlist = new Map([
+  [
+    "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs",
+    {
+      receiver: "_store",
+      max: 1,
+      reason: "The declared Bwc.Gpo.Store.GpoStore receiver calls its guarded Machine-side save transaction once.",
+    },
+  ],
+  [
+    "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs",
+    {
+      receiver: "_store",
+      max: 1,
+      reason: "The provider's declared GpoStore receiver applies the sparse Public Key change in one Machine-side transaction.",
+    },
+  ],
+  [
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs",
+    {
+      receiver: "store",
+      sandboxSeedMethod: true,
+      max: 1,
+      reason: "The Seed helper constructs the receiver from its SandboxGpoStorePolicy parameter and saves one fixture transaction.",
     },
   ],
 ]);
@@ -295,7 +439,7 @@ Scans every .cs, NativeMethods.txt, .ps1, .js, .mjs, and .cjs file under src/, t
     literal and the file is not allowlisted,
   - RefreshPolicy, RefreshPolicyEx, ForceSyncFgPolicy, the critical section calls, or IGroupPolicyObject
     appear outside ${refreshFile},
-  - a file launches gpupdate, secedit, gpedit.msc, or mmc outside ${launchAllowedPrefix}**,
+  - a file launches gpupdate, secedit, auditpol, gpedit.msc, or mmc outside ${launchAllowedPrefix}**,
   - a writer names the other writer's folder.
 Comments are stripped before matching.
 
@@ -692,6 +836,56 @@ function firstArgumentIsLiteral(args) {
   return /^\s*(?:\$@|@\$|\$|@)?"/.test(args);
 }
 
+function isExactGpoStoreSave(relative, code, source, hit, allowance) {
+  if (allowance === undefined || hit.detail !== ".Save over a path") {
+    return false;
+  }
+
+  const call = /^\.\s*Save\s*\(/.exec(code.slice(hit.offset));
+  if (call === null) {
+    return false;
+  }
+
+  const receiver = code.slice(0, hit.offset).match(/(?:^|[^A-Za-z0-9_.$?])([A-Za-z_]\w*)\s*$/)?.[1];
+  if (receiver !== allowance.receiver ||
+      !/\b(?:global\s+)?using\s+Bwc\.Gpo\.Store\s*;/.test(code) ||
+      /\busing\s+GpoStore\s*=/.test(code)) {
+    return false;
+  }
+
+  const openIndex = hit.offset + call[0].lastIndexOf("(");
+  const args = argumentsAt(code, source, openIndex);
+  if (!/^\s*GpoSide\.Machine\s*,/.test(args) || !/\b(?:session|edit)\s*=>/.test(args)) {
+    return false;
+  }
+
+  if (allowance.sandboxSeedMethod === true) {
+    const seedMethod = /\bprivate\s+static\s+void\s+Seed\s*\(\s*SandboxGpoStorePolicy\s+policy\s*(?:,[^)]*)?\)\s*\{/g;
+    let method = null;
+    for (const match of code.matchAll(seedMethod)) {
+      if (match.index < hit.offset) method = match;
+      else break;
+    }
+    if (method === null) return false;
+
+    const bodyOpen = method.index + method[0].lastIndexOf("{");
+    let depth = 0;
+    for (let position = bodyOpen; position < hit.offset; position += 1) {
+      if (code[position] === "{") depth += 1;
+      else if (code[position] === "}") {
+        depth -= 1;
+        if (depth === 0) return false;
+      }
+    }
+
+    const methodPrefix = code.slice(bodyOpen + 1, hit.offset);
+    return depth > 0 &&
+      new RegExp(`\\bvar\\s+${allowance.receiver}\\s*=\\s*new\\s+GpoStore\\s*\\(\\s*policy\\s*\\)\\s*;`).test(methodPrefix);
+  }
+
+  return allowance.receiver === "_store" && /\bGpoStore\s+_store\b/.test(code);
+}
+
 // Managed file-write calls in C# or PowerShell code. Returns { offset, end, detail } for each.
 function collectManagedWrites(code, source) {
   const hits = [];
@@ -785,9 +979,22 @@ function collectManagedWrites(code, source) {
   return kept;
 }
 
+function isManagedDirectoryCreateDirectory(code, match) {
+  return (
+    match[1] === "CreateDirectory" &&
+    /\[(?:System\.)?IO\.Directory\]\s*::\s*$/i.test(code.slice(0, match.index))
+  );
+}
+
+function nativeFileWriteMatches(code) {
+  return [...code.matchAll(nativeFileWriteIdentifier)].filter(
+    (match) => !isManagedDirectoryCreateDirectory(code, match),
+  );
+}
+
 function collectNativeWrites(code, literals) {
   const hits = [];
-  for (const match of code.matchAll(nativeFileWriteIdentifier)) {
+  for (const match of nativeFileWriteMatches(code)) {
     hits.push({ offset: match.index, detail: match[1] });
   }
 
@@ -927,7 +1134,15 @@ function scanSource(relative, source, violations) {
   } else if (!isWriter && allowlistReason(policyPathAllowlist, relative) === null) {
     const named = literals.map((literal) => findPolicyPath(literal.text)).find((match) => match !== null);
     if (named) {
+      const exactSave = exactGpoStoreSaveAllowlist.get(relative);
+      let exactSavesUsed = 0;
       for (const hit of writes) {
+        if (exactSave !== undefined && exactSavesUsed < exactSave.max &&
+            !hit.native && isExactGpoStoreSave(relative, code, source, hit, exactSave)) {
+          exactSavesUsed += 1;
+          continue;
+        }
+
         addViolation(
           violations,
           relative,
@@ -976,8 +1191,8 @@ function scanSource(relative, source, violations) {
 }
 
 function findPolicyToolLaunch(code, relative) {
-  if (relative === servicesObserverFile) {
-    const launch = servicesObserverLaunchReference.exec(code);
+  if (processIdentityObserverFiles.has(relative)) {
+    const launch = observerLaunchReference.exec(code);
     if (launch === null) return null;
     const directLaunch = directProcessLaunchReference.exec(code);
     if (directLaunch !== null) return { kind: "direct", offset: directLaunch.index };
@@ -1016,7 +1231,7 @@ function scanScript(relative, source, kind, violations) {
   }
 
   // A P/Invoke name counts wherever it is written, including inside an Add-Type string.
-  for (const match of withStrings.matchAll(nativeFileWriteIdentifier)) {
+  for (const match of nativeFileWriteMatches(withStrings)) {
     writes.push({ offset: match.index, detail: match[1] });
   }
 
@@ -1028,7 +1243,16 @@ function scanScript(relative, source, kind, violations) {
     }
   }
 
-  if (allowlistReason(policyPathAllowlist, relative) === null) {
+  const guardedSandboxPolicyWrites = hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings);
+  const guardedSandboxReadOnlyArtifactWrites = hasGuardedSandboxReadOnlyArtifactWrites(
+    relative,
+    code,
+    withStrings,
+    writes,
+  );
+
+  if (allowlistReason(policyPathAllowlist, relative) === null &&
+      !guardedSandboxPolicyWrites && !guardedSandboxReadOnlyArtifactWrites) {
     const named = findPolicyPath(withStrings);
     if (named) {
       for (const hit of writes) {
@@ -1058,16 +1282,18 @@ function scanScript(relative, source, kind, violations) {
   if (!relative.startsWith(launchAllowedPrefix) && allowlistReason(launchAllowlist, relative) === null) {
     if (kind === "ps1") {
       codeLines.forEach((line, lineIndex) => {
-        const match = line.match(policyToolCommandWord);
+        const match = line.match(powerShellDirectPolicyTool);
         if (match) {
-          addViolation(violations, relative, lineIndex + 1, "policy-process-launch", match[0]);
+          addViolation(violations, relative, lineIndex + 1, "policy-process-launch", match[0].trim().replace(/^&\s*/, ""));
         }
       });
 
-      for (const literal of literals) {
-        const text = literal.text.trim();
-        if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
-          addViolation(violations, relative, lineOf(source, literal.offset), "policy-process-launch", text);
+      if (scriptProcessLaunch.test(code)) {
+        for (const literal of literals) {
+          const text = literal.text.trim();
+          if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
+            addViolation(violations, relative, lineOf(source, literal.offset), "policy-process-launch", text);
+          }
         }
       }
     } else if (scriptProcessLaunch.test(code)) {
@@ -1215,6 +1441,51 @@ function runSelfTest() {
         '    internal const string Pol = "Registry.pol";',
         "    internal void Write(string temp, string target) { File.WriteAllBytes(temp, new byte[0]); File.Replace(temp, target, target + \".bak\"); }",
         "    internal void Open(string temp) { using var s = new FileStream(temp, FileMode.Create); }",
+        "}",
+      ],
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs": [
+        "using Bwc.Gpo.Store;",
+        "using System.IO;",
+        "namespace Bwc.SecurityPolicy.SoftwareRestriction;",
+        "internal sealed class SoftwareRestrictionPolicyProvider",
+        "{",
+        "    private readonly GpoStore _store;",
+        "    private readonly OtherStore _other;",
+        "    internal void Apply(CancellationToken token) => _store.Save(GpoSide.Machine, session => { }, token);",
+        "    internal void Other() => _other.Save(GpoSide.Machine, session => { });",
+        '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
+        "}",
+      ],
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs": [
+        "using Bwc.Gpo.Store;",
+        "using System.IO;",
+        "namespace Bwc.SecurityPolicy.PublicKey;",
+        "internal sealed class PublicKeyPolicyProvider",
+        "{",
+        "    private readonly GpoStore _store;",
+        "    private readonly OtherStore _other;",
+        "    internal void Apply() => _store.Save(GpoSide.Machine, edit => { });",
+        "    internal void Other() => _other.Save(GpoSide.Machine, edit => { });",
+        '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
+        "}",
+      ],
+      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs": [
+        "using Bwc.Gpo.Store;",
+        "using System.IO;",
+        "internal static class PublicKeySeed",
+        "{",
+        "    private static void Seed(SandboxGpoStorePolicy policy)",
+        "    {",
+        "        var store = new GpoStore(policy);",
+        "        _ = store.Save(GpoSide.Machine, edit => { });",
+        "    }",
+        "    private static void NonSandbox()",
+        "    {",
+        "        var store = new GpoStore();",
+        "        _ = store.Save(GpoSide.Machine, edit => { });",
+        "    }",
+        "    private static void OtherReceiver(OtherStore other) => other.Save(GpoSide.Machine, edit => { });",
+        '    private static void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
         "}",
       ],
       "src/Bwc.Policy/Store/TemplateStoreWriter.cs": [
@@ -1436,6 +1707,7 @@ function runSelfTest() {
         '    internal static void C() => Process.Start("cmd.exe", "/c gpupdate /target:computer");',
         '    internal static void D() => Process.Start("mmc.exe", "gpedit.msc");',
         '    internal static void E() => Process.Start(@"C:\\Windows\\System32\\gpupdate.exe");',
+        '    internal static void G() => Process.Start("auditpol.exe", "/backup");',
         '    internal static void F() => Process.Start("notepad.exe");',
         "}",
       ],
@@ -1495,6 +1767,7 @@ function runSelfTest() {
         "# gpupdate in a comment",
         "& gpupdate /force",
         "Start-Process 'secedit.exe' -ArgumentList '/configure'",
+        "Start-Process 'auditpol.exe' -ArgumentList '/backup'",
         "Write-Output 'Run gpupdate later'",
       ],
       "scripts/Fixture/Launch.js": [
@@ -1565,6 +1838,13 @@ function runSelfTest() {
       "src/Bwc.Gpo/Pol/DirectWrite.cs:13: protected-write: File.Delete",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:14: protected-write: FileMode.OpenOrCreate",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:15: protected-write: .Save over a path",
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:9: policy-path-write: .Save over a path in a file that names Registry.pol",
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:10: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:13: policy-path-write: .Save over a path in a file that names Registry.pol",
+      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:15: policy-path-write: .Save over a path in a file that names Registry.pol",
+      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:16: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:9: policy-path-write: .Save over a path in a file that names Registry.pol",
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:10: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:16: protected-write: .OpenWrite",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:17: protected-write: FileOptions.DeleteOnClose",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:18: protected-write: .Delete",
@@ -1612,6 +1892,7 @@ function runSelfTest() {
       "src/Fixture/Launch.cs:7: policy-process-launch: mmc.exe",
       "src/Fixture/Launch.cs:7: policy-process-launch: gpedit.msc",
       "src/Fixture/Launch.cs:8: policy-process-launch: C:\\Windows\\System32\\gpupdate.exe",
+      "src/Fixture/Launch.cs:9: policy-process-launch: auditpol.exe",
       "tools/Bwc.Oracle.Capture/Other/Launch.cs:4: policy-process-launch: mmc.exe",
       "tools/Bwc.Oracle.Capture/Services/Launch.cs:4: policy-process-launch: mmc.exe",
       "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs:5: policy-process-launch: mmc.exe",
@@ -1619,6 +1900,7 @@ function runSelfTest() {
       "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs:4: policy-process-launch: mmc.exe",
       "scripts/Fixture/Launch.ps1:2: policy-process-launch: gpupdate",
       "scripts/Fixture/Launch.ps1:3: policy-process-launch: secedit.exe",
+      "scripts/Fixture/Launch.ps1:4: policy-process-launch: auditpol.exe",
       "scripts/Fixture/Launch.js:2: policy-process-launch: gpupdate",
       "scripts/Fixture/Launch.js:3: policy-process-launch: mmc.exe",
     ];
@@ -1632,6 +1914,9 @@ function runSelfTest() {
     const forbiddenFragments = [
       "src/Bwc.Gpo/Pol/ReadOnly.cs",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:19",
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:8",
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:8:",
+      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:8:",
       "tests/Fixture/XmlName.cs",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:3:",
       "src/Bwc.Gpo/Pol/Natives.cs:5:",
@@ -1661,7 +1946,7 @@ function runSelfTest() {
       "scripts/Fixture/NoFs.js",
       "scripts/Fixture/NoLaunch.js",
       "scripts/Fixture/Launch.ps1:1:",
-      "scripts/Fixture/Launch.ps1:4:",
+      "scripts/Fixture/Launch.ps1:5:",
       "scripts/Fixture/Launch.js:4:",
       "scripts/Fixture/Launch.js:5:",
       "scripts/Fixture/Refresh.ps1:1:",
@@ -1670,7 +1955,7 @@ function runSelfTest() {
       "src/Bwc.Gpo/Refresh/NativeMethods.txt",
       "src/Fixture/RefreshClean.cs",
       "src/Fixture/NoLaunch.cs",
-      "src/Fixture/Launch.cs:9:",
+      "src/Fixture/Launch.cs:10:",
       "src/Fixture/NativeMethods.txt:1:",
     ];
 
@@ -1680,8 +1965,10 @@ function runSelfTest() {
       }
     }
 
-    runServiceProcessGuardSelfTest();
+    runObserverProcessGuardSelfTest();
     runCountedAllowlistSelfTest();
+    runSandboxPolicyPathGuardSelfTest();
+    runSecurityOptionsNativeProbeGuardSelfTest();
     runInMemoryStoreSelfTest();
 
     console.log(
@@ -1693,15 +1980,374 @@ function runSelfTest() {
   }
 }
 
-// The Services observer is the only C# file allowed to use Process identity APIs without counting as a launch.
-// All other C# files keep the conservative Process-token check, including indirect and target-typed receivers.
-function runServiceProcessGuardSelfTest() {
-  const observerFile = "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs";
+// The secpol template E2E script may seed its fixed INF and gpt.ini fixture only while the artifact root is pinned to
+// this repository and both writes are checked by the sandbox GPO policy. Counterexamples keep system paths and launches
+// outside that exemption.
+function runSandboxPolicyPathGuardSelfTest() {
+  const fixtureFile = "scripts/e2e/check-secpol-template.ps1";
+  const basicAuditFixtureFile = "scripts/e2e/check-secpol-basic-audit-template.ps1";
+  const auditFixtureFile = "scripts/e2e/check-secpol-advanced-audit-store.ps1";
+  const providerAuditFixtureFile = "scripts/e2e/check-secpol-advanced-audit-provider.ps1";
+  const userRightsFixtureFile = "scripts/e2e/check-secpol-user-rights-provider.ps1";
+  const guardedScript = [
+    "$ScriptRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)",
+    'if (-not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    '$AllowedArtifactRoot = Join-Path $RepositoryRoot "artifacts\\e2e\\secpol-security-template"',
+    '$resolvedArtifactRoot = [IO.Path]::GetFullPath($ArtifactRoot)',
+    '$artifactPrefix = $AllowedArtifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar',
+    'if (-not $resolvedArtifactRoot.StartsWith($artifactPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    "function Assert-NoReparseArtifactPath { param([string]$Root, [string]$Path) }",
+    "Assert-NoReparseArtifactPath $RepositoryRoot $ArtifactRoot",
+    "function Assert-ContainedSandbox {",
+    '    $resolvedGpo = [IO.Path]::GetFullPath($gpoRoot); $resolvedRun = [IO.Path]::GetFullPath($runDataRoot)',
+    '    if (-not $resolvedGpo.StartsWith($resolvedRun, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    '    $systemGroupPolicy = Join-Path $env:WINDIR "System32\\GroupPolicy"; $systemPrefix = $systemGroupPolicy + "\\"',
+    '    if ($resolvedGpo.StartsWith($systemPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "system" }',
+    "}",
+    "Assert-ContainedSandbox",
+    '$policy = [Bwc.Gpo.Store.SandboxGpoStorePolicy]::new($gpoRoot, $runDataRoot, $backupRoot)',
+    '$templatePath = Join-Path $gpoRoot "Machine\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf"',
+    '$gptPath = Join-Path $gpoRoot "gpt.ini"',
+    '$policy.EnsureWriteAllowed($templatePath); $policy.EnsureWriteAllowed($gptPath)',
+    '[IO.Directory]::CreateDirectory((Join-Path $gpoRoot "Machine\\Microsoft\\Windows NT\\SecEdit"))',
+    '[IO.File]::WriteAllText((Join-Path $gpoRoot "gpt.ini"), "fixture")',
+    '[IO.File]::WriteAllText($templatePath, "fixture")',
+  ];
+  const guardedAuditScript = guardedScript.map((line) =>
+    line.replaceAll("$templatePath", "$audit").replaceAll("GptTmpl.inf", "audit.csv"),
+  );
+  const guardedUserRightsScript = [
+    "$ScriptRepositoryRoot = [IO.Path]::GetFullPath($RepositoryRoot)",
+    'if (-not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    '$AllowedArtifactRoot = Join-Path $RepositoryRoot "artifacts\\e2e\\secpol-user-rights-provider"',
+    '$resolvedArtifactRoot = [IO.Path]::GetFullPath($ArtifactRoot)',
+    '$artifactPrefix = $AllowedArtifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar',
+    'if (-not $resolvedArtifactRoot.StartsWith($artifactPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    "function Assert-NoReparseArtifactPath { param([string]$Root, [string]$Path) }",
+    "Assert-NoReparseArtifactPath $RepositoryRoot $ArtifactRoot",
+    "function Assert-ContainedSandbox {",
+    '    $resolvedGpo = [IO.Path]::GetFullPath($gpoRoot); $resolvedRun = [IO.Path]::GetFullPath($runRoot)',
+    '    if (-not $resolvedGpo.StartsWith($resolvedRun, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    '    $systemGroupPolicy = Join-Path $env:WINDIR "System32\\GroupPolicy"; $systemPrefix = $systemGroupPolicy + "\\"',
+    '    if ($resolvedGpo.StartsWith($systemPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "system" }',
+    "}",
+    "Assert-ContainedSandbox",
+    '$policy = [Bwc.Gpo.Store.SandboxGpoStorePolicy]::new($gpoRoot, $runRoot, $backupRoot)',
+    '$templatePath = Join-Path $gpoRoot "Machine\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf"',
+    '$gptPath = Join-Path $gpoRoot "gpt.ini"',
+    "Assert-NoReparseArtifactPath $RepositoryRoot $runRoot",
+    '$policy.EnsureWriteAllowed($templatePath)',
+    '$policy.EnsureWriteAllowed($gptPath)',
+    '[void][IO.Directory]::CreateDirectory((Join-Path $gpoRoot "Machine\\Microsoft\\Windows NT\\SecEdit"))',
+    "Assert-NoReparseArtifactPath $RepositoryRoot $runRoot",
+    "Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath",
+    '[void][IO.Directory]::CreateDirectory($ArtifactRoot)',
+    "Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath",
+    '$artifact | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $artifactPath -Encoding utf8',
+    "Assert-NoReparseArtifactPath $RepositoryRoot $artifactPath",
+    '[IO.File]::WriteAllText($templatePath, "fixture")',
+    '[IO.File]::WriteAllText($gptPath, "fixture")',
+  ];
+  const cases = [
+    {
+      name: "the guarded secpol template sandbox fixture may write only below its pinned artifact root",
+      files: { [fixtureFile]: guardedScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the guarded advanced-audit sandbox fixture may write only its fixed audit.csv and gpt.ini under the pinned root",
+      files: { [auditFixtureFile]: guardedAuditScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the guarded advanced-audit provider fixture may write only through its fixed sandbox GPO root",
+      files: { [providerAuditFixtureFile]: guardedAuditScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the user-rights fixture checks containment and no-reparse paths before sandbox and artifact writes",
+      files: { [userRightsFixtureFile]: guardedUserRightsScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the account-policy template fixture receives the same exact sandbox guard",
+      files: { "scripts/e2e/check-secpol-account-policy-template.ps1": guardedScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the basic-audit sandbox fixture receives the same exact repository and GroupPolicy guards",
+      files: { [basicAuditFixtureFile]: guardedScript },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "an unguarded write to a real GroupPolicy template remains refused",
+      files: {
+        [fixtureFile]: [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\SecEdit\\\\GptTmpl.inf', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: [`${fixtureFile}:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy`],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the account-policy filename does not exempt an unguarded system GPO write",
+      files: {
+        "scripts/e2e/check-secpol-account-policy-template.ps1": [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\SecEdit\\\\GptTmpl.inf', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: ["scripts/e2e/check-secpol-account-policy-template.ps1:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the basic-audit filename does not exempt an unguarded system template write",
+      files: {
+        [basicAuditFixtureFile]: [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\SecEdit\\\\GptTmpl.inf', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: [`${basicAuditFixtureFile}:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy`],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the advanced-audit filename does not exempt an unguarded system GPO write",
+      files: {
+        [auditFixtureFile]: [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\Audit\\\\audit.csv', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: [`${auditFixtureFile}:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy`],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the advanced-audit provider fixture does not exempt a write to the real system policy path",
+      files: {
+        [providerAuditFixtureFile]: [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\Audit\\\\audit.csv', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: [`${providerAuditFixtureFile}:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy`],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the user-rights provider fixture does not exempt a write to the real system policy path",
+      files: {
+        [userRightsFixtureFile]: [
+          "[IO.File]::WriteAllText('C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\Machine\\\\Microsoft\\\\Windows NT\\\\SecEdit\\\\GptTmpl.inf', 'x')",
+        ],
+      },
+      exit: 1,
+      expected: [`${userRightsFixtureFile}:1: policy-path-write: File.WriteAllText in a file that names GroupPolicy`],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "a process launch remains refused even inside the recognized sandbox fixture",
+      files: { [fixtureFile]: [...guardedScript, "Start-Process 'secedit.exe' -ArgumentList '/configure'"] },
+      exit: 1,
+      expected: [`${fixtureFile}:${guardedScript.length + 1}: policy-process-launch: secedit.exe`],
+      forbidden: ["policy-path-write"],
+    },
+    {
+      name: "a process launch remains refused inside the basic-audit sandbox fixture",
+      files: { [basicAuditFixtureFile]: [...guardedScript, "Start-Process 'auditpol.exe' -ArgumentList '/backup'"] },
+      exit: 1,
+      expected: [`${basicAuditFixtureFile}:${guardedScript.length + 1}: policy-process-launch: auditpol.exe`],
+      forbidden: ["policy-path-write"],
+    },
+    {
+      name: "a process launch remains refused inside the advanced-audit sandbox fixture",
+      files: { [auditFixtureFile]: [...guardedAuditScript, "Start-Process 'auditpol.exe' -ArgumentList '/backup'"] },
+      exit: 1,
+      expected: [`${auditFixtureFile}:${guardedAuditScript.length + 1}: policy-process-launch: auditpol.exe`],
+      forbidden: ["policy-path-write"],
+    },
+    {
+      name: "a process launch remains refused inside the advanced-audit provider fixture",
+      files: { [providerAuditFixtureFile]: [...guardedAuditScript, "Start-Process 'auditpol.exe' -ArgumentList '/backup'"] },
+      exit: 1,
+      expected: [`${providerAuditFixtureFile}:${guardedAuditScript.length + 1}: policy-process-launch: auditpol.exe`],
+      forbidden: ["policy-path-write"],
+    },
+    {
+      name: "a process launch remains refused inside the user-rights sandbox fixture",
+      files: { [userRightsFixtureFile]: [...guardedUserRightsScript, "Start-Process 'secedit.exe' -ArgumentList '/configure'"] },
+      exit: 1,
+      expected: [`${userRightsFixtureFile}:${guardedUserRightsScript.length + 1}: policy-process-launch: secedit.exe`],
+      forbidden: ["policy-path-write"],
+    },
+  ];
+
+  for (const testCase of cases) {
+    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-secpol-sandbox-"));
+    try {
+      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
+      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      if (result.status !== testCase.exit) {
+        throw new Error(`Self-test case ${testCase.name} expected exit ${testCase.exit} but got ${result.status}.\n${output}`);
+      }
+      for (const fragment of testCase.expected) {
+        if (!output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
+      }
+      for (const fragment of testCase.forbidden) {
+        if (output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} reported "${fragment}".\n${output}`);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
+
+// The Security Options oracle probe reads live Group Policy and writes only a repeatable artifact under its
+// repository-owned output root. These fixtures keep both the machine-state read-only check and the exact artifact
+// write boundary fail-closed.
+function runSecurityOptionsNativeProbeGuardSelfTest() {
+  const fixtureFile = "scripts/e2e/check-secpol-security-options.ps1";
+  const guardedProbe = [
+    'param([string]$RepositoryRoot, [string]$ArtifactRoot)',
+    "$scriptDirectory = $PSScriptRoot",
+    '$expectedRepo = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $scriptDirectory "..\\..")).Path)',
+    '$repo = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $RepositoryRoot).Path)',
+    'if (-not $repo.Equals($expectedRepo, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    '$allowedArtifactRoot = [IO.Path]::GetFullPath((Join-Path $repo "artifacts\\e2e\\secpol-security-options"))',
+    '$ArtifactRoot = [IO.Path]::GetFullPath($ArtifactRoot)',
+    '$allowedPrefix = $allowedArtifactRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar',
+    'if (-not $ArtifactRoot.Equals($allowedArtifactRoot, [StringComparison]::OrdinalIgnoreCase) -and -not $ArtifactRoot.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "root" }',
+    'function Assert-NoReparsePath { param([string]$Root, [string]$Path); $current = [IO.Path]::GetFullPath($Path); while ($current.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { if (([IO.File]::GetAttributes($current) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "reparse" }; if ($current.Equals($Root, [StringComparison]::OrdinalIgnoreCase)) { break }; $current = [IO.Path]::GetDirectoryName($current) } }',
+    'function Get-FileState { param([string]$Path); $bytes = [IO.File]::ReadAllBytes($Path); return $bytes.Length }',
+    '$gpoRoot = Join-Path $env:WINDIR "System32\\GroupPolicy"',
+    '$machineTemplatePath = Join-Path $gpoRoot "Machine\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf"',
+    '$machineIniPath = Join-Path $gpoRoot "gpt.ini"',
+    '$machineStateBefore = [ordered]@{ template = Get-FileState $machineTemplatePath; gptIni = Get-FileState $machineIniPath }',
+    '$machineStateAfter = [ordered]@{ template = Get-FileState $machineTemplatePath; gptIni = Get-FileState $machineIniPath }',
+    '$machineUnchanged = ($machineStateBefore.template.sha256 -ceq $machineStateAfter.template.sha256) -and',
+    '    ($machineStateBefore.gptIni.sha256 -ceq $machineStateAfter.gptIni.sha256)',
+    'Add-Comparison "real-machine-gpo-unchanged" $true $machineUnchanged $machineUnchanged',
+    '$artifactPath = Join-Path $ArtifactRoot "$artifactId.json"',
+    'Assert-NoReparsePath $repo $ArtifactRoot',
+    '[void][IO.Directory]::CreateDirectory($ArtifactRoot)',
+    'Assert-NoReparsePath $repo $artifactPath',
+    '[IO.File]::WriteAllText($artifactPath, $json, [Text.UTF8Encoding]::new($false))',
+    'Assert-NoReparsePath $repo $artifactPath',
+  ];
+  const cases = [
+    {
+      name: "the native probe reads live Group Policy and writes exactly one guarded artifact",
+      files: { [fixtureFile]: guardedProbe },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-path-write", "policy-process-launch"],
+    },
+    {
+      name: "the guarded managed directory creation does not mask a static native file write",
+      files: {
+        [fixtureFile]: guardedProbe,
+        "scripts/Fixture/StaticNative.ps1": [
+          '$target = Join-Path $env:WINDIR "System32\\GroupPolicy"',
+          "[NativeMethods]::WriteFile($handle, $buffer, $count, [ref]$written, [IntPtr]::Zero)",
+        ],
+      },
+      exit: 1,
+      expected: ["scripts/Fixture/StaticNative.ps1:2: policy-path-write: WriteFile in a file that names GroupPolicy"],
+      forbidden: [`${fixtureFile}:24: policy-path-write: Directory.CreateDirectory`],
+    },
+    {
+      name: "the native probe is refused when checkout identity is no longer pinned",
+      files: {
+        [fixtureFile]: guardedProbe.filter((line) => !line.startsWith("if (-not $repo.Equals($expectedRepo,")),
+      },
+      exit: 1,
+      expected: ["policy-path-write: File.WriteAllText in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the native probe is refused when the artifact root is no longer constrained below its repository root",
+      files: {
+        [fixtureFile]: guardedProbe.filter((line) => !line.startsWith("if (-not $ArtifactRoot.Equals($allowedArtifactRoot,")),
+      },
+      exit: 1,
+      expected: ["policy-path-write: File.WriteAllText in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "a second artifact write exceeds the exact allowed write sites",
+      files: { [fixtureFile]: [...guardedProbe, '[IO.File]::WriteAllText($machineIniPath, "changed")'] },
+      exit: 1,
+      expected: ["policy-path-write: File.WriteAllText in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the native probe is refused when its artifact root lacks the pre-create reparse check",
+      files: { [fixtureFile]: guardedProbe.filter((line) => line !== "Assert-NoReparsePath $repo $ArtifactRoot") },
+      exit: 1,
+      expected: ["policy-path-write: Directory.CreateDirectory in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the native probe is refused when the artifact write lacks a post-write reparse check",
+      files: { [fixtureFile]: guardedProbe.slice(0, -1) },
+      exit: 1,
+      expected: ["policy-path-write: File.WriteAllText in a file that names GroupPolicy"],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "the native probe cannot launch MMC or a policy tool",
+      files: { [fixtureFile]: [...guardedProbe, "Start-Process 'mmc.exe' -ArgumentList 'secpol.msc'"] },
+      exit: 1,
+      expected: [`${fixtureFile}:${guardedProbe.length + 1}: policy-process-launch: mmc.exe`],
+      forbidden: ["policy-path-write"],
+    },
+  ];
+
+  for (const testCase of cases) {
+    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-secpol-native-probe-"));
+    try {
+      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
+      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
+      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+      if (result.status !== testCase.exit) {
+        throw new Error(`Self-test case ${testCase.name} expected exit ${testCase.exit} but got ${result.status}.\n${output}`);
+      }
+      for (const fragment of testCase.expected) {
+        if (!output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
+      }
+      for (const fragment of testCase.forbidden) {
+        if (output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} reported "${fragment}".\n${output}`);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
+
+// Exact observer files may use Process identity APIs without counting as a launch. All other C# files keep the
+// conservative Process-token check, including indirect and target-typed receivers.
+function runObserverProcessGuardSelfTest() {
+  const servicesObserverFile = "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs";
+  const secpolCaptureObserverFile = "tools/Bwc.Oracle.Capture/Secpol/SecpolCapture.cs";
+  const secpolInventoryObserverFile = "tools/Bwc.Oracle.Capture/Secpol/SecpolInventory.cs";
   const cases = [
     {
       name: "identity-only read in the exact Services observer",
       files: {
-        [observerFile]: [
+        [servicesObserverFile]: [
           "using System.Diagnostics;",
           "internal static class ServicesDriver",
           "{",
@@ -1713,6 +2359,99 @@ function runServiceProcessGuardSelfTest() {
       exit: 0,
       expected: [],
       forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "identity-only read in the exact Secpol capture observer",
+      files: {
+        [secpolCaptureObserverFile]: [
+          "using System.Diagnostics;",
+          "internal static class SecpolCapture",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          '    internal const string Image = "mmc.exe";',
+          "}",
+        ],
+      },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "identity-only read in the exact Secpol inventory observer",
+      files: {
+        [secpolInventoryObserverFile]: [
+          "using System.Diagnostics;",
+          "internal static class SecpolInventory",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          '    internal const string Image = "mmc.exe";',
+          "}",
+        ],
+      },
+      exit: 0,
+      expected: [],
+      forbidden: ["policy-process-launch"],
+    },
+    {
+      name: "direct Process.Start of mmc in an exact Secpol observer",
+      files: {
+        [secpolCaptureObserverFile]: [
+          "using System.Diagnostics;",
+          "internal static class SecpolCapture",
+          "{",
+          '    internal static void Launch() => Process.Start("mmc.exe");',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [`${secpolCaptureObserverFile}:4: policy-process-launch: mmc.exe`],
+      forbidden: [],
+    },
+    {
+      name: "ProcessStartInfo of mmc in an exact Secpol observer",
+      files: {
+        [secpolInventoryObserverFile]: [
+          "using System.Diagnostics;",
+          "internal static class SecpolInventory",
+          "{",
+          '    internal static ProcessStartInfo Make() => new("mmc.exe");',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [`${secpolInventoryObserverFile}:4: policy-process-launch: mmc.exe`],
+      forbidden: [],
+    },
+    {
+      name: "instance process.Start of mmc in an exact Secpol observer",
+      files: {
+        [secpolCaptureObserverFile]: [
+          "using System.Diagnostics;",
+          "internal static class SecpolCapture",
+          "{",
+          '    internal static void Launch() { var process = new Process(); process.StartInfo.FileName = "mmc.exe"; process.Start(); }',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [`${secpolCaptureObserverFile}:4: policy-process-launch: mmc.exe`],
+      forbidden: [],
+    },
+    {
+      name: "read-only identity observation outside an exact observer keeps its existing violation",
+      files: {
+        "tools/Bwc.Oracle.Capture/Secpol/Other.cs": [
+          "using System.Diagnostics;",
+          "internal static class Other",
+          "{",
+          '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+          '    internal const string Image = "mmc.exe";',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: ["tools/Bwc.Oracle.Capture/Secpol/Other.cs:5: policy-process-launch: mmc.exe"],
+      forbidden: [],
     },
     {
       name: "factory-returned Process receiver outside the Services observer",
@@ -1748,7 +2487,7 @@ function runServiceProcessGuardSelfTest() {
     {
       name: "factory-returned Process receiver inside the exact observer invalidates its identity-only exception",
       files: {
-        [observerFile]: [
+        [servicesObserverFile]: [
           "using System.Diagnostics;",
           "internal static class ServicesDriver",
           "{",
@@ -1759,13 +2498,13 @@ function runServiceProcessGuardSelfTest() {
         ],
       },
       exit: 1,
-      expected: [`${observerFile}:6: policy-process-launch: mmc.exe`],
+      expected: [`${servicesObserverFile}:6: policy-process-launch: mmc.exe`],
       forbidden: [],
     },
     {
       name: "target-typed Process receiver inside the exact observer invalidates its identity-only exception",
       files: {
-        [observerFile]: [
+        [servicesObserverFile]: [
           "using System.Diagnostics;",
           "internal static class ServicesDriver",
           "{",
@@ -1775,7 +2514,7 @@ function runServiceProcessGuardSelfTest() {
         ],
       },
       exit: 1,
-      expected: [`${observerFile}:5: policy-process-launch: mmc.exe`],
+      expected: [`${servicesObserverFile}:5: policy-process-launch: mmc.exe`],
       forbidden: [],
     },
   ];

@@ -40,11 +40,151 @@ const managedTypeReference =
   /\bRegistryKey\b|\bRegistryHive\b|\bMicrosoft\.Win32\.Registry\b|\bRegistry\.(?:CurrentUser|LocalMachine|Users|ClassesRoot|CurrentConfig|SetValue)\b/;
 const managedWriteCall =
   /\.(?:SetValue|CreateSubKey|DeleteSubKey|DeleteSubKeyTree|DeleteValue|SetAccessControl)\s*\(/;
+const managedWriteCallGlobal = new RegExp(managedWriteCall.source, "g");
 const managedWritableOpen = /\bOpenSubKey\s*\([^;]*?(?:,\s*true\s*\)|\bwritable\s*:\s*true)/;
 const managedReadWriteRights = /\bReadWriteSubTree\b/;
 // A SetValue or CreateSubKey call on a receiver the checker cannot type. Files that name no registry type are
 // still checked for it, because the call can write a key. Files that name one use managedWriteCall instead.
 const unnamedRegistryCall = /\.(?:SetValue|CreateSubKey)\s*\(/;
+const unnamedRegistryCallGlobal = new RegExp(unnamedRegistryCall.source, "g");
+const polDocumentDeclaration = /(?<![\w.])(?:(?:global::)?Bwc\.Gpo\.Pol\.)?PolDocument\s+([A-Za-z_]\w*)\b/g;
+const polDocumentNamespaceImport = /\b(?:global\s+)?using\s+Bwc\.Gpo\.Pol\s*;/;
+
+function createBlockScopes(code) {
+  const scopes = [];
+  const stack = [];
+  for (let index = 0; index < code.length; index += 1) {
+    if (code[index] === "{") {
+      const scope = { start: index, end: code.length, parent: stack.at(-1) ?? null };
+      scopes.push(scope);
+      stack.push(scope);
+    } else if (code[index] === "}" && stack.length > 0) {
+      stack.pop().end = index;
+    }
+  }
+  return scopes;
+}
+
+function getTypedPolDocumentDeclarations(code, scopes) {
+  const declarations = [];
+  const hasPolDocumentNamespaceImport = polDocumentNamespaceImport.test(code) &&
+    !/\busing\s+PolDocument\s*=/.test(code);
+  for (const match of code.matchAll(polDocumentDeclaration)) {
+    const usesExactQualifiedType = /(?:(?:global::)?Bwc\.Gpo\.Pol\.)PolDocument\s/.test(match[0]);
+    if (!usesExactQualifiedType && !hasPolDocumentNamespaceImport) {
+      continue;
+    }
+
+    const name = match[1];
+    const declarationIndex = match.index;
+    const openParen = code.lastIndexOf("(", declarationIndex);
+    const closeParen = code.indexOf(")", declarationIndex);
+    const previousBlockBoundary = Math.max(
+      code.lastIndexOf("{", declarationIndex),
+      code.lastIndexOf("}", declarationIndex),
+      code.lastIndexOf(";", declarationIndex),
+    );
+    const isParameter = openParen > previousBlockBoundary && closeParen > declarationIndex;
+    const bodyOpen = isParameter ? code.indexOf("{", closeParen) : -1;
+    const expressionBodyArrow = isParameter ? code.indexOf("=>", closeParen) : -1;
+    const expressionBodyEnd = isParameter ? code.indexOf(";", closeParen) : -1;
+    const isExpressionBody = expressionBodyArrow >= 0 && expressionBodyEnd > expressionBodyArrow &&
+      (bodyOpen < 0 || expressionBodyArrow < bodyOpen);
+    const parameterScope = bodyOpen >= 0 ? scopes.find((scope) => scope.start === bodyOpen) : undefined;
+    const enclosingScope = scopes
+      .filter((scope) => scope.start < declarationIndex && declarationIndex < scope.end)
+      .sort((left, right) => right.start - left.start)[0];
+    const scope = isExpressionBody ? enclosingScope : parameterScope ?? enclosingScope;
+    if (scope) {
+      declarations.push({
+        name,
+        index: declarationIndex,
+        end: isExpressionBody ? expressionBodyEnd : scope.end,
+        scope,
+      });
+    }
+  }
+
+  return declarations;
+}
+
+function hasTypedPolDocumentReceiver(callIndex, receiver, declarations, scopes) {
+  const callScopes = scopes
+    .filter((scope) => scope.start < callIndex && callIndex < scope.end)
+    .sort((left, right) => left.start - right.start);
+  if (callScopes.length === 0) {
+    return false;
+  }
+
+  const typed = declarations.some((declaration) =>
+    declaration.name === receiver && declaration.index < callIndex && callIndex < declaration.end &&
+    callScopes.includes(declaration.scope));
+  return typed;
+}
+
+function topLevelCallArguments(code, callIndex) {
+  const openParen = code.indexOf("(", callIndex);
+  if (openParen < 0) {
+    return null;
+  }
+
+  const argumentsList = [];
+  let argumentStart = openParen + 1;
+  let parentheses = 0;
+  let brackets = 0;
+  let braces = 0;
+  for (let index = openParen + 1; index < code.length; index += 1) {
+    const character = code[index];
+    if (character === "(" ) {
+      parentheses += 1;
+    } else if (character === ")") {
+      if (parentheses > 0) {
+        parentheses -= 1;
+      } else if (brackets === 0 && braces === 0) {
+        const lastArgument = code.slice(argumentStart, index).trim();
+        if (lastArgument.length > 0 || argumentsList.length > 0) {
+          argumentsList.push(lastArgument);
+        }
+        return argumentsList;
+      }
+    } else if (character === "[") {
+      brackets += 1;
+    } else if (character === "]" && brackets > 0) {
+      brackets -= 1;
+    } else if (character === "{") {
+      braces += 1;
+    } else if (character === "}" && braces > 0) {
+      braces -= 1;
+    } else if (character === "," && parentheses === 0 && brackets === 0 && braces === 0) {
+      argumentsList.push(code.slice(argumentStart, index).trim());
+      argumentStart = index + 1;
+    }
+  }
+
+  return null;
+}
+
+function hasFourTypedPolDocumentSetValueArguments(code, callIndex) {
+  const args = topLevelCallArguments(code, callIndex);
+  return args?.length === 4 && /\bPolValueType\b/.test(args[2]);
+}
+
+function isPolDocumentValueCall(code, line, lineOffset, match, declarations, scopes) {
+  if (!/^\.\s*SetValue\s*\(/.test(match[0])) {
+    return false;
+  }
+
+  const receiverMatch = line.slice(0, match.index).match(/(?:^|[^A-Za-z0-9_.$?])([A-Za-z_]\w*)\s*$/);
+  const receiver = receiverMatch?.[1];
+  const callIndex = lineOffset + match.index;
+  return receiver !== undefined && hasFourTypedPolDocumentSetValueArguments(code, callIndex) &&
+    hasTypedPolDocumentReceiver(
+      callIndex,
+      receiver,
+      declarations,
+      scopes,
+    );
+}
 
 // Process launches of reg.exe or regedit.exe.
 const processLaunchReference = /\bProcess(?:StartInfo)?\b|\bShellExecute\b|\bCreateProcess\w*\b/;
@@ -676,6 +816,8 @@ function scanNativeMethods(relative, source, violations) {
 function scanSource(root, relative, source, violations) {
   const { code, literals } = tokenize(source);
   const codeLines = code.split("\n");
+  const blockScopes = createBlockScopes(code);
+  const polDocumentDeclarations = getTypedPolDocumentDeclarations(code, blockScopes);
 
   if (!isWriterFile(relative) && !nativeWriteAllowlist.has(relative)) {
     codeLines.forEach((line, lineIndex) => {
@@ -698,16 +840,36 @@ function scanSource(root, relative, source, violations) {
   }
 
   if (managedTypeReference.test(code) && !managedWriteAllowlist.has(relative) && !isWriterFile(relative)) {
+    let lineOffset = 0;
     codeLines.forEach((line, lineIndex) => {
-      if (managedWriteCall.test(line) || managedWritableOpen.test(line) || managedReadWriteRights.test(line)) {
+      let hasManagedWriteCall = false;
+      for (const match of line.matchAll(managedWriteCallGlobal)) {
+        if (!isPolDocumentValueCall(code, line, lineOffset, match, polDocumentDeclarations, blockScopes)) {
+          hasManagedWriteCall = true;
+          break;
+        }
+      }
+
+      if (hasManagedWriteCall || managedWritableOpen.test(line) || managedReadWriteRights.test(line)) {
         addViolation(violations, relative, lineIndex + 1, "managed-write", line.trim());
       }
+      lineOffset += line.length + 1;
     });
   } else if (!managedTypeReference.test(code) && !isWriterFile(relative) && !unnamedCallAllowlist.has(relative)) {
+    let lineOffset = 0;
     codeLines.forEach((line, lineIndex) => {
-      if (unnamedRegistryCall.test(line)) {
+      let hasUnnamedCall = false;
+      for (const match of line.matchAll(unnamedRegistryCallGlobal)) {
+        if (!isPolDocumentValueCall(code, line, lineOffset, match, polDocumentDeclarations, blockScopes)) {
+          hasUnnamedCall = true;
+          break;
+        }
+      }
+
+      if (hasUnnamedCall) {
         addViolation(violations, relative, lineIndex + 1, "unnamed-registry-call", line.trim());
       }
+      lineOffset += line.length + 1;
     });
   }
 
@@ -854,6 +1016,24 @@ function runSelfTest() {
         "    internal static void Open() => Registry.CurrentUser.OpenSubKey(\"x\", writable: true);",
         "}",
       ],
+      "src/Fixture/PolDocumentAndRegistry.cs": [
+        "using Bwc.Gpo.Pol;",
+        "using Microsoft.Win32;",
+        "internal static class PolDocumentAndRegistry",
+        "{",
+        "    internal static void Write(PolDocument document)",
+        "    {",
+        "        document.SetValue(\"Software\\\\Policies\\\\Fixture\", \"A\", PolValueType.DWord, new byte[] { 1, 0, 0, 0 });",
+        "        Registry.SetValue(\"HKCU\\\\Software\\\\Fixture\", \"A\", 1);",
+        "        dynamic unknown = new object();",
+        "        unknown.SetValue(1);",
+        "    }",
+        "    internal static void WriteExpression(PolDocument expressionDocument) => expressionDocument.SetValue(\"Software\\\\Policies\\\\Fixture\", \"B\", PolValueType.DWord, new byte[] { 2, 0, 0, 0 });",
+        "    internal static void Dotted(PolDocument document) => wrapper.document.SetValue(\"Software\\\\Policies\\\\Fixture\", \"C\", PolValueType.DWord, new byte[] { 3, 0, 0, 0 });",
+        "    internal static void WrongNamespace(Other.PolDocument alien) => alien.SetValue(\"Software\\\\Policies\\\\Fixture\", \"D\", PolValueType.DWord, new byte[] { 4, 0, 0, 0 });",
+        "    internal static void WrongArity(PolDocument document) => document.SetValue(\"Software\\\\Policies\\\\Fixture\", \"E\", PolValueType.DWord);",
+        "}",
+      ],
       "src/Fixture/ProcessLaunch.cs": [
         "using System.Diagnostics;",
         "internal static class ProcessLaunch",
@@ -890,6 +1070,14 @@ function runSelfTest() {
         "{",
         "    internal static void Set(object target) => Set(target);",
         "    internal static void Call(dynamic target) => target.SetValue(1);",
+        "}",
+      ],
+      "tools/Fixture/PolDocumentAlias.cs": [
+        "using Bwc.Gpo.Pol;",
+        "using PolDocument = Other.PolDocument;",
+        "internal static class PolDocumentAlias",
+        "{",
+        "    internal static void Write(PolDocument document) => document.SetValue(\"Software\\\\Policies\\\\Fixture\", \"A\", PolValueType.DWord, new byte[] { 1, 0, 0, 0 });",
         "}",
       ],
       "scripts/Fixture/Registry.ps1": [
@@ -945,10 +1133,16 @@ function runSelfTest() {
       "src/Fixture/SecurityInfo.cs:4: native-write-name: TreeSetNamedSecurityInfoW",
       "src/Fixture/ManagedWrite.cs:4: managed-write",
       "src/Fixture/ManagedWrite.cs:5: managed-write",
+      "src/Fixture/PolDocumentAndRegistry.cs:8: managed-write",
+      "src/Fixture/PolDocumentAndRegistry.cs:10: managed-write",
+      "src/Fixture/PolDocumentAndRegistry.cs:13: managed-write",
+      "src/Fixture/PolDocumentAndRegistry.cs:14: managed-write",
+      "src/Fixture/PolDocumentAndRegistry.cs:15: managed-write",
       "src/Fixture/ProcessLaunch.cs:4: reg-process-launch: reg.exe",
       "src/Fixture/ProcessLaunch.cs:5: reg-write-command",
       "src/Fixture/CommandLine.cs:3: reg-write-command",
       "tools/Fixture/Unnamed.cs:4: unnamed-registry-call",
+      "tools/Fixture/PolDocumentAlias.cs:5: unnamed-registry-call",
       "scripts/Fixture/Registry.ps1:2: reg-write-command",
       "scripts/Fixture/Registry.ps1:3: ps-registry-write",
       "scripts/Fixture/Registry.ps1:5: unnamed-registry-call",
@@ -965,6 +1159,8 @@ function runSelfTest() {
     const forbiddenFragments = [
       "src/Fixture/Clean.cs",
       "src/Bwc.Registry/RegistryWriter.Fixture.cs",
+      "src/Fixture/PolDocumentAndRegistry.cs:7",
+      "src/Fixture/PolDocumentAndRegistry.cs:12",
       "scripts/Fixture/Clean.ps1",
       "scripts/Fixture/Clean.js",
       "scripts/Fixture/Registry.ps1:4",

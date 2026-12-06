@@ -45,7 +45,7 @@ public sealed class ProcessCommandsTests
     public void CloseRunning_Every_Catalog_Tool_Is_Found()
     {
         CollectionAssert.AreEqual(
-            new[] { "BetterWindowsConfig", "BwcRegedit", "BwcGpedit", "BwcServices" },
+            new[] { "BetterWindowsConfig", "BwcRegedit", "BwcGpedit", "BwcServices", "BwcSecpol" },
             ProcessCommands.ProcessNames.ToArray(),
             "the Hub and every catalog tool");
         foreach (var tool in ToolCatalog.Tools)
