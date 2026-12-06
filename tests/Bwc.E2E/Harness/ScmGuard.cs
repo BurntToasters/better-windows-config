@@ -38,6 +38,13 @@ public static class ScmGuard
         "PreshutdownTimeout",
     ];
 
+    // BITS switches its Start type between Automatic (2) and Manual (3) during long runs, and Windows does this itself.
+    // Evidence: System event 7040 on 2026-12-04 (docs/audits/0.4.0.md). Only these two REG_DWORD values are tolerated.
+    private static readonly ToleratedChange[] ToleratedChanges =
+    [
+        new("BITS", "Start", DwordHashes(2, 3)),
+    ];
+
     private static readonly object Sync = new();
     private static Snapshot? _baseline;
     private static bool _begun;
@@ -85,16 +92,26 @@ public static class ScmGuard
                 return;
             }
 
-            IReadOnlyList<string> changes = Compare(before, after);
-            if (changes.Count == 0)
+            Comparison comparison = Compare(before, after);
+            if (comparison.Tolerated.Count > 0)
             {
-                E2EResults.Record(
-                    CheckId,
-                    true,
-                    $"All {after.Configurations.Count} service configurations are unchanged (digest {after.Digest[..16]}).");
+                E2EResults.Note(
+                    "scm.guard.tolerated",
+                    string.Join("; ", comparison.Tolerated) +
+                    ": both values were Automatic or Manual (REG_DWORD 2 or 3), a Windows-driven change.");
+            }
+
+            if (comparison.Failing.Count == 0)
+            {
+                string summary = comparison.Tolerated.Count == 0
+                    ? $"All {after.Configurations.Count} service configurations are unchanged"
+                    : $"All {after.Configurations.Count} service configurations are unchanged apart from " +
+                        $"{comparison.Tolerated.Count} tolerated change(s)";
+                E2EResults.Record(CheckId, true, $"{summary} (digest {after.Digest[..16]}).");
                 return;
             }
 
+            IReadOnlyList<string> changes = comparison.Failing;
             E2EResults.Record(
                 CheckId,
                 false,
@@ -300,20 +317,29 @@ public static class ScmGuard
                 throw new InvalidDataException("The registry value was not returned.");
             }
 
-            using var stream = new MemoryStream();
-            using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
-            {
-                writer.Write((int)kind);
-                WriteValue(writer, value);
-            }
-
-            return HashBytes(stream.ToArray());
+            return EncodeAndHash(kind, value);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             throw new ScmReadFailure(field, exception.GetType().Name);
         }
     }
+
+    // Shared by the capture and the tolerance hashes so both always encode a value the same way.
+    internal static string EncodeAndHash(RegistryValueKind kind, object value)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write((int)kind);
+            WriteValue(writer, value);
+        }
+
+        return HashBytes(stream.ToArray());
+    }
+
+    private static IReadOnlySet<string> DwordHashes(params int[] values) =>
+        values.Select(value => EncodeAndHash(RegistryValueKind.DWord, value)).ToHashSet(StringComparer.Ordinal);
 
     private static void WriteValue(BinaryWriter writer, object value)
     {
@@ -349,14 +375,15 @@ public static class ScmGuard
         }
     }
 
-    private static IReadOnlyList<string> Compare(Snapshot before, Snapshot after)
+    internal static Comparison Compare(Snapshot before, Snapshot after)
     {
-        var changes = new List<string>();
+        var failing = new List<string>();
+        var tolerated = new List<string>();
         foreach (KeyValuePair<string, IReadOnlyDictionary<string, string>> service in before.Configurations)
         {
             if (!after.Configurations.TryGetValue(service.Key, out IReadOnlyDictionary<string, string>? current))
             {
-                changes.Add($"service '{service.Key}' removed");
+                failing.Add($"service '{service.Key}' removed");
                 continue;
             }
 
@@ -364,11 +391,18 @@ public static class ScmGuard
             {
                 if (!current.TryGetValue(field.Key, out string? currentHash))
                 {
-                    changes.Add($"service '{service.Key}' field '{field.Key}' removed");
+                    failing.Add($"service '{service.Key}' field '{field.Key}' removed");
                 }
                 else if (!string.Equals(field.Value, currentHash, StringComparison.Ordinal))
                 {
-                    changes.Add($"service '{service.Key}' field '{field.Key}' changed");
+                    if (IsTolerated(service.Key, field.Key, field.Value, currentHash))
+                    {
+                        tolerated.Add($"service '{service.Key}' field '{field.Key}' changed");
+                    }
+                    else
+                    {
+                        failing.Add($"service '{service.Key}' field '{field.Key}' changed");
+                    }
                 }
             }
 
@@ -376,7 +410,7 @@ public static class ScmGuard
             {
                 if (!service.Value.ContainsKey(field))
                 {
-                    changes.Add($"service '{service.Key}' field '{field}' added");
+                    failing.Add($"service '{service.Key}' field '{field}' added");
                 }
             }
         }
@@ -385,11 +419,27 @@ public static class ScmGuard
         {
             if (!before.Configurations.ContainsKey(serviceName))
             {
-                changes.Add($"service '{serviceName}' added");
+                failing.Add($"service '{serviceName}' added");
             }
         }
 
-        return changes;
+        return new Comparison(failing, tolerated);
+    }
+
+    private static bool IsTolerated(string serviceName, string field, string beforeHash, string afterHash)
+    {
+        foreach (ToleratedChange change in ToleratedChanges)
+        {
+            if (string.Equals(change.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(change.Field, field, StringComparison.OrdinalIgnoreCase) &&
+                change.AllowedHashes.Contains(beforeHash) &&
+                change.AllowedHashes.Contains(afterHash))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string SnapshotDigest(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> configurations)
@@ -451,11 +501,15 @@ public static class ScmGuard
         public string ErrorKind { get; }
     }
 
-    private sealed record Snapshot(
+    internal sealed record Snapshot(
         bool Complete,
         IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Configurations,
         string Digest,
         string? ErrorServiceName,
         string? ErrorField,
         string? ErrorKind);
+
+    internal sealed record Comparison(IReadOnlyList<string> Failing, IReadOnlyList<string> Tolerated);
+
+    private sealed record ToleratedChange(string ServiceName, string Field, IReadOnlySet<string> AllowedHashes);
 }
