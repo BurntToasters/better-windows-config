@@ -68,6 +68,11 @@ public abstract class ClassicPropertySheet : ClassicDialog
     /// <summary>Runs when the user invokes Cancel. Return false to keep the sheet open.</summary>
     protected virtual bool OnCancel() => true;
 
+    /// <summary>Runs after an asynchronous apply completes and page controls have been reenabled.</summary>
+    protected virtual void OnApplyCompleted()
+    {
+    }
+
     /// <summary>Routes the frame's OK, Cancel and Apply commands through the page hooks.</summary>
     protected override void OnCommand(int id, string automationId)
     {
@@ -170,6 +175,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
             _okButton.IsEnabled = true;
             _cancelButton.IsEnabled = true;
             _applyButton.IsEnabled = _dirtyPages.Count > 0;
+            OnApplyCompleted();
         }
 
         if (accepted)

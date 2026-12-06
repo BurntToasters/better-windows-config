@@ -21,7 +21,12 @@ public partial class ModalDialogWindow : Window
 {
     private TaskCompletionSource<bool>? _completion;
     private nint _ownerHwnd;
+    private nint _dialogHwnd;
     private bool _ownerDisabled;
+    private int _closeStarted;
+    private int _closed;
+    private int _closeCleanupStarted;
+    private int _ownerShuttingDown;
     private AppWindow? _appWindow;
     private bool _accepted;
     private double _preferredWidthDip = 420;
@@ -53,6 +58,21 @@ public partial class ModalDialogWindow : Window
 
     /// <summary>True after the primary action succeeded and before the window closed.</summary>
     public bool Accepted => _accepted;
+
+    /// <summary>The HWND passed to <see cref="ShowAsync(nint)"/> while this owned dialog is open.</summary>
+    protected nint OwnerWindowHandle => _ownerHwnd;
+
+    /// <summary>The HWND of this dialog, for a native child editor that must preserve modal ownership.</summary>
+    protected nint DialogWindowHandle => _dialogHwnd != 0 ? _dialogHwnd : WindowNative.GetWindowHandle(this);
+
+    /// <summary>True after close has begun or the window has already closed.</summary>
+    protected bool IsClosedOrClosing =>
+        Volatile.Read(ref _closeStarted) != 0 ||
+        Volatile.Read(ref _closed) != 0 ||
+        (_completion?.Task.IsCompleted ?? false);
+
+    /// <summary>True while the native owner window still exists.</summary>
+    protected bool IsOwnerWindowOpen => _ownerHwnd != 0 && Win32Dialog.IsWindow(_ownerHwnd) != 0;
 
     /// <summary>Primary button text. Defaults to OK.</summary>
     public string PrimaryText
@@ -112,6 +132,7 @@ public partial class ModalDialogWindow : Window
         try
         {
             nint dialogHwnd = WindowNative.GetWindowHandle(this);
+            _dialogHwnd = dialogHwnd;
             _ = Win32Dialog.SetWindowLongPtr(dialogHwnd, Win32Dialog.GWLP_HWNDPARENT, ownerHwnd);
 
             // The caption follows the palette from before the first show: the window is not activated until below.
@@ -154,6 +175,11 @@ public partial class ModalDialogWindow : Window
     /// closed. A derived dialog releases what it subscribed to here, because its Closed event may never run.
     /// </summary>
     protected virtual void OnShowAbandoned()
+    {
+    }
+
+    /// <summary>Runs once after the native dialog window closes or its HWND has already been detached.</summary>
+    protected virtual void OnDialogWindowClosed()
     {
     }
 
@@ -243,8 +269,56 @@ public partial class ModalDialogWindow : Window
     /// </summary>
     public new void Close()
     {
-        RestoreOwner();
-        base.Close();
+        CloseCore(restoreOwner: true);
+    }
+
+    /// <summary>Closes this child as its owner shuts down without trying to reactivate the closing owner.</summary>
+    public void CloseForOwnerShutdown()
+    {
+        Interlocked.Exchange(ref _ownerShuttingDown, 1);
+        _accepted = false;
+        CloseCore(restoreOwner: false);
+    }
+
+    private void CloseCore(bool restoreOwner)
+    {
+        if (Volatile.Read(ref _closed) != 0)
+        {
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _closeStarted, 1, 0) != 0)
+        {
+            if (Volatile.Read(ref _ownerShuttingDown) != 0 &&
+                (_dialogHwnd == 0 || Win32Dialog.IsWindow(_dialogHwnd) == 0))
+            {
+                CompleteClose();
+            }
+
+            return;
+        }
+
+        if (restoreOwner && Volatile.Read(ref _ownerShuttingDown) == 0)
+        {
+            RestoreOwner();
+        }
+
+        nint hwnd = _dialogHwnd;
+        if (hwnd == 0 || Win32Dialog.IsWindow(hwnd) == 0)
+        {
+            CompleteClose();
+            return;
+        }
+
+        try
+        {
+            base.Close();
+        }
+        catch (Exception error) when (error is InvalidOperationException or COMException)
+        {
+            // The HWND can disappear between IsWindow and Window.Close during owner shutdown.
+            CompleteClose();
+        }
     }
 
     /// <summary>
@@ -372,7 +446,11 @@ public partial class ModalDialogWindow : Window
             return;
         }
 
-        RestoreOwner();
+        Interlocked.Exchange(ref _closeStarted, 1);
+        if (Volatile.Read(ref _ownerShuttingDown) == 0)
+        {
+            RestoreOwner();
+        }
     }
 
     private void OnWindowActivated(object sender, Microsoft.UI.Xaml.WindowActivatedEventArgs args)
@@ -385,8 +463,17 @@ public partial class ModalDialogWindow : Window
         OnDialogActivated();
     }
 
-    private void OnClosed(object sender, WindowEventArgs args)
+    private void OnClosed(object sender, WindowEventArgs args) => CompleteClose();
+
+    private void CompleteClose()
     {
+        if (Interlocked.Exchange(ref _closeCleanupStarted, 1) != 0)
+        {
+            return;
+        }
+
+        Interlocked.Exchange(ref _closeStarted, 1);
+        Volatile.Write(ref _closed, 1);
         Closed -= OnClosed;
         Activated -= OnWindowActivated;
         if (_appWindow is not null)
@@ -395,9 +482,13 @@ public partial class ModalDialogWindow : Window
             _appWindow = null;
         }
 
-        RestoreOwner();
+        if (Volatile.Read(ref _ownerShuttingDown) == 0)
+        {
+            RestoreOwner();
+        }
         ReleaseMinimumSize();
         ReleaseCaption();
+        OnDialogWindowClosed();
         _completion?.TrySetResult(_accepted);
     }
 

@@ -93,7 +93,6 @@ public class ClassicDialog : ModalDialogWindow
         _root.Style = StyleFor("BwcClassicRootStyle") ?? _root.Style;
         ApplyPalette();
         BwcTheme.Changed += OnPaletteChanged;
-        Closed += OnDialogClosed;
         // Handled events too: a focused Button marks Enter handled, and the dialog still needs Enter and Escape.
         _root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
         _root.KeyUp += OnRootKeyUp;
@@ -326,6 +325,12 @@ public class ClassicDialog : ModalDialogWindow
         base.OnShowAbandoned();
     }
 
+    protected override void OnDialogWindowClosed()
+    {
+        BwcTheme.Changed -= OnPaletteChanged;
+        base.OnDialogWindowClosed();
+    }
+
     /// <summary>
     /// Windows resets keyboard focus when the window is activated. When focus is not inside the dialog, the
     /// control that had it after load (or the first tab stop) takes it back, so Enter and Escape reach the root.
@@ -379,12 +384,6 @@ public class ClassicDialog : ModalDialogWindow
         return false;
     }
 
-    private void OnDialogClosed(object? sender, WindowEventArgs args)
-    {
-        Closed -= OnDialogClosed;
-        BwcTheme.Changed -= OnPaletteChanged;
-    }
-
     /// <summary>Returns the control with this automation id, or null when the dialog has none.</summary>
     protected T? FindControl<T>(string automationId)
         where T : class
@@ -411,6 +410,10 @@ public class ClassicDialog : ModalDialogWindow
     protected T RequireControl<T>(string automationId)
         where T : class =>
         FindControl<T>(automationId) ?? throw new InvalidOperationException($"The dialog has no '{automationId}' control.");
+
+    /// <summary>Updates static text and its matching UI Automation name.</summary>
+    protected void SetStaticText(FrameworkElement element, string text) =>
+        ClassicControlFactory.SetStaticText(element, text);
 
     /// <summary>
     /// Runs a button command. Ids follow Win32: 1 is IDOK and 2 is IDCANCEL. Subclasses map their
