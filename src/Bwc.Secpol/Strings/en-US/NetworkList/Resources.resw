@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="NetworkList.NetworkNameColumn" xml:space="preserve"><value>Network Name</value></data>
+  <data name="NetworkList.DescriptionColumn" xml:space="preserve"><value>Description</value></data>
+  <data name="NetworkList.LocalPolicyInventoryUnavailable" xml:space="preserve"><value>Local policy inventory unavailable: the classic local-policy row source has not been captured; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyUnavailable" xml:space="preserve"><value>Local policy inventory unavailable ({0}). Snapshot {1}; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyAvailable" xml:space="preserve"><value>{0} parsed unique local signature entries read from {1}. Snapshot {2}. {3} {4} Ancestor directives and effective policy are not interpreted; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyMissing" xml:space="preserve"><value>{0} is absent. No local machine source entries were read. Snapshot {1}; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyDenied" xml:space="preserve"><value>Access denied reading {0} ({1}). Snapshot {2}; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyMalformed" xml:space="preserve"><value>{0} is malformed ({1}); no source entries were read. Snapshot {2}; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyFailed" xml:space="preserve"><value>Could not read {0} ({1}). Snapshot {2}; classic row count is unknown.</value></data>
+  <data name="NetworkList.LocalPolicyRecordsTruncated" xml:space="preserve"><value>Record display is bounded and truncated.</value></data>
+  <data name="NetworkList.LocalPolicyDataTruncated" xml:space="preserve"><value>Stored data display is bounded and truncated.</value></data>
+  <data name="NetworkList.LocalPolicySectionTitle" xml:space="preserve"><value>Local machine GPO records</value></data>
+  <data name="NetworkList.LocalPolicyStatusLoading" xml:space="preserve"><value>Local machine policy source is loading.</value></data>
+  <data name="NetworkList.LocalPolicySourceColumn" xml:space="preserve"><value>Source</value></data>
+  <data name="NetworkList.LocalPolicyKeyColumn" xml:space="preserve"><value>Registry key</value></data>
+  <data name="NetworkList.LocalPolicyValueNameColumn" xml:space="preserve"><value>Value name</value></data>
+  <data name="NetworkList.LocalPolicyClassificationColumn" xml:space="preserve"><value>Classification</value></data>
+  <data name="NetworkList.LocalPolicyRegistryTypeColumn" xml:space="preserve"><value>Registry type</value></data>
+  <data name="NetworkList.LocalPolicyStoredDataColumn" xml:space="preserve"><value>Stored data</value></data>
+  <data name="NetworkList.LocalPolicyValue" xml:space="preserve"><value>Value</value></data>
+  <data name="NetworkList.LocalPolicyDirective" xml:space="preserve"><value>Directive</value></data>
+  <data name="NetworkList.LocalPolicyOpaque" xml:space="preserve"><value>Opaque</value></data>
+  <data name="NetworkList.RuntimeNetworksCount" xml:space="preserve"><value>Runtime networks: {0}.</value></data>
+  <data name="NetworkList.RuntimeEnumerationFailed" xml:space="preserve"><value>Runtime enumeration failed ({0}).</value></data>
+  <data name="NetworkList.RuntimeDescription" xml:space="preserve"><value>Runtime description: {0}</value></data>
+  <data name="NetworkList.RuntimeDescriptionUnavailable" xml:space="preserve"><value>Runtime description unavailable</value></data>
+  <data name="NetworkList.RuntimeCategory" xml:space="preserve"><value>Runtime category: {0}</value></data>
+  <data name="NetworkList.RuntimeDomainType" xml:space="preserve"><value>Domain type: {0}</value></data>
+  <data name="NetworkList.RuntimeNetworkClass" xml:space="preserve"><value>Network class: {0}</value></data>
+  <data name="NetworkList.RuntimeFieldUnavailable" xml:space="preserve"><value>{0} status unavailable</value></data>
+  <data name="NetworkList.RuntimeReadError" xml:space="preserve"><value>{0} failed ({1})</value></data>
+  <data name="NetworkList.Connected" xml:space="preserve"><value>Connected</value></data>
+  <data name="NetworkList.Disconnected" xml:space="preserve"><value>Disconnected</value></data>
+  <data name="NetworkList.Internet" xml:space="preserve"><value>Internet</value></data>
+  <data name="NetworkList.NoInternet" xml:space="preserve"><value>No Internet</value></data>
+  <data name="NetworkList.CategoryPublic" xml:space="preserve"><value>Public</value></data>
+  <data name="NetworkList.CategoryPrivate" xml:space="preserve"><value>Private</value></data>
+  <data name="NetworkList.CategoryDomainAuthenticated" xml:space="preserve"><value>Domain authenticated</value></data>
+  <data name="NetworkList.DomainNonDomain" xml:space="preserve"><value>Non-domain network</value></data>
+  <data name="NetworkList.DomainNetwork" xml:space="preserve"><value>Domain network</value></data>
+  <data name="NetworkList.DomainAuthenticated" xml:space="preserve"><value>Domain authenticated</value></data>
+  <data name="NetworkList.ClassIdentifying" xml:space="preserve"><value>Identifying</value></data>
+  <data name="NetworkList.ClassIdentified" xml:space="preserve"><value>Identified</value></data>
+  <data name="NetworkList.ClassUnidentified" xml:space="preserve"><value>Unidentified</value></data>
+  <data name="NetworkList.Unknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="NetworkList.UnknownNumber" xml:space="preserve"><value>Unknown ({0})</value></data>
+  <data name="NetworkList.Unavailable" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="NetworkList.HResultUnavailable" xml:space="preserve"><value>Unavailable (HRESULT {0})</value></data>
+  <data name="NetworkList.UnsupportedVariant" xml:space="preserve"><value>Unsupported {0}</value></data>
+</root>

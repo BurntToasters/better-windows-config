@@ -10,11 +10,11 @@ namespace Bwc.Core.Tests;
 public sealed class ToolCatalogTests
 {
     [TestMethod]
-    public void Tools_ListRegeditThenGpeditThenServicesInCatalogOrder()
+    public void Tools_ListRegeditThenGpeditThenServicesThenSecpolInCatalogOrder()
     {
         string[] ids = ToolCatalog.Tools.Select(tool => tool.Id).ToArray();
 
-        CollectionAssert.AreEqual(new[] { "regedit", "gpedit", "services" }, ids);
+        CollectionAssert.AreEqual(new[] { "regedit", "gpedit", "services", "secpol" }, ids);
     }
 
     [TestMethod]
@@ -41,6 +41,18 @@ public sealed class ToolCatalogTests
     }
 
     [TestMethod]
+    public void Secpol_HasTheFixedIdentity()
+    {
+        ToolCatalog.Tool tool = ToolCatalog.Tools.Single(entry => entry.Id == "secpol");
+
+        Assert.AreEqual("Local Security Policy", tool.DisplayName);
+        Assert.AreEqual("BwcSecpol.exe", tool.ExeName);
+        Assert.AreEqual("View local security policy.", tool.Description);
+        Assert.AreEqual("bwc.ico", tool.IconFile);
+        Assert.AreEqual("BetterWindowsConfig.Secpol", AppIdentity.SecpolAppUserModelId);
+    }
+
+    [TestMethod]
     public void Tools_HaveDistinctIdsExeNamesAndAppUserModelIds()
     {
         Assert.AreEqual(ToolCatalog.Tools.Count, ToolCatalog.Tools.Select(tool => tool.Id).Distinct(StringComparer.Ordinal).Count());
@@ -54,6 +66,7 @@ public sealed class ToolCatalogTests
             AppIdentity.RegeditAppUserModelId,
             AppIdentity.GpeditAppUserModelId,
             AppIdentity.ServicesAppUserModelId,
+            AppIdentity.SecpolAppUserModelId,
         };
         Assert.AreEqual(aumids.Length, aumids.Distinct(StringComparer.Ordinal).Count());
     }

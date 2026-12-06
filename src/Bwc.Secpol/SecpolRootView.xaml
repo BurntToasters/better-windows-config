@@ -1,0 +1,11 @@
+<UserControl
+    x:Class="Bwc.Secpol.SecpolRootView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:console="using:Bwc.UI.Console.Shell"
+    AutomationProperties.AutomationId="SecpolRoot"
+    AutomationProperties.Name="Local Security Policy">
+    <Grid Background="{StaticResource BwcFaceBrush}">
+        <console:ConsoleShell x:Name="Shell" />
+    </Grid>
+</UserControl>

@@ -1,0 +1,389 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <data name="Title" xml:space="preserve"><value>Local Security Policy</value></data>
+  <data name="RootInventoryStatus" xml:space="preserve"><value>This view shows captured policy paths. Other Windows policy areas may be available.</value></data>
+  <data name="FolderStatusSingularFormat" xml:space="preserve"><value>{0} item. Select a child policy to continue.</value></data>
+  <data name="FolderStatusPluralFormat" xml:space="preserve"><value>{0} items. Select a child policy to continue.</value></data>
+  <data name="LoadingPolicy" xml:space="preserve"><value>Reading local policy...</value></data>
+  <data name="ReadOnlyPolicyStatus" xml:space="preserve"><value>Read-only snapshot. This build does not apply policy changes.</value></data>
+  <data name="ProviderSnapshotStatus" xml:space="preserve"><value>Values come from the selected provider. Properties show each entry's current state and available actions.</value></data>
+  <data name="UnavailablePolicyStatus" xml:space="preserve"><value>This policy family is not available in this build. Windows settings are unchanged.</value></data>
+  <data name="ReadFailureStatus" xml:space="preserve"><value>Unable to read this policy.</value></data>
+  <data name="PartialReadStatus" xml:space="preserve"><value>Some policy rows could not be read. See each row status.</value></data>
+  <data name="ErrorCodeSuffix" xml:space="preserve"><value> (error {0})</value></data>
+  <data name="PolicyColumn" xml:space="preserve"><value>Policy</value></data>
+  <data name="NameColumn" xml:space="preserve"><value>Name</value></data>
+  <data name="LegacyIpSecurityDescriptionColumn" xml:space="preserve"><value>Description</value></data>
+  <data name="LegacyIpSecurityLocalStore" xml:space="preserve"><value>Local Store</value></data>
+  <data name="LegacyIpSecurityAssignedColumn" xml:space="preserve"><value>Policy Assigned</value></data>
+  <data name="LegacyIpSecurityModifiedColumn" xml:space="preserve"><value>Last Modified Time</value></data>
+  <data name="LegacyIpSecurityRowsUnavailable" xml:space="preserve"><value>Policy enumeration unavailable.</value></data>
+  <data name="LegacyIpSecurityDeniedStatus" xml:space="preserve"><value>The Local Store policy list could not be enumerated because access was denied.</value></data>
+  <data name="LegacyIpSecurityFailedStatus" xml:space="preserve"><value>The Local Store policy list could not be read.</value></data>
+  <data name="LegacyIpSecurityUnsupportedStatus" xml:space="preserve"><value>The Local Store responded, but its policy output is not supported by this reader.</value></data>
+  <data name="LegacyIpSecurityUnknownStatus" xml:space="preserve"><value>The Local Store could not be identified, so no policy list is shown.</value></data>
+  <data name="LegacyIpSecurityErrorCodeFormat" xml:space="preserve"><value>{0} Native diagnostic: {1}.</value></data>
+  <data name="TypeColumn" xml:space="preserve"><value>Type</value></data>
+  <data name="ConfiguredColumn" xml:space="preserve"><value>Configured</value></data>
+  <data name="LocalGpoOverrideColumn" xml:space="preserve"><value>Local GPO override</value></data>
+  <data name="EffectiveColumn" xml:space="preserve"><value>Effective</value></data>
+  <data name="BasicAuditEffectiveColumn" xml:space="preserve"><value>Effective (LSA)</value></data>
+  <data name="StatusColumn" xml:space="preserve"><value>Status</value></data>
+  <data name="PolicyArea" xml:space="preserve"><value>Policy area</value></data>
+  <data name="FirewallProfileOverview" xml:space="preserve"><value>Firewall profile settings</value></data>
+  <data name="FirewallProfileOverviewStatus" xml:space="preserve"><value>Configured values come from Local Group Policy. Effective values come separately from ActiveStore. Select a profile to view or edit settings.</value></data>
+  <data name="LoadingFirewallProfiles" xml:space="preserve"><value>Reading Local Group Policy firewall profiles...</value></data>
+  <data name="FirewallProfilePartialStatus" xml:space="preserve"><value>{0} profile values could not be read. See each row status.</value></data>
+  <data name="IdentityColumn" xml:space="preserve"><value>Identity</value></data>
+  <data name="DirectionColumn" xml:space="preserve"><value>Direction</value></data>
+  <data name="InboundSecurityColumn" xml:space="preserve"><value>Inbound security</value></data>
+  <data name="OutboundSecurityColumn" xml:space="preserve"><value>Outbound security</value></data>
+  <data name="FirewallRulesEmpty" xml:space="preserve"><value>No firewall rules are configured in the Local Group Policy Object.</value></data>
+  <data name="ConnectionSecurityRulesEmpty" xml:space="preserve"><value>No connection-security rules are configured in the Local Group Policy Object.</value></data>
+  <data name="ConnectionSecurityActiveStoreCountFormat" xml:space="preserve"><value>ActiveStore returned {0} connection-security rules.</value></data>
+  <data name="ConnectionSecurityActiveStoreDeniedFormat" xml:space="preserve"><value>ActiveStore rule enumeration was denied ({0}).</value></data>
+  <data name="ConnectionSecurityActiveStoreFailedFormat" xml:space="preserve"><value>ActiveStore rule enumeration failed ({0}).</value></data>
+  <data name="ConnectionSecurityActiveStoreUnknown" xml:space="preserve"><value>ActiveStore rule enumeration is unknown.</value></data>
+  <data name="ConnectionSecurityLocalEmptyStatusFormat" xml:space="preserve"><value>{0} {1} The list shows Local GPO rules only.</value></data>
+  <data name="ConnectionSecurityLocalRulesStatusFormat" xml:space="preserve"><value>Configured Local GPO rules shown. ActiveStore count: {0}. {1} Effective fields are attached only for a unique native identity match.</value></data>
+  <data name="ConnectionSecurityActiveStorePageStatusFormat" xml:space="preserve"><value>{0} {1}</value></data>
+  <data name="ConnectionSecurityEffectivePairFormat" xml:space="preserve"><value>{0} / {1}</value></data>
+  <data name="RuleEnumerationUnavailable" xml:space="preserve"><value>The rule enumeration outcome is missing. No empty-state result is available.</value></data>
+  <data name="RuleEnumerationMismatchFormat" xml:space="preserve"><value>The provider reported {0} rules but returned {1} rule identities.</value></data>
+  <data name="FirewallDirectionEmptyFormat" xml:space="preserve"><value>No {0} rules are configured in the Local Group Policy Object.</value></data>
+  <data name="LocalConfiguredRulesStatus" xml:space="preserve"><value>Configured Local Group Policy rules only. Effective rule values are unknown; ActiveStore rules are not shown.</value></data>
+  <data name="FirewallDirectionUnknownFormat" xml:space="preserve"><value>The provider could not determine direction for {0}. {1}</value></data>
+  <data name="FirewallUnclassifiedRuleFormat" xml:space="preserve"><value>{0} (ID {1})</value></data>
+  <data name="FirewallUnclassifiedRuleErrorFormat" xml:space="preserve"><value>{0} (ID {1}, error {2})</value></data>
+  <data name="UnnamedRuleFormat" xml:space="preserve"><value>Unnamed rule</value></data>
+  <data name="FirewallRuleRowNameFormat" xml:space="preserve"><value>{0} (ID {1})</value></data>
+  <data name="UnknownFirewallProfileFormat" xml:space="preserve"><value>Unknown profile (ID {0})</value></data>
+  <data name="FirewallRulePartialStatus" xml:space="preserve"><value>Some rule fields are unavailable.</value></data>
+  <data name="FirewallRulePropertiesCaption" xml:space="preserve"><value>Firewall Rule Properties</value></data>
+  <data name="ConnectionSecurityRulePropertiesCaption" xml:space="preserve"><value>Connection Security Rule Properties</value></data>
+  <data name="ConnectionSecurityRuleDetailsSummary" xml:space="preserve"><value>Configured Local Group Policy fields for this connection-security rule.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionLabel" xml:space="preserve"><value>Description</value></data>
+  <data name="ConnectionSecurityRuleDescriptionPending" xml:space="preserve"><value>Description changes are staged. Apply to save or Undo to restore.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionNoChanges" xml:space="preserve"><value>No description changes to apply.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionUndo" xml:space="preserve"><value>Pending description changes were discarded.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionReadOnly" xml:space="preserve"><value>This rule or description does not have a reliable unique local value to edit.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionApplied" xml:space="preserve"><value>Description applied and verified.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionStale" xml:space="preserve"><value>This rule changed since it was read. The description was refreshed; review it before editing again.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionAccessDenied" xml:space="preserve"><value>Access was denied. No description change was applied.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionPartialRefreshed" xml:space="preserve"><value>The provider reported an uncertain result. The current configured description was refreshed; review it before applying again.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionPartialUnavailable" xml:space="preserve"><value>The provider could not confirm the write and a fresh readback failed. The current description is unknown; close and reopen before editing again.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionReadbackMismatch" xml:space="preserve"><value>The description did not match the requested value after readback. The current configured value was refreshed.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionCancelled" xml:space="preserve"><value>The description change was cancelled before writing.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionReadbackFailed" xml:space="preserve"><value>No change was written, but the rule could not be refreshed.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionReadbackFailedAfterWrite" xml:space="preserve"><value>The description was written, but independent readback failed. Review the current rule before retrying.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionFailedFormat" xml:space="preserve"><value>The description was not applied ({0}).</value></data>
+  <data name="ConnectionSecurityRuleUndo" xml:space="preserve"><value>Undo</value></data>
+  <data name="ConnectionSecurityRuleEffectiveUnknown" xml:space="preserve"><value>Effective rule values are unknown. This view does not substitute ActiveStore data.</value></data>
+  <data name="ConnectionSecurityRuleEffectiveMatched" xml:space="preserve"><value>Effective values come from ActiveStore only when the complete native rule identity is unique in both stores.</value></data>
+  <data name="ConnectionSecurityRuleEffectiveDenied" xml:space="preserve"><value>ActiveStore rule enumeration was denied. Effective values are unavailable.</value></data>
+  <data name="ConnectionSecurityRuleEffectiveFailed" xml:space="preserve"><value>ActiveStore rule enumeration failed. Effective values are unknown.</value></data>
+  <data name="FirewallRuleDisplayNameLabel" xml:space="preserve"><value>Name</value></data>
+  <data name="FirewallRuleDescriptionLabel" xml:space="preserve"><value>Description</value></data>
+  <data name="FirewallRuleActionLabel" xml:space="preserve"><value>Action</value></data>
+  <data name="FirewallRuleEnabledLabel" xml:space="preserve"><value>Enabled</value></data>
+  <data name="FirewallRuleProtocolLabel" xml:space="preserve"><value>Protocol</value></data>
+  <data name="FirewallRuleLocalPortsLabel" xml:space="preserve"><value>Local ports</value></data>
+  <data name="FirewallRuleRemotePortsLabel" xml:space="preserve"><value>Remote ports</value></data>
+  <data name="FirewallRuleLocalAddressesLabel" xml:space="preserve"><value>Local addresses</value></data>
+  <data name="FirewallRuleRemoteAddressesLabel" xml:space="preserve"><value>Remote addresses</value></data>
+  <data name="FirewallRuleProgramLabel" xml:space="preserve"><value>Program</value></data>
+  <data name="FirewallRuleServiceLabel" xml:space="preserve"><value>Service</value></data>
+  <data name="FirewallRuleProfilesLabel" xml:space="preserve"><value>Profiles</value></data>
+  <data name="FirewallRuleInterfacesLabel" xml:space="preserve"><value>Interfaces</value></data>
+  <data name="FirewallRuleInterfaceTypesLabel" xml:space="preserve"><value>Interface types</value></data>
+  <data name="FirewallRuleSecurityFiltersLabel" xml:space="preserve"><value>User and machine security conditions</value></data>
+  <data name="FirewallRuleAuthenticationLabel" xml:space="preserve"><value>Authentication</value></data>
+  <data name="FirewallRuleEncryptionLabel" xml:space="preserve"><value>Encryption</value></data>
+  <data name="FirewallRuleOverrideBlockRulesLabel" xml:space="preserve"><value>Override block rules</value></data>
+  <data name="FirewallAuthenticationNotRequired" xml:space="preserve"><value>Not required</value></data>
+  <data name="FirewallAuthenticationRequired" xml:space="preserve"><value>Required</value></data>
+  <data name="FirewallAuthenticationNoEncapsulation" xml:space="preserve"><value>No encapsulation</value></data>
+  <data name="FirewallEncryptionNotRequired" xml:space="preserve"><value>Not required</value></data>
+  <data name="FirewallEncryptionRequired" xml:space="preserve"><value>Required</value></data>
+  <data name="FirewallEncryptionDynamic" xml:space="preserve"><value>Dynamic</value></data>
+  <data name="FirewallRuleNoSecurityFilterStatus" xml:space="preserve"><value>No security filter fields were reported by the local provider.</value></data>
+  <data name="FirewallActionAllow" xml:space="preserve"><value>Allow</value></data>
+  <data name="FirewallActionBlock" xml:space="preserve"><value>Block</value></data>
+  <data name="FirewallActionAllowBypass" xml:space="preserve"><value>Allow bypass</value></data>
+  <data name="FirewallInterfaceWired" xml:space="preserve"><value>Wired</value></data>
+  <data name="FirewallInterfaceWireless" xml:space="preserve"><value>Wireless</value></data>
+  <data name="FirewallInterfaceRemoteAccess" xml:space="preserve"><value>Remote access</value></data>
+  <data name="FirewallRuleReadOnlyStatus" xml:space="preserve"><value>This connection-security detail is read-only in the current editor.</value></data>
+  <data name="FirewallRulePartialDetailsStatus" xml:space="preserve"><value>Some native details could not be read. Unavailable values are left untouched.</value></data>
+  <data name="FirewallRuleNoChangesStatus" xml:space="preserve"><value>No rule values changed.</value></data>
+  <data name="FirewallRuleApplyCancelledStatus" xml:space="preserve"><value>The rule update was cancelled before completion.</value></data>
+  <data name="FirewallRuleApplyFailedStatusFormat" xml:space="preserve"><value>The rule was not verified. Status or native error: {0}</value></data>
+  <data name="FirewallRuleStaleStatus" xml:space="preserve"><value>This rule changed since it was read. The edit was not applied.</value></data>
+  <data name="FirewallRuleReadbackFailedStatus" xml:space="preserve"><value>The local rule was changed, but its verification read failed.</value></data>
+  <data name="FirewallRuleAppliedStatus" xml:space="preserve"><value>Applied and verified.</value></data>
+  <data name="FirewallNewRule" xml:space="preserve"><value>New Rule</value></data>
+  <data name="FirewallEnableRule" xml:space="preserve"><value>Enable Rule</value></data>
+  <data name="FirewallDisableRule" xml:space="preserve"><value>Disable Rule</value></data>
+  <data name="FirewallDeleteRule" xml:space="preserve"><value>Delete Rule</value></data>
+  <data name="FirewallDeleteConfirmationCaption" xml:space="preserve"><value>Delete firewall rule</value></data>
+  <data name="FirewallDeleteConfirmationFormat" xml:space="preserve"><value>Delete the selected Local Group Policy firewall rule '{0}' (identity {1})?</value></data>
+  <data name="Any" xml:space="preserve"><value>Any</value></data>
+  <data name="Domain" xml:space="preserve"><value>Domain</value></data>
+  <data name="Private" xml:space="preserve"><value>Private</value></data>
+  <data name="Public" xml:space="preserve"><value>Public</value></data>
+  <data name="FirewallWizardCaption" xml:space="preserve"><value>New Inbound Rule</value></data>
+  <data name="FirewallWizardIntro" xml:space="preserve"><value>Create a new Local Group Policy firewall rule. Values are staged until Finish.</value></data>
+  <data name="FirewallWizardType" xml:space="preserve"><value>Rule type</value></data>
+  <data name="FirewallWizardNext" xml:space="preserve"><value>Next</value></data>
+  <data name="WizardFinish" xml:space="preserve"><value>Finish</value></data>
+  <data name="FirewallWizardProtocolInvalid" xml:space="preserve"><value>Enter a supported protocol.</value></data>
+  <data name="FirewallWizardPortInvalid" xml:space="preserve"><value>Enter TCP or UDP and valid ports from 1 to 65535.</value></data>
+  <data name="FirewallWizardProgramInvalid" xml:space="preserve"><value>Enter Any or a fully qualified program path.</value></data>
+  <data name="FirewallWizardAddressInvalid" xml:space="preserve"><value>Enter Any, LocalSubnet, or a valid IP address or network.</value></data>
+  <data name="FirewallWizardActionRequired" xml:space="preserve"><value>Select an action.</value></data>
+  <data name="FirewallWizardProfilesInvalid" xml:space="preserve"><value>Select Any or one or more supported profiles.</value></data>
+  <data name="FirewallWizardNameRequired" xml:space="preserve"><value>Enter a rule name.</value></data>
+  <data name="FirewallWizardCreatedStatus" xml:space="preserve"><value>Created and verified.</value></data>
+  <data name="PolicySetting" xml:space="preserve"><value>Policy setting</value></data>
+  <data name="NotConfigured" xml:space="preserve"><value>Not configured</value></data>
+  <data name="NoLocalGpoOverride" xml:space="preserve"><value>No local GPO override</value></data>
+  <data name="Unknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="EmptyValue" xml:space="preserve"><value>(empty)</value></data>
+  <data name="AccessDenied" xml:space="preserve"><value>Access denied</value></data>
+  <data name="NotApplicable" xml:space="preserve"><value>Not applicable</value></data>
+  <data name="Unsupported" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Read" xml:space="preserve"><value>Read</value></data>
+  <data name="Failed" xml:space="preserve"><value>Read failed</value></data>
+  <data name="True" xml:space="preserve"><value>True</value></data>
+  <data name="False" xml:space="preserve"><value>False</value></data>
+  <data name="Forever" xml:space="preserve"><value>Forever</value></data>
+  <data name="Allow" xml:space="preserve"><value>Allow</value></data>
+  <data name="Block" xml:space="preserve"><value>Block</value></data>
+  <data name="Inbound" xml:space="preserve"><value>Inbound</value></data>
+  <data name="Outbound" xml:space="preserve"><value>Outbound</value></data>
+  <data name="None" xml:space="preserve"><value>None</value></data>
+  <data name="Request" xml:space="preserve"><value>Request</value></data>
+  <data name="Require" xml:space="preserve"><value>Require</value></data>
+  <data name="AuditSuccess" xml:space="preserve"><value>Success</value></data>
+  <data name="AuditFailure" xml:space="preserve"><value>Failure</value></data>
+  <data name="AuditBoth" xml:space="preserve"><value>Both</value></data>
+  <data name="AuditNone" xml:space="preserve"><value>No auditing</value></data>
+  <data name="BasicAuditAccountLogon" xml:space="preserve"><value>Audit account logon events</value></data>
+  <data name="BasicAuditAccountManagement" xml:space="preserve"><value>Audit account management</value></data>
+  <data name="BasicAuditDirectoryServiceAccess" xml:space="preserve"><value>Audit directory service access</value></data>
+  <data name="BasicAuditLogonEvents" xml:space="preserve"><value>Audit logon events</value></data>
+  <data name="BasicAuditObjectAccess" xml:space="preserve"><value>Audit object access</value></data>
+  <data name="BasicAuditPolicyChange" xml:space="preserve"><value>Audit policy change</value></data>
+  <data name="BasicAuditPrivilegeUse" xml:space="preserve"><value>Audit privilege use</value></data>
+  <data name="BasicAuditProcessTracking" xml:space="preserve"><value>Audit process tracking</value></data>
+  <data name="BasicAuditSystemEvents" xml:space="preserve"><value>Audit system events</value></data>
+  <data name="BasicAuditSourceStatusFormat" xml:space="preserve"><value>Configured values are local GPO overrides; Effective values are local LSA category options. LSA auditing mode: {0}. Local SCENoApplyLegacyAuditPolicy override: {1}; effective registry value: {2}.</value></data>
+  <data name="BasicAuditErrorCodeFormat" xml:space="preserve"><value>{0} (error {1})</value></data>
+  <data name="BasicAuditModeEnabled" xml:space="preserve"><value>enabled</value></data>
+  <data name="BasicAuditModeDisabled" xml:space="preserve"><value>disabled; the category options shown are raw LSA values</value></data>
+  <data name="BasicAuditModeUnknown" xml:space="preserve"><value>unknown</value></data>
+  <data name="BasicAuditLegacyOverrideEnabled" xml:space="preserve"><value>nonzero</value></data>
+  <data name="BasicAuditLegacyOverrideDisabled" xml:space="preserve"><value>0</value></data>
+  <data name="BasicAuditLegacyOverrideAbsent" xml:space="preserve"><value>no registry value</value></data>
+  <data name="BasicAuditLegacyConfiguredEnabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="BasicAuditLegacyConfiguredDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="BasicAuditLegacyConfiguredAbsent" xml:space="preserve"><value>No local GPO override</value></data>
+  <data name="BasicAuditLegacyConfiguredUnknown" xml:space="preserve"><value>Unknown</value></data>
+  <data name="BasicAuditLegacyOverrideDenied" xml:space="preserve"><value>access denied</value></data>
+  <data name="BasicAuditLegacyOverrideUnknown" xml:space="preserve"><value>unknown</value></data>
+  <data name="BasicAuditLegacyOverrideWarning" xml:space="preserve"><value>Advanced audit subcategories may supersede legacy category values.</value></data>
+  <data name="ErrorCodeFormat" xml:space="preserve"><value>Unable to read this policy (error {0}).</value></data>
+  <data name="TreeExpandFailed" xml:space="preserve"><value>The captured policy folder could not be opened.</value></data>
+  <data name="HistoryBack" xml:space="preserve"><value>Previous policy page</value></data>
+  <data name="HistoryForward" xml:space="preserve"><value>Next policy page</value></data>
+  <data name="PropertiesCaptionFormat" xml:space="preserve"><value>{0} Properties</value></data>
+  <data name="PropertiesTab" xml:space="preserve"><value>Policy</value></data>
+  <data name="PropertiesOk" xml:space="preserve"><value>OK</value></data>
+  <data name="PropertiesCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PropertiesApply" xml:space="preserve"><value>Apply</value></data>
+  <data name="RemoveLocalPolicyOverride" xml:space="preserve"><value>Remove Local Group Policy override</value></data>
+  <data name="ConfiguredValueLabel" xml:space="preserve"><value>Configured value:</value></data>
+  <data name="LocalGpoOverrideConfiguredValueLabel" xml:space="preserve"><value>Local GPO override:</value></data>
+  <data name="EffectiveValueLabel" xml:space="preserve"><value>Effective value:</value></data>
+  <data name="ConstraintLabel" xml:space="preserve"><value>Allowed values:</value></data>
+  <data name="NewValueLabel" xml:space="preserve"><value>New configured value:</value></data>
+  <data name="BooleanEditorName" xml:space="preserve"><value>Policy enabled</value></data>
+  <data name="BooleanChoiceRequired" xml:space="preserve"><value>Choose True or False before applying this local override.</value></data>
+  <data name="IntegerEditorName" xml:space="preserve"><value>Integer value</value></data>
+  <data name="DurationEditorName" xml:space="preserve"><value>Duration in seconds</value></data>
+  <data name="EnumEditorName" xml:space="preserve"><value>Allowed value</value></data>
+  <data name="NoKnownConstraints" xml:space="preserve"><value>Limits are unknown. This value is read-only.</value></data>
+  <data name="ReadOnlyProperties" xml:space="preserve"><value>This policy outcome is read-only in this build.</value></data>
+  <data name="PropertiesOpenFailed" xml:space="preserve"><value>Unable to open policy properties.</value></data>
+  <data name="ExportListErrorCaption" xml:space="preserve"><value>Export List</value></data>
+  <data name="ExportListUnexpectedError" xml:space="preserve"><value>The visible list could not be exported.</value></data>
+  <data name="UnsupportedEditor" xml:space="preserve"><value>This value type does not have an editor in this build.</value></data>
+  <data name="UnconstrainedDescription" xml:space="preserve"><value>No additional value limits.</value></data>
+  <data name="IntegerConstraintFormat" xml:space="preserve"><value>Minimum: {0}; maximum: {1}</value></data>
+  <data name="DurationConstraintFormat" xml:space="preserve"><value>Minimum: {0}; maximum: {1}</value></data>
+  <data name="DurationSecondsFormat" xml:space="preserve"><value>{0} seconds</value></data>
+  <data name="ForeverAllowed" xml:space="preserve"><value>Forever is allowed.</value></data>
+  <data name="EnumConstraintFormat" xml:space="preserve"><value>Choose one of: {0}</value></data>
+  <data name="ValueMustBeInteger" xml:space="preserve"><value>Enter a whole-number value.</value></data>
+  <data name="ValueMustBeDuration" xml:space="preserve"><value>Enter a non-negative whole number of seconds.</value></data>
+  <data name="IntegerRangeErrorFormat" xml:space="preserve"><value>Value must be between {0} and {1}.</value></data>
+  <data name="DurationRangeErrorFormat" xml:space="preserve"><value>Duration must be between {0} and {1}.</value></data>
+  <data name="EnumSelectionRequired" xml:space="preserve"><value>Choose one of the provider supplied values.</value></data>
+  <data name="ApplySuccess" xml:space="preserve"><value>Applied and verified.</value></data>
+  <data name="StaleRevisionStatus" xml:space="preserve"><value>This policy changed since it was read. The dialog refreshed to the latest value; review it before applying again.</value></data>
+  <data name="ApplyValidationRefused" xml:space="preserve"><value>The provider rejected this change.</value></data>
+  <data name="ApplyAccessDenied" xml:space="preserve"><value>Access was denied while applying this policy.</value></data>
+  <data name="ApplyCancelled" xml:space="preserve"><value>The provider cancelled this change.</value></data>
+  <data name="ApplyPartialFailure" xml:space="preserve"><value>The provider reported a partial failure. The displayed values were read back.</value></data>
+  <data name="ApplyPartialFailureWithoutWrite" xml:space="preserve"><value>The provider reported a partial failure and no write was reported. The displayed values were not refreshed. Resolve the error and retry.</value></data>
+  <data name="ApplyReadbackFailedAfterWrite" xml:space="preserve"><value>The policy change was written, but independent readback failed. Refresh this policy to verify its current state before editing again.</value></data>
+  <data name="ApplyReadbackFailedWithoutWrite" xml:space="preserve"><value>No change was written, but the policy could not be refreshed. Refresh this policy before editing again.</value></data>
+  <data name="ApplyUnknownFailure" xml:space="preserve"><value>The provider did not complete this change.</value></data>
+  <data name="ApplyErrorCodeFormat" xml:space="preserve"><value>{0} (error {1})</value></data>
+  <data name="ValidationErrorFormat" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="IntegerConstraintMinimum" xml:space="preserve"><value>no minimum</value></data>
+  <data name="IntegerConstraintMaximum" xml:space="preserve"><value>no maximum</value></data>
+  <data name="DurationConstraintMinimum" xml:space="preserve"><value>no minimum</value></data>
+  <data name="DurationConstraintMaximum" xml:space="preserve"><value>no maximum</value></data>
+  <data name="AuditUnchanged" xml:space="preserve"><value>Unchanged</value></data>
+  <data name="AuditSuccessAndFailure" xml:space="preserve"><value>Success and failure</value></data>
+  <data name="AdvancedAuditSourcesStatus" xml:space="preserve"><value>Configured values are local GPO overrides. Effective values come from the native system audit policy.</value></data>
+  <data name="AdvancedAuditPartialStatus" xml:space="preserve"><value>Some configured or effective advanced audit values are unavailable. See the row states.</value></data>
+  <data name="GlobalObjectAccessSourcesStatus" xml:space="preserve"><value>Configured values are local GPO overrides. Effective values come from the native global object access audit policy.</value></data>
+  <data name="GlobalObjectAccessPartialStatus" xml:space="preserve"><value>Some configured or effective global object access audit values are unavailable. See the row states.</value></data>
+  <data name="GlobalObjectAccessFileSystem" xml:space="preserve"><value>File system</value></data>
+  <data name="GlobalObjectAccessRegistry" xml:space="preserve"><value>Registry</value></data>
+  <data name="SaclPreviewLabel" xml:space="preserve"><value>Auditing entries (SDDL)</value></data>
+  <data name="SaclEdit" xml:space="preserve"><value>Edit auditing...</value></data>
+  <data name="SaclUndo" xml:space="preserve"><value>Undo</value></data>
+  <data name="SaclEditorOpenFailed" xml:space="preserve"><value>The detached Windows auditing editor could not be opened.</value></data>
+  <data name="SaclValueOutOfRange" xml:space="preserve"><value>The staged auditing descriptor is outside the supported length.</value></data>
+  <data name="AdvancedAudit.0CCE923F_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Credential Validation</value></data>
+  <data name="AdvancedAudit.0CCE9242_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Kerberos Authentication Service</value></data>
+  <data name="AdvancedAudit.0CCE9240_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Kerberos Service Ticket Operations</value></data>
+  <data name="AdvancedAudit.0CCE9241_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Account Logon Events</value></data>
+  <data name="AdvancedAudit.0CCE9239_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Application Group Management</value></data>
+  <data name="AdvancedAudit.0CCE9236_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Computer Account Management</value></data>
+  <data name="AdvancedAudit.0CCE9238_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Distribution Group Management</value></data>
+  <data name="AdvancedAudit.0CCE923A_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Account Management Events</value></data>
+  <data name="AdvancedAudit.0CCE9237_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Security Group Management</value></data>
+  <data name="AdvancedAudit.0CCE9235_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit User Account Management</value></data>
+  <data name="AdvancedAudit.0CCE922D_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit DPAPI Activity</value></data>
+  <data name="AdvancedAudit.0CCE9248_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit PNP Activity</value></data>
+  <data name="AdvancedAudit.0CCE922B_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Process Creation</value></data>
+  <data name="AdvancedAudit.0CCE922C_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Process Termination</value></data>
+  <data name="AdvancedAudit.0CCE922E_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit RPC Events</value></data>
+  <data name="AdvancedAudit.0CCE924A_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Token Right Adjusted</value></data>
+  <data name="AdvancedAudit.0CCE923E_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Detailed Directory Service Replication</value></data>
+  <data name="AdvancedAudit.0CCE923B_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Directory Service Access</value></data>
+  <data name="AdvancedAudit.0CCE923C_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Directory Service Changes</value></data>
+  <data name="AdvancedAudit.0CCE923D_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Directory Service Replication</value></data>
+  <data name="AdvancedAudit.0CCE924B_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Access Rights</value></data>
+  <data name="AdvancedAudit.0CCE9217_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Account Lockout</value></data>
+  <data name="AdvancedAudit.0CCE9247_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit User / Device Claims</value></data>
+  <data name="AdvancedAudit.0CCE9249_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Group Membership</value></data>
+  <data name="AdvancedAudit.0CCE921A_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit IPsec Extended Mode</value></data>
+  <data name="AdvancedAudit.0CCE9218_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit IPsec Main Mode</value></data>
+  <data name="AdvancedAudit.0CCE9219_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit IPsec Quick Mode</value></data>
+  <data name="AdvancedAudit.0CCE9216_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Logoff</value></data>
+  <data name="AdvancedAudit.0CCE9215_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Logon</value></data>
+  <data name="AdvancedAudit.0CCE9243_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Network Policy Server</value></data>
+  <data name="AdvancedAudit.0CCE921C_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Logon/Logoff Events</value></data>
+  <data name="AdvancedAudit.0CCE921B_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Special Logon</value></data>
+  <data name="AdvancedAudit.0CCE9222_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Application Generated</value></data>
+  <data name="AdvancedAudit.0CCE9221_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Certification Services</value></data>
+  <data name="AdvancedAudit.0CCE9244_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Detailed File Share</value></data>
+  <data name="AdvancedAudit.0CCE9224_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit File Share</value></data>
+  <data name="AdvancedAudit.0CCE921D_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit File System</value></data>
+  <data name="AdvancedAudit.0CCE9226_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Filtering Platform Connection</value></data>
+  <data name="AdvancedAudit.0CCE9225_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Filtering Platform Packet Drop</value></data>
+  <data name="AdvancedAudit.0CCE9223_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Handle Manipulation</value></data>
+  <data name="AdvancedAudit.0CCE921F_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Kernel Object</value></data>
+  <data name="AdvancedAudit.0CCE9227_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Object Access Events</value></data>
+  <data name="AdvancedAudit.0CCE921E_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Registry</value></data>
+  <data name="AdvancedAudit.0CCE9245_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Removable Storage</value></data>
+  <data name="AdvancedAudit.0CCE9220_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit SAM</value></data>
+  <data name="AdvancedAudit.0CCE9246_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Central Access Policy Staging</value></data>
+  <data name="AdvancedAudit.0CCE922F_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Audit Policy Change</value></data>
+  <data name="AdvancedAudit.0CCE9230_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Authentication Policy Change</value></data>
+  <data name="AdvancedAudit.0CCE9231_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Authorization Policy Change</value></data>
+  <data name="AdvancedAudit.0CCE9233_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Filtering Platform Policy Change</value></data>
+  <data name="AdvancedAudit.0CCE9232_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit MPSSVC Rule-Level Policy Change</value></data>
+  <data name="AdvancedAudit.0CCE9234_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Policy Change Events</value></data>
+  <data name="AdvancedAudit.0CCE9229_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Non Sensitive Privilege Use</value></data>
+  <data name="AdvancedAudit.0CCE922A_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other Privilege Use Events</value></data>
+  <data name="AdvancedAudit.0CCE9228_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Sensitive Privilege Use</value></data>
+  <data name="AdvancedAudit.0CCE9213_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit IPsec Driver</value></data>
+  <data name="AdvancedAudit.0CCE9214_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Other System Events</value></data>
+  <data name="AdvancedAudit.0CCE9210_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Security State Change</value></data>
+  <data name="AdvancedAudit.0CCE9211_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit Security System Extension</value></data>
+  <data name="AdvancedAudit.0CCE9212_69AE_11D9_BED3_505054503030" xml:space="preserve"><value>Audit System Integrity</value></data>
+  <data name="UserRights_SeTrustedCredManAccessPrivilege" xml:space="preserve"><value>Access Credential Manager as a trusted caller</value></data>
+  <data name="UserRights_SeTcbPrivilege" xml:space="preserve"><value>Act as part of the operating system</value></data>
+  <data name="UserRights_SeMachineAccountPrivilege" xml:space="preserve"><value>Add workstations to domain</value></data>
+  <data name="UserRights_SeIncreaseQuotaPrivilege" xml:space="preserve"><value>Adjust memory quotas for a process</value></data>
+  <data name="UserRights_SeBackupPrivilege" xml:space="preserve"><value>Back up files and directories</value></data>
+  <data name="UserRights_SeChangeNotifyPrivilege" xml:space="preserve"><value>Bypass traverse checking</value></data>
+  <data name="UserRights_SeSystemtimePrivilege" xml:space="preserve"><value>Change the system time</value></data>
+  <data name="UserRights_SeTimeZonePrivilege" xml:space="preserve"><value>Change the time zone</value></data>
+  <data name="UserRights_SeCreatePagefilePrivilege" xml:space="preserve"><value>Create a pagefile</value></data>
+  <data name="UserRights_SeCreateTokenPrivilege" xml:space="preserve"><value>Create a token object</value></data>
+  <data name="UserRights_SeCreateGlobalPrivilege" xml:space="preserve"><value>Create global objects</value></data>
+  <data name="UserRights_SeCreatePermanentPrivilege" xml:space="preserve"><value>Create permanent shared objects</value></data>
+  <data name="UserRights_SeCreateSymbolicLinkPrivilege" xml:space="preserve"><value>Create symbolic links</value></data>
+  <data name="UserRights_SeDebugPrivilege" xml:space="preserve"><value>Debug programs</value></data>
+  <data name="UserRights_SeEnableDelegationPrivilege" xml:space="preserve"><value>Enable computer and user accounts to be trusted for delegation</value></data>
+  <data name="UserRights_SeRemoteShutdownPrivilege" xml:space="preserve"><value>Force shutdown from a remote system</value></data>
+  <data name="UserRights_SeAuditPrivilege" xml:space="preserve"><value>Generate security audits</value></data>
+  <data name="UserRights_SeImpersonatePrivilege" xml:space="preserve"><value>Impersonate a client after authentication</value></data>
+  <data name="UserRights_SeIncreaseWorkingSetPrivilege" xml:space="preserve"><value>Increase a process working set</value></data>
+  <data name="UserRights_SeIncreaseBasePriorityPrivilege" xml:space="preserve"><value>Increase scheduling priority</value></data>
+  <data name="UserRights_SeLoadDriverPrivilege" xml:space="preserve"><value>Load and unload device drivers</value></data>
+  <data name="UserRights_SeLockMemoryPrivilege" xml:space="preserve"><value>Lock pages in memory</value></data>
+  <data name="UserRights_SeSecurityPrivilege" xml:space="preserve"><value>Manage auditing and security log</value></data>
+  <data name="UserRights_SeRelabelPrivilege" xml:space="preserve"><value>Modify an object label</value></data>
+  <data name="UserRights_SeSystemEnvironmentPrivilege" xml:space="preserve"><value>Modify firmware environment values</value></data>
+  <data name="UserRights_SeDelegateSessionUserImpersonatePrivilege" xml:space="preserve"><value>Obtain an impersonation token for another user in the same session</value></data>
+  <data name="UserRights_SeManageVolumePrivilege" xml:space="preserve"><value>Perform volume maintenance tasks</value></data>
+  <data name="UserRights_SeProfileSingleProcessPrivilege" xml:space="preserve"><value>Profile single process</value></data>
+  <data name="UserRights_SeSystemProfilePrivilege" xml:space="preserve"><value>Profile system performance</value></data>
+  <data name="UserRights_SeUndockPrivilege" xml:space="preserve"><value>Remove computer from docking station</value></data>
+  <data name="UserRights_SeAssignPrimaryTokenPrivilege" xml:space="preserve"><value>Replace a process level token</value></data>
+  <data name="UserRights_SeRestorePrivilege" xml:space="preserve"><value>Restore files and directories</value></data>
+  <data name="UserRights_SeShutdownPrivilege" xml:space="preserve"><value>Shut down the system</value></data>
+  <data name="UserRights_SeSyncAgentPrivilege" xml:space="preserve"><value>Synchronize directory service data</value></data>
+  <data name="UserRights_SeTakeOwnershipPrivilege" xml:space="preserve"><value>Take ownership of files or other objects</value></data>
+  <data name="UserRights_SeNetworkLogonRight" xml:space="preserve"><value>Access this computer from the network</value></data>
+  <data name="UserRights_SeInteractiveLogonRight" xml:space="preserve"><value>Allow log on locally</value></data>
+  <data name="UserRights_SeRemoteInteractiveLogonRight" xml:space="preserve"><value>Allow log on through Remote Desktop Services</value></data>
+  <data name="UserRights_SeDenyNetworkLogonRight" xml:space="preserve"><value>Deny access to this computer from the network</value></data>
+  <data name="UserRights_SeDenyBatchLogonRight" xml:space="preserve"><value>Deny log on as a batch job</value></data>
+  <data name="UserRights_SeDenyServiceLogonRight" xml:space="preserve"><value>Deny log on as a service</value></data>
+  <data name="UserRights_SeDenyInteractiveLogonRight" xml:space="preserve"><value>Deny log on locally</value></data>
+  <data name="UserRights_SeDenyRemoteInteractiveLogonRight" xml:space="preserve"><value>Deny log on through Remote Desktop Services</value></data>
+  <data name="UserRights_SeBatchLogonRight" xml:space="preserve"><value>Log on as a batch job</value></data>
+  <data name="UserRights_SeServiceLogonRight" xml:space="preserve"><value>Log on as a service</value></data>
+  <data name="UserRightsLocalGpoConfiguredValueLabel" xml:space="preserve"><value>Local GPO override</value></data>
+  <data name="UserRightsPrincipalsLabel" xml:space="preserve"><value>Assigned principals</value></data>
+  <data name="UserRightsNoPrincipals" xml:space="preserve"><value>No principals assigned.</value></data>
+  <data name="EmptyList" xml:space="preserve"><value>Empty list</value></data>
+  <data name="UserRightsAdd" xml:space="preserve"><value>Add...</value></data>
+  <data name="UserRightsRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="UserRightsUndo" xml:space="preserve"><value>Undo</value></data>
+  <data name="UserRightsRemoveOverride" xml:space="preserve"><value>Remove local override</value></data>
+  <data name="UserRightsStatusReadOnly" xml:space="preserve"><value>This build is read-only. Windows assignments are unchanged.</value></data>
+  <data name="UserRightsStatusNameUnsupported" xml:space="preserve"><value>This list contains a name-form principal. It is preserved and cannot be edited as a SID list.</value></data>
+  <data name="UserRightsStatusNoSelection" xml:space="preserve"><value>No principals selected.</value></data>
+  <data name="UserRightsStatusEmptyList" xml:space="preserve"><value>A defined empty assignment is saved as a local override. Use Remove local override to delete it.</value></data>
+  <data name="UserRightsStatusApplyCancelled" xml:space="preserve"><value>Apply was cancelled before a change was made.</value></data>
+  <data name="UserRightsStatusPickerUnavailable" xml:space="preserve"><value>The Windows directory object picker is unavailable.</value></data>
+  <data name="UserRightsStatusPickerCanceled" xml:space="preserve"><value>Selection canceled. No changes were staged.</value></data>
+  <data name="UserRightsStatusAddedFormat" xml:space="preserve"><value>Added {0} principal(s); ignored {1} duplicate selection(s).</value></data>
+  <data name="UserRightsStatusRemoved" xml:space="preserve"><value>Selected principal(s) removed from the pending list.</value></data>
+  <data name="UserRightsStatusOverrideRemovalStaged" xml:space="preserve"><value>Removing the local GPO override is staged. Apply to save or Undo to restore it.</value></data>
+  <data name="UserRightsStatusUndo" xml:space="preserve"><value>Pending changes were discarded.</value></data>
+  <data name="UserRightsStatusApplied" xml:space="preserve"><value>Applied and verified.</value></data>
+  <data name="UserRightsStatusStale" xml:space="preserve"><value>The policy changed elsewhere. The latest values are shown; review before editing again.</value></data>
+  <data name="UserRightsStatusApplyFailedFormat" xml:space="preserve"><value>Apply did not complete ({0}). Review the status and try again.</value></data>
+  <data name="UserRightsStatusReadbackFailed" xml:space="preserve"><value>The save started, but independent readback could not verify it.</value></data>
+</root>

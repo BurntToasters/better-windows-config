@@ -9,6 +9,7 @@ public static partial class AppIdentity
     public const string RegeditAppUserModelId = "BetterWindowsConfig.Regedit";
     public const string GpeditAppUserModelId = "BetterWindowsConfig.Gpedit";
     public const string ServicesAppUserModelId = "BetterWindowsConfig.Services";
+    public const string SecpolAppUserModelId = "BetterWindowsConfig.Secpol";
 
     /// <summary>Sets the explicit AppUserModelID of this process. Call before the first window is created.</summary>
     public static void SetCurrentProcessAppUserModelId(string appUserModelId)
