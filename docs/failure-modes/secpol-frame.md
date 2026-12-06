@@ -1,0 +1,309 @@
+# Security Policy frame failure modes
+
+Scope: the WinUI vertical slice in `Bwc.Secpol` and `Bwc.Secpol.App`. It reuses the BWC
+console shell and tree/list controls, embeds the 38 path labels captured by
+`artifacts/oracle/secpol/inventory/20261203T062220Z-c7919c71.json` in their observed order,
+reads the two Account Policy families and the Firewall and Connection Security families through
+`Bwc.SecurityPolicy`. The capture contains failures and is partial. These labels are a navigation
+seed, not evidence that the Windows console inventory is complete. The app never loads the
+artifact at runtime. The Account Policy provider uses typed local-template overrides only for
+approved mappings; unproven values stay unknown or read-only. Firewall profile edits go through
+the provider; rule rows are read-only. E2E
+builds can inject a file-backed fixture under the run data root; fixture injection and files are
+absent from shipping builds. The view never writes native security state during navigation or
+requests elevation.
+
+The owning model contract is [security-policy-engine.md](../contracts/security-policy-engine.md).
+E2E acceptance cases live in `tests/Bwc.E2E/Secpol/` and use the existing GUI mutex and
+per-run outcome artifact.
+
+## A. Captured tree and folder navigation
+
+- **A1. A label is missing, duplicated, reparented or reordered.** Build the navigation tree
+  from the exact 38 captured path labels in preorder. Preserve each label's captured spelling
+  and sibling order. A missing parent or duplicate path fails tree construction rather than
+  moving a child to a guessed location.
+- **A2. Runtime behavior depends on the capture artifact.** Compile the copied path labels
+  with the product. Do not open a repo artifact or search the machine for a capture at startup.
+- **A3. The partial capture is presented as full Windows scope.** Keep the root status clear
+  that the current tree is a captured navigation snapshot and may omit Windows nodes. Do not
+  claim an absent candidate is unavailable in Windows or infer completeness from 38 entries.
+- **A4. A folder list differs from its tree children.** Selecting a folder shows its direct
+  children in captured order. Activating a child navigates to that same node and synchronizes
+  the tree selection. Never synthesize a folder child to fill an empty list.
+- **A5. Leaf and folder are confused.** A node with captured children displays those children.
+  A leaf is dispatched to its family provider or shown as unavailable. A captured empty leaf
+  is not silently turned into a folder.
+- **A6. Selecting a list item writes policy.** Selection only navigates. Activating a typed policy
+  row opens Properties; it does not write. Apply is sent through `ISecurityPolicyProvider` only
+  after the user edits a supported typed value and chooses Apply or OK.
+- **A7. Selection changes while an asynchronous read is in flight.** Cancel the previous
+  request and bind a result to the node, family and request that created it. A late result
+  must not replace the selected page.
+- **A8. Back or Forward selects a hidden node.** History navigation checks that the target is
+  still in the current tree, then selects it and restores the corresponding folder or page.
+
+## B. Account Policy snapshots
+
+- **B1. A provider is constructed for the wrong family.** `Password Policy` uses
+  `SecurityPolicyFamily.AccountPassword`; `Account Lockout Policy` uses
+  `SecurityPolicyFamily.AccountLockout`. The provider receives a local-machine read request.
+- **B2. Captions are guessed or use stable IDs as user text.** Display labels come from
+  `AccountPolicyProvider.GetDisplayName(entryId)` for the captured row IDs. An unknown ID is
+  rendered as a typed unavailable row or read error; it is not converted to an internal key.
+- **B3. Configured and effective values are merged.** Show them in separate columns with
+  their own state. Account configured cells name the source as `Local GPO override`; a missing
+  account override reads `No local GPO override`, while the effective policy remains separate.
+  `Unknown`, `Denied`, `NotApplicable`, and an explicit configured default remain distinguishable.
+- **B4. A native indefinite duration is shown as an invalid numeric value.** Render the
+  model's indefinite duration as `Forever`. Do not coerce it to zero or a guessed maximum.
+- **B5. Unknown constraints are displayed as unconstrained.** An unknown constraint is
+  explicitly unknown. It is not represented as no limit and does not enable an edit control.
+- **B6. A read failure becomes a default policy.** Preserve the typed family or entry error
+  and show an unavailable/error status. Do not fabricate an empty successful snapshot.
+- **B7. Snapshot rows are reordered by display text.** Preserve provider/capture order. Do not
+  sort captions alphabetically or use the localized caption as identity.
+- **B8. A value from the previous selected family remains visible.** Clear or replace rows
+  while loading and display a loading state. Apply a snapshot only after checking selection
+  identity and cancellation.
+- **B9. A read snapshot is treated as proof that every write is supported.** The account provider
+  enables only its approved typed local-template mappings. Effective-only fields and unproven
+  constraints remain read-only; no arbitrary row ID is sent to a writer.
+- **B10. The current value is not configured, so the editor invents a value.** Keep configured
+  and effective state separate. Initialize an edit from a configured value when present, or from
+  the effective value only when it is available. Do not infer zero, false, or Forever.
+- **B11. Indefinite duration becomes zero or a large sentinel.** Show an explicit Forever choice
+  only when the provider's value or constraint supports it. Serialize the typed indefinite value,
+  never a numeric sentinel invented by the view.
+
+## C. Unsupported families and errors
+
+- **C1. A missing provider is shown as an empty policy.** Display a clear unavailable status
+  that says this build has no reader for the selected family. Do not claim that Windows has no
+  setting or that the real policy is empty.
+- **C2. A captured folder with an unsupported child has no navigation.** Folder child lists
+  remain usable even when none of their children has an implemented provider.
+- **C3. Native access denial is mistaken for unsupported behavior.** Show the typed denial
+  and original code separately from the product's not-implemented status.
+- **C4. A family failure blocks every other family.** Read each selected page independently;
+  one provider failure does not clear or relabel unrelated tree nodes.
+- **C5. Error text leaks a secret or machine-specific path.** UI text uses safe native error
+  codes and localized operation labels. It never displays secret values or raw capture paths.
+- **C6. The app prompts to run as administrator.** It does not call `runas`, spawn an
+  elevated child, or retry under another token. Shipping manifest policy and E2E `asInvoker`
+  remain separate build choices.
+
+## D. Policy properties and provider-backed writes
+
+- **D1. Unknown constraints enable editing.** Unknown, unsupported, denied, or failed entries
+  show read-only properties. Apply remains disabled unless the entry has a recognized value kind
+  and a known compatible constraint.
+- **D2. A control produces the wrong model value.** Boolean, integer, duration, and indefinite
+  duration controls produce their matching `SecurityPolicyValue` subtype. The view does not cast
+  or serialize model values to a provider-specific format.
+- **D3. A typed input is invalid or outside its limits.** Parse and validate against the captured
+  definition before calling the provider. Keep the dialog open, show a localized error, and make
+  no Apply call after a local validation failure.
+- **D4. Cancel or close applies an edit.** Only an explicit Apply or OK routes a
+  `SecurityPolicyChangeSet` to `ISecurityPolicyProvider.ApplyAsync`. Cancel and title-bar close
+  discard staged input and make no provider call.
+- **D5. The view writes native state directly.** All writes go through the provider interface
+  with the captured revision. Only provider-supported account template mappings and Firewall
+  profile values may be edited. No P/Invoke, registry or GPO writer is called from the view or
+  dialog.
+- **D6. A stale revision overwrites an external change.** Preserve the provider's
+  `StaleRevision` result, re-read the family, show stale feedback and update the displayed state.
+  Do not retry the old change set automatically.
+- **D7. A refused, denied, cancelled or partial apply looks successful.** Show status and typed
+  validation or error codes. After any result that reports a write, read back through the provider
+  before presenting the new state.
+- **D8. The dialog closes before validation or readback completes.** Keep its controls disabled
+  while Apply is in flight. Leave it open on validation, stale or provider errors. Close only on
+  an accepted OK or Cancel path.
+- **D9. E2E fixture editing reaches real policy state.** The file-backed provider exists only
+  under `BWC_E2E`; it requires an explicit fixture path inside the run's data root and refuses
+  missing, malformed or out-of-root fixtures. The shipping provider factory ignores the E2E
+  environment variable.
+- **D10. A fixture write disappears after the first read or app restart.** Persist changes
+  durably, re-read them after Apply, and reopen a new app process against the same run fixture to
+  verify the saved configured and effective values.
+- **D11. Fixture state leaks between tests or into shipping files.** Each E2E case owns a unique
+  run-data path. It writes no native policy, Group Policy, registry policy or installer payload.
+  Shipping builds do not compile the fixture provider or its environment-variable hook.
+- **D12. A fixture change commits without its operation evidence.** Store operation IDs, entry IDs
+  and status in the same serialized fixture document as the changed values. Replace the document
+  atomically so a journal serialization or file-write failure leaves both policy data and journal
+  unchanged. Never place configured or effective secret values in the journal.
+- **D13. A committed fixture change is reported as not written when readback fails.** Once the
+  atomic fixture replacement succeeds, any following readback failure returns `Wrote=true` with
+  `PartialFailure`. Keep the failure visible and let the UI avoid claiming verified success.
+
+## E. E2E acceptance boundaries
+
+- **E1. The frame check passes without checking the observed order.** UIA verifies the root's
+  direct child list in capture order and that Account Policies opens its two captured children.
+- **E2. UIA selects text that is not a policy page.** The Account Policy check follows a real
+  tree/list selection to a leaf and confirms the provider-backed snapshot is shown.
+- **E3. Configured/effective display looks correct only when values happen to match.** UIA
+  verifies separate `Configured` and `Effective` headers and a row name from the provider.
+- **E4. Unsupported coverage is mistaken for successful loading.** UIA opens a captured
+  unsupported policy leaf and verifies the explicit unavailable state.
+- **E5. An account editor treats effective state as a configured override.** UIA verifies the
+  fixture-free E2E provider's unknown local override state remains distinct from its available
+  effective value and a typed editor. Apply remains disabled until an edit is staged, and the
+  fixture-free provider boundary refuses writes.
+- **E6. Cancel changes the fixture.** UIA stages an edit, chooses Cancel, and compares the
+  durable fixture bytes before and after.
+- **E7. Apply bypasses provider validation.** UIA submits an out-of-range integer, checks the
+  dialog feedback and unchanged fixture, then applies a valid value and observes readback.
+- **E8. The dialog edits only one value type.** UIA exercises boolean, integer and duration
+  editors, including Forever, through the same provider-backed dialog.
+- **E9. A saved fixture is only cached in the app process.** Close and reopen the app against
+  the same run fixture and verify the changed state from UIA and the fixture file.
+- **E10. A stale edit overwrites newer fixture data.** Change the fixture revision while the
+  dialog is open, apply the old revision, and verify stale feedback plus preserved external data.
+- **E11. The E2E seam is shipped or escapes its sandbox.** The fixture path must be below the
+  per-run data root, and the separate shipping build must omit the fixture provider and hook.
+- **E12. Test evidence is lost or runs share the desktop.** Use the existing `GuiGate` mutex
+  and write each outcome through `E2EResults` to its normal run-specific artifact.
+
+## F. Firewall profile overview and rules
+
+The evidence used for this vertical slice is deliberately scoped. The captured live inventory
+`artifacts/oracle/secpol/inventory/20261203T074652Z-7f78d221.json` is truncated overall, but its
+Inbound Rules, Outbound Rules and Connection Security Rules leaves each have a captured empty
+list with their native headers. The provider reference check
+`artifacts/oracle/secpol/reference/20261203T080213Z-firewall-provider-check.json` reports nine
+Local Group Policy profile settings as `NotConfigured`, separate ActiveStore effective profile
+values, and zero Local Group Policy firewall and connection-security rules. Its 583 ActiveStore
+firewall rules are diagnostic only and never populate the configured rule list.
+
+- **F1. A folder node with children hides profile settings.** The Local Group Policy Object page
+  shows the nine provider profile outcomes in a separate overview list and retains its three
+  direct child rows in the normal navigation list. Selecting Inbound Rules, Outbound Rules or
+  Connection Security Rules replaces the overview with that child's own list.
+- **F2. Configured and effective profile states are merged.** Use the nine actual profile entry
+  IDs in provider order. Preserve `NotConfigured`, `Denied` and `Unknown` configured states and
+  the separate ActiveStore effective outcome. Never copy effective values into configured cells.
+- **F3. A read from ActiveStore is mistaken for Local Group Policy rule data.** Firewall rule
+  lists use only `firewall.rule.*` outcomes returned from Local Group Policy. ActiveStore rules
+  remain excluded even when their count is nonzero. Connection-security lists use only
+  `connection-security.rule.*` outcomes.
+- **F4. Direction filtering moves a rule into the wrong list.** Inbound and Outbound views use
+  the provider's `.direction` value. A readable inbound rule appears only in Inbound Rules; an
+  outbound rule appears only in Outbound Rules. An unknown or failed direction remains an
+  explicit row error and is never guessed into either direction.
+- **F5. A rule row invents fields absent from the provider snapshot.** Show the provider's
+  display name, stable identity, direction, and available configured rule values. Do not claim
+  unsupported `Enabled`, `Action`, address, program or port fields. The stable identity is
+  displayed in a non-reversible short form and is also retained as the row's identity.
+- **F6. An empty list masks a provider failure.** Show a credible empty state only when the
+  corresponding enumeration outcome is `Read` with a value of zero and no rule identities are
+  present. Denied, failed, unsupported or inconsistent enumeration gets an error status instead.
+- **F7. One failed rule field blanks the whole family.** Preserve each identity and field status.
+  Render the rule with available fields, an explicit unknown/unavailable value, and the native
+  error code. A missing name may use a safe stable-key label, never a fabricated native value.
+- **F8. A configured rule is represented as an effective rule.** Rule effective values remain
+  `Unknown` when the provider reports no ActiveStore rule mapping. Keep that status visible in the
+  list; do not correlate by display name or substitute a similarly named ActiveStore rule.
+- **F9. A rule row exposes profile mutation commands.** Rule entries are read-only. Only the
+  three profile value kinds accepted by `FirewallPolicyProvider` are editable; reset uses
+  `SecurityPolicyRemoveValueChange` and is offered only for a configured profile override.
+- **F10. Reset changes effective state or writes on navigation.** Reset only removes the local
+  profile override on explicit Apply or OK. The provider readback must show configured
+  `NotConfigured`; the effective value remains whatever the provider reports. Cancel and all
+  tree/list navigation make no apply call.
+- **F11. An E2E build without a fixture reaches a native writer.** If no explicit fixture is
+  selected, wrap the observer provider with an E2E-only provider whose Apply always refuses
+  before calling its inner provider. A fixture path that is malformed, missing or invalid must
+  fail closed and must never fall through to the native provider or a test writer.
+- **F12. The E2E write boundary is only inferred from code review.** A UIA case selects a
+  compile-time E2E writable probe with no fixture configured, stages a profile change and checks
+  the refusal plus the absent probe marker. A second case supplies a malformed fixture alongside
+  the probe and verifies the read error without a marker. Neither case invokes a Windows writer.
+
+Additional E2E cases:
+
+- **E13. Profiles disappear when their node also has tree children.** UIA verifies nine profile
+  outcomes and all three child navigation rows on the Local Group Policy Object overview.
+- **E14. The overview consumes child navigation.** UIA opens a child from the ordinary child
+  list and verifies the overview is replaced by that leaf's provider-backed list and status.
+- **E15. The provider's effective defaults masquerade as configured overrides.** UIA verifies a
+  `NotConfigured` profile value remains distinct from its effective value before and after
+  removal in the isolated E2E fixture.
+- **E16. Inbound and outbound rules are mixed or identified only by display name.** UIA opens
+  both leaves against an E2E-only fixture with one sample in each direction, checks the visible
+  display names, stable short identities, direction cells and read-only effective state.
+- **E17. No configured rules is reported as a read failure or hidden rules are imported.** UIA
+  opens empty fixture leaves and verifies their explicit empty state; no ActiveStore-only row is
+  rendered.
+- **E18. A field error is silently dropped or guessed.** UIA verifies an unresolved direction is
+  surfaced as an error and is not assigned to the inbound or outbound list.
+- **E19. Reset is available on a rule or resets the wrong value.** UIA verifies reset appears
+  only on a configured profile property and the fixture reread changes configured state to
+  `NotConfigured` while preserving the effective value and all unrelated entries.
+- **E20. A fixture-free E2E app can call a native writer.** UIA runs with the fixture variable
+  explicitly empty and an E2E-only writable probe selected. Apply must be refused and the probe
+  marker must remain absent.
+- **E21. An invalid fixture falls back to a writer.** UIA supplies a malformed fixture and the
+  writable probe together. The page must report a read error, show no profile rows, and leave
+  the probe marker absent.
+- **E22. Fixture mutation and its operation journal diverge.** The profile reset flow checks the
+  durable operation journal for the changed entry ID and completed status, and verifies that no
+  value field is stored in the journal.
+- **E23. A post-write fixture readback failure is reported as no write.** UIA injects the
+  E2E-only readback fault, confirms partial/readback-failed feedback, and checks that the fixture
+  still contains the committed reset and matching journal entry.
+- **E24. A missing account override looks like missing effective policy.** UIA opens a fixture
+  with `NotConfigured` plus a known effective value, and verifies the `Local GPO override`
+  header, `No local GPO override` cell and separate effective value in both the list and
+  Properties. It cancels without changing the fixture.
+- **F25. A no-write partial failure claims the sheet displayed readback values.** When Apply
+  reports `PartialFailure` and `Wrote=false`, keep the draft and Apply retry available, show the
+  provider's native error code, and accurately say that the displayed values were not refreshed.
+  A normal Account Policy page E2E holds an external sharing lock, checks exact template bytes
+  and the retained draft, releases the lock, then retries and verifies a fresh persisted value.
+- **E26. A known SAM effective Boolean becomes an implicit first definition.** The password
+  complexity and reversible-encryption rows can have a readable effective Boolean while their
+  local GPO override is absent. Keep the effective value visible, but leave the first-definition
+  choice unselected and Apply disabled until the user chooses explicitly. Choosing the same value
+  as effective must still write an explicit local override; removing it restores the unselected
+  state in the open sheet.
+- **F26. A supported SAM read is presented as unknown or denied.** An ordinary-token shipping
+  E2E independently reads the local account password flags through SAM and compares both effective
+  cells with those values. If the independent read succeeds, a provider refusal or unknown value
+  fails the check. If the independent read is denied, the UI must preserve a typed denial instead
+  of inventing a Boolean. Other first-definition rows whose effective source remains unknown keep
+  their existing explicit-choice behavior. Verify the local machine role first; domain controllers
+  and undetermined roles are explicitly unsupported and must not be probed through the local SAM
+  account domain or treated as Boolean parity.
+
+## G. Export List frame command
+
+- **G1. Export List is hidden or absent from Action.** Keep the classic Export List toolbar
+  button visible and route Action > Export List through the same command implementation on
+  the Security Settings root and provider-backed result pages. Do not add unrelated MMC
+  commands to fill the menu.
+- **G2. Export writes a different view than the user sees.** Use the visible columns in
+  their present order and every visible row in the displayed order. A selected row does
+  not narrow the export, and export leaves selection, sort, columns and navigation intact.
+- **G3. The profile overview and result list are confused.** Export the list that owns the
+  command invocation/focus, using its current columns and rows. Never concatenate separate
+  visible lists or export hidden rows.
+- **G4. A canceled Save dialog creates or replaces a file.** A canceled common Save dialog
+  is a no-op; retain the existing target byte-for-byte and release the modal slot so another
+  frame command can run.
+- **G5. A save error is reported as success or leaves a partial target.** Reuse the shared
+  exporter and common-dialog formats. Show its typed user-facing failure, remove only its
+  temporary file, restore the owner window and modal state, and leave the selected list and
+  policy fixture unchanged.
+- **G6. The save dialog has the wrong owner or blocks the UI command invocation.** Reserve
+  modal ownership before dispatch, open the dialog for the Secpol window, return from menu
+  or toolbar Invoke promptly, and release the reservation on cancel, failure, close or
+  completion.
+- **G7. Export changes a security policy while reading or writing the file.** Export is a
+  read-only frame action. A sandbox UI check compares the provider fixture bytes before and
+  after successful exports and cancellation; no GPO writer is called.
+- **G8. The Export List route passes only one page kind.** The E2E case checks Action and
+  toolbar on the root and a populated result page, saves visible rows, cancels both routes,
+  verifies file bytes and modal release, and records its run artifact.

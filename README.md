@@ -29,7 +29,7 @@ Config keeps the classic layout and behavior and rebuilds the tools on .NET 10 a
 proper light, dark, and high contrast themes.
 
 The **Registry Editor** and **Local Group Policy Editor** follow `regedit.exe` and `gpedit.msc`.
-The 0.3.0 development branch adds **Services**, with `services.msc` as its reference.
+Version 0.3.0 added **Services**, with `services.msc` as its reference.
 
 > [!WARNING]
 > Better Windows Config is early and unstable. Keep a backup (`File` > `Export`) before you change
@@ -82,7 +82,12 @@ The 0.3.0 development branch adds **Services**, with `services.msc` as its refer
 </table>
 
 The Local Group Policy Editor has not been verified on a real Windows Home machine or on a
-non-English Windows. Local Security Policy is planned for 0.4.0.
+non-English Windows.
+
+The 0.4.0 development branch adds **Local Security Policy**. Launch it from the Hub or run
+`npm run run:secpol` from a development build. The editor shows Local Group Policy overrides
+and effective Windows values separately. Testing against `secpol.msc` on Windows 11 is ongoing.
+See the [VM test results and remaining checks](docs/audits/0.4.0.md).
 
 ## Install
 

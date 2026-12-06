@@ -1,0 +1,471 @@
+# Security Policy firewall provider failure modes
+
+Scope: the local Local Group Policy Object view of Windows Firewall and connection
+security for BWC 0.4.0. The provider uses the Windows `NetSecurity` CIM provider in
+`root/StandardCimv2` and the `localhost` policy store. `ActiveStore` is an effective
+merged view and is never a substitute for that configured store. This inventory is
+written before provider implementation; it defines failures the implementation and
+read-only check must avoid.
+
+## Read and identity failures
+
+- **F1. Active policy is presented as local configuration.** Read configured values
+  only from the explicit local `localhost` policy store. Read `ActiveStore` separately
+  for effective profile values; never fall back to it for configured state. Do not use
+  COM effective firewall state or a merged rule enumeration after a provider error.
+- **F2. A local not-configured profile is shown as disabled or permissive.** Preserve
+  `NotConfigured` as configured absence for each profile property; never coerce it to
+  false, allow, or block.
+- **F3. A profile's values are attributed to the wrong network category.** Keep
+  Domain, Private and Public in stable identifiers and independently bind every read
+  and write to one of those native profile identities.
+- **F4. A localized rule name is used as the edit key.** Use the provider's native
+  stable `InstanceID`/rule identity. Captions are labels only. Refuse duplicate or
+  missing native identities rather than selecting the first match.
+- **F5. Firewall and connection-security rules are mixed.** Enumerate the matching
+  native rule class for each family. Do not reclassify a firewall filter as an IPsec
+  connection-security rule or vice versa.
+- **F6. Direction is missing, localized, or misread.** Preserve the native direction
+  enum and stable rule reference. Unsupported native enum values remain visible as
+  unsupported outcomes; they are not mapped to Inbound or Outbound.
+- **F7. Enumeration failure is reported as an empty policy.** Return typed failed
+  entry outcomes and the original provider operation/code. Empty is valid only after
+  successful enumeration of the selected local store.
+- **F8. A partial profile read creates a complete snapshot.** Read each profile and
+  supported property independently; retain per-entry errors and do not synthesize
+  defaults for unread properties.
+- **F9. A provider API changes or is unavailable.** Keep the local CIM namespace,
+  class, property, method and return-code failures observable. Do not invoke
+  PowerShell, shell commands, UI automation or a different provider in the shipping
+  implementation.
+
+## Edit and verification failures
+
+- **F10. A change targets another profile or family.** Validate the provider family,
+  local target, entry ID and profile ID before native dispatch. Reject malformed or
+  unknown IDs without writing.
+- **F11. A stale profile edit overwrites an outside administrator change.** Build a
+  deterministic revision from the complete local-GPO profile values and rule
+  identities/directions used by this provider, reread immediately before mutation,
+  and refuse when the revision differs.
+- **F12. NotConfigured is confused with setting a native default.** Model removal of
+  an explicit local profile value as `SecurityPolicyRemoveValueChange`; set only a
+  supported, explicit value. Preserve each untouched property.
+- **F13. A rule edit or removal matches a similar caption.** A rule operation uses
+  only its unambiguous native identity and the expected revision. If the API surface
+  does not expose a complete typed representation for the rule fields being edited,
+  refuse that operation instead of rewriting or deleting a whole rule.
+- **F14. An invalid member of a change set follows a valid write.** Validate every
+  requested profile edit, value type, allowed enum and identity before the first
+  write. An unsupported operation refuses the entire set before dispatch.
+- **F15. An accepted profile write is reported as rolled back after cancellation.**
+  Check cancellation between independent provider calls; once a native write is
+  accepted, record it and report possible partial state instead of claiming undo.
+- **F16. A write is reported successful without reread.** Reread the exact local
+  profile values through the independent supported provider path after each accepted
+  edit. A write followed by readback failure is partial failure.
+- **F17. A profile write replaces unrelated settings.** Send only explicitly changed
+  fields for one profile. Do not serialize a full profile snapshot as a replacement
+  or write an entire policy store.
+- **F18. A live check changes the workstation firewall.** The default verification
+  script is read-only and compares configured values against `Get-NetFirewallProfile
+  -PolicyStore localhost`, effective profile values against `Get-NetFirewallProfile
+  -PolicyStore ActiveStore`, and configured rule identities against the local rule
+  cmdlets. It never changes firewall profiles, rules, IPsec policy, service state,
+  security defaults or remote stores.
+- **F19. Effective rules conceal configured absence.** The reference host has zero
+  local-GPO firewall rules and zero local-GPO IPsec rules while its active firewall
+  has hundreds of rules. The check records both stores independently and never asserts
+  that those active rules are locally configured.
+- **F20. A changed rule or profile cannot be independently restored.** Any future live
+  edit E2E must capture native presence and full owned values first, change only its
+  owned object, independently restore it, and prove exact readback. The read-only
+  comparison is not write or restore proof.
+- **F21. Repeated reads leak CIM objects or native handles.** The session owns every
+  returned profile and rule instance and disposes them after the snapshot is materialized
+  or the apply operation finishes. Dispose the successful `ModifyInstance` result too.
+  MMI may defer release of its native MI handle graph until wrapper finalization, so the
+  focused read check samples process handles after finalization across two equal warmed
+  batches; those samples are diagnostic and have no fixed numeric acceptance threshold.
+- **F22. A query fails midway and leaks earlier rows.** Track each returned CIM
+  instance as it is enumerated, so session disposal still releases partial results
+  when a later row or provider callback fails.
+- **F23. A profile update serializes untouched properties.** Send a sparse native
+  profile instance containing only its stable key and the explicitly requested fields.
+  Refuse dispatch if the outgoing property names differ from that allowlist.
+- **F24. A rule display label or partial key redirects a rule edit.** Rule edits use
+  the family, explicit `localhost` policy store, native class, and complete native key
+  tuple from the selected snapshot. Require exactly one re-read match immediately
+  before dispatch; never edit by display name, group, wildcard, or encoded label.
+- **F25. A parent rule changes while one of its linked filters remains stale.** Read
+  and fingerprint the rule plus every linked address, application, service, protocol/
+  port, interface/type, and security filter exposed by the NetSecurity association.
+  Refuse a change if a filter is missing, duplicated, or cannot be read completely.
+- **F26. A sparse property edit drops untouched filter values.** Translate only the
+  explicitly changed typed fields into the corresponding rule or associated-filter
+  inputs. Unknown provider properties, unknown enum values, and unrelated filters are
+  retained; if the native operation cannot preserve them, refuse before the first write.
+- **F27. A protocol or endpoint value reaches Windows in a lossy form.** Validate
+  protocol, port/range, ICMP, address, profile, interface, application/service and
+  IPsec authentication values against their documented type and cross-field rules.
+  Preserve list ordering and exact values; do not convert unsupported filter fields to
+  `Any`, zero, or an empty list.
+- **F28. A multi-instance rule operation is mistaken for an atomic write.** Native
+  rule and filter operations can partially succeed. Journal each completed native
+  operation, stop on the first error or cancellation, and either remove only objects
+  created by this call or report a partial result with the exact objects that may
+  remain. Never claim rollback without independent reread of every owned object.
+- **F29. Rule creation overwrites an existing rule or leaves orphan filters.** Check
+  the proposed stable native name/identity for collisions in the configured store,
+  validate the complete rule before dispatch, and on failure clean up only the new
+  rule and filters whose identities this operation recorded. Reread to prove both the
+  rule and created filter set are absent before reporting clean failure.
+- **F30. A wizard writes before the user completes it.** Keep wizard values in a
+  local draft. Cancel, Back, closing, picker cancellation, invalid input, and stale
+  state do not write. The Finish command submits one validated create change set and
+  then refreshes through the local provider.
+- **F31. A connection-security edit silently drops authentication-set references.**
+  Read the rule and its referenced main-mode, quick-mode, phase-1 and phase-2
+  authentication/crypto objects as one typed snapshot. Preserve references that are
+  not edited; refuse edits when referenced set data is unavailable or ambiguous.
+- **F32. A rule from ActiveStore is edited as though locally configured.** Expose
+  configured rule details only from `localhost`. Effective rule details, when read,
+  are a separate `ActiveStore` observation keyed only when an unambiguous match can be
+  established. A local absent rule remains absent even if a similarly named active
+  rule exists.
+- **F33. An E2E writer reaches the machine policy store.** The E2E flavor must have
+  no path to native mutation. Sandbox writes require an explicitly injected fixture
+  store below the test run's isolated data root; the fake store rejects `localhost`,
+  `ActiveStore`, arbitrary paths, and every target outside its own fixture. The
+  read-only live comparison remains separate and hashes native stores before/after.
+- **F34. Connection-security properties are rendered as firewall filters.** A
+  connection-security rule has authentication levels, mode, tunnel endpoints, and
+  linked authentication/crypto-set references rather than firewall direction and
+  port filters. Route it to a dedicated typed details view; show each read or failure
+  explicitly and read effective values from `ActiveStore` only for a unique complete
+  native identity match.
+- **F35. A writable CIM object is assumed to make every CIM property writable.**
+  Inspect the installed class metadata before composing an update. In the local
+  NetSecurity class, `MSFT_NetFirewallRule.Enabled` is read-only for sparse edits;
+  existing-rule enable/disable uses the rule methods. Rule creation omits this field,
+  then invokes `Enable` and verifies its UInt32 return code plus the reread. A failure
+  after the create has been accepted is a partial result naming the create and enable
+  steps; never report rollback unless the native provider confirms it.
+- **F36. A dialog template violates its host's button invariants.** Property sheets
+  require an initially disabled Apply button, and a classic dialog may have only one
+  default button. Keep template defaults valid before opening the native-style UI;
+  switch the wizard's default action when the active page changes. An exception while
+  constructing a dialog must leave the page usable and expose its diagnostic in the
+  isolated E2E log.
+- **F37. A CIM method response omits its declared return code.** `Enable` and
+  `Disable` return `UInt32`; a missing return value is an indeterminate native result,
+  not success. Preserve the already-created/changed state in a partial result and
+  perform the independent reread.
+- **F38. Editing a firewall IPsec filter loses or guesses its authentication
+  semantics.** Keep `Authentication` and `Encryption` as their separate documented
+  `UInt16` enums, preserve the rest of the linked security filter through sparse
+  updates, and refuse unknown numeric values. Keep raw local-user, remote-user and
+  remote-machine security descriptors read-only until a native picker/parser can
+  round-trip them exactly.
+- **F39. Delete confirmation identifies a rule only by its abbreviated fingerprint.**
+  The confirmation names the captured rule display name and may include its stable
+  fingerprint. The operation still resolves and removes the captured native identity;
+  the user must be able to distinguish the object they are confirming.
+- **F40. A wizard renders a localization resource key as a button caption.**
+  Use an existing localized resource for each visible wizard action and verify the
+  accessible caption. Do not display internal resource keys such as `WizardNext`.
+- **F41. Text input is treated like an enum selection.** The rule protocol field is a
+  text box and must be set and validated as text. E2E invalid-input and create paths
+  must verify every stage so a failed control operation cannot silently short-circuit
+  the scenario.
+- **F42. A denied ActiveStore read becomes an empty effective policy.** Enumerate
+  `connection-security.rules.enumeration` from `localhost` and expose the separate
+  `connection-security.active-rules.enumeration` from `ActiveStore`. A denied or failed
+  active query carries no zero count; local configured rows and counts remain intact.
+- **F43. ActiveStore rules are copied into Local GPO when local enumeration is empty.**
+  Keep the two counts and their source labels separate. An ActiveStore rule, including
+  one with the same display name, never creates a configured identity or enables local
+  editing.
+- **F44. An effective connection-security field is attached through a duplicate or
+  partial key.** Map a local rule to ActiveStore only when the complete native
+  four-property rule identity occurs exactly once in both enumerations. Missing,
+  incomplete, duplicate or non-matching identities leave effective fields unknown;
+  a denied ActiveStore enumeration marks effective data denied without changing local
+  configured outcomes.
+- **F45. The empty Local GPO page hides the ActiveStore result.** The normal
+  Connection Security Rules page reports the local enumeration result and the
+  independent ActiveStore count, denied status or unknown status. It never describes
+  an unavailable effective count as zero.
+
+## Rule authoring acceptance cases written before implementation
+
+- A configured firewall rule with one each of application/service, protocol/ports,
+  local/remote addresses, profiles, interface alias/type, and security fields opens
+  Properties with the exact stable identity and every native linked-filter value.
+- A one-field edit changes only its owned native property/filter, preserves every
+  unrelated value and rule, rereads the exact result, and returns a new revision.
+- A duplicate native identity, missing/duplicate linked filter, unsupported enum,
+  invalid port/address, cross-family change, malformed stable ID, or stale rule/filter
+  revision is refused before mutation.
+- Inbound Program and Port wizard flows submit only on Finish; invalid input and Cancel
+  leave the fixture byte-for-byte unchanged. Creation validates identity collisions,
+  stores linked filters, and the UI reopens the exact created rule.
+- Enable, Disable, and Delete act on one selected stable identity; delete does not
+  remove a similarly named sibling, and readback proves exact presence/value or
+  absence.
+- A forced mid-operation failure preserves unrelated rule/filter bytes and returns a
+  partial result unless exact rollback is independently verified.
+- Connection-security details retain endpoint, profile, mode, security level,
+  authentication/crypto-set references, and unresolved/unsupported values. A
+  connection-security wizard cannot emit an incomplete policy when references are
+  unavailable.
+- Connection-security E2E covers local empty with ActiveStore denied, local empty
+  with a successful ActiveStore zero count, and a uniquely matched rule whose
+  configured values remain unchanged while distinct effective values appear.
+- A no-fixture E2E mutation remains refused; an isolated sandbox E2E run writes only
+  under its generated fixture root and records before/after plus independent fixture
+  readback in a repeatable artifact.
+- The firewall create path never includes read-only `Enabled` in its CIM field set,
+  invokes the documented enable method after creation, checks that method's return
+  code, and reports a partial outcome if enable or verification fails.
+- A missing `Enable`/`Disable` return code does not count as a successful operation;
+  the result reports the operation as uncertain and rereads the target.
+- Editing one authentication or encryption value preserves the other security filter
+  fields and every unrelated rule; an unknown native enum stays visible and cannot be
+  normalized into a nearby option.
+
+## Current implementation boundary
+
+The provider reads Local Group Policy profile settings and firewall/connection-security
+rules from the explicit `localhost` policy store. Active profile values are read
+separately from `ActiveStore`; firewall-rule values remain separate from configured
+rules. For Connection Security, ActiveStore rule enumeration and uniquely matched
+effective fields are also read independently.
+
+Ship builds can edit a captured firewall rule's name, description, direction, action,
+enabled state, profile selection, protocol, local/remote ports, local/remote addresses,
+program, service, interface aliases and interface types. The Properties page also
+edits typed authentication and encryption values and the `OverrideBlockRules` Boolean
+on the linked security filter. Raw local-user, remote-user and remote-machine
+descriptors stay read-only because no exact descriptor editor/picker is verified.
+Enable, Disable and Delete resolve the complete native identity from a fresh local
+read. The Program, Port and Custom wizard paths submit one staged `FirewallRuleDraft`
+on Finish. The current UI does not yet expose the Predefined wizard path.
+
+Connection-security rules are read with their inbound/outbound security levels, mode,
+profiles, endpoints and authentication/crypto-set references. Their Properties dialog
+shows each available typed local value. A second read queries connection-security rules
+from `ActiveStore`; on the reference VM Windows returns error 5 for this read while the
+`localhost` query succeeds with zero rules. The provider keeps these outcomes separate,
+reports access denied rather than a zero effective count, and only attaches effective
+fields when the complete native identity is unique in both enumerations. The provider
+refuses connection-security mutations because rule and authentication-set authoring
+lacks positive readback evidence. No direct Group Policy file writes are permitted;
+policy I/O goes through the Windows `NetSecurity` provider.
+
+The rule Properties security controls map the installed
+`MSFT_NetNetworkLayerSecurityFilter` `Authentication` and `Encryption` values as
+UInt16 enums (`NotRequired`/`Required`/`NoEncap`, and `NotRequired`/`Required`/`Dynamic`)
+and preserve them with sparse filter updates. Unknown enum values remain unsupported
+and cannot be edited. `OverrideBlockRules` is a typed Boolean. Local CDXML confirms
+these parameter names and enum values; the sandbox E2E changes one enum and verifies
+that the other enums, descriptors, override flag and sibling rule remain unchanged.
+
+## Provider use
+
+`FirewallPolicyProvider` accepts `SecurityPolicyFamily.Firewall` or
+`SecurityPolicyFamily.ConnectionSecurity`. A firewall profile entry ID is obtained
+with `GetProfileEntryId("Domain", "enabled")`, replacing `Domain` with `Private` or
+`Public` and selecting `default-inbound-action` or `default-outbound-action` for the
+action fields. Enabled uses `SecurityPolicyBooleanValue`; actions use
+`SecurityPolicyEnumValue("allow")` or `SecurityPolicyEnumValue("block")`. A
+`SecurityPolicyRemoveValueChange` means the local value becomes `NotConfigured`.
+
+Edits carry the source snapshot revision:
+
+```csharp
+var family = SecurityPolicyFamily.Firewall;
+var provider = new FirewallPolicyProvider(family);
+var snapshot = await provider.ReadAsync(new SecurityPolicyReadRequest(family), cancellationToken);
+var entryId = FirewallPolicyProvider.GetProfileEntryId("Domain", "enabled");
+var changes = new SecurityPolicyChangeSet(
+    family,
+    SecurityPolicyTarget.LocalMachine,
+    snapshot.Revision,
+    ImmutableArray.Create<SecurityPolicyEntryChange>(
+        new SecurityPolicySetValueChange(entryId, new SecurityPolicyBooleanValue(false))));
+var result = await provider.ApplyAsync(changes, cancellationToken);
+```
+
+The provider reads configured profile properties from the `localhost` store and
+effective profile properties separately from `ActiveStore`. If the latter profile read is
+denied or unavailable, it preserves each configured result and marks the effective
+value as `Denied` or `Unknown`. It does not read `ActiveStore` firewall rules or
+present them as locally configured. For Connection Security it also records a distinct
+ActiveStore rule enumeration and attaches typed effective rule fields only after a
+unique match on the complete four-part native rule identity. Rule identity values are
+stable native references; display name, direction and connection-security fields are
+separate typed entries.
+
+For a firewall rule, use `GetRuleFieldEntryId` with the exact native identity returned
+by its `SecurityPolicyRuleReferenceValue`. The change set must use the same snapshot
+revision. For example, a single action edit is:
+
+```csharp
+string actionEntry = FirewallPolicyProvider.GetRuleFieldEntryId(
+    SecurityPolicyFamily.Firewall,
+    nativeRuleId,
+    "action");
+var changes = new SecurityPolicyChangeSet(
+    SecurityPolicyFamily.Firewall,
+    SecurityPolicyTarget.LocalMachine,
+    snapshot.Revision,
+    ImmutableArray.Create<SecurityPolicyEntryChange>(
+        new SecurityPolicySetValueChange(actionEntry, new SecurityPolicyEnumValue("block"))));
+SecurityPolicyApplyResult result = await provider.ApplyAsync(changes, cancellationToken);
+```
+
+Delete uses `SecurityPolicyRemoveValueChange` with
+`GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, nativeRuleId)`. Creation uses
+`FirewallRuleCreateChange` with a canonical request GUID and a typed `FirewallRuleDraft`
+containing the rule and linked filter values. Ship applies use sparse CIM edits against
+the explicit `localhost` provider and are followed by an independent provider reread;
+stale revisions, ambiguous identities, unsupported values and mismatched readback are
+reported without claiming completion. The E2E assembly compiles out all native profile
+and rule mutators, and its apply surface refuses nonempty changes.
+
+## Supervised live-save interoperability boundary
+
+The first live-save case is deliberately blocked until the native store and a bounded
+restore strategy are independently proven. Its intended operation is one description
+edit on a unique, disabled inbound block rule created only in the local policy store.
+The sandbox rehearsal and read-only preflight do not authorize a real write.
+
+- **F42. A live edit mutates an unbounded or unidentified native store.** Capture the
+  complete Group Policy tree, including missing directories, file bytes, and sibling
+  content before any future real write. Also capture the native rule and every linked
+  filter from the explicit `localhost` store. If the NetSecurity provider's backing
+  files or side effects cannot be mapped and restored exactly, stop before creating a
+  rule; copying guessed files or deleting a whole firewall family is not a restore.
+- **F43. A local rule is mistaken for effective state.** The fixture and all independent
+  rule/filter reads must use `localhost`; never use `ActiveStore` as a creation target,
+  baseline, or cleanup mechanism. The candidate is disabled and remains disabled for
+  its entire lifetime.
+- **F44. The fixture collides with an existing rule or cleanup targets the wrong rule.**
+  Generate a cryptographically random native identity, verify it is absent in the full
+  local enumeration before creation, and match by complete native identity afterward.
+  If identity is missing, duplicated, or ambiguous, do not edit or remove anything.
+- **F45. The test creates an unsafe rule.** The only permitted future fixture shape is
+  an inbound Block rule that is disabled, scoped to loopback addresses and TCP, with no
+  broad program, service, interface, or remote-address scope. Any unexpected enabled
+  state or wider filter is a hard failure and requires immediate bounded recovery.
+- **F46. The UI changes more than Description.** The shipping UI operation must use the
+  verified rule identity and change only its description. Independently reread rule
+  identity, direction, action, enabled state, profiles, and all linked filter fields.
+  Refuse success if any unrelated field, sibling, or filter changes.
+- **F47. Readback accepts the wrong rule or incomplete filter state.** A successful
+  result requires exactly one local rule with the fixture's complete identity and an
+  independent native read of every linked filter. A display-name match or partial
+  field comparison is insufficient.
+- **F48. Restore overwrites another administrator's change.** Before restoration,
+  compare the current native rule and linked filters with the exact expected post-edit
+  snapshot. Restore only if they still match. If an external edit or unexpected value
+  is observed, preserve it and stop for supervised recovery; never force an overwrite.
+- **F49. Cleanup loses original bytes, presence, or siblings.** A future live run needs
+  a durable recovery record containing original file and directory presence, exact
+  bytes/digests for every bounded touched path, the native rule/filter baseline, the
+  expected post-edit state, and a recovery decision before the first write. A finally
+  block alone is not durable recovery. Verify restored bytes, presence, siblings, and
+  native digests before reporting success.
+- **F50. Failure or cancellation leaves an unrecorded partial write.** Persist the
+  recovery record before native mutation and retain it after process failure. Do not
+  launch the edit unless both preflight and recovery material are complete. On any
+  uncertain apply or readback, stop ordinary cleanup and use compare-before-restore.
+- **F51. The opt-in gate targets the wrong process or is fabricated by the test.** A
+  future real run must already be elevated, observe the existing
+  `%ProgramData%\BwcElevatedRunner\real-save.marker`, verify the shipping app flavor
+  and executable path, and hold the serialized runner guard. The test never creates a
+  marker, requests elevation, or substitutes an E2E binary.
+- **F52. Sandbox evidence is treated as native restore proof.** Sandbox rehearsal may
+  prove compare-before-restore logic on disposable bytes and reject divergent state; it
+  cannot prove NetSecurity provider backing-store behavior. The live mutation remains
+  disabled until the exact native persistence footprint and bounded restoration are
+  independently established.
+- **F53. A failed native baseline is reported as an empty firewall.** If the direct
+  local CIM read fails, preserve unavailable rule and per-filter counts as null. Zero is
+  valid only after every `localhost` rule and linked-filter query completed.
+- **F54. Preflight findings are hidden in notes and the test still passes.** Elevation,
+  runner guard, ship flavor metadata, fixture-environment contamination, and complete
+  unchanged GPO/native snapshots are attributable MSTest failures. Marker absence is
+  recorded as an observation only because this preflight is read-only and never enables
+  a live write.
+- **F55. Evidence disappears with temporary test data or exposes machine identifiers.**
+  Write structured preflight, sandbox result, and journal proof under a run-specific
+  artifacts directory outside the auto-cleaned data root. Store relative paths, stable
+  result fields and digests; omit host names, native rule names, user paths, and other
+  machine identifiers that are unnecessary to prove the result.
+- **F56. Filter totals are serialized as an object label.** Report each linked native
+  filter class and its count explicitly, sorted by class name. Never interpolate the
+  dictionary object itself or substitute zero counts when the native snapshot is
+  unavailable.
+- **F57. Connection Security Description authoring widens to unrelated rule fields.**
+  The new edit path submits only the selected existing rule's `<prefix>.description`
+  string entry with the captured family, local target, and revision. Name, endpoints,
+  security levels, authentication sets, profiles, filters, and sibling rules remain
+  read-only.
+- **F58. An uncertain native identity or Description becomes editable.** Require one
+  readable `localhost` rule identity and one readable configured string Description.
+  Missing, duplicate, non-native, unknown, denied, unsupported, or failed identity/value
+  outcomes retain the source-aware read-only details view.
+- **F59. A stale dialog overwrites a changed rule.** Apply with the original snapshot
+  revision. On stale refusal, show the typed status, consume the refreshed snapshot,
+  preserve the selected rule, and never submit the old Description again automatically.
+- **F60. No-op, Cancel, or Undo reaches the provider.** Compare the staged string with
+  the exact captured value; identical text is a no-op. Cancel and Undo discard staged
+  text. These paths must create zero provider operations and preserve the selected rule,
+  siblings, and independently sourced effective values.
+- **F61. Partial write or mismatched readback appears successful.** Treat AccessDenied,
+  validation refusal, cancellation, partial failure, and failed/mismatched configured
+  reread as distinct outcomes. Report success only after the selected rule's configured
+  Description exactly matches the staged text in the refreshed snapshot.
+- **F62. The E2E fixture's Connection Security write escape hatch broadens.** Permit
+  only a single Description set on one unique readable local fixture rule. Preserve
+  existing no-write behavior for all other Connection Security fields and for denied,
+  duplicate, missing, or non-native identities. Read-only detail viewing still logs no
+  operation.
+- **F63. A partial provider result with `Wrote=false` is treated as proof no change
+  occurred.** A native call can have an indeterminate outcome even when the provider
+  cannot confirm a write. Re-read the exact configured Description before enabling a
+  later Apply, display the fresh value when available, and keep editing unavailable if
+  the readback also fails.
+- **F64. A details-only Cancel automation id is used after the Connection Security
+  route becomes a property sheet.** Require the current Cancel button to be invoked,
+  wait for the properties page to close, and prove the fixture hash and operation
+  journal remain unchanged.
+- **F65. The description caption resource key is missing or is shown as its raw key.**
+  Require the normal properties flow to expose the localized visible caption and the
+  same accessible Name; never accept a resource identifier as user-facing text.
+- **F66. The E2E fixture's description constraint differs from the shipping provider.**
+  Seed a configured description with the same string type and length bounds as a native
+  rule so the fixture validates the real editor value through the normal apply path.
+- **F67. A deferred TextChanged event from snapshot loading overwrites terminal stale
+  feedback.** Ignore programmatic text notifications after the loaded value is recorded;
+  keep stale status until the user actually edits the description.
+- **F68. A failed or refused partial-result check throws while logging an empty journal.**
+  Make diagnostics safe for zero operations so the E2E report records the real refusal
+  and preserves its notes instead of replacing them with a lookup exception.
+- **F69. JSON whitespace, property order, or default serialization fields are mistaken
+  for Local GPO data loss.** Preserve raw before/after JSON as evidence, but compare the
+  typed values and relevant metadata by field; fail on any semantic change, including
+  effective values, siblings, IDs, constraints, statuses, and operation targets.
+- **F70. Row selection is checked while the properties modal still owns focus.** Close
+  the sheet, wait for the owner to resume, then verify the selected identity and enabled
+  Properties command. Reopen that exact row and confirm the accepted Description.
+- **F71. A description edit loses a separate connection-security rule or its typed
+  fields.** Seed an unrelated sibling rule, compare every entry's kind, constraint,
+  configured and effective values by typed semantics, and reopen the selected rule to
+  verify the accepted description after the owner regains control.
+- **F72. A configured string edit gains effective-only metadata in the E2E DTO.** Copy
+  the existing configured value and change only its text for the Connection Security
+  description operation. Keep availability metadata absent on the configured side;
+  verify the complete before/after payload rather than relaxing the comparison.
