@@ -2,7 +2,9 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.3.0/BetterWindowsConfig-0.3.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.3.0/BetterWindowsConfig-0.3.0-win-arm64-setup.exe) | | |
+| **Setup EXE (planned for the 0.4.0 release):** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.0/BetterWindowsConfig-0.4.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.0/BetterWindowsConfig-0.4.0-win-arm64-setup.exe) | | |
+
+0.4.0 is in development. The published 0.3.0 installers remain available from the [0.3.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.3.0).
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -17,9 +19,13 @@
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
 
-## Changes in `v0.3.0:`
+## Changes in `v0.4.0:`
 
 This version is in development.
+
+- **Local Security Policy:** Open it from the Hub to view account and audit policies with configured and effective values. VM validation is underway.
+
+## Changes in `v0.3.0:`
 
 - **Services** adds a sortable local service list, Extended and Standard views, and Start, Stop, Pause, Resume, and Restart commands. Before stopping or restarting a service with active dependents, the console asks for confirmation. A restart brings those dependents back in dependency order. The console saves its window placement, selected view, column widths, and sort order. See the [parity audit](docs/parity/services-audit.md) for verification details.
 - The Hub and installer include Services. The upgrade from 0.2.x keeps saved settings and adds the Services shortcut.
