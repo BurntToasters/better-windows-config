@@ -1,0 +1,1136 @@
+{
+  "schemaVersion": 1,
+  "osBuild": "26200.9974",
+  "locale": "en-US",
+  "inventory": "20261203T074652Z-7f78d221.json",
+  "mapping": "security-options-20261203T074950Z.json",
+  "editorMetadata": "security-option-editors-20261203T100140Z.json",
+  "rows": [
+    {
+      "caption": "Accounts: Administrator account status",
+      "section": "System Access",
+      "key": "EnableAdminAccount"
+    },
+    {
+      "caption": "Accounts: Block Microsoft accounts",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/NoConnectedUser",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "This policy is disabled"
+        },
+        {
+          "value": "1",
+          "caption": "Users can't add Microsoft accounts"
+        },
+        {
+          "value": "3",
+          "caption": "Users can't add or log on with Microsoft accounts"
+        }
+      ]
+    },
+    {
+      "caption": "Accounts: Guest account status",
+      "section": "System Access",
+      "key": "EnableGuestAccount"
+    },
+    {
+      "caption": "Accounts: Limit local account use of blank passwords to console logon only",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/LimitBlankPasswordUse",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Accounts: Rename administrator account",
+      "section": "System Access",
+      "key": "NewAdministratorName"
+    },
+    {
+      "caption": "Accounts: Rename guest account",
+      "section": "System Access",
+      "key": "NewGuestName"
+    },
+    {
+      "caption": "Audit: Audit the access of global system objects",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/AuditBaseObjects",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Audit: Audit the use of Backup and Restore privilege",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/FullPrivilegeAuditing",
+      "registeredValueType": 3,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Audit: Force audit policy subcategory settings (Windows Vista or later) to override audit policy category settings",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/SCENoApplyLegacyAuditPolicy",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Audit: Shut down system immediately if unable to log security audits",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/CrashOnAuditFail",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "DCOM: Machine Access Restrictions in Security Descriptor Definition Language (SDDL) syntax",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Policies/Microsoft/Windows NT/DCOM/MachineAccessRestriction",
+      "registeredValueType": 1,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "DCOM: Machine Launch Restrictions in Security Descriptor Definition Language (SDDL) syntax",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Policies/Microsoft/Windows NT/DCOM/MachineLaunchRestriction",
+      "registeredValueType": 1,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "Devices: Allow undock without having to log on",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/UndockWithoutLogon",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Devices: Allowed to format and eject removable media",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/AllocateDASD",
+      "registeredValueType": 1,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Administrators"
+        },
+        {
+          "value": "1",
+          "caption": "Administrators and Power Users"
+        },
+        {
+          "value": "2",
+          "caption": "Administrators and Interactive Users"
+        }
+      ]
+    },
+    {
+      "caption": "Devices: Prevent users from installing printer drivers",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Print/Providers/LanMan Print Services/Servers/AddPrinterDrivers",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Devices: Restrict CD-ROM access to locally logged-on user only",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/AllocateCDRoms",
+      "registeredValueType": 1,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Devices: Restrict floppy access to locally logged-on user only",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/AllocateFloppies",
+      "registeredValueType": 1,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain controller: Allow computer account re-use during domain join",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/SAM/ComputerAccountReuseAllowList",
+      "registeredValueType": 4,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "Domain controller: Allow server operators to schedule tasks",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/SubmitControl",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain controller: Allow vulnerable Netlogon secure channel connections",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/VulnerableChannelAllowList",
+      "registeredValueType": 4,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "Domain controller: LDAP server channel binding token requirements",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/NTDS/Parameters/LdapEnforceChannelBinding",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Never"
+        },
+        {
+          "value": "1",
+          "caption": "When supported"
+        },
+        {
+          "value": "2",
+          "caption": "Always"
+        }
+      ]
+    },
+    {
+      "caption": "Domain controller: LDAP server signing requirements",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/NTDS/Parameters/LDAPServerIntegrity",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "1",
+          "caption": "None"
+        },
+        {
+          "value": "2",
+          "caption": "Require signing"
+        }
+      ]
+    },
+    {
+      "caption": "Domain controller: LDAP server signing requirements Enforcement",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/NTDS/Parameters/LDAPServerEnforceIntegrity",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain controller: Refuse machine account password changes",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/RefusePasswordChange",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain controller: Refuse setting default machine account password",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/SAM/RefuseDefaultMachinePwd",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain member: Digitally encrypt or sign secure channel data (always)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/RequireSignOrSeal",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain member: Digitally encrypt secure channel data (when possible)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/SealSecureChannel",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain member: Digitally sign secure channel data (when possible)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/SignSecureChannel",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain member: Disable machine account password changes",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/DisablePasswordChange",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Domain member: Maximum machine account password age",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/MaximumPasswordAge",
+      "registeredValueType": 4,
+      "registeredDisplayType": 1,
+      "unit": "days"
+    },
+    {
+      "caption": "Domain member: Require strong (Windows 2000 or later) session key",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/RequireStrongKey",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Display user information when the session is locked",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/DontDisplayLockedUserId",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "1",
+          "caption": "User display name, domain and user names"
+        },
+        {
+          "value": "2",
+          "caption": "User display name only"
+        },
+        {
+          "value": "3",
+          "caption": "Do not display user information"
+        },
+        {
+          "value": "4",
+          "caption": "Domain and user names only"
+        }
+      ]
+    },
+    {
+      "caption": "Interactive logon: Do not require CTRL+ALT+DEL",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/DisableCAD",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Don't display last signed-in",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/DontDisplayLastUserName",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Don't display username at sign-in",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/DontDisplayUserName",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Machine account lockout threshold",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/MaxDevicePasswordFailedAttempts",
+      "registeredValueType": 4,
+      "registeredDisplayType": 1,
+      "unit": "invalid logon attempts"
+    },
+    {
+      "caption": "Interactive logon: Machine inactivity limit",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/InactivityTimeoutSecs",
+      "registeredValueType": 4,
+      "registeredDisplayType": 1,
+      "unit": "seconds"
+    },
+    {
+      "caption": "Interactive logon: Message text for users attempting to log on",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/LegalNoticeText",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Interactive logon: Message title for users attempting to log on",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/LegalNoticeCaption",
+      "registeredValueType": 1,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "Interactive logon: Number of previous logons to cache (in case domain controller is not available)",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/CachedLogonsCount",
+      "registeredValueType": 1,
+      "registeredDisplayType": 1,
+      "unit": "logons"
+    },
+    {
+      "caption": "Interactive logon: Prompt user to change password before expiration",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/PasswordExpiryWarning",
+      "registeredValueType": 4,
+      "registeredDisplayType": 1,
+      "unit": "days"
+    },
+    {
+      "caption": "Interactive logon: Require Domain Controller authentication to unlock workstation",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/ForceUnlockLogon",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Require Windows Hello for Business or smart card",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ScForceOption",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Interactive logon: Smart card removal behavior",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Winlogon/ScRemoveOption",
+      "registeredValueType": 1,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "No Action"
+        },
+        {
+          "value": "1",
+          "caption": "Lock Workstation"
+        },
+        {
+          "value": "2",
+          "caption": "Force Logoff"
+        },
+        {
+          "value": "3",
+          "caption": "Disconnect if a remote Remote Desktop Services session"
+        },
+        {
+          "value": "4",
+          "caption": "Disconnect if a remote Remote Desktop Services session, regardless of logon method"
+        }
+      ]
+    },
+    {
+      "caption": "Microsoft network client: Digitally sign communications (always)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanmanWorkstation/Parameters/RequireSecuritySignature",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network client: Digitally sign communications (if server agrees)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanmanWorkstation/Parameters/EnableSecuritySignature",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network client: Send unencrypted password to third-party SMB servers",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanmanWorkstation/Parameters/EnablePlainTextPassword",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network server: Amount of idle time required before suspending session",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/AutoDisconnect",
+      "registeredValueType": 4,
+      "registeredDisplayType": 1,
+      "unit": "minutes"
+    },
+    {
+      "caption": "Microsoft network server: Attempt S4U2Self to obtain claim information",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/EnableS4U2SelfForClaims",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Default"
+        },
+        {
+          "value": "1",
+          "caption": "Enabled"
+        },
+        {
+          "value": "2",
+          "caption": "Disabled"
+        }
+      ]
+    },
+    {
+      "caption": "Microsoft network server: Digitally sign communications (always)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/RequireSecuritySignature",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network server: Digitally sign communications (if client agrees)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/EnableSecuritySignature",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network server: Disconnect clients when logon hours expire",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/EnableForcedLogOff",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Microsoft network server: Server SPN target name validation level",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/SmbServerNameHardeningLevel",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Off"
+        },
+        {
+          "value": "1",
+          "caption": "Accept if provided by client"
+        },
+        {
+          "value": "2",
+          "caption": "Required from client"
+        }
+      ]
+    },
+    {
+      "caption": "Network access: Allow anonymous SID/Name translation",
+      "section": "System Access",
+      "key": "LSAAnonymousNameLookup"
+    },
+    {
+      "caption": "Network access: Do not allow anonymous enumeration of SAM accounts",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/RestrictAnonymousSAM",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network access: Do not allow anonymous enumeration of SAM accounts and shares",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/RestrictAnonymous",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network access: Do not allow storage of passwords and credentials for network authentication",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/DisableDomainCreds",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network access: Let Everyone permissions apply to anonymous users",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/EveryoneIncludesAnonymous",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network access: Named Pipes that can be accessed anonymously",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/NullSessionPipes",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network access: Remotely accessible registry paths",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/SecurePipeServers/Winreg/AllowedExactPaths/Machine",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network access: Remotely accessible registry paths and sub-paths",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/SecurePipeServers/Winreg/AllowedPaths/Machine",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network access: Restrict anonymous access to Named Pipes and Shares",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/RestrictNullSessAccess",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network access: Restrict clients allowed to make remote calls to SAM",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/RestrictRemoteSAM",
+      "registeredValueType": 1,
+      "registeredDisplayType": 2
+    },
+    {
+      "caption": "Network access: Shares that can be accessed anonymously",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LanManServer/Parameters/NullSessionShares",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network access: Sharing and security model for local accounts",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/ForceGuest",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Classic - local users authenticate as themselves"
+        },
+        {
+          "value": "1",
+          "caption": "Guest only - local users authenticate as Guest"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Allow Local System to use computer identity for NTLM",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/UseMachineId",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network security: Allow LocalSystem NULL session fallback",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/allownullsessionfallback",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network security: Allow PKU2U authentication requests to this computer to use online identities.\r\n\r\n",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/pku2u/AllowOnlineID",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Network security: Configure encryption types allowed for Kerberos",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/Kerberos/Parameters/SupportedEncryptionTypes",
+      "registeredValueType": 4,
+      "registeredDisplayType": 5,
+      "DisplayFlags": [
+        {
+          "value": "1",
+          "caption": "DES_CBC_CRC"
+        },
+        {
+          "value": "2",
+          "caption": "DES_CBC_MD5"
+        },
+        {
+          "value": "4",
+          "caption": "RC4_HMAC_MD5"
+        },
+        {
+          "value": "8",
+          "caption": "AES128_HMAC_SHA1"
+        },
+        {
+          "value": "16",
+          "caption": "AES256_HMAC_SHA1"
+        },
+        {
+          "value": "2147483616",
+          "caption": "Future encryption types"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Force logoff when logon hours expire",
+      "section": "System Access",
+      "key": "ForceLogoffWhenHourExpire"
+    },
+    {
+      "caption": "Network security: LAN Manager authentication level",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/LmCompatibilityLevel",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Send LM & NTLM responses"
+        },
+        {
+          "value": "1",
+          "caption": "Send LM & NTLM - use NTLMv2 session security if negotiated"
+        },
+        {
+          "value": "2",
+          "caption": "Send NTLM response only"
+        },
+        {
+          "value": "3",
+          "caption": "Send NTLMv2 response only"
+        },
+        {
+          "value": "4",
+          "caption": "Send NTLMv2 response only. Refuse LM"
+        },
+        {
+          "value": "5",
+          "caption": "Send NTLMv2 response only. Refuse LM & NTLM"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: LDAP client encryption requirements",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LDAP/LDAPClientConfidentiality",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "None"
+        },
+        {
+          "value": "1",
+          "caption": "Negotiate sealing"
+        },
+        {
+          "value": "2",
+          "caption": "Require sealing"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: LDAP client signing requirements",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/LDAP/LDAPClientIntegrity",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "None"
+        },
+        {
+          "value": "1",
+          "caption": "Negotiate signing"
+        },
+        {
+          "value": "2",
+          "caption": "Require signing"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Minimum session security for NTLM SSP based (including secure RPC) clients",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/NTLMMinClientSec",
+      "registeredValueType": 4,
+      "registeredDisplayType": 5,
+      "DisplayFlags": [
+        {
+          "value": "524288",
+          "caption": "Require NTLMv2 session security"
+        },
+        {
+          "value": "536870912",
+          "caption": "Require 128-bit encryption"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Minimum session security for NTLM SSP based (including secure RPC) servers",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/NTLMMinServerSec",
+      "registeredValueType": 4,
+      "registeredDisplayType": 5,
+      "DisplayFlags": [
+        {
+          "value": "524288",
+          "caption": "Require NTLMv2 session security"
+        },
+        {
+          "value": "536870912",
+          "caption": "Require 128-bit encryption"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Add remote server exceptions for NTLM authentication",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/ClientAllowedNTLMServers",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Add server exceptions in this domain",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/DCAllowedNTLMServers",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Audit Incoming NTLM Traffic",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/AuditReceivingNTLMTraffic",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Disable"
+        },
+        {
+          "value": "1",
+          "caption": "Enable auditing for domain accounts"
+        },
+        {
+          "value": "2",
+          "caption": "Enable auditing for all accounts"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Audit NTLM authentication in this domain",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/AuditNTLMInDomain",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Disable"
+        },
+        {
+          "value": "1",
+          "caption": "Enable for domain accounts to domain servers"
+        },
+        {
+          "value": "3",
+          "caption": "Enable for domain accounts"
+        },
+        {
+          "value": "5",
+          "caption": "Enable for domain servers"
+        },
+        {
+          "value": "7",
+          "caption": "Enable all"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Incoming NTLM traffic",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/RestrictReceivingNTLMTraffic",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Allow all"
+        },
+        {
+          "value": "1",
+          "caption": "Deny all domain accounts"
+        },
+        {
+          "value": "2",
+          "caption": "Deny all accounts"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Restrict NTLM: NTLM authentication in this domain",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Services/Netlogon/Parameters/RestrictNTLMInDomain",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Disable"
+        },
+        {
+          "value": "1",
+          "caption": "Deny for domain accounts to domain servers"
+        },
+        {
+          "value": "3",
+          "caption": "Deny for domain accounts"
+        },
+        {
+          "value": "5",
+          "caption": "Deny for domain servers"
+        },
+        {
+          "value": "7",
+          "caption": "Deny all"
+        }
+      ]
+    },
+    {
+      "caption": "Network security: Restrict NTLM: Outgoing NTLM traffic to remote servers",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/MSV1_0/RestrictSendingNTLMTraffic",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Allow all"
+        },
+        {
+          "value": "1",
+          "caption": "Audit all"
+        },
+        {
+          "value": "2",
+          "caption": "Deny all"
+        }
+      ]
+    },
+    {
+      "caption": "Recovery console: Allow automatic administrative logon",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Setup/RecoveryConsole/SecurityLevel",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Recovery console: Allow floppy copy and access to all drives and all folders",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows NT/CurrentVersion/Setup/RecoveryConsole/SetCommand",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Shutdown: Allow system to be shut down without having to log on",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ShutdownWithoutLogon",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "Shutdown: Clear virtual memory pagefile",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Session Manager/Memory Management/ClearPageFileAtShutdown",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "System cryptography: Force strong key protection for user keys stored on the computer",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Policies/Microsoft/Cryptography/ForceKeyProtection",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "User input is not required when new keys are stored and used"
+        },
+        {
+          "value": "1",
+          "caption": "User is prompted when the key is first used"
+        },
+        {
+          "value": "2",
+          "caption": "User must enter a password each time they use a key"
+        }
+      ]
+    },
+    {
+      "caption": "System cryptography: Use FIPS compliant algorithms for encryption, hashing, and signing",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Lsa/FIPSAlgorithmPolicy/Enabled",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "System objects: Require case insensitivity for non-Windows subsystems",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Session Manager/Kernel/ObCaseInsensitive",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "System objects: Strengthen default permissions of internal system objects (e.g. Symbolic Links)",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Session Manager/ProtectionMode",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "System settings: Optional subsystems",
+      "section": "Registry Values",
+      "key": "MACHINE/System/CurrentControlSet/Control/Session Manager/SubSystems/optional",
+      "registeredValueType": 7,
+      "registeredDisplayType": 4
+    },
+    {
+      "caption": "System settings: Use Certificate Rules on Windows Executables for Software Restriction Policies",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Policies/Microsoft/Windows/Safer/CodeIdentifiers/AuthenticodeEnabled",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Admin Approval Mode for the Built-in Administrator account",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/FilterAdministratorToken",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Allow remote logon with elevated privileges for domain users in the local Administrators group when Administrator protection is enabled",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableFullTokenForRemoteAuth",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Allow remote logon with elevated privileges for specified domain users and groups when Administrator protection is enabled",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/RemoteAdminAllowList",
+      "registeredValueType": 7,
+      "registeredDisplayType": 3
+    },
+    {
+      "caption": "User Account Control: Allow UIAccess applications to prompt for elevation without using the secure desktop",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableUIADesktopToggle",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Behavior of the elevation prompt for administrators in Admin Approval Mode",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ConsentPromptBehaviorAdmin",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Elevate without prompting"
+        },
+        {
+          "value": "1",
+          "caption": "Prompt for credentials on the secure desktop"
+        },
+        {
+          "value": "2",
+          "caption": "Prompt for consent on the secure desktop"
+        },
+        {
+          "value": "3",
+          "caption": "Prompt for credentials"
+        },
+        {
+          "value": "4",
+          "caption": "Prompt for consent"
+        },
+        {
+          "value": "5",
+          "caption": "Prompt for consent for non-Windows binaries"
+        }
+      ]
+    },
+    {
+      "caption": "User Account Control: Behavior of the elevation prompt for administrators running with Administrator protection",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ConsentPromptBehaviorEnhancedAdmin",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "1",
+          "caption": "Prompt for credentials on the secure desktop"
+        },
+        {
+          "value": "2",
+          "caption": "Prompt for consent on the secure desktop"
+        }
+      ]
+    },
+    {
+      "caption": "User Account Control: Behavior of the elevation prompt for standard users",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ConsentPromptBehaviorUser",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "0",
+          "caption": "Automatically deny elevation requests"
+        },
+        {
+          "value": "1",
+          "caption": "Prompt for credentials on the secure desktop"
+        },
+        {
+          "value": "3",
+          "caption": "Prompt for credentials"
+        }
+      ]
+    },
+    {
+      "caption": "User Account Control: Configure type of Admin Approval Mode",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/TypeOfAdminApprovalMode",
+      "registeredValueType": 4,
+      "registeredDisplayType": 3,
+      "DisplayChoices": [
+        {
+          "value": "1",
+          "caption": "Legacy Admin Approval Mode (Default)"
+        },
+        {
+          "value": "2",
+          "caption": "Admin Approval Mode with Administrator protection"
+        }
+      ]
+    },
+    {
+      "caption": "User Account Control: Detect application installations and prompt for elevation",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableInstallerDetection",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Only elevate executables that are signed and validated",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/ValidateAdminCodeSignatures",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Only elevate UIAccess applications that are installed in secure locations",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableSecureUIAPaths",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Run all administrators in Admin Approval Mode",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableLUA",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Switch to the secure desktop when prompting for elevation",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/PromptOnSecureDesktop",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    },
+    {
+      "caption": "User Account Control: Virtualize file and registry write failures to per-user locations",
+      "section": "Registry Values",
+      "key": "MACHINE/Software/Microsoft/Windows/CurrentVersion/Policies/System/EnableVirtualization",
+      "registeredValueType": 4,
+      "registeredDisplayType": 0
+    }
+  ]
+}

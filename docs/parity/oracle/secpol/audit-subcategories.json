@@ -1,0 +1,613 @@
+{
+  "capturedUtc": "2026-12-02T23:39:45.9934649-08:00",
+  "source": "artifacts/oracle/secpol/inventory/20261203T065621Z-9df41bc5.json",
+  "command": "auditpol /list /subcategory:* /r",
+  "nativeEntries": 60,
+  "matched": 60,
+  "rows": [
+    {
+      "classicCategory": "Account Logon",
+      "classicCaption": "Audit Credential Validation",
+      "native": {
+        "category": "Account Logon",
+        "guid": "{0CCE923F-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Logon",
+      "classicCaption": "Audit Kerberos Authentication Service",
+      "native": {
+        "category": "Account Logon",
+        "guid": "{0CCE9242-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Logon",
+      "classicCaption": "Audit Kerberos Service Ticket Operations",
+      "native": {
+        "category": "Account Logon",
+        "guid": "{0CCE9240-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Logon",
+      "classicCaption": "Audit Other Account Logon Events",
+      "native": {
+        "category": "Account Logon",
+        "guid": "{0CCE9241-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit Application Group Management",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE9239-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit Computer Account Management",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE9236-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit Distribution Group Management",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE9238-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit Other Account Management Events",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE923A-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit Security Group Management",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE9237-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Account Management",
+      "classicCaption": "Audit User Account Management",
+      "native": {
+        "category": "Account Management",
+        "guid": "{0CCE9235-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit DPAPI Activity",
+      "native": {
+        "category": "Detailed Tracking",
+        "guid": "{0CCE922D-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit PNP Activity",
+      "native": {
+        "name": "Plug and Play Events",
+        "guid": "{0CCE9248-69AE-11D9-BED3-505054503030}",
+        "category": "Detailed Tracking"
+      },
+      "match": true,
+      "matchKind": "GUID-reference-alias-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit Process Creation",
+      "native": {
+        "category": "Detailed Tracking",
+        "guid": "{0CCE922B-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit Process Termination",
+      "native": {
+        "category": "Detailed Tracking",
+        "guid": "{0CCE922C-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit RPC Events",
+      "native": {
+        "category": "Detailed Tracking",
+        "guid": "{0CCE922E-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Detailed Tracking",
+      "classicCaption": "Audit Token Right Adjusted",
+      "native": {
+        "name": "Token Right Adjusted Events",
+        "guid": "{0CCE924A-69AE-11D9-BED3-505054503030}",
+        "category": "Detailed Tracking"
+      },
+      "match": true,
+      "matchKind": "GUID-reference-alias-and-category"
+    },
+    {
+      "classicCategory": "DS Access",
+      "classicCaption": "Audit Detailed Directory Service Replication",
+      "native": {
+        "category": "DS Access",
+        "guid": "{0CCE923E-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "DS Access",
+      "classicCaption": "Audit Directory Service Access",
+      "native": {
+        "category": "DS Access",
+        "guid": "{0CCE923B-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "DS Access",
+      "classicCaption": "Audit Directory Service Changes",
+      "native": {
+        "category": "DS Access",
+        "guid": "{0CCE923C-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "DS Access",
+      "classicCaption": "Audit Directory Service Replication",
+      "native": {
+        "category": "DS Access",
+        "guid": "{0CCE923D-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Access Rights",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE924B-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Account Lockout",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9217-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit User / Device Claims",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9247-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Group Membership",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9249-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit IPsec Extended Mode",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE921A-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit IPsec Main Mode",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9218-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit IPsec Quick Mode",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9219-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Logoff",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9216-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Logon",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9215-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Network Policy Server",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE9243-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Other Logon/Logoff Events",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE921C-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Logon/Logoff",
+      "classicCaption": "Audit Special Logon",
+      "native": {
+        "category": "Logon/Logoff",
+        "guid": "{0CCE921B-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Application Generated",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9222-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Certification Services",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9221-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Detailed File Share",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9244-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit File Share",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9224-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit File System",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE921D-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Filtering Platform Connection",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9226-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Filtering Platform Packet Drop",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9225-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Handle Manipulation",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9223-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Kernel Object",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE921F-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Other Object Access Events",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9227-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Registry",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE921E-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Removable Storage",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9245-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit SAM",
+      "native": {
+        "category": "Object Access",
+        "guid": "{0CCE9220-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Object Access",
+      "classicCaption": "Audit Central Access Policy Staging",
+      "native": {
+        "name": "Central Policy Staging",
+        "guid": "{0CCE9246-69AE-11D9-BED3-505054503030}",
+        "category": "Object Access"
+      },
+      "match": true,
+      "matchKind": "GUID-reference-alias-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit Audit Policy Change",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE922F-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit Authentication Policy Change",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE9230-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit Authorization Policy Change",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE9231-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit Filtering Platform Policy Change",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE9233-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit MPSSVC Rule-Level Policy Change",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE9232-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Policy Change",
+      "classicCaption": "Audit Other Policy Change Events",
+      "native": {
+        "category": "Policy Change",
+        "guid": "{0CCE9234-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Privilege Use",
+      "classicCaption": "Audit Non Sensitive Privilege Use",
+      "native": {
+        "category": "Privilege Use",
+        "guid": "{0CCE9229-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Privilege Use",
+      "classicCaption": "Audit Other Privilege Use Events",
+      "native": {
+        "category": "Privilege Use",
+        "guid": "{0CCE922A-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "Privilege Use",
+      "classicCaption": "Audit Sensitive Privilege Use",
+      "native": {
+        "category": "Privilege Use",
+        "guid": "{0CCE9228-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "System",
+      "classicCaption": "Audit IPsec Driver",
+      "native": {
+        "category": "System",
+        "guid": "{0CCE9213-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "System",
+      "classicCaption": "Audit Other System Events",
+      "native": {
+        "category": "System",
+        "guid": "{0CCE9214-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "System",
+      "classicCaption": "Audit Security State Change",
+      "native": {
+        "category": "System",
+        "guid": "{0CCE9210-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "System",
+      "classicCaption": "Audit Security System Extension",
+      "native": {
+        "category": "System",
+        "guid": "{0CCE9211-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    },
+    {
+      "classicCategory": "System",
+      "classicCaption": "Audit System Integrity",
+      "native": {
+        "category": "System",
+        "guid": "{0CCE9212-69AE-11D9-BED3-505054503030}"
+      },
+      "match": true,
+      "matchKind": "caption-and-category"
+    }
+  ],
+  "aliasReference": "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-gpac/77878370-0712-47cd-997d-b07053429f6d"
+}

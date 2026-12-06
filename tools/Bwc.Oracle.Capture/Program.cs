@@ -29,6 +29,7 @@ internal static class Program
         "  gpedit probe [--dry-run]  classic gpedit.msc UI Automation and Registry.pol order probe; needs an elevated terminal (artifacts/oracle/gpedit/probe.json)\n" +
         "  gpedit restore | status | selftest  undo an unfinished gpedit capture, show its backup manifest, check the session code in a sandbox\n" +
         "  services selftest | status | restore | capture --list | capture --groups L,E,P,M,A,C  read-only local Services observations\n" +
+        "  secpol --help | selftest | capture | inventory | properties <family> <row> | properties-batch [--allow-elevated-reader] | fixture-e2e  read-only local policy observation or offline E2E fixtures\n" +
         "  --allow-dpi  record UI captures at a DPI other than 96 (the DPI is written into each output)";
 
     private static int Main(string[] args)
@@ -170,6 +171,9 @@ internal static class Program
 
                 case "services":
                     return ServicesCommands.Run(paths, args);
+
+                case "secpol":
+                    return Secpol.SecpolCommands.Run(paths, args);
 
                 case "cleanup":
                     GuiLock.Run(() => RegistryGuard.DeleteOracleTree());

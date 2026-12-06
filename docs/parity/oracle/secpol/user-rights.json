@@ -1,0 +1,236 @@
+{
+  "capturedUtc": "2026-12-03T00:04:01.3329343-08:00",
+  "inventory": "artifacts/oracle/secpol/inventory/20261203T074652Z-7f78d221.json",
+  "nativeHeader": "10.0.26100.0/um/winnt.h",
+  "definedPrivilegeNames": 36,
+  "observedRows": 45,
+  "matches": [
+    {
+      "id": "SeTrustedCredManAccessPrivilege",
+      "caption": "Access Credential Manager as a trusted caller",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "caption": "Access this computer from the network",
+      "id": "SeNetworkLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "id": "SeTcbPrivilege",
+      "caption": "Act as part of the operating system",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeMachineAccountPrivilege",
+      "caption": "Add workstations to domain",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeIncreaseQuotaPrivilege",
+      "caption": "Adjust memory quotas for a process",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "caption": "Allow log on locally",
+      "id": "SeInteractiveLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Allow log on through Remote Desktop Services",
+      "id": "SeRemoteInteractiveLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "id": "SeBackupPrivilege",
+      "caption": "Back up files and directories",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeChangeNotifyPrivilege",
+      "caption": "Bypass traverse checking",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeSystemtimePrivilege",
+      "caption": "Change the system time",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeTimeZonePrivilege",
+      "caption": "Change the time zone",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeCreatePagefilePrivilege",
+      "caption": "Create a pagefile",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeCreateTokenPrivilege",
+      "caption": "Create a token object",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeCreateGlobalPrivilege",
+      "caption": "Create global objects",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeCreatePermanentPrivilege",
+      "caption": "Create permanent shared objects",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeCreateSymbolicLinkPrivilege",
+      "caption": "Create symbolic links",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeDebugPrivilege",
+      "caption": "Debug programs",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "caption": "Deny access to this computer from the network",
+      "id": "SeDenyNetworkLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Deny log on as a batch job",
+      "id": "SeDenyBatchLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Deny log on as a service",
+      "id": "SeDenyServiceLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Deny log on locally",
+      "id": "SeDenyInteractiveLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Deny log on through Remote Desktop Services",
+      "id": "SeDenyRemoteInteractiveLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "id": "SeEnableDelegationPrivilege",
+      "caption": "Enable computer and user accounts to be trusted for delegation",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeRemoteShutdownPrivilege",
+      "caption": "Force shutdown from a remote system",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeAuditPrivilege",
+      "caption": "Generate security audits",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeImpersonatePrivilege",
+      "caption": "Impersonate a client after authentication",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeIncreaseWorkingSetPrivilege",
+      "caption": "Increase a process working set",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeIncreaseBasePriorityPrivilege",
+      "caption": "Increase scheduling priority",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeLoadDriverPrivilege",
+      "caption": "Load and unload device drivers",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeLockMemoryPrivilege",
+      "caption": "Lock pages in memory",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "caption": "Log on as a batch job",
+      "id": "SeBatchLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "caption": "Log on as a service",
+      "id": "SeServiceLogonRight",
+      "source": "documented logon semantics and NtSecApi.h constant"
+    },
+    {
+      "id": "SeSecurityPrivilege",
+      "caption": "Manage auditing and security log",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeRelabelPrivilege",
+      "caption": "Modify an object label",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeSystemEnvironmentPrivilege",
+      "caption": "Modify firmware environment values",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeDelegateSessionUserImpersonatePrivilege",
+      "caption": "Obtain an impersonation token for another user in the same session",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeManageVolumePrivilege",
+      "caption": "Perform volume maintenance tasks",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeProfileSingleProcessPrivilege",
+      "caption": "Profile single process",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeSystemProfilePrivilege",
+      "caption": "Profile system performance",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeUndockPrivilege",
+      "caption": "Remove computer from docking station",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeAssignPrimaryTokenPrivilege",
+      "caption": "Replace a process level token",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeRestorePrivilege",
+      "caption": "Restore files and directories",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeShutdownPrivilege",
+      "caption": "Shut down the system",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeSyncAgentPrivilege",
+      "caption": "Synchronize directory service data",
+      "source": "LookupPrivilegeDisplayNameW"
+    },
+    {
+      "id": "SeTakeOwnershipPrivilege",
+      "caption": "Take ownership of files or other objects",
+      "source": "LookupPrivilegeDisplayNameW"
+    }
+  ],
+  "unmatched": [],
+  "accountRightsReference": "https://learn.microsoft.com/en-us/windows/win32/secauthz/account-rights-constants"
+}
