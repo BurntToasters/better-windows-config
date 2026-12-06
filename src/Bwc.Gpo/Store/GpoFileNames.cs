@@ -18,6 +18,12 @@ public static class GpoFileNames
     /// <summary>The User Configuration folder.</summary>
     public const string UserFolder = "User";
 
+    /// <summary>The fixed Machine security-template relative path, including the INF file name.</summary>
+    public const string SecurityTemplateRelativePath = "Machine\\Microsoft\\Windows NT\\SecEdit\\GptTmpl.inf";
+
+    /// <summary>The fixed Machine advanced audit policy relative path, including the CSV file name.</summary>
+    public const string AdvancedAuditPolicyRelativePath = "Machine\\Microsoft\\Windows NT\\Audit\\audit.csv";
+
     /// <summary>The folder name of a side.</summary>
     /// <param name="side">The side.</param>
     /// <returns><c>Machine</c> or <c>User</c>.</returns>
@@ -40,7 +46,19 @@ public static class GpoFileNames
     /// <returns>The path.</returns>
     public static string GptIniPath(string root) => Path.Combine(root, GptIniFile);
 
-    /// <summary>The five files in backup order: Machine pol and comments, User pol and comments, gpt.ini.</summary>
+    /// <summary>The fixed Machine-side security template path.</summary>
+    /// <param name="root">The local GPO root.</param>
+    /// <returns>The Machine security-template path.</returns>
+    public static string SecurityTemplatePath(string root) =>
+        Path.Combine(root, MachineFolder, "Microsoft", "Windows NT", "SecEdit", "GptTmpl.inf");
+
+    /// <summary>The fixed Machine-side MS-GPAC advanced audit policy path.</summary>
+    /// <param name="root">The local GPO root.</param>
+    /// <returns>The Machine audit.csv path.</returns>
+    public static string AdvancedAuditPolicyPath(string root) =>
+        Path.Combine(root, MachineFolder, "Microsoft", "Windows NT", "Audit", "audit.csv");
+
+    /// <summary>The five original files in backup order: Machine/User pol and comments, gpt.ini.</summary>
     /// <param name="root">The GPO root.</param>
     /// <returns>Five paths.</returns>
     public static string[] AllFiles(string root) =>

@@ -114,6 +114,40 @@ public sealed class GptIni
         SetKey(key, value);
     }
 
+    /// <summary>Makes sure the MS-GPSB Security CSE/tool pair is registered for Machine policy.</summary>
+    /// <exception cref="GptIniFormatException">The existing Machine extension line is not a list of GUID groups.</exception>
+    public void EnsureSecurityTemplateExtensionPair()
+    {
+        EnsureExtensionPair(GptIniRules.SecurityTemplateExtension, GptIniRules.SecurityTemplateMachineTool);
+    }
+
+    /// <summary>Makes sure the MS-GPAC advanced audit CSE/tool pair is registered for Machine policy.</summary>
+    /// <exception cref="GptIniFormatException">The existing Machine extension line is not a list of GUID groups.</exception>
+    public void EnsureAdvancedAuditExtensionPair()
+    {
+        EnsureExtensionPair(GptIniRules.AdvancedAuditExtension, GptIniRules.AdvancedAuditMachineTool);
+    }
+
+    private void EnsureExtensionPair(string extension, string tool)
+    {
+        var key = GptIniRules.ExtensionKey(GpoSide.Machine);
+        var index = FindKey(key);
+        var groups = index < 0 ? [] : ParseGroups(ValueOf(_lines[index].Text), key);
+        if (!GptIniRules.AddPair(groups, extension, tool))
+        {
+            return;
+        }
+
+        var value = string.Concat(groups.Select(group => "[" + string.Concat(group) + "]"));
+        if (index >= 0 && ValueOf(_lines[index].Text).Trim().Length == 0)
+        {
+            _lines[index].Text = key + "=" + value + GptIniRules.Tail(ValueOf(_lines[index].Text));
+            return;
+        }
+
+        SetKey(key, value);
+    }
+
     /// <summary>
     /// Takes the registry pair out of the side's extension line after the side lost its last setting. When nothing else is
     /// listed the key stays and its value becomes the kept tail plus one space (capture K/KeyTrailingBackslash_Enable step 2,
