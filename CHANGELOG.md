@@ -23,7 +23,9 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 
 This version is in development.
 
-- **Local Security Policy:** Open it from the Hub to view account and audit policies with configured and effective values. VM validation is underway.
+- **Local Security Policy:** A new tool, opened from the Hub, that re-implements classic `secpol.msc`. It shows Local Group Policy overrides (configured values) and effective Windows values in separate views, never merged. Run as an administrator, it can edit Account Policies (password, lockout, and Kerberos), Audit Policy, User Rights Assignment, Security Options, Advanced Audit Policy Configuration (including Global Object Access Auditing), Windows Defender Firewall with Advanced Security rules, AppLocker rules, Encrypting File System recovery agents, and existing Software Restriction Policies rules. Account, audit, rights, options, and advanced audit edits are saved to the local Group Policy object. Firewall and AppLocker edits go to their local stores.
+- **Local Security Policy limits:** Network List Manager Policies, IP Security Policies, certificate auto-enrollment, the Data Protection and BitLocker rows under Public Key Policies, and creating new Software Restriction Policies are read-only in this release. Ordinary-account GUI E2E runs against disposable policy data pass. Live administrator save and restore on a real machine, and the side-by-side comparison with classic `secpol.msc`, are still pending. See the [0.4.0 audit](docs/audits/0.4.0.md).
+- **Hub and installer:** The Hub and installer include Local Security Policy.
 
 ## Changes in `v0.3.0:`
 

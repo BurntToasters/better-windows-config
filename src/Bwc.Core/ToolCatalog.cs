@@ -13,6 +13,6 @@ public static class ToolCatalog
         new("regedit", "Registry Editor", "BwcRegedit.exe", "Browse and edit the Windows registry.", "bwc-regedit.ico"),
         new("gpedit", "Local Group Policy Editor", "BwcGpedit.exe", "Browse and edit local group policy.", "bwc-gpo.ico"),
         new("services", "Services", "BwcServices.exe", "Manage Windows services.", "bwc-services.ico"),
-        new("secpol", "Local Security Policy", "BwcSecpol.exe", "View local security policy.", "bwc.ico"),
+        new("secpol", "Local Security Policy", "BwcSecpol.exe", "View and edit local security policy.", "bwc.ico"),
     ];
 }

@@ -284,7 +284,7 @@ public sealed class HubTests
         // Full row ids: a bare "regedit" literal reads as a launch of the classic tool to the registry-writer scan.
         string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol" }.Select(row => row["ToolRow_".Length..]).ToArray();
         string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services", "Local Security Policy" };
-        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View local security policy." };
+        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View and edit local security policy." };
         List<AutomationElement> rows = new();
         if (toolList is not null)
         {

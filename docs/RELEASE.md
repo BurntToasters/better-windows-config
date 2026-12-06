@@ -3,7 +3,7 @@
 This document covers the release tooling: the minisign signer, the manifest validator, the
 offline dry run, the release session and preflight, the GitHub draft, verify, and publish
 commands, and the Windows release VM flow (`npm run release:win`) that builds, signs, and uploads
-the stable release. Releases go out on the stable channel, with no beta. The release ships three apps (the Hub, the Registry Editor, and the Local Group Policy Editor) in one setup EXE per architecture.
+the stable release. Releases go out on the stable channel, with no beta. The release ships five apps (the Hub, the Registry Editor, the Local Group Policy Editor, Services, and Local Security Policy) in one setup EXE per architecture, plus the BwcUpdate helper.
 
 The update format is fixed by [contracts/update-manifest.md](contracts/update-manifest.md).
 The release failure cases are in [failure-modes/release.md](failure-modes/release.md).
@@ -705,8 +705,8 @@ refusal for an environment key, and the default repository. No network and no `g
 The installer's Windows files are Authenticode-signed with Azure Artifact Signing, the same way
 Zinnia signs them. The build signs these files in a verified staging copy, and nothing else:
 
-- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`,
-  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, and `Bwc.*.dll`.
+- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
+  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, and `Bwc.*.dll`.
   Microsoft and third-party runtime files are not touched.
 - The setup EXE (NSIS `!finalize`) and the uninstaller (NSIS `!uninstfinalize`, signed before it is
   embedded, so the setup signature covers it).

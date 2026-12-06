@@ -79,15 +79,30 @@ Version 0.3.0 added **Services**, with `services.msc` as its reference.
       See the <a href="docs/parity/services-audit.md">parity audit</a> for verification details.
     </td>
   </tr>
+  <tr>
+    <td width="96" align="center" valign="top"><img src="resources/bwc.png" alt="Local Security Policy icon" width="64" /></td>
+    <td valign="top">
+      <b>Local Security Policy</b> (0.4.0 development branch)<br />
+      Re-implements classic <code>secpol.msc</code>, showing Local Group Policy overrides and effective
+      Windows values in separate views. Administrators can edit most of its policy areas; the rest are
+      read-only in this release.
+    </td>
+  </tr>
 </table>
 
 The Local Group Policy Editor has not been verified on a real Windows Home machine or on a
 non-English Windows.
 
 The 0.4.0 development branch adds **Local Security Policy**. Launch it from the Hub or run
-`npm run run:secpol` from a development build. The editor shows Local Group Policy overrides
-and effective Windows values separately. Testing against `secpol.msc` on Windows 11 is ongoing.
-See the [VM test results and remaining checks](docs/audits/0.4.0.md).
+`npm run run:secpol` from a development build. It shows Local Group Policy overrides and effective
+Windows values in separate views, never merged. As an administrator you can edit account policies,
+audit policy, user rights, security options, advanced audit policy (including Global Object Access
+Auditing), Windows Defender Firewall rules, AppLocker rules, EFS recovery agents, and existing
+Software Restriction Policies rules. Network List Manager Policies, IP Security Policies,
+certificate auto-enrollment, the Data Protection and BitLocker rows under Public Key Policies, and
+creating new Software Restriction Policies are read-only. Ordinary-account GUI E2E runs against
+disposable policy data pass. Live administrator save and restore and the side-by-side comparison
+with `secpol.msc` are still pending. See the [VM test results and remaining checks](docs/audits/0.4.0.md).
 
 ## Install
 
