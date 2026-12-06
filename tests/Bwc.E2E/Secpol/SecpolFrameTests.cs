@@ -350,7 +350,7 @@ public sealed class SecpolFrameTests
                     $"Properties opened={lockoutPropertiesOpened}; configured='{lockoutConfigured}', effective='{lockoutPropertyEffective}'; support={passwordFlags.AllowAdministratorLockoutSupport}, native available/denied={passwordFlags.Available}/{passwordFlags.AccessDenied}; choice visible/enabled/selected='{lockoutChoiceVisible}/{lockoutChoiceEnabled}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice")}', Apply enabled={run.DialogButtonEnabled("SecpolPropertiesApply")}, Remove visible/enabled={lockoutRemoveVisible}/{run.DialogControlEnabled("SecpolPropertyRemoveOverride")}.");
                 _ = run.ClickDialogButton("SecpolPropertiesCancel");
                 _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
-                accountOpened = run.OpenPasswordPolicy() &&
+                accountOpened = run.OpenPasswordPolicyFromTree() &&
                     run.WaitForRowsContaining("Enforce password history", TimeSpan.FromSeconds(8));
             }
             string[] accountRows = run.ListRows().ToArray();

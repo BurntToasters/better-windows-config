@@ -36,4 +36,12 @@ internal sealed partial class SecpolRun
             && ActivateListRow("Account Lockout Policy")
             && WaitForPageTitle("Account Lockout Policy", TimeSpan.FromSeconds(10));
     }
+
+    internal bool OpenPasswordPolicyFromTree()
+    {
+        return SelectTreeItem("Account Policies")
+            && WaitForRows(["Password Policy", "Account Lockout Policy"], TimeSpan.FromSeconds(8))
+            && ActivateListRow("Password Policy")
+            && WaitForPageTitle("Password Policy", TimeSpan.FromSeconds(10));
+    }
 }
