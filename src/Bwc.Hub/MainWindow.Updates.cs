@@ -216,35 +216,52 @@ public sealed partial class MainWindow
         }
 
         var progress = new UpdateProgressDialog(HubStrings.Format("UpdateChecking", channel));
-        Task<bool> closed = progress.ShowAsync(_hwnd);
-        if (!IsClosed)
-        {
-            StatusText.Text = HubStrings.Format("UpdateChecking", channel);
-        }
-
-        work.ContinueWith(
-            _ => DispatcherQueue.TryEnqueue(progress.FinishFromWorker),
-            TaskScheduler.Default).Forget("Hub update progress close");
-
-        _ = await closed;
-        if (!progress.Finished)
-        {
-            // The status shows "canceled" now. The helper is stopped below, which can take seconds, and its late
-            // result is then ignored (CheckForUpdatesAsync maps a canceled check to Canceled).
-            updateWork.Cancel();
-            if (!IsClosed)
-            {
-                StatusText.Text = HubStrings.Get("UpdateCanceled");
-            }
-        }
-
+        _activeUpdateProgressDialog = progress;
         try
         {
-            return await work;
+            Task<bool> closed = progress.ShowAsync(_hwnd);
+            if (!IsClosed)
+            {
+                StatusText.Text = HubStrings.Format("UpdateChecking", channel);
+            }
+
+            work.ContinueWith(
+                _ => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsClosed)
+                    {
+                        progress.FinishFromWorker();
+                    }
+                }),
+                TaskScheduler.Default).Forget("Hub update progress close");
+
+            _ = await closed;
+            if (!progress.Finished)
+            {
+                // The status shows "canceled" now. The helper is stopped below, which can take seconds, and its late
+                // result is then ignored (CheckForUpdatesAsync maps a canceled check to Canceled).
+                updateWork.Cancel();
+                if (!IsClosed)
+                {
+                    StatusText.Text = HubStrings.Get("UpdateCanceled");
+                }
+            }
+
+            try
+            {
+                return await work;
+            }
+            catch (OperationCanceledException)
+            {
+                return new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty);
+            }
         }
-        catch (OperationCanceledException)
+        finally
         {
-            return new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty);
+            if (ReferenceEquals(_activeUpdateProgressDialog, progress))
+            {
+                _activeUpdateProgressDialog = null;
+            }
         }
     }
 
@@ -407,6 +424,7 @@ public sealed partial class MainWindow
             }
 
             var dialog = new UpdateProgressDialog(HubStrings.Get("UpdateDownloading"));
+            _activeUpdateProgressDialog = dialog;
             Task<bool> closed = dialog.ShowAsync(_hwnd);
             if (!IsClosed)
             {
@@ -430,7 +448,13 @@ public sealed partial class MainWindow
             Task<(UpdateCheckResult Result, StagedUpdate? Staged)> work =
                 _updates.DownloadAsync(manifestUrl, channel, currentVersion, progress, updateWork.Token);
             work.ContinueWith(
-                _ => DispatcherQueue.TryEnqueue(dialog.FinishFromWorker),
+                _ => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsClosed)
+                    {
+                        dialog.FinishFromWorker();
+                    }
+                }),
                 TaskScheduler.Default).Forget("Hub update dialog close");
 
             _ = await closed;
@@ -454,6 +478,8 @@ public sealed partial class MainWindow
         }
         finally
         {
+            _activeUpdateProgressDialog = null;
+
             if (ReferenceEquals(_activeDownloadWork, updateWork))
             {
                 _activeDownloadWork = null;

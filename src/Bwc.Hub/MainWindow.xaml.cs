@@ -634,6 +634,8 @@ public sealed partial class MainWindow : Window
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        MarkClosedAndCancelUpdateWork();
+
         try
         {
             if (sender.Presenter is OverlappedPresenter presenter &&

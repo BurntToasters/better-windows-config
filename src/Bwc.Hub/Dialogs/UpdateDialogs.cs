@@ -24,6 +24,7 @@ internal sealed class UpdateProgressDialog : ClassicDialog
 
     private readonly TextBlock _text;
     private readonly Button _cancel;
+    private int _finishRequested;
 
     public UpdateProgressDialog(string text)
         : base(HubStrings.Get("UpdateCheckTitle"), ClassicFontSpec.MessageFont)
@@ -79,6 +80,11 @@ internal sealed class UpdateProgressDialog : ClassicDialog
     /// <summary>Closes the window from the worker's result. Call only on the UI thread, once.</summary>
     public void FinishFromWorker()
     {
+        if (IsClosedOrClosing || !IsOwnerWindowOpen || Interlocked.CompareExchange(ref _finishRequested, 1, 0) != 0)
+        {
+            return;
+        }
+
         Finished = true;
         Cancel();
     }

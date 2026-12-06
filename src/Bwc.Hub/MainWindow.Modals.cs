@@ -1,4 +1,5 @@
 using Bwc.Core;
+using Bwc.Hub.Dialogs;
 
 namespace Bwc.Hub;
 
@@ -12,6 +13,7 @@ public sealed partial class MainWindow
     private int _modalCloseCancelInProgress;
     private UpdateWork? _activeCheckWork;
     private UpdateWork? _activeDownloadWork;
+    private UpdateProgressDialog? _activeUpdateProgressDialog;
 
     private bool IsClosed => Volatile.Read(ref _closed) != 0;
 
@@ -62,6 +64,8 @@ public sealed partial class MainWindow
         {
             return;
         }
+
+        _activeUpdateProgressDialog?.CloseForOwnerShutdown();
 
         Interlocked.Exchange(ref _modalCloseCancelInProgress, 1);
         try
