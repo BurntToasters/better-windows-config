@@ -14,6 +14,7 @@
   <!-- The engine that seeds the sandbox policy object of the Gpedit tests (a sandbox folder inside the run data root only). -->
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bwc.Gpo\Bwc.Gpo.csproj" />
+    <ProjectReference Include="..\..\src\Bwc.SecurityPolicy\Bwc.SecurityPolicy.csproj" />
   </ItemGroup>
 
   <!-- Real SCM fixture code, the shared contract, and its executable belong only to E2E builds. -->

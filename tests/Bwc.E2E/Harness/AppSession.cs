@@ -101,6 +101,9 @@ public sealed class AppSession : IDisposable
 
     public int ProcessId { get; }
 
+    /// <summary>The exit code from the original started process, or null while it is still running.</summary>
+    public int? ExitCodeIfExited => _process.HasExited ? _process.ExitCode : null;
+
     public bool IsEnabled => Win32.IsWindowEnabled(MainHwnd);
 
     /// <summary>

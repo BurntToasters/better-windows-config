@@ -38,6 +38,8 @@ public sealed class HubTests
     private const string GpeditProcessName = "BwcGpedit";
     private const string ServicesTitle = "Services";
     private const string ServicesProcessName = "BwcServices";
+    private const string SecpolTitle = "Local Security Policy";
+    private const string SecpolProcessName = "BwcSecpol";
     private const string UpdateProcessName = "BwcUpdate";
     private const string HelperExeName = "BwcUpdate.exe";
     private const string HubProcessName = "BetterWindowsConfig";
@@ -54,6 +56,7 @@ public sealed class HubTests
     private const string ElevatedGateScope = "hub-elevated-gate";
     private const string GpeditLaunchScope = "hub-gpedit-launch";
     private const string ServicesLaunchScope = "hub-services-launch";
+    private const string SecpolLaunchScope = "hub-secpol-launch";
     private const string RefuseScope = "hub-refuse";
     private const string MigrateScope = "hub-migrate";
     private const string KeepOffScope = "hub-keepoff";
@@ -236,13 +239,37 @@ public sealed class HubTests
         AssertNoFailures("Hub Services launch checks");
     }
 
+    /// <summary>The Hub starts the Local Security Policy editor from its row using the E2E asInvoker manifest.</summary>
+    [TestMethod]
+    [TestCategory("Hub")]
+    public void Hub_LaunchesSecpolFromItsRow()
+    {
+        _checkStart = E2EResults.CheckCount;
+        var config = GuiGate.Config;
+        EnsureExecutables(config);
+
+        using var hub = new AppSession(config, config.HubExePath, environment: Environment(config, SecpolLaunchScope, null));
+        E2EResults.CurrentSession = hub;
+
+        AutomationElement? row = WaitFor(hub, "ToolRow_secpol");
+        E2EResults.Record("hub.secpol.toolRow", row is not null, row is null ? "ToolRow_secpol was not found." : "ToolRow_secpol was found.");
+        if (row is not null)
+        {
+            VerifyToolLaunchWithEnter(hub, row, SecpolTool(config));
+        }
+
+        hub.Close();
+        E2EResults.Record("hub.secpol.hubClosed", !IsRunning(hub.ProcessId), $"Hub pid {hub.ProcessId} was closed by the test.");
+        AssertNoFailures("Hub Security Policy launch checks");
+    }
+
     /// <summary>
-    /// Hub renders ToolCatalog.Tools in order; all three tools appear, with Services third.
+    /// Hub renders ToolCatalog.Tools in order; all four tools appear, with Local Security Policy fourth.
     /// Each row has a name, description, and installed status (docs/failure-modes/gpedit-scaffold.md, Hub and catalog).
     /// </summary>
     [TestMethod]
     [TestCategory("Hub")]
-    public void Hub_ListsThreeToolsInCatalogOrder()
+    public void Hub_ListsFourToolsInCatalogOrder()
     {
         _checkStart = E2EResults.CheckCount;
         var config = GuiGate.Config;
@@ -255,9 +282,9 @@ public sealed class HubTests
         E2EResults.Record("hub.rows.list", toolList is not null, toolList is null ? "ToolList was not found." : "ToolList was found.");
 
         // Full row ids: a bare "regedit" literal reads as a launch of the classic tool to the registry-writer scan.
-        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services" }.Select(row => row["ToolRow_".Length..]).ToArray();
-        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services" };
-        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services." };
+        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol" }.Select(row => row["ToolRow_".Length..]).ToArray();
+        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services", "Local Security Policy" };
+        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View local security policy." };
         List<AutomationElement> rows = new();
         if (toolList is not null)
         {
@@ -830,6 +857,14 @@ public sealed class HubTests
             "hub.close.download.windowExited",
             exited,
             exited ? "The Hub exited while download progress was open." : "The Hub stayed open while download progress was open.");
+        int? exitCode = exited ? hub.ExitCodeIfExited : null;
+        string exitDescription = exitCode is int code
+            ? $"The Hub exited with code {code} (0x{unchecked((uint)code):X8})."
+            : "The Hub did not exit, so no process exit code is available.";
+        E2EResults.Record(
+            "hub.close.download.normalExit",
+            exitCode == 0,
+            exitDescription);
         E2EResults.Record(
             "hub.close.download.helperStopped",
             WaitForNoHelper(testStartUtc, DialogTimeout),
@@ -1671,6 +1706,8 @@ public sealed class HubTests
 
     private static LaunchTool ServicesTool(E2EConfig config) => new("hub.services", ServicesProcessName, config.ServicesExePath, ServicesTitle);
 
+    private static LaunchTool SecpolTool(E2EConfig config) => new("hub.secpol", SecpolProcessName, Path.Combine(config.PublishDir, "BwcSecpol.exe"), SecpolTitle);
+
     /// <summary>True when the process runs the publish folder's Registry Editor and started after this run began.</summary>
     private static bool IsRunOwnedRegedit(Process process, E2EConfig config) =>
         StartedSince(process, config.StartedUtc) && InstallEvidence.HasImage(process, config.RegeditExePath);
@@ -1736,12 +1773,31 @@ public sealed class HubTests
             text.Contains("MPL-2.0", StringComparison.Ordinal),
             "About shows the MPL-2.0 license.");
 
-        bool noNotices = HubUi.WaitWithin(window, "AboutNotices", TimeSpan.FromSeconds(2)) is null &&
-            text.Contains("does not include a third-party notices file", StringComparison.Ordinal);
+        string? executablePath = TryGetLaunchedExecutablePath(hub.ProcessId);
+        string? executableDirectory = executablePath is null ? null : Path.GetDirectoryName(executablePath);
+        string? noticesPath = executableDirectory is null
+            ? null
+            : Path.Combine(executableDirectory, "THIRD-PARTY-NOTICES.txt");
+        bool noticesPresent = noticesPath is not null && File.Exists(noticesPath);
+        string expectedNoticesText = noticesPresent
+            ? "Third-party notices are in the program folder."
+            : "This build does not include a third-party notices file.";
+        bool noticesTextMatches = text.Contains(expectedNoticesText, StringComparison.Ordinal);
+        AutomationElement? noticesButton = HubUi.WaitWithin(window, "AboutNotices", TimeSpan.FromSeconds(2));
+        string noticesCaption = noticesButton?.Name ?? string.Empty;
+        bool noticesButtonVisibleAndEnabled = noticesButton is not null &&
+            noticesButton.IsEnabled &&
+            !noticesButton.Properties.IsOffscreen.ValueOrDefault &&
+            noticesButton.BoundingRectangle.Width > 0 &&
+            noticesButton.BoundingRectangle.Height > 0;
+        bool noticesState = executablePath is not null && noticesPath is not null && noticesTextMatches &&
+            (noticesPresent
+                ? noticesButtonVisibleAndEnabled && string.Equals(noticesCaption, "Third-party notices", StringComparison.Ordinal)
+                : noticesButton is null);
         E2EResults.Record(
             checkPrefix + ".notices",
-            noNotices,
-            "With no THIRD-PARTY-NOTICES.txt beside the Hub, About shows no notices button and says so.");
+            noticesState,
+            $"Launched Hub executable='{executablePath ?? "unavailable"}'; notices file='{noticesPath ?? "unavailable"}' exists={noticesPresent}; expected text='{expectedNoticesText}' matched={noticesTextMatches}; button found={noticesButton is not null}, visible/enabled={noticesButtonVisibleAndEnabled}, caption='{noticesCaption}'.");
 
         if (theme is not null)
         {
@@ -1758,6 +1814,19 @@ public sealed class HubTests
             checkPrefix + ".closed",
             HubUi.WaitForWindowGone(automation, hub.ProcessId, AboutTitle, DialogTimeout),
             "About closed.");
+    }
+
+    private static string? TryGetLaunchedExecutablePath(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return process.MainModule?.FileName;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The paragraph bound of the Hub dialogs, in DIP. It matches UpdateDialogs.cs and AboutDialog.cs.</summary>
@@ -2620,6 +2689,11 @@ public sealed class HubTests
         {
             config.EnsureExecutablesExist();
             config.EnsureServicesExecutableExists();
+            string secpolExe = Path.Combine(config.PublishDir, "BwcSecpol.exe");
+            if (!File.Exists(secpolExe))
+            {
+                throw new FileNotFoundException($"Publish folder '{config.PublishDir}' is missing BwcSecpol.exe. Build it with: {config.PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.", secpolExe);
+            }
             E2EResults.Note("hub.publish.executables", config.PublishDir);
         }
         catch (FileNotFoundException ex)
