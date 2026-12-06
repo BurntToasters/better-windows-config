@@ -1,0 +1,102 @@
+# Elevated Security Policy live save and restore
+
+## Scope
+
+This case writes the real local Group Policy files through the shipping `BwcSecpol.exe`, then restores them. It runs only
+inside the already authorized Elevated E2E runner, after the administrator marker
+`%ProgramData%\BwcElevatedRunner\real-save.marker` exists. It covers two families and nothing else:
+
+1. **Account Policies, Enforce password history.** The override `PasswordHistorySize` in `[System Access]` of
+   `Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf` under `%SystemRoot%\System32\GroupPolicy`. The effective value
+   comes from `NetUserModalsGet` level 0, `usrmod0_password_hist_len`.
+2. **Advanced Audit Policy Configuration, Audit Credential Validation** (subcategory GUID
+   `{0CCE923F-69AE-11D9-BED3-505054503030}`, group Account Logon). The override goes to
+   `Machine\Microsoft\Windows NT\Audit\audit.csv`. The effective value comes from `AuditQuerySystemPolicy` for that GUID,
+   called directly by the test. No `auditpol.exe` or other policy tool is launched.
+
+Both families are effect-neutral: the saved override equals the effective value read immediately before the edit, so a
+background Group Policy refresh changes no setting on the machine. The case never clears an override, replaces an
+unrelated key or row, runs `gpupdate`, `secedit`, `auditpol`, or any other policy tool, and changes no service or
+scheduled task.
+
+Out of scope for this case, and still open: live saves for Windows Defender Firewall, AppLocker, EFS, user rights,
+and security options. Those families have no live-save evidence yet and stay sandbox-only until a later case covers them.
+
+## Failure cases
+
+1. **Wrong flavor or executable.** A test host or ship folder mixes E2E and ship assemblies, or `BwcSecpol.exe` is
+   missing. Detection: the E2E host guard (`E2EGuards.RequireE2EOnlyFlavor`), the host flavor check, and the ship flavor
+   check of `BwcSecpol.dll`, `Bwc.Secpol.dll`, `Bwc.SecurityPolicy.dll`, `Bwc.Gpo.dll`, `Bwc.UI.dll`, and `Bwc.Core.dll`
+   (each must declare exactly `BwcFlavor=ship`). Containment: the app is not launched; the case fails and records the
+   exact assembly metadata.
+2. **Fixture leakage.** An inherited `BWC_E2E_SECPOL_*` variable could make the app show or save synthetic data.
+   Detection: the environment scan before launch. Containment: refuse launch and fail; the app receives only the
+   isolated data root from `E2EConfig.DataRootFor`.
+3. **Not elevated, or marker missing.** A normal token or a missing `real-save.marker` must not count as an authorized
+   save. Detection: `MachineNative.IsCurrentProcessElevated()` and a file-exists check on the marker. Containment:
+   `Assert.Inconclusive` before any file is read for a snapshot, before the app starts, and before any write. Nothing is
+   launched and no file is changed. The marker's contents are not read.
+4. **Effective value unreadable.** `NetUserModalsGet` fails or returns a shape the test cannot decode, or AuditQuerySystemPolicy
+   fails or returns an unmapped flag value. Detection: the effective-value read happens before the edit and must succeed.
+   Containment: no edit is attempted, the app is not used to write, the case fails with the native status or flag
+   value, and the GPO snapshot still runs.
+5. **Key already configured locally.** The setting file already has `PasswordHistorySize` in `[System Access]`, or
+   `audit.csv` already has a row for the Credential Validation GUID. Replacing it would not be a clean first definition, and
+   the test must not clear or merge a user's existing override. Containment: no edit; the case ends Inconclusive with the
+   reason recorded in the artifact and the check notes. The file bytes are unchanged and restore is still compared.
+6. **Save writes a different value or extra keys.** The override the app writes is not the effective value, or the save
+   adds or changes keys, sections, or audit rows beyond the one expected line or row. Detection: the test's own parser
+   (not product code) compares the whole file before and after: exactly one new line or row, with the expected key,
+   section, GUID, and value. Containment: the case fails; restore runs in `finally` from the in-memory original bytes.
+7. **gpt.ini not bumped, or extension pair missing.** The save writes the setting file without updating the GPO version,
+   or without the client-side extension GUID in the machine extension names list. Detection: the test parses `gpt.ini`
+   and requires `Version` to increase numerically and the names list to contain the family CSE GUID
+   (`{827D319E-6EAC-11D2-A4EA-00C04F79F83A}` or `{F3CCC681-B74C-4060-9F26-CD84525DCA2A}`, compared case-insensitively).
+   A missing `gpt.ini` before the save is a precondition failure (Inconclusive, no launch), because the case cannot prove
+   the bump without it. Containment: the case fails; restore still runs.
+8. **Effective value changes after save.** The save changes the effective policy instead of only the override.
+   Detection: the effective value is read again after the save and after the app closes, and must equal the value
+   read before. Containment: the case fails and records both values. Restore runs; a restored file that is written back
+   while the effective value is still different is reported, not hidden.
+9. **App crash, or a dialog left open.** The app exits during the save, a modal dialog stays open, or Apply never reports a
+   status. Detection: the wait for the Apply status (`Applied and verified`) and for the Properties sheet to close;
+   `SecpolRun.Dispose` in `finally` closes the app. Containment: the case fails with the last visible status text. A
+   leftover owned dialog is recorded; the test does not force-kill the app, so the app's own shutdown path is part of
+   the evidence.
+10. **Restore fails, or leaves a created folder.** A file cannot be restored, or the save created a parent folder
+    (`Machine`, `Microsoft`, `Windows NT`, `SecEdit`, or `Audit`) that stays behind. Detection: each restore action
+    returns a result; the parent folders that were absent in the snapshot are checked and removed only when empty.
+    Containment: restore failures are recorded as failed checks with the path and exception type. Non-empty created
+    folders are reported, never deleted.
+11. **Restore proven by call result only.** A restore that returns without an error is not evidence that the bytes are
+    back. Detection: after restore, the test rereads each file and compares SHA-256 and byte length with the snapshot,
+    and compares presence for absent files. Containment: a mismatch fails the case with both hashes.
+12. **GpoGuard run-level check fails after the case.** The per-case snapshot of the real GPO tree before and after
+    differs, or the assembly-level `gpo.real-unchanged` check later fails. Detection: `GpoGuard.Capture` is taken before
+    the case and after restore, and the tree digests and entry lists are compared. Containment: the case fails with the
+    list of differences (added, removed, changed paths). Unexpected files are reported, not deleted, because the case
+    cannot tell which files it did not create.
+13. **Partial artifact on exception.** The test throws after the save, or the JSON write fails. Detection: the artifact
+    is written in `finally` with the state reached so far, and each field is `null` when the step did not run. Containment:
+    a write failure is recorded as a failed check; the in-memory snapshot is still used for restore.
+14. **Ambiguous audit flag mapping.** `AuditQuerySystemPolicy` returns a value outside 0 to 4, or the read value 0 is taken
+    to mean something other than "no auditing". Detection: the raw value is stored in the artifact and must map to one
+    of the documented settings. Containment: an unmapped value is an effective-value failure (case 4); no edit is made.
+15. **Apply not enabled for an effect-neutral draft.** The sheet does not enable Apply for a draft that equals the
+    effective value, so no write is attempted. Detection: the Apply enabled state is checked after the draft is set.
+    Containment: the case fails before any write with the observed enabled state; the artifact records `observedWrite:
+    false`. This is a product finding, not a reason to write another way.
+
+## Acceptance artifact
+
+Each executed family writes `artifacts/e2e/secpol-live-save/<run-id>/<family>.json`, through a writer that refuses paths
+outside the E2E artifacts root. The JSON records: the snapshot SHA-256 and byte length of the setting file and of
+`gpt.ini`, each parent folder's presence, the effective values before and after the save (raw and displayed), the
+attempted edit (the target value and the draft Apply state), the observed write (the parsed line or row and `gpt.ini`
+version before and after), each restore action with its result, the final byte and presence comparisons, the per-case
+GPO tree comparison, and the run result. It never contains password data; only counts and audit flags are recorded.
+The standard E2E result artifact also carries each `secpol.live-save.<family>.*` check and the assembly-level
+`gpo.real-unchanged` result.
+
+The artifact is produced only when the authorized Elevated runner executes these tests. An ordinary build, or a
+non-elevated pass, writes no live-save artifact and launches no shipping application.

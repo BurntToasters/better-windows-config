@@ -209,6 +209,19 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
     `BwcUpdate.exe --close-running --install-dir publish/<rid>` must close it.
   Failure modes: `docs/failure-modes/e2e-harness.md`, section 49.
 
+- `Secpol/SecpolLiveSaveTests.cs`: two tests that save the shipping `BwcSecpol.exe` into the real local Group Policy
+  folder and restore it. Each saves an override equal to the effective value read just before, so a background refresh
+  changes nothing. `SecpolLiveSave_AccountPasswordHistoryEffectNeutralSaveAndRestore` writes `PasswordHistorySize` in
+  `[System Access]` of `Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf`. `SecpolLiveSave_AuditCredentialValidationEffectNeutralSaveAndRestore`
+  writes one row for Audit Credential Validation to `Machine\Microsoft\Windows NT\Audit\audit.csv`. Both read the
+  effective value without any policy tool (NetUserModalsGet, AuditQuerySystemPolicy). They need the administrator marker
+  `real-save.marker`, which `install.ps1 -Marker` writes; without it they report Inconclusive and launch nothing. If the
+  setting is already configured locally, or `gpt.ini` is absent, they report Inconclusive before any edit. In `finally`
+  they restore the two files and any folder the save created from bytes held in memory, then compare bytes, presence
+  and the real GPO tree with the snapshot. Each writes `artifacts/e2e/secpol-live-save/<run-id>/<account|audit>.json`.
+  Firewall, AppLocker, EFS, user rights and security options live saves are not covered. Failure modes:
+  `docs/failure-modes/secpol-live-save.md`.
+
 The registry tests (`tests/Bwc.Registry.Tests`) are compiled in the E2E flavor, but `run.js` does not run them. Run
 them yourself from an elevated shell, for example
 `dotnet test tests/Bwc.Registry.Tests/Bwc.Registry.Tests.csproj -c Release -p:BwcFlavor=E2E --filter TestCategory=Elevated`:

@@ -426,7 +426,7 @@ public sealed class SecpolElevatedReadOnlyTests
 
     private static string FormatDuration(uint seconds) => TimeSpan.FromSeconds(seconds).ToString("g", CultureInfo.CurrentCulture);
 
-    private static NativeReadResult ReadModals(uint level, int fieldCount)
+    internal static NativeReadResult ReadModals(uint level, int fieldCount)
     {
         IntPtr buffer = IntPtr.Zero;
         uint status;
@@ -493,7 +493,7 @@ public sealed class SecpolElevatedReadOnlyTests
             decodeError);
     }
 
-    private static string HostFlavorProblem(E2EConfig config)
+    internal static string HostFlavorProblem(E2EConfig config)
     {
         if (!string.Equals(config.Flavor, "e2e", StringComparison.OrdinalIgnoreCase))
         {
@@ -518,7 +518,7 @@ public sealed class SecpolElevatedReadOnlyTests
         return string.Empty;
     }
 
-    private static string ShipFlavorProblem(string publishDirectory, string exePath)
+    internal static string ShipFlavorProblem(string publishDirectory, string exePath)
     {
         if (!File.Exists(exePath))
         {
@@ -559,7 +559,7 @@ public sealed class SecpolElevatedReadOnlyTests
             : $"Assembly '{path}' declares {FlavorMetadata.AttributeName}=[{string.Join(", ", values)}], expected exactly '{expected}'.";
     }
 
-    private static string[] ReadFlavorEvidence(string publishDirectory) => ShipAssemblies
+    internal static string[] ReadFlavorEvidence(string publishDirectory) => ShipAssemblies
         .Select(assembly =>
         {
             string path = Path.Combine(publishDirectory, assembly);
@@ -580,7 +580,7 @@ public sealed class SecpolElevatedReadOnlyTests
         })
         .ToArray();
 
-    private static GpoGuard.Snapshot? TryCaptureGpo(out string? error)
+    internal static GpoGuard.Snapshot? TryCaptureGpo(out string? error)
     {
         try
         {
@@ -594,7 +594,7 @@ public sealed class SecpolElevatedReadOnlyTests
         }
     }
 
-    private static bool IsCompleteSnapshot(GpoGuard.Snapshot snapshot) =>
+    internal static bool IsCompleteSnapshot(GpoGuard.Snapshot snapshot) =>
         !snapshot.Entries.Any(entry => entry.Kind.StartsWith("unreadable:", StringComparison.Ordinal));
 
     private static string DescribeUnreadable(GpoGuard.Snapshot? snapshot)
@@ -651,7 +651,7 @@ public sealed class SecpolElevatedReadOnlyTests
 
     private sealed record RowMapping(string Caption, int NativeIndex, Func<uint, string> Format);
 
-    private sealed record NativeReadResult(
+    internal sealed record NativeReadResult(
         uint Level,
         uint? Status,
         uint? BufferReleaseStatus,

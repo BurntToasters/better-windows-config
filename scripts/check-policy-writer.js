@@ -231,6 +231,10 @@ const policyPathAllowlist = new Map([
     "tests/Bwc.E2E/Gpedit/Interop/GpeditInteropSupport.cs",
     "Elevated interop tests: the five real GPO files are copied to memory and restored byte for byte, and the fixture templates are installed in PolicyDefinitions with the file they replace restored.",
   ],
+  [
+    "tests/Bwc.E2E/Secpol/SecpolLiveSaveTests.cs",
+    "Elevated live-save tests: GptTmpl.inf, audit.csv and gpt.ini are copied to memory before the shipping save and restored byte for byte in finally, proven by an independent reread.",
+  ],
 ]);
 const guardedSandboxPolicyPathFiles = new Set([
   "scripts/e2e/check-secpol-template.ps1",
