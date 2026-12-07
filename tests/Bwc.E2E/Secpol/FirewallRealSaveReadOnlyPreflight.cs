@@ -187,7 +187,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
         }
     }
 
-    private static NativeSnapshot CaptureLocalFirewallState()
+    internal static NativeSnapshot CaptureLocalFirewallState()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -378,7 +378,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
 
     private sealed record StableInstance(string ClassName, IReadOnlyList<StableProperty> Properties);
 
-    private sealed record NativeSnapshot(
+    internal sealed record NativeSnapshot(
         string Digest,
         int RuleCount,
         IReadOnlyDictionary<string, int> FilterCounts,
