@@ -248,6 +248,10 @@ const managedWriteAllowlist = new Map([
     "Backs up, clears, and restores only the four fixed BWC-Oracle fixture keys (HKLM/HKCU Software/Policies/BWC-Oracle and Software/BWC-Oracle-Gpedit) through AssertAllowed.",
   ],
   [
+    "tests/Bwc.E2E/Secpol/SecpolLiveCaseSupport.cs",
+    "Snapshots one value through the 64-bit view and restores it byte for byte in finally, repairing only a value attributed to its own edit and refusing every other key; the self test writes only HKCU/Software/BWC-E2E/<run-id>.",
+  ],
+  [
     "tools/Bwc.Oracle.Capture/Gpedit/Session/SelfTest.cs",
     "Creates and deletes only HKCU/Software/BWC-Oracle-Gpedit-Selftest to exercise the session restore without elevation.",
   ],

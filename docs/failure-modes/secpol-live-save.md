@@ -20,7 +20,10 @@ unrelated key or row, runs `gpupdate`, `secedit`, `auditpol`, or any other polic
 scheduled task.
 
 Out of scope for this case, and still open: live saves for Windows Defender Firewall, AppLocker, EFS, user rights,
-and security options. Those families have no live-save evidence yet and stay sandbox-only until a later case covers them.
+and security options. None of those families has a live case at this commit, so all of them stay sandbox-only. The shared
+support they will use now exists (`tests/Bwc.E2E/Secpol/SecpolLiveCaseSupport.cs`, section "Shared support" below). The
+per-family cases are being added one at a time, and each new family documents its own failure modes in its own file, so
+this file keeps describing the two families above.
 
 ## Failure cases
 
@@ -87,6 +90,63 @@ and security options. Those families have no live-save evidence yet and stay san
     Containment: the case fails before any write with the observed enabled state; the artifact records `observedWrite:
     false`. This is a product finding, not a reason to write another way.
 
+## Shared support
+
+`tests/Bwc.E2E/Secpol/SecpolLiveCaseSupport.cs` holds the pieces every live case uses: the launch gates, a whole-folder
+snapshot with byte-exact restore, a test-side `Registry.pol` reader, one registry value's snapshot and repair, and the
+per-case artifact writer. Its self-test is `SecpolLiveCaseSupportTests.cs` and records `secpol.livecase.support.<case>`.
+The cases below cover the support itself, not the families that use it.
+
+16. **A launch gate passes before it is evaluated, or a failed gate is recorded as a check.** A case reads a policy file,
+    reads a registry value, or starts the application after elevation, the real-save marker, the host or ship flavor, the
+    fixture environment, or the runner guard has failed. Detection: `LiveCaseGates.Evaluate` returns every gate in order
+    and is called before the case touches anything, and `LiveCaseGates.Record` records only the passing gates as checks
+    and the first failure as a note. Containment: the case ends Inconclusive with the gate's own reason, writes its
+    artifact with `outcome: "inconclusive"`, and reads no policy file, reads no registry value, and starts no app.
+17. **The folder snapshot misses a file or a folder.** A file is locked while it is read, a reparse point is followed, a
+    folder cannot be listed, or the root does not exist. Detection: every entry is read with read, write and delete
+    sharing, and every unreadable entry, every reparse point and every failed listing is kept in the snapshot as a
+    problem; the case requires the snapshot to be complete before the save. Containment: an incomplete snapshot ends the
+    case Inconclusive before any edit, with the problems listed in the artifact, so no restore is attempted from a
+    snapshot that is known to be partial.
+18. **The PReg reader misreads a record.** The header is not `PReg` version 1, a name is not null-terminated, a declared
+    size runs past the end of the file, the closing `]` is missing, or trailing bytes follow the last record. Detection:
+    `PolFileReader` checks the header, both name terminators, the declared size against the bytes that remain, the
+    closing bracket, and the end of the data, and returns a problem instead of a plausible record list. Containment: a
+    problem fails the check that read the file and the case treats the file as unreadable; it never compares or restores
+    from a partially parsed file, and the bytes it did read are reported.
+19. **The restore writes the wrong bytes.** A restore re-encodes a file, writes a file that was absent, removes a folder
+    that existed before the save, or removes a folder the save filled. Detection: `LiveGpoTreeSnapshot.Restore` writes
+    the snapshot's own bytes and never a re-serialized form, and returns one action per path; a reread compares presence
+    and bytes per file. Containment: a created folder is removed only when the snapshot did not have it and it is empty;
+    every other difference fails the case with the per-file report, which names each added, removed or changed path with
+    both sizes and both SHA-256 values.
+20. **The tree cannot be restored from the snapshot.** The case throws before the save, or one file cannot be written
+    back. Detection: the snapshot is held in memory, `Restore` runs in `finally` on every path, and each action carries
+    its own result. Containment: the remaining paths are still restored, a failure is kept as a `FAILED` action with the
+    exception type, the artifact records what was and was not restored, and a failed restore is a failed check.
+21. **The artifact writer writes outside the artifacts root, or overwrites an artifact.** A slug or run id resolves to
+    another folder, or a second write of the same case would replace the first artifact. Detection:
+    `LiveCaseArtifacts.Refuse` resolves the full path and requires it below
+    `artifacts/e2e/secpol-live-save/<run-id>`, and the file is opened with `FileMode.CreateNew`. Containment: the write is
+    refused and the path and reason are recorded in `attemptedWrites`; an existing artifact is left untouched and the
+    refusal is a failed check for the artifact only.
+22. **The registry repair touches state it did not cause.** The value differs from the snapshot but was not written by
+    this case, or the containing key no longer exists. Detection: `LiveRegistryState` records the edit it performed or
+    observed, and restores only when the current value matches that edit exactly, so the change is attributed before any
+    write. Containment: an unattributed value is left in place and recorded as not attributable; the action list names
+    what was skipped, and no key is created or deleted to force a restore.
+23. **The registry snapshot reads the wrong view or the wrong data.** The value is read through the 32-bit view, read
+    expanded (`REG_EXPAND_SZ`), or compared by its display text. Detection: `LiveRegistryState` opens
+    `RegistryView.Registry64` explicitly, reads with `DoNotExpandEnvironmentNames`, and keeps the kind next to the data.
+    Containment: a value that cannot be read carries an error instead of an empty value, which ends the case Inconclusive
+    before the save; two values are compared by their canonical bytes and kind, never by formatted text.
+24. **The support self-test touches real state.** The self-test writes the real policy folder, an HKLM value, or a
+    window. Detection: every path it builds is below `E2EConfig.DataRootFor`, the registry cases use only a sandbox key
+    under `HKCU\Software\BWC-E2E`, and it launches no application and asks no Elevated runner. Containment: each case
+    records `secpol.livecase.support.<case>`, the sandbox folder and key are removed at the end, and a failure leaves a
+    failed check instead of a changed machine.
+
 ## Acceptance artifact
 
 Each executed family writes `artifacts/e2e/secpol-live-save/<run-id>/<family>.json`, through a writer that refuses paths
@@ -100,3 +160,9 @@ The standard E2E result artifact also carries each `secpol.live-save.<family>.*`
 
 The artifact is produced only when the authorized Elevated runner executes these tests. An ordinary build, or a
 non-elevated pass, writes no live-save artifact and launches no shipping application.
+
+The shared support writes the same shape of artifact for its own self-test:
+`artifacts/e2e/secpol-live-save/<run-id>/secpol-livecase-support.json`. It records the attempted artifact writes with
+the path rule each one was checked against, the accepted write, the snapshot and restore actions of the sandbox tree,
+the parsed `Registry.pol` records, the registry snapshot and repair result, and the self-test outcome. It is written
+unelevated, under the run data root only, and it launches nothing.
