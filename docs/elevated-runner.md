@@ -219,8 +219,47 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
   setting is already configured locally, or `gpt.ini` is absent, they report Inconclusive before any edit. In `finally`
   they restore the two files and any folder the save created from bytes held in memory, then compare bytes, presence
   and the real GPO tree with the snapshot. Each writes `artifacts/e2e/secpol-live-save/<run-id>/<account|audit>.json`.
-  Firewall, AppLocker, EFS, user rights and security options live saves are not covered. Failure modes:
-  `docs/failure-modes/secpol-live-save.md`.
+  Failure modes: `docs/failure-modes/secpol-live-save.md`.
+- `Secpol/SecpolLiveSaveUserRightsTests.cs`: `SecpolLiveSave_UserRightsFirmwareEnvironmentEffectNeutralSaveAndRestore`
+  adds Administrators to Modify firmware environment values through the real Windows object picker, and saves an
+  override equal to the effective list read just before the edit, so a background refresh changes no right. Failure
+  modes: `docs/failure-modes/secpol-live-save-user-rights.md`.
+- `Secpol/SecpolLiveSaveTemplateTests.cs`: two tests.
+  `SecpolLiveSave_SecurityOptionsRecoveryConsoleTwoStepSaveAndRestore` saves the opposite value of the Security Options
+  Recovery console row and proves that record, then saves the original value again.
+  `SecpolLiveSave_BasicAuditDirectoryServiceAccessEffectNeutralSaveAndRestore` requires all four DS Access subcategories
+  to report the same flags, and saves a Basic Audit override for the Audit directory service access row equal to them.
+  Failure modes: `docs/failure-modes/secpol-live-save-template.md`.
+- `Secpol/SecpolLiveSaveFirewallTests.cs`: `SecpolLiveSave_FirewallInertBlockRuleCreateEditDeleteAndRestore` creates one
+  inert Block rule for a program that never exists, edits its description, and deletes it. It proves each step in the
+  local firewall store through the NetSecurity CIM provider (`MSFT_NetFirewallRule`), and `finally` removes any rule
+  that still carries its name. Failure modes: `docs/failure-modes/secpol-live-save-firewall.md`.
+- `Secpol/SecpolLiveSaveAppLockerTests.cs`: `SecpolLiveSave_AppLockerAllowAllScriptRuleCreateRemoveAndRestore` adds one
+  Allow rule for Everyone with path `*` under Script Rules through the shipping page, then removes it. It proves the
+  write in the machine `Registry.pol` records and the `SrpV2` registry key, and the Application Identity service must
+  stay stopped. Failure modes: `docs/failure-modes/secpol-live-save-applocker.md`.
+- `Secpol/SecpolLiveSavePublicKeyTests.cs`: `SecpolLiveSave_EfsThrowawayRecoveryAgentAddRemoveAndRestore` generates one
+  throwaway File Recovery recovery agent in the test, adds it through the shipping Encrypting File System page, then
+  selects and removes it. No file is encrypted and no certificate store is touched. It proves the machine `Registry.pol`
+  records and the EFS policy registry key. Failure modes: `docs/failure-modes/secpol-live-save-registry-pol.md`.
+- `Secpol/SecpolLiveSaveSoftwareRestrictionTests.cs`: `SecpolLiveSave_SoftwareRestrictionUndefinedPolicyOffersNoWrite`
+  visits the Software Restriction Policies page read only. With no local Software Restriction Policy defined, the page
+  must render its undefined state, every command that would author a policy must stay absent or disabled, and the
+  policy folder must be unchanged. It makes no edit and restores nothing. Failure modes:
+  `docs/failure-modes/secpol-live-save-registry-pol.md`.
+
+The six classes added alongside `SecpolLiveSaveTests` run only through the elevated runner and only when
+`real-save.marker` exists; without it they report Inconclusive and launch nothing. Each ends Inconclusive on any unmet
+gate, restores the policy folder byte for byte from bytes held in memory in `finally` (the read-only case makes no edit
+and restores nothing), proves the restore with its own readers, and writes one JSON artifact under
+`artifacts/e2e/secpol-live-save/<run-id>/` named for its case: `user-rights-firmware-environment`,
+`security-options-recovery-console`, `basic-audit-directory-service-access`, `firewall-inert-block-rule`,
+`applocker-script-rule`, `efs-recovery-agent`, `software-restriction-undefined`.
+
+`Secpol/SecpolLiveCaseSupportTests.cs` is not Elevated: five tests self-test the shared live-case support in the normal
+gate, on folders and keys under the run data root, open no window, launch nothing, and record
+`secpol.livecase.support.<case>`; the one artifact they write is their own write-once probe,
+`artifacts/e2e/secpol-live-save/<run-id>/secpol-livecase-support.json`.
 
 The registry tests (`tests/Bwc.Registry.Tests`) are compiled in the E2E flavor, but `run.js` does not run them. Run
 them yourself from an elevated shell, for example
