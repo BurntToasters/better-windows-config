@@ -213,12 +213,22 @@ public sealed class SecpolElevatedReadOnlyTests
             "Minimum password age",
             "Minimum password length",
         ];
+        string[] pageRows = [
+            "Enforce password history",
+            "Maximum password age",
+            "Minimum password age",
+            "Minimum password length",
+            "Minimum password length audit",
+            "Password must meet complexity requirements",
+            "Relax minimum password length limits",
+            "Store passwords using reversible encryption",
+        ];
         bool pageOpened = run.OpenPasswordPolicy() &&
-            run.WaitForRows(captions, TimeSpan.FromSeconds(10));
+            run.WaitForRows(pageRows, TimeSpan.FromSeconds(10));
         E2EResults.Record(
             "secpol.elevated.password-page",
             pageOpened,
-            $"Password Policy opened={pageOpened}; title='{run.PageTitle}', page status='{run.PageStatus}'.");
+            $"Password Policy opened={pageOpened}; title='{run.PageTitle}', page status='{run.PageStatus}'; rows=[{string.Join(" | ", run.ListRows())}].");
         if (!pageOpened)
         {
             return;
@@ -257,12 +267,18 @@ public sealed class SecpolElevatedReadOnlyTests
             "Account lockout threshold",
             "Reset account lockout counter after",
         ];
+        string[] pageRows = [
+            "Account lockout duration",
+            "Account lockout threshold",
+            "Allow Administrator account lockout",
+            "Reset account lockout counter after",
+        ];
         bool pageOpened = run.OpenLockoutPolicy() &&
-            run.WaitForRows(captions, TimeSpan.FromSeconds(10));
+            run.WaitForRows(pageRows, TimeSpan.FromSeconds(10));
         E2EResults.Record(
             "secpol.elevated.lockout-page",
             pageOpened,
-            $"Account Lockout Policy opened={pageOpened}; title='{run.PageTitle}', page status='{run.PageStatus}'.");
+            $"Account Lockout Policy opened={pageOpened}; title='{run.PageTitle}', page status='{run.PageStatus}'; rows=[{string.Join(" | ", run.ListRows())}].");
         if (!pageOpened)
         {
             return;
