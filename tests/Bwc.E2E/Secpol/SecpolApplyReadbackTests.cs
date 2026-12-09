@@ -371,6 +371,9 @@ public sealed class SecpolApplyReadbackTests
                 "secpol.account.first-definition.lockout-navigation",
                 lockoutPage,
                 $"Security Settings selected={securitySettingsSelected}; Account Policies row found={accountPoliciesRowFound}; child group opened={accountPoliciesOpened}; Account Lockout Policy opened={lockoutPage}; current title='{run.PageTitle}'; rows=[{string.Join(" | ", run.ListRows())}].");
+            // The password pages above wrote the template, so the lockout Cancel checks compare against the bytes
+            // present when the lockout page opened rather than the seed.
+            byte[] lockoutPageBytes = File.ReadAllBytes(templatePath);
             bool administratorLockoutHandled = false;
             bool administratorOverrideWritten = false;
             bool administratorOverrideShouldRemainAbsent = false;
@@ -380,7 +383,7 @@ public sealed class SecpolApplyReadbackTests
                 const string administratorCaption = "Allow Administrator account lockout";
                 string sameValueChoice = nativeFlags.AllowAdministratorLockout.Value ? "True" : "False";
                 string sameValueInf = nativeFlags.AllowAdministratorLockout.Value ? "1" : "0";
-                bool opened = OpenBooleanProperties(run, administratorCaption);
+                bool opened = OpenBooleanProperties(run, administratorCaption, out string openSteps);
                 bool initialUnselected = opened &&
                     run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                     run.DialogValue("SecpolPropertyEffectiveValue") == administratorLockoutExpectedEffective &&
@@ -390,14 +393,15 @@ public sealed class SecpolApplyReadbackTests
                     !run.DialogButtonEnabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
                     !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                string initialState = $"configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}";
                 bool cancelNoWrite = initialUnselected &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
-                    originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
+                    lockoutPageBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
                 E2EResults.Record(
                     "secpol.account.lockout.first-definition-known-effective-is-unselected",
                     initialUnselected && cancelNoWrite,
-                    $"Capability={nativeFlags.AllowAdministratorLockoutSupport}; SAM bit 0x8={sameValueChoice}; configured='No local GPO override'; effective='{administratorLockoutExpectedEffective}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}; Cancel preserved exact template bytes={cancelNoWrite}.");
+                    $"Capability={nativeFlags.AllowAdministratorLockoutSupport}; SAM bit 0x8={sameValueChoice}; open steps=[{openSteps}]; expected effective='{administratorLockoutExpectedEffective}'; dialog before Cancel: {initialState}; initial state matched={initialUnselected}; Cancel preserved exact template bytes={cancelNoWrite}.");
 
                 bool sameValueApplied = cancelNoWrite && OpenBooleanProperties(run, administratorCaption) &&
                     run.SetDialogEnum("SecpolPropertyBooleanChoice", sameValueChoice) &&
@@ -472,7 +476,7 @@ public sealed class SecpolApplyReadbackTests
                 bool cancelNoWrite = deniedAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
-                    originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
+                    lockoutPageBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
                 SecurityTemplateEntry deniedEntry = store.Read()
                     .Get(SecurityTemplateSettingKey.SystemAccess("AllowAdministratorLockout"));
                 administratorLockoutHandled = deniedAndNotEditable && cancelNoWrite &&
@@ -508,7 +512,7 @@ public sealed class SecpolApplyReadbackTests
                 bool cancelNoWrite = unknownAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
-                    originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
+                    lockoutPageBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
                 SecurityTemplateEntry unknownFallbackAdministrator = store.Read()
                     .Get(SecurityTemplateSettingKey.SystemAccess("AllowAdministratorLockout"));
                 administratorLockoutHandled = unknownAndNotEditable && cancelNoWrite &&
@@ -684,12 +688,21 @@ public sealed class SecpolApplyReadbackTests
     }
 
     private static bool OpenBooleanProperties(SecpolRun run, string displayName) =>
-        run.WaitForRowsContaining(displayName, TimeSpan.FromSeconds(8)) &&
-        run.SelectPolicyRow(displayName) && run.ClickProperties() &&
-        run.WaitForDialog("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(8)) &&
-        run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(3)) &&
-        run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-        !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+        OpenBooleanProperties(run, displayName, out _);
+
+    private static bool OpenBooleanProperties(SecpolRun run, string displayName, out string steps)
+    {
+        bool rowsFound = run.WaitForRowsContaining(displayName, TimeSpan.FromSeconds(8));
+        bool rowSelected = rowsFound && run.SelectPolicyRow(displayName);
+        bool propertiesInvoked = rowSelected && run.ClickProperties();
+        bool dialogSeen = propertiesInvoked && run.WaitForDialog("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(8));
+        bool choiceReady = dialogSeen &&
+            run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(3));
+        bool removeVisible = choiceReady && run.DialogControlVisible("SecpolPropertyRemoveOverride");
+        bool removeDisabled = removeVisible && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+        steps = $"rows found={rowsFound}; row selected={rowSelected}; Properties invoked={propertiesInvoked}; dialog seen={dialogSeen}; choice visible and enabled={choiceReady}; Remove override visible={removeVisible}; Remove override disabled={removeDisabled}";
+        return removeDisabled;
+    }
 
     private static bool ContainsAccessDenial(string effective, string status) =>
         effective.Contains("denied", StringComparison.OrdinalIgnoreCase) ||
