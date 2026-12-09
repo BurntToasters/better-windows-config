@@ -58,6 +58,8 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
     private const string RegistryKeyPath = @"SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers";
     private const string DataRootName = "secpol-live-save-srp-readonly";
     private const int NativeSettleSeconds = 30;
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private static readonly string[] WriteCommands =
     [
@@ -79,6 +81,7 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
     private PolFileContent? _policyBefore;
     private SrpRegistrySnapshot? _registryBefore;
     private SecpolRun? _run;
+    private bool _editStarted;
 
     internal UndefinedSoftwareRestrictionLiveCase(E2EConfig config)
     {
@@ -243,6 +246,7 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
 
     private void VisitPage(string shipExecutable)
     {
+        _editStarted = true;
         SecpolRun run = SecpolRun.OpenShipping(shipExecutable, _config.DataRootFor(DataRootName));
         _run = run;
         bool opened = run.OpenSoftwareRestriction();
@@ -342,6 +346,20 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            Evidence.RegistryRestore = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(
             "no restore: the case makes no edit and writes nothing, so it holds no state to put back and repairs nothing.");
         Evidence.RestoreResult = "not-run: the case wrote nothing";
@@ -359,22 +377,37 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
 
     private void ComparePolicyFile()
     {
-        bool bytes = LiveSaveFiles.MatchesSnapshot(_policyFileBefore!, out string bytesDetail);
+        if (_policyFileBefore is null || _policyBefore is null)
+        {
+            Record("read-only.policy-file", false,
+                "The machine policy file baseline (bytes or records) was never read, so it cannot be compared.");
+            return;
+        }
+
+        bool bytes = LiveSaveFiles.MatchesSnapshot(_policyFileBefore, out string bytesDetail);
         PolFileContent now = PolFileReader.Read(PolicyPath);
-        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_policyBefore!, now);
+        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_policyBefore, now);
         bool records = now.Valid && added.Count == 0 && removed.Count == 0;
         Evidence.PolFileRecords.Add("after the case: " + Describe(now));
         Record(
             "read-only.policy-file",
             bytes && records,
             $"The machine policy file must keep its bytes because the case writes nothing. Before " +
-            $"{LiveSaveFiles.Describe(_policyFileBefore!)}; now {bytesDetail}. Records: {_policyBefore!.Records.Count} " +
+            $"{LiveSaveFiles.Describe(_policyFileBefore)}; now {bytesDetail}. Records: {_policyBefore.Records.Count} " +
             $"before, {now.Records.Count} now; added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}].");
     }
 
     private void CompareRegistry()
     {
-        SrpRegistrySnapshot before = _registryBefore!;
+        if (_registryBefore is null)
+        {
+            Evidence.RegistryRestore = "FAILED: the registry baseline was never captured";
+            Record("read-only.registry", false,
+                $"The '{RegistryKeyPath}' baseline was never captured, so it cannot be compared.");
+            return;
+        }
+
+        SrpRegistrySnapshot before = _registryBefore;
         SrpRegistrySnapshot now = WaitForRegistry(before.Digest, NativeSettleTimeout);
         bool same = now.Readable && string.Equals(now.Digest, before.Digest, StringComparison.Ordinal);
         Evidence.RegistryActions.Add($"after the case: {now.Describe}; matches the snapshot={same}");
@@ -405,8 +438,14 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
 
     private void CompareTree()
     {
+        if (_treeBefore is null)
+        {
+            Record("read-only.tree", false, "The policy folder baseline was never captured, so it cannot be compared.");
+            return;
+        }
+
         LiveGpoTreeSnapshot now = LiveGpoTreeSnapshot.Capture(PolicyRoot);
-        IReadOnlyList<string> differences = _treeBefore!.CompareWith(now);
+        IReadOnlyList<string> differences = _treeBefore.CompareWith(now);
         Evidence.GpoTreeActions.Add($"after the case: digest {now.Digest}, {differences.Count} difference(s)");
         Evidence.GpoDifferences.AddRange(differences);
         Record(
@@ -421,6 +460,7 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record("gpo-tree", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 

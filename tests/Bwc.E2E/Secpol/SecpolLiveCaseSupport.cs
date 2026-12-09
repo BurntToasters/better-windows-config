@@ -289,10 +289,19 @@ internal sealed class LiveGpoTreeSnapshot
     /// <summary>
     /// Puts the tree back from the bytes in memory: writes each snapshotted file, deletes each file the snapshot did not
     /// have, recreates a folder the snapshot had, and removes a folder it did not have only when that folder is empty.
-    /// Returns one action per path; a failure is an action, never a throw.
+    /// Returns one action per path; a failure is an action, never a throw. An incomplete snapshot is never restored: a file
+    /// the walk could not read is absent from it, so restoring would delete that file. It writes and deletes nothing and
+    /// returns one FAILED action that lists the problems (docs/failure-modes/secpol-live-save.md, case 25).
     /// </summary>
     internal IReadOnlyList<string> Restore()
     {
+        if (!Complete)
+        {
+            string listed = string.Join("; ", _problems.Take(3));
+            string more = _problems.Count > 3 ? $"; and {_problems.Count - 3} more" : string.Empty;
+            return [$"restore refused: FAILED, the snapshot is incomplete, so nothing was written or deleted ({listed}{more})"];
+        }
+
         var actions = new List<string>();
         LiveGpoTreeSnapshot current = Capture(Root);
 

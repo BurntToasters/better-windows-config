@@ -107,8 +107,8 @@ The cases below cover the support itself, not the families that use it.
     folder cannot be listed, or the root does not exist. Detection: every entry is read with read, write and delete
     sharing, and every unreadable entry, every reparse point and every failed listing is kept in the snapshot as a
     problem; the case requires the snapshot to be complete before the save. Containment: an incomplete snapshot ends the
-    case Inconclusive before any edit, with the problems listed in the artifact, so no restore is attempted from a
-    snapshot that is known to be partial.
+    case Inconclusive before any edit, with the problems listed in the artifact, and the case does not restore from that
+    snapshot (case 25); `Restore` itself refuses an incomplete snapshot, so a partial snapshot never deletes a file.
 18. **The PReg reader misreads a record.** The header is not `PReg` version 1, a name is not null-terminated, a declared
     size runs past the end of the file, the closing `]` is missing, or trailing bytes follow the last record. Detection:
     `PolFileReader` checks the header, both name terminators, the declared size against the bytes that remain, the
@@ -146,6 +146,18 @@ The cases below cover the support itself, not the families that use it.
     under `HKCU\Software\BWC-E2E`, and it launches no application and asks no Elevated runner. Containment: each case
     records `secpol.livecase.support.<case>`, the sandbox folder and key are removed at the end, and a failure leaves a
     failed check instead of a changed machine.
+25. **A restore runs from a partial snapshot or when the case never edited anything.** A file that was unreadable
+    during the capture (locked by the policy service, say) becomes readable at restore time and is deleted because the
+    snapshot does not list it, or a case that stopped at a precondition runs product-side removal, registry repair and
+    native comparisons for an edit it never made, which can turn an Inconclusive case into a failed one or throw on a
+    baseline that was never taken. Detection: `LiveGpoTreeSnapshot.Restore` checks `Complete` first, and each case sets
+    `_editStarted` immediately before it first launches the shipping application, so the flag proves an edit may have
+    happened. Containment: an incomplete snapshot makes `Restore` write and delete nothing and return one action that
+    says it refused and FAILED, which fails a case that reaches it; a case whose `_editStarted` is false records
+    `not-run: the case stopped before the shipping application was launched, so nothing was edited` for the restore
+    actions and result, runs no byte restore, product-side removal, registry repair or native comparison, and records
+    no failed check; when the snapshot was complete it may only reread the tree and note the result. When
+    `_editStarted` is true, a missing baseline is a failed check that names it, never an exception out of `finally`.
 
 ## Acceptance artifact
 

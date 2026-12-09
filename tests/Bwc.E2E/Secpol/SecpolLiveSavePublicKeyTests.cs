@@ -82,6 +82,8 @@ internal sealed class EfsRecoveryAgentLiveCase
     private const uint BinaryType = 3;
     private const uint StringType = 1;
     private const int NativeSettleSeconds = 30;
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private static readonly byte[] CertificateHeader = [0x20, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
     private static readonly byte[] AggregateHeader = [0x01, 0x00, 0x01, 0x00];
@@ -109,6 +111,7 @@ internal sealed class EfsRecoveryAgentLiveCase
     private bool _applyInvoked;
     private bool _agentRemoved;
     private bool _registryRepairAttempted;
+    private bool _editStarted;
 
     internal EfsRecoveryAgentLiveCase(E2EConfig config)
     {
@@ -351,6 +354,7 @@ internal sealed class EfsRecoveryAgentLiveCase
 
     private void DriveApplication()
     {
+        _editStarted = true;
         SecpolRun run = SecpolRun.OpenShipping(_shipExecutable!, _config.DataRootFor(DataRootName));
         _run = run;
         using var dialogs = new SystemFileDialogDriver(run.Session);
@@ -790,6 +794,20 @@ internal sealed class EfsRecoveryAgentLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            Evidence.RegistryRestore = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(
             "product-side removal: " +
             (_agentRemoved
@@ -890,20 +908,38 @@ internal sealed class EfsRecoveryAgentLiveCase
 
     private void CompareRecordsAfterRestore()
     {
+        if (_policyBefore is null)
+        {
+            Record("restore.pol-records", false,
+                "The machine policy file baseline was never read, so the records after the restore cannot be compared.");
+            return;
+        }
+
         PolFileContent after = PolFileReader.Read(PolicyPath);
-        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_policyBefore!, after);
+        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_policyBefore, after);
         bool same = after.Valid && added.Count == 0 && removed.Count == 0;
         Evidence.PolFileRecords.Add("after the restore: " + Describe(after));
         Record(
             "restore.pol-records",
             same,
-            $"The policy file after the restore: {_policyBefore!.Records.Count} record(s) in the snapshot, " +
+            $"The policy file after the restore: {_policyBefore.Records.Count} record(s) in the snapshot, " +
             $"{after.Records.Count} now; added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}].");
     }
 
     private bool SettleRegistry(string checkId, string when, bool repair)
     {
-        EfsPolicyRegistrySnapshot before = _registryBefore!;
+        if (_registryBefore is null)
+        {
+            if (repair)
+            {
+                Evidence.RegistryRestore = "FAILED: the registry baseline was never captured";
+            }
+
+            Record(checkId, false, $"The '{EfsRegistryKey}' baseline was never captured, so it cannot be compared.");
+            return false;
+        }
+
+        EfsPolicyRegistrySnapshot before = _registryBefore;
         EfsPolicyRegistrySnapshot settled = WaitForRegistry(before.Digest, NativeSettleTimeout);
         bool same = settled.Readable && string.Equals(settled.Digest, before.Digest, StringComparison.Ordinal);
         if (!same && repair && !_registryRepairAttempted && settled.HoldsThumbprint(_thumbprint))
@@ -940,7 +976,15 @@ internal sealed class EfsRecoveryAgentLiveCase
 
     private void CompareAggregateValue()
     {
-        LiveRegistrySnapshot before = _aggregateBefore!;
+        if (_aggregateBefore is null)
+        {
+            Evidence.RegistryRestore += "; aggregate value: FAILED: the baseline was never captured";
+            Record("restore.aggregate-value", false,
+                $"The '{_aggregateValue.DisplayPath}' baseline was never captured, so it cannot be compared.");
+            return;
+        }
+
+        LiveRegistrySnapshot before = _aggregateBefore;
         IReadOnlyList<string> actions = _aggregateValue.Restore();
         Evidence.RegistryActions.AddRange(actions.Select(action => "aggregate value " + action));
         LiveRegistrySnapshot settled = WaitForAggregateValue(before, TimeSpan.FromSeconds(5));
@@ -983,6 +1027,7 @@ internal sealed class EfsRecoveryAgentLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record("gpo-tree", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 

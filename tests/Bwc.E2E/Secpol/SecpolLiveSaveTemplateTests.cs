@@ -70,6 +70,8 @@ internal abstract class TemplateLiveCase
     private const string SecurityExtensionGuid = "{827D319E-6EAC-11D2-A4EA-00C04F79F83A}";
     private const string UnicodeSection = "Unicode";
     private const string VersionSection = "Version";
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private readonly int _checkStart;
     private LiveGpoTreeSnapshot? _treeBefore;
@@ -77,6 +79,7 @@ internal abstract class TemplateLiveCase
     private GpoGuard.Snapshot? _gpoBefore;
     private IReadOnlyList<IniEntry> _entriesBefore = [];
     private SecpolRun? _run;
+    private bool _editStarted;
 
     protected TemplateLiveCase(E2EConfig config, string slug, string prefix, string dataRootName)
     {
@@ -172,6 +175,7 @@ internal abstract class TemplateLiveCase
 
     protected SecpolRun OpenApplication(string shipExecutable)
     {
+        _editStarted = true;
         _run = SecpolRun.OpenShipping(shipExecutable, Config.DataRootFor(DataRootName));
         return _run;
     }
@@ -456,6 +460,20 @@ internal abstract class TemplateLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            Evidence.RegistryRestore = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(RestoreIntroduction);
         IReadOnlyList<string> actions = _treeBefore.Restore();
         Evidence.GpoTreeActions.AddRange(actions);
@@ -480,6 +498,7 @@ internal abstract class TemplateLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record("gpo-tree", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 
@@ -634,6 +653,8 @@ internal sealed class SecurityOptionsRecoveryConsoleLiveCase : TemplateLiveCase
             Evidence.RegistryActions.Add(
                 "native compare: no readable snapshot of a present key was taken, so there is nothing to compare.");
             Evidence.RegistryRestore = "not-run: no readable snapshot";
+            Record("restore.native", false,
+                "The registry baseline was never read as a present key, so the value after the restore cannot be compared.");
             return;
         }
 
@@ -983,6 +1004,8 @@ internal sealed class BasicAuditDirectoryServiceAccessLiveCase : TemplateLiveCas
     {
         if (!_flagsKnown)
         {
+            Record("restore.native", false,
+                "The DS Access audit flag baseline was never read, so the flags after the restore cannot be compared.");
             return;
         }
 

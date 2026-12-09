@@ -59,9 +59,11 @@ gate passed. Out of scope: every other user right, every other family, and any w
    owned through the properties sheet, and its handle must be re-observed and matched immediately before any message is
    sent. Containment: no message is sent, and the case fails with the window classes, titles, and owner chain.
 10. **The picker has no single name box, or the typed name does not read back.** Different Windows builds can reshape
-    the picker, and a message can be dropped. Detection: exactly one visible, enabled `Edit` descendant must exist;
+    the picker, and a message can be dropped. Detection: exactly one visible, enabled `Edit` or `RichEdit*` descendant must exist (the Windows picker's name box is a
+    `RichEdit20W` control, so accepting only `Edit` finds none);
     `WM_SETTEXT` is followed by `WM_GETTEXT` and the text must equal `Administrators`. Containment: nothing is clicked
-    and the case fails with the control ids and classes it saw, so a wrong edit is never typed into.
+    and the case fails with the control ids and classes it saw, zero or more than one candidate included, so a wrong
+    edit is never typed into.
 11. **Confirm does not close the picker, or resolves another principal.** The picker can reject the name, keep a
     message box, or resolve a different SID. Detection: `BM_CLICK` goes to the validated `IDOK` button only, the
     picker window must disappear, the staged row `SecpolUserRightsPrincipal_S_1_5_32_544` must appear, and the list

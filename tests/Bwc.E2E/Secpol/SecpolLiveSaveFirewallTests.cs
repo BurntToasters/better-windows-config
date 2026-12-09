@@ -64,6 +64,8 @@ internal sealed class FirewallInertBlockRuleLiveCase
     private const string CreatedStatus = "Created and verified";
     private const string AppliedStatus = "Applied and verified";
     private const string BlockAction = "Block";
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
     private const int NativeSettleSeconds = 30;
     private const int RepairSettleSeconds = 5;
     private const uint InboundDirection = 1;
@@ -84,6 +86,7 @@ internal sealed class FirewallInertBlockRuleLiveCase
     private SecpolRun? _run;
     private bool _createAttempted;
     private bool _deleteConfirmed;
+    private bool _editStarted;
 
     internal FirewallInertBlockRuleLiveCase(E2EConfig config)
     {
@@ -265,6 +268,7 @@ internal sealed class FirewallInertBlockRuleLiveCase
 
     private bool DriveApplication(string shipExecutable)
     {
+        _editStarted = true;
         SecpolRun run = SecpolRun.OpenShipping(shipExecutable, _config.DataRootFor("secpol-live-save-firewall"));
         _run = run;
         bool children = run.OpenFirewallChildren();
@@ -557,6 +561,19 @@ internal sealed class FirewallInertBlockRuleLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(
             "product-side removal: " +
             (_deleteConfirmed
@@ -617,6 +634,7 @@ internal sealed class FirewallInertBlockRuleLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record(checkId, false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 
@@ -637,6 +655,8 @@ internal sealed class FirewallInertBlockRuleLiveCase
         if (_storeBefore is null)
         {
             Evidence.Sandbox.Add("native compare: no readable baseline was taken, so there is nothing to compare.");
+            Record("restore.native", false,
+                "The local firewall store baseline was never taken, so the store after the restore cannot be compared.");
             return;
         }
 

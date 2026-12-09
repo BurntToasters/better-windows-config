@@ -61,6 +61,8 @@ internal sealed class UserRightsLiveCase
     private const string StatusControl = "SecpolUserRightsStatus";
     private const string AppliedStatus = "Applied and verified";
     private const int NativeSettleSeconds = 30;
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(15);
@@ -75,6 +77,7 @@ internal sealed class UserRightsLiveCase
     private IReadOnlyList<IniEntry> _entriesBefore = [];
     private SecpolRun? _run;
     private bool _applyInvoked;
+    private bool _editStarted;
 
     internal UserRightsLiveCase(E2EConfig config)
     {
@@ -248,6 +251,7 @@ internal sealed class UserRightsLiveCase
 
     private void DriveApplication(string shipExecutable)
     {
+        _editStarted = true;
         _run = SecpolRun.OpenShipping(shipExecutable, _config.DataRootFor("secpol-live-save-user-rights"));
         bool page = _run.OpenUserRightsAssignment() && _run.WaitForRowsContaining(RowCaption, DialogTimeout);
         bool selected = page && SelectRow(_run, RowCaption);
@@ -489,6 +493,19 @@ internal sealed class UserRightsLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(
             "product-side removal: this case stages one addition and no removal, so the restore starts with the byte restore.");
         IReadOnlyList<string> actions = _treeBefore.Restore();
@@ -514,6 +531,7 @@ internal sealed class UserRightsLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record("gpo-tree", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 
@@ -534,6 +552,7 @@ internal sealed class UserRightsLiveCase
     {
         if (_nativeBefore is null)
         {
+            Record("restore.native", false, $"The effective {PrivilegeName} baseline was never read, so it cannot be compared.");
             return;
         }
 
@@ -981,7 +1000,9 @@ internal static class UserRightsPicker
         var described = new List<string>();
         _ = PermissionsNative.EnumChildWindows(dialog, (child, _) =>
         {
-            if (!string.Equals(PermissionsNative.ClassOf(child), "Edit", StringComparison.Ordinal))
+            string className = PermissionsNative.ClassOf(child);
+            if (!string.Equals(className, "Edit", StringComparison.Ordinal) &&
+                !className.StartsWith("RichEdit", StringComparison.Ordinal))
             {
                 return true;
             }
@@ -989,7 +1010,8 @@ internal static class UserRightsPicker
             bool visible = PermissionsNative.IsWindowVisible(child);
             bool enabled = PermissionsNative.IsWindowEnabled(child);
             described.Add(
-                $"id={PermissionsNative.GetDlgCtrlID(child)} visible={visible} enabled={enabled} text='{ReadText(child)}'");
+                $"id={PermissionsNative.GetDlgCtrlID(child)} class={className} visible={visible} enabled={enabled} " +
+                $"text='{ReadText(child)}'");
             if (visible && enabled)
             {
                 usable.Add(child);

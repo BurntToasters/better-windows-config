@@ -11,7 +11,7 @@ namespace Bwc.E2E.Secpol;
 /// Self test of the shared live-case support, on folders and keys it builds under the run data root. No real policy folder
 /// is named, no HKLM value is written, no window is opened, and nothing is launched. Each case records
 /// <c>secpol.livecase.support.&lt;case&gt;</c>. Failure modes: docs/failure-modes/secpol-live-save.md, section
-/// "Shared support", cases 16 to 24.
+/// "Shared support", cases 16 to 25.
 /// </summary>
 [TestClass]
 public sealed class SecpolLiveCaseSupportTests
@@ -151,6 +151,57 @@ public sealed class SecpolLiveCaseSupportTests
         }
 
         AssertNoFailures(checkStart, "folder snapshot");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("Harness")]
+    public void SecpolLiveCaseSupport_IncompleteSnapshotRefusesToRestore()
+    {
+        int checkStart = E2EResults.CheckCount;
+        string scope = Path.Combine(
+            GuiGate.Config.DataRootFor(Scope),
+            "partial-" + Guid.NewGuid().ToString("N")[..8]);
+        string root = Path.Combine(scope, "store");
+        string lockedFile = Path.Combine(root, "locked.bin");
+        byte[] lockedBytes = [9, 8, 7, 6, 5];
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllBytes(lockedFile, lockedBytes);
+
+            LiveGpoTreeSnapshot partial;
+            using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                partial = LiveGpoTreeSnapshot.Capture(root);
+            }
+
+            E2EResults.Record(
+                Prefix + "partial.snapshot-incomplete",
+                !partial.Complete && partial.Problems.Count > 0 && partial.Find("locked.bin") is null,
+                $"{partial.Describe}; problems=[{string.Join("; ", partial.Problems)}].");
+
+            IReadOnlyList<string> actions = partial.Restore();
+            E2EResults.Record(
+                Prefix + "partial.restore-refused",
+                actions.Count == 1 &&
+                    actions[0].Contains("refused", StringComparison.Ordinal) &&
+                    actions[0].Contains("FAILED", StringComparison.Ordinal),
+                $"{actions.Count} actions: {string.Join("; ", actions)}.");
+
+            bool kept = File.Exists(lockedFile) && File.ReadAllBytes(lockedFile).SequenceEqual(lockedBytes);
+            E2EResults.Record(
+                Prefix + "partial.file-kept",
+                kept,
+                $"the file the snapshot could not read still exists with its original bytes={kept}; a partial snapshot " +
+                "deletes nothing.");
+        }
+        finally
+        {
+            RemoveSandboxFolder(scope, Prefix + "partial.cleanup");
+        }
+
+        AssertNoFailures(checkStart, "incomplete snapshot");
     }
 
     [TestMethod]

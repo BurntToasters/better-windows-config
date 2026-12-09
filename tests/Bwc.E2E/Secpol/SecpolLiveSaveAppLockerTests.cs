@@ -73,6 +73,8 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private const string RecordKeyPrefix = @"Software\Policies\Microsoft\Windows\SrpV2";
     private const string ScriptCollection = "Script";
     private const int NativeSettleSeconds = 30;
+    private const string NotRunReason =
+        "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(30);
@@ -95,6 +97,7 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private bool _applyInvoked;
     private bool _removeConfirmed;
     private bool _registryRepairAttempted;
+    private bool _editStarted;
 
     internal AppLockerAllowAllScriptRuleLiveCase(E2EConfig config)
     {
@@ -278,6 +281,7 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
 
     private void DriveApplication()
     {
+        _editStarted = true;
         SecpolRun run = SecpolRun.OpenShipping(_shipExecutable!, _config.DataRootFor("secpol-live-save-applocker"));
         _run = run;
         bool opened = run.OpenAppLockerCollection(ScriptRulesRow);
@@ -668,6 +672,20 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
             return;
         }
 
+        if (!_editStarted)
+        {
+            Evidence.RestoreActions.Add(NotRunReason);
+            Evidence.RestoreResult = NotRunReason;
+            Evidence.RegistryRestore = NotRunReason;
+            if (_treeBefore.Complete)
+            {
+                _ = _treeBefore.MatchesSnapshot(out string unchangedDetail);
+                E2EResults.Note(Prefix + "restore.not-run", $"{NotRunReason}. Read-only reread: {unchangedDetail}");
+            }
+
+            return;
+        }
+
         Evidence.RestoreActions.Add(
             "product-side removal: " +
             (_removeConfirmed
@@ -772,20 +790,38 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
 
     private void CompareRecordsAfterRestore()
     {
+        if (_polBefore is null)
+        {
+            Record("restore.pol-records", false,
+                "The machine policy file baseline was never read, so the records after the restore cannot be compared.");
+            return;
+        }
+
         PolFileContent after = PolFileReader.Read(PolPath);
-        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_polBefore!, after);
+        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_polBefore, after);
         bool same = after.Valid && added.Count == 0 && removed.Count == 0;
         Evidence.PolFileRecords.Add("after the restore: " + Describe(after));
         Record(
             "restore.pol-records",
             same,
-            $"PolFileReader on '{PolPath}' after the restore: {_polBefore!.Records.Count} record(s) in the snapshot, " +
+            $"PolFileReader on '{PolPath}' after the restore: {_polBefore.Records.Count} record(s) in the snapshot, " +
             $"{after.Records.Count} now; added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}].");
     }
 
     private bool SettleRegistry(string checkId, string when, bool repair)
     {
-        AppLockerRegistrySnapshot settled = WaitForRegistry(_registryBefore!.Digest, NativeSettleTimeout);
+        if (_registryBefore is null)
+        {
+            if (repair)
+            {
+                Evidence.RegistryRestore = "FAILED: the registry baseline was never captured";
+            }
+
+            Record(checkId, false, $"The '{RegistryKeyPath}' baseline was never captured, so it cannot be compared.");
+            return false;
+        }
+
+        AppLockerRegistrySnapshot settled = WaitForRegistry(_registryBefore.Digest, NativeSettleTimeout);
         bool same = string.Equals(settled.Digest, _registryBefore.Digest, StringComparison.Ordinal);
         if (!same && repair && !_registryRepairAttempted &&
             settled.Values.Any(value => value.Text.Contains(RuleName, StringComparison.Ordinal)))
@@ -822,13 +858,20 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
 
     private void CompareServiceAfterRestore()
     {
+        if (_serviceBefore is null)
+        {
+            Record("restore.service", false,
+                "The Application Identity service baseline was never captured, so it cannot be compared.");
+            return;
+        }
+
         ApplicationIdentityState after = ApplicationIdentityServiceState.Capture();
         bool same = SameServiceState(after);
         Evidence.Sandbox.Add("service after the restore: " + after.Describe);
         Record(
             "restore.service",
             same,
-            $"The Application Identity service must still be {_serviceBefore!.StateName}. Before " +
+            $"The Application Identity service must still be {_serviceBefore.StateName}. Before " +
             $"{_serviceBefore.Describe}; after the restore {after.Describe}; unchanged={same}. The case never starts " +
             "or stops a service.");
     }
@@ -837,6 +880,7 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     {
         if (_gpoBefore is null)
         {
+            Record("gpo-tree", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
             return;
         }
 
