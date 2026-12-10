@@ -990,6 +990,8 @@ internal static class UserRightsPicker
     private const uint WmSetText = 0x000C;
     private const uint WmGetText = 0x000D;
     private const uint BmClick = 0x00F5;
+    private const int GwlStyle = -16;
+    private const long EsReadOnly = 0x0800;
     private const int OkControlId = 1;
     private const int TextCapacity = 256;
     private const string DialogClass = "#32770";
@@ -1094,21 +1096,24 @@ internal static class UserRightsPicker
     {
         var usable = new List<nint>();
         var described = new List<string>();
+        var classes = new SortedSet<string>(StringComparer.Ordinal);
         _ = PermissionsNative.EnumChildWindows(dialog, (child, _) =>
         {
             string className = PermissionsNative.ClassOf(child);
-            if (!string.Equals(className, "Edit", StringComparison.Ordinal) &&
-                !className.StartsWith("RichEdit", StringComparison.Ordinal))
+            classes.Add(className);
+            if (!string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase) &&
+                !className.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
 
             bool visible = PermissionsNative.IsWindowVisible(child);
             bool enabled = PermissionsNative.IsWindowEnabled(child);
+            bool readOnly = (GetWindowLongPtrW(child, GwlStyle).ToInt64() & EsReadOnly) != 0;
             described.Add(
                 $"id={PermissionsNative.GetDlgCtrlID(child)} class={className} visible={visible} enabled={enabled} " +
-                $"text='{ReadText(child)}'");
-            if (visible && enabled)
+                $"readOnly={readOnly} text='{ReadText(child)}'");
+            if (visible && enabled && !readOnly)
             {
                 usable.Add(child);
             }
@@ -1118,7 +1123,8 @@ internal static class UserRightsPicker
 
         detail = usable.Count == 1
             ? $"One usable name box was found in the picker (control id {PermissionsNative.GetDlgCtrlID(usable[0])})."
-            : $"The picker exposed {usable.Count} usable name box(es), so no text was typed; edits=[{string.Join("; ", described)}].";
+            : $"The picker exposed {usable.Count} usable name box(es), so no text was typed; edits=[{string.Join("; ", described)}]; " +
+              $"child classes=[{string.Join(", ", classes)}].";
         return usable.Count == 1 ? usable[0] : 0;
     }
 
@@ -1140,6 +1146,12 @@ internal static class UserRightsPicker
         }, 0);
         return found;
     }
+
+#pragma warning disable SYSLIB1054 // This one style read does not justify LibraryImport plumbing.
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", ExactSpelling = true)]
+    private static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int index);
+#pragma warning restore SYSLIB1054
 
     private static bool WriteText(nint window, string text)
     {

@@ -59,9 +59,10 @@ gate passed. Out of scope: every other user right, every other family, and any w
    owned through the properties sheet, and its handle must be re-observed and matched immediately before any message is
    sent. Containment: no message is sent, and the case fails with the window classes, titles, and owner chain.
 10. **The picker has no single name box, or the typed name does not read back.** Different Windows builds can reshape
-    the picker, and a message can be dropped. Detection: exactly one visible, enabled `Edit` or `RichEdit*` descendant must exist (the Windows picker's name box is a
-    `RichEdit20W` control, so accepting only `Edit` finds none);
-    `WM_SETTEXT` is followed by `WM_GETTEXT` and the text must equal `Administrators`. Containment: nothing is clicked
+    the picker, and a message can be dropped. Detection: exactly one visible, enabled, writable `Edit` or `RichEdit*`
+    descendant must exist (see cases 30 and 31 for what counts as writable and for the class match);
+    `WM_SETTEXT` is followed by `WM_GETTEXT` and the text must equal `Administrators`. Both messages are understood by
+    `Edit` and `RichEdit` controls alike, so one typing path serves either class. Containment: nothing is clicked
     and the case fails with the control ids and classes it saw, zero or more than one candidate included, so a wrong
     edit is never typed into.
 11. **Confirm does not close the picker, or resolves another principal.** The picker can reject the name, keep a
@@ -159,6 +160,19 @@ gate passed. Out of scope: every other user right, every other family, and any w
     check and the evidence problems carry the first six lines of the stack trace, joined on one line. Containment:
     the frames are only added to the notes; they change no outcome, and the restore and the artifact still run in
     `finally`.
+30. **A read-only Edit box in the picker is taken for the name box.** The real `Select Users or Groups` dialog holds
+    `Select this object type:` and `From this location:` as read-only `Edit` controls (the second one shows the computer
+    name), so counting every visible, enabled `Edit` found two usable boxes and the case correctly typed nothing.
+    Detection: a candidate is usable only when it is visible, enabled, and its window style, read with
+    `GetWindowLongPtrW(GWL_STYLE)`, does not carry `ES_READONLY` (0x0800). Containment: a read-only box is listed in the
+    notes and never typed into.
+31. **The name box is a RichEdit and is not considered, or the match is case sensitive.** The `Enter the object names
+    to select` box is a multi-line RichEdit control whose class name can be upper case (for example `RICHEDIT50W`), so an
+    ordinal, case sensitive `RichEdit` prefix test skipped it and left no usable box. Detection: a descendant is a
+    candidate when its class is `Edit` or starts with `RichEdit`, compared ordinally ignoring case. Exactly one
+    writable candidate must remain; zero or several mean no text is typed. Containment: the failure notes list every
+    candidate with its id, class, visible, enabled, read-only, and text, so a future change of the dialog can be
+    diagnosed from the artifact alone.
 
 ## Acceptance artifact
 
