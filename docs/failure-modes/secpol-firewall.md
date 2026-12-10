@@ -258,6 +258,19 @@ read-only check must avoid.
   the comparison has produced its answer, a formatting problem is caught and replaced by a fixed
   `detail-unavailable` marker for that field, the status, the operations, and the refreshed snapshot are
   unchanged, and the UI helper catches its own logging failure like F78.
+- **F83. A rule with Any address, port, or service filters fails its own reread.** The NetSecurity filter
+  classes report the Any state as a property that is present on the filter instance with a NULL value (flags
+  `Property, NotModified, NullValue`); PowerShell only displays it as `Any`. The firewall read mapped a NULL
+  `LocalAddress`, `RemoteAddress`, `LocalPort`, `RemotePort`, or `ServiceName` to an unknown entry, so the
+  wizard's expected `Any` could never match and a correct inert block rule ended in `ReadbackMismatch`. The
+  firewall read now maps one of those five properties, present on the filter instance with a NULL value, to
+  the configured `Any` (a one element list for the four list fields, the text `Any` for the service), which
+  is the value the wizard drafts and compares. A non-null value is read unchanged. A property that is absent
+  from the instance, or whose value has the wrong type, still reads as unknown or failed exactly as before.
+  Detection: the create reread compares the drafted `Any` with the observed configured `Any`. Containment:
+  only the firewall family and only these five fields change; the program, package, protocol, icmp-type,
+  interface, and security filter fields keep their null handling, and connection security rules, which share
+  the read helpers, keep theirs.
 
 ## Rule authoring acceptance cases written before implementation
 

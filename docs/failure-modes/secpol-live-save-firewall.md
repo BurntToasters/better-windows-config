@@ -157,6 +157,14 @@ write other than the one rule named above.
     description), so a still failing run is diagnosed from `%LOCALAPPDATA%\BetterWindowsConfig\secpol\logs` without
     another guess. Containment: the log never changes the apply result, and an equivalent native shape is accepted
     only where it is the same native state; a value that differs in effect still fails the create.
+26. **Finish still reports a readback mismatch on the address, port, and service fields.** The run 3 log line was
+    `firewall-readback-mismatch fields=5; local-ports expected=list[1](Any) observed=Unknown/Unknown; remote-ports
+    expected=list[1](Any) observed=Unknown/Unknown; local-addresses expected=list[1](Any) observed=Unknown/Unknown;
+    remote-addresses expected=list[1](Any) observed=Unknown/Unknown; service expected=string(Any) observed=Unknown/Unknown`.
+    The native filters report Any as a present property with a NULL value, which the read treated as unknown (F83 in
+    `secpol-firewall.md`). Detection: the same mismatch line on a rule the case just wrote, listing only those five
+    tokens. Containment: only a present NULL value in those five firewall filter fields reads as `Any`; an absent
+    property, a wrong type, or a different value still fails the create, and the case still deletes the rule it made.
 
 ## Acceptance artifact
 

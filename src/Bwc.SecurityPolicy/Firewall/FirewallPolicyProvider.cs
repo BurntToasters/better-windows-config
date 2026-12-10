@@ -1102,6 +1102,11 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
         AddAssociatedFilterField(prefix, entries, security, "firewall.filter.security", "OverrideBlockRules", "override-block-rules", SecurityPolicyValueKind.Boolean);
     }
 
+    private const string AnyFilterValue = "Any";
+
+    private static readonly ImmutableHashSet<string> NullMeansAnyFilterProperties = ImmutableHashSet.Create(
+        StringComparer.OrdinalIgnoreCase, "LocalAddress", "RemoteAddress", "LocalPort", "RemotePort", "ServiceName");
+
     private void AddAssociatedFilterField(
         string prefix,
         ImmutableArray<SecurityPolicyEntryReadOutcome>.Builder entries,
@@ -1128,6 +1133,27 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
         }
 
         CimInstance filter = filters.Instances[0];
+        if (Family == SecurityPolicyFamily.Firewall && NullMeansAnyFilterProperties.Contains(propertyName) &&
+            kind is SecurityPolicyValueKind.String or SecurityPolicyValueKind.StringList &&
+            GetCimValue(filter, propertyName) is null &&
+            filter.CimInstanceProperties.Any(property => string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase)))
+        {
+            // The property exists and is NULL, which is how the native filter reports Any.
+            // A missing property or a wrong type stays as before.
+            entries.Add(kind == SecurityPolicyValueKind.String
+                ? ReadOutcome(
+                    entryId,
+                    kind,
+                    new SecurityPolicyStringConstraint(0, 32768),
+                    SecurityPolicyConfiguredValue.Configured(new SecurityPolicyStringValue(AnyFilterValue)))
+                : ReadOutcome(
+                    entryId,
+                    kind,
+                    new SecurityPolicyStringListConstraint(0, 256),
+                    SecurityPolicyConfiguredValue.Configured(new SecurityPolicyStringListValue([AnyFilterValue]))));
+            return;
+        }
+
         switch (kind)
         {
             case SecurityPolicyValueKind.String:
