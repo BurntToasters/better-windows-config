@@ -162,6 +162,25 @@ family.
 23. **The case runs in an ordinary build or in an unelevated shell.** Detection: each test method starts with
     `E2EGuards.RequireE2EOnlyFlavor`, and the first gate requires an elevated token. Containment: an unelevated test run
     is Inconclusive and writes no live artifact; an ordinary build never compiles the cases into a ship suite.
+24. **The Audit Policy row is not listed yet when the case looks for it.** The page title changes before the list is
+    filled, because the rows come from the live audit query, so a lookup right after the page opens can find an empty
+    list and read it as a missing row. Detection: the Basic Audit case waits up to 20 seconds for a list row containing
+    `Audit directory service access` before it selects anything, and the check note records whether the row was listed.
+    Containment: a row that never appears fails `app.sheet-open` before any write, with the listed flag false; the case
+    never selects by position and never writes another way.
+25. **The row is listed but the selection does not take.** The row exists as a list item, but the selection pattern is
+    missing, the click lands while the list is still rebinding, or the Properties command does not enable. Detection:
+    the case repeats the exact name match and the selection for up to 8 seconds and requires the Properties command to
+    enable, and the note records the selected flag apart from the listed flag. Containment: a selection that never takes
+    fails `app.sheet-open` before any write.
+26. **The audit editor does not open after the selection.** Properties is invoked but the enum editor never appears.
+    Detection: a bounded wait for the `SecpolPropertyEnumValue` control, with the sheet status in the note. Containment:
+    the case fails before any write, and the sheet is cancelled when it is partly open.
+27. **A different row is selected.** A prefix or partial match could pick another Audit Policy row, such as
+    `Audit directory service access` against a longer caption, and the case would then save the wrong setting.
+    Detection: the match is an exact, ordinal compare of the row name, and the editor's effective value must equal the
+    DS Access caption derived from the four subcategories before anything is staged (case 8). Containment: a mismatch
+    ends the case Inconclusive with the observed draft and no edit.
 
 ## Acceptance artifact
 

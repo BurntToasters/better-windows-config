@@ -868,7 +868,7 @@ internal sealed class SecurityOptionsRecoveryConsoleLiveCase : TemplateLiveCase
 /// The Basic Audit live case. The legacy setting applies to the whole DS Access category, so the case requires all four
 /// DS Access subcategories to report the same flags and saves an override equal to them, which makes a refresh of
 /// `[Event Audit]` write the audit policy the subcategories already hold. Failure modes:
-/// docs/failure-modes/secpol-live-save-template.md, cases 6 and 14 to 16.
+/// docs/failure-modes/secpol-live-save-template.md, cases 6, 14 to 16 and 24 to 27.
 /// </summary>
 internal sealed class BasicAuditDirectoryServiceAccessLiveCase : TemplateLiveCase
 {
@@ -919,11 +919,15 @@ internal sealed class BasicAuditDirectoryServiceAccessLiveCase : TemplateLiveCas
 
         SecpolRun run = OpenApplication(shipExecutable);
         bool page = run.OpenBasicAudit();
-        bool selected = page && run.SelectPolicyRow(RowCaption);
+
+        // The rows come from the live audit query and fill in after the page title changes, so wait for the row
+        // first and then retry the exact-name selection, as the other live cases do.
+        bool listed = page && run.WaitForRowsContaining(RowCaption, StatusTimeout);
+        bool selected = listed && ControlTestSupport.WaitUntil(() => run.SelectPolicyRow(RowCaption), DialogTimeout);
         bool sheet = selected && run.ClickProperties() && run.WaitForDialog(EnumValue, DialogTimeout);
         Record("app.sheet-open", sheet,
-            $"Audit Policy page opened={page}; row '{RowCaption}' selected={selected}; the audit editor " +
-            $"opened={sheet}; status='{run.DialogStatus}'.");
+            $"Audit Policy page opened={page}; row '{RowCaption}' listed={listed}, selected={selected}; the audit " +
+            $"editor opened={sheet}; status='{run.DialogStatus}'.");
         if (!sheet)
         {
             Evidence.Problems.Add($"The Audit Policy properties sheet did not open for '{RowCaption}'.");
