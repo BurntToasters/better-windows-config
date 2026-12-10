@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,7 +15,7 @@ namespace Bwc.E2E.Secpol;
 /// local software policy folder. The case proves that a machine with no local Software Restriction Policy is offered no
 /// write: the page renders its undefined state and every command that would author a policy is absent or disabled. It
 /// makes no edit, so it writes nothing and restores nothing, and the folder comparison and the run level guard still
-/// run. Failure modes: docs/failure-modes/secpol-live-save-registry-pol.md, cases 4 to 6, 24 to 28, and 31 to 34.
+/// run. Failure modes: docs/failure-modes/secpol-live-save-registry-pol.md, cases 4 to 6, 24 to 28, 31 to 34, 37, and 38.
 /// </summary>
 [TestClass]
 public sealed class SecpolLiveSaveSoftwareRestrictionTests
@@ -53,7 +54,6 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
     private const string TransparentRow = "Transparent enforcement";
     private const string UndefinedStatus = "No Software Restriction Policies Defined";
     private const string NoLocalOverride = "No local GPO override";
-    private const string DisallowedDefault = "Disallowed";
     private const string SrpRecordKeyPrefix = @"Software\Policies\Microsoft\Windows\Safer";
     private const string RegistryKeyPath = @"SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers";
     private const string DataRootName = "secpol-live-save-srp-readonly";
@@ -80,6 +80,8 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
     private LiveFileSnapshot? _policyFileBefore;
     private PolFileContent? _policyBefore;
     private SrpRegistrySnapshot? _registryBefore;
+    private uint _expectedDefaultLevel;
+    private string _expectedDefaultName = string.Empty;
     private SecpolRun? _run;
     private bool _editStarted;
 
@@ -226,7 +228,8 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
                 $"'{srpRecords[0].Describe}', so a local policy is defined and the page is not opened.");
         }
 
-        if (_registryBefore!.Defined)
+        bool stockDefault = _registryBefore!.IsStockDefault;
+        if (_registryBefore.Defined && !stockDefault)
         {
             return EndInconclusive(
                 "precondition.no-local-policy",
@@ -235,12 +238,50 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
                 "defined and the page is not opened.");
         }
 
+        string registryState = stockDefault
+            ? $"present with only the Windows stock default ({_registryBefore.DescribeStockDefault}) and no key"
+            : _registryBefore.Exists ? "present with no value and no key" : "absent";
+        if (stockDefault)
+        {
+            Evidence.RegistryActions.Add($"accepted as the Windows stock default, not a policy: {_registryBefore.DescribeStockDefault}");
+        }
+
         Record(
             "precondition.no-local-policy",
             true,
             $"The machine policy file holds {_policyBefore.Records.Count} record(s) and no Software Restriction record, " +
-            $"and '{RegistryKeyPath}' is {(_registryBefore.Exists ? "present with no value and no key" : "absent")}, so " +
-            "no Software Restriction Policy is defined locally.");
+            $"and '{RegistryKeyPath}' is {registryState}, so no Software Restriction Policy is defined locally.");
+        return CheckDefaultLevel();
+    }
+
+    private bool CheckDefaultLevel()
+    {
+        SaferDefaultLevel native = SaferMachineDefaultLevel.Read();
+        if (native.Problem is not null || native.Level is not { } level)
+        {
+            return EndInconclusive(
+                "precondition.default-level",
+                $"The machine default level could not be read natively ({native.Problem ?? "no level returned"}), so the " +
+                "effective column cannot be judged and the page is not opened.");
+        }
+
+        string? name = SaferMachineDefaultLevel.DisplayName(level);
+        if (name is null)
+        {
+            return EndInconclusive(
+                "precondition.default-level",
+                $"The machine default level is 0x{level:X8}, which is none of 0x00040000, 0x00020000, or 0x00000000, so no " +
+                "display name is known for it and the page is not opened.");
+        }
+
+        _expectedDefaultLevel = level;
+        _expectedDefaultName = name;
+        Evidence.Sandbox.Add($"native machine default level: raw 0x{level:X8}, expected effective name '{name}'");
+        Record(
+            "precondition.default-level",
+            true,
+            $"SaferGetPolicyInformation reports the machine default level 0x{level:X8}, so the effective column must " +
+            $"contain '{name}'.");
         return true;
     }
 
@@ -279,14 +320,15 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
         bool undefinedState = snapshotReady &&
             status.Contains(UndefinedStatus, StringComparison.OrdinalIgnoreCase) &&
             configured.Equals(NoLocalOverride, StringComparison.OrdinalIgnoreCase) &&
-            effective.Contains(DisallowedDefault, StringComparison.OrdinalIgnoreCase);
+            effective.Contains(_expectedDefaultName, StringComparison.OrdinalIgnoreCase);
         Record(
             "app.undefined-state",
             undefinedState,
             $"The page must report the undefined state. Status='{status}' names '{UndefinedStatus}'=" +
             $"{status.Contains(UndefinedStatus, StringComparison.OrdinalIgnoreCase)}; configured '{configured}' is " +
-            $"'{NoLocalOverride}'={configured.Equals(NoLocalOverride, StringComparison.OrdinalIgnoreCase)}; effective " +
-            $"'{effective}' names '{DisallowedDefault}'={effective.Contains(DisallowedDefault, StringComparison.OrdinalIgnoreCase)}.");
+            $"'{NoLocalOverride}'={configured.Equals(NoLocalOverride, StringComparison.OrdinalIgnoreCase)}; native default " +
+            $"level 0x{_expectedDefaultLevel:X8}, effective '{effective}' names '{_expectedDefaultName}'=" +
+            $"{effective.Contains(_expectedDefaultName, StringComparison.OrdinalIgnoreCase)}.");
 
         var offered = new List<string>();
         var states = new List<string>();
@@ -557,12 +599,12 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
 }
 
 /// <summary>One value below the machine Software Restriction policy key, with the key path it was read from.</summary>
-internal sealed record SrpRegistryValue(string OwnerPath, string Name, RegistryValueKind Kind, string Digest);
+internal sealed record SrpRegistryValue(string OwnerPath, string Name, RegistryValueKind Kind, string Digest, string DataHex);
 
 /// <summary>
 /// The state of <c>HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers</c>, read through the 64-bit view and
-/// never written. Any value or any key below that path means a Software Restriction Policy is applied on this machine,
-/// because a machine without one carries no such key.
+/// never written. Any value or any key below that path counts as defined, except the one Windows stock default: a single
+/// <c>authenticodeenabled</c> value of exactly REG_DWORD 0 with no other value and no key.
 /// </summary>
 internal sealed record SrpRegistrySnapshot(
     bool Exists,
@@ -574,6 +616,22 @@ internal sealed record SrpRegistrySnapshot(
 
     /// <summary>True when any value or any key below the policy key is present.</summary>
     internal bool Defined => RuleKeys.Count > 0 || Values.Count > 0;
+
+    /// <summary>
+    /// True only for the Windows stock default: the key exists and holds exactly one value, named
+    /// <c>authenticodeenabled</c> ignoring case, read as REG_DWORD with 4 bytes of data equal to 0, and no subkey.
+    /// </summary>
+    internal bool IsStockDefault =>
+        Readable && Exists && RuleKeys.Count == 0 && Values.Count == 1 &&
+        Values[0] is { OwnerPath: "", Kind: RegistryValueKind.DWord, DataHex: "00000000" } value &&
+        value.Name.Equals(StockDefaultValueName, StringComparison.OrdinalIgnoreCase);
+
+    internal const string StockDefaultValueName = "authenticodeenabled";
+
+    /// <summary>The stock default value as read, so the precondition and the evidence name what was accepted.</summary>
+    internal string DescribeStockDefault => Values.Count == 1
+        ? $"value '{Values[0].Name}', kind {Values[0].Kind}, data 0x{Values[0].DataHex}"
+        : "no single value";
 
     /// <summary>The first entry the describe line names, so the reason a page is not opened is concrete.</summary>
     internal string FirstEntry => RuleKeys.Count > 0 ? RuleKeys[0] : Values.Count > 0 ? Values[0].Name : string.Empty;
@@ -680,11 +738,13 @@ internal static class SoftwareRestrictionPolicyRegistry
         {
             object? data = key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
             RegistryValueKind kind = key.GetValueKind(name);
+            byte[] canonical = Canonical(data);
             values.Add(new SrpRegistryValue(
                 relative,
                 name,
                 kind,
-                Convert.ToHexString(SHA256.HashData(Canonical(data)))));
+                Convert.ToHexString(SHA256.HashData(canonical)),
+                Convert.ToHexString(canonical)));
         }
     }
 
@@ -698,4 +758,72 @@ internal static class SoftwareRestrictionPolicyRegistry
         byte[] raw => raw,
         _ => Encoding.Unicode.GetBytes(Convert.ToString(data, CultureInfo.InvariantCulture) ?? string.Empty),
     };
+}
+
+/// <summary>The machine default level as the operating system reports it, or the reason it could not be read.</summary>
+internal readonly record struct SaferDefaultLevel(uint? Level, string? Problem);
+
+/// <summary>
+/// The test's own read of the machine default Software Restriction level through <c>SaferGetPolicyInformation</c>. It
+/// calls no product code, owns its declaration and its buffer, frees the buffer in every path, and reports a failure as
+/// a problem string instead of throwing.
+/// </summary>
+internal static class SaferMachineDefaultLevel
+{
+    private const uint MachineScope = 1;
+    private const uint DefaultLevelClass = 3;
+    private const uint BufferBytes = 64;
+
+    internal static SaferDefaultLevel Read()
+    {
+        nint buffer = 0;
+        try
+        {
+            buffer = Marshal.AllocHGlobal((int)BufferBytes);
+            if (!SaferGetPolicyInformation(MachineScope, DefaultLevelClass, BufferBytes, buffer, out uint returned, 0))
+            {
+                return new SaferDefaultLevel(null, $"SaferGetPolicyInformation failed with Win32 error {Marshal.GetLastWin32Error()}");
+            }
+
+            if (returned != sizeof(uint))
+            {
+                return new SaferDefaultLevel(null, $"SaferGetPolicyInformation returned {returned} byte(s) instead of 4");
+            }
+
+            return new SaferDefaultLevel(unchecked((uint)Marshal.ReadInt32(buffer)), null);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new SaferDefaultLevel(null, $"{error.GetType().Name}: {error.Message}");
+        }
+        finally
+        {
+            if (buffer != 0)
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+    }
+
+    /// <summary>The name the page renders for a default level, or null for a level the case does not know.</summary>
+    internal static string? DisplayName(uint level) => level switch
+    {
+        0x40000 => "Unrestricted",
+        0x20000 => "Basic User",
+        0x0 => "Disallowed",
+        _ => null,
+    };
+
+#pragma warning disable SYSLIB1054 // One advapi32 call does not justify LibraryImport plumbing.
+    [DllImport("advapi32.dll", SetLastError = true, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SaferGetPolicyInformation(
+        uint scopeId,
+        uint informationClass,
+        uint bufferSize,
+        nint buffer,
+        out uint returnedBytes,
+        nint reserved);
+#pragma warning restore SYSLIB1054
 }

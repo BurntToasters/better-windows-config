@@ -175,17 +175,20 @@ Software Restriction Policy, and every write other than the four records named a
 24. **No Software Restriction Policy is defined, but the page is not rendered.** The page could be missing, still
     loading, or read through another provider. Detection: the case waits for the undefined state and then requires the
     page title, the two rows, the page status naming the undefined policy, the configured column reading
-    `No local GPO override`, and the effective column naming the machine default. Containment: the case fails with the
-    page title, status, and rows, and invokes no command, because a page that was not rendered cannot prove what it
-    offers.
+    `No local GPO override`, and the effective column containing the display name of the machine default level. That
+    name comes from the case's own native read of the machine default level (see case 38), never from a constant, so a
+    machine whose default is `Unrestricted` and one whose default is `Disallowed` are each judged against what Windows
+    reports. Containment: the case fails with the page title, status, rows, the raw level, and the expected name, and
+    invokes no command, because a page that was not rendered cannot prove what it offers.
 25. **A write command is offered while the policy is undefined.** Detection: each of `Create`, `New Path Rule`,
     `New Hash Rule`, and `New Zone Rule` is read by automation id, and a command that is present and enabled fails the
     case; the identifier of the command and its visible and enabled state are recorded. Containment: the case fails
     before any click, and the case never invokes a command of this page.
 26. **The local Software Restriction Policy is already defined.** Detection: the test's own `PolFileReader` must find
     no record at or below `Software\Policies\Microsoft\Windows\Safer`, and the test's own registry read must find no
-    value and no rule key at or below `HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers`. Containment:
-    Inconclusive, no edit, because this machine cannot prove the read-only behavior over a defined policy.
+    value and no rule key at or below `HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers`, except the
+    Windows stock default described in case 37. Containment: Inconclusive, no edit, because this machine cannot prove
+    the read-only behavior over a defined policy.
 27. **The Software Restriction registry key cannot be read.** Detection: the family's own read reports the exception
     type. Containment: Inconclusive, no edit, because a baseline that was not read cannot prove the key afterwards.
 28. **The case's own read changed the policy folder.** Detection: the read-only case compares the snapshotted tree with
@@ -237,6 +240,28 @@ Software Restriction Policy, and every write other than the four records named a
     `execution` check and the evidence problems carry the first six lines of the stack trace, joined on one line.
     Containment: the frames are only added to the notes; they change no outcome, and the restore and the artifact
     still run in `finally`.
+37. **The registry key holds only the Windows stock default.** A clean Windows install carries
+    `HKLM\SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers` with the single value `authenticodeenabled` set to
+    `REG_DWORD` 0, and classic `secpol.msc` still reports no Software Restriction Policy with it; the product decides
+    "defined" from `Registry.pol` only. Treating that value as a defined policy would leave the case Inconclusive on every
+    stock machine, and accepting a looser shape would hide a real policy. Detection: the key counts as the stock default
+    only when the name matches `authenticodeenabled` ignoring case, the kind read through `GetValueKind` is exactly
+    `REG_DWORD`, the data is 4 bytes with value 0, there is no other value, there is no subkey, and `Registry.pol` holds
+    no Safer record. The case records this as a passing `precondition.no-local-policy` check whose notes name the value,
+    its kind, and its data, and the same line goes into the registry evidence. Containment: any other value, any other
+    type or data (a `REG_SZ` `0`, a `REG_QWORD`, a value of 1), a second value, or any subkey still ends Inconclusive
+    with no page opened. After the page closes the case rereads the key and requires its digest, which covers name,
+    kind, and data, to equal the digest from before; that is the existing `secpol.live-save.srp.read-only.registry`
+    check, so a change to the stock value during the visit fails the case.
+38. **The machine default level cannot be read natively, or is not a known level.** The page's effective column is
+    compared with what Windows reports, so the expected name needs an oracle that does not use product code.
+    Detection: before any page is opened the case calls `SaferGetPolicyInformation` for the machine scope and the default
+    level class, with its own declaration and its own buffer, and maps `0x40000` to `Unrestricted`, `0x20000` to
+    `Basic User`, and `0x0` to `Disallowed`, the names the page renders. A failed call, a returned size other than 4
+    bytes, or any other level is a problem string, never an exception. Containment: the precondition check
+    `precondition.default-level` ends Inconclusive with the raw level or the failure in its reason, no page is opened,
+    and the buffer is freed in every path. When the read succeeds the raw level and the expected name are recorded in the
+    check notes and in the evidence.
 
 ## Acceptance artifact
 
