@@ -28,15 +28,18 @@ Why the case is harmless when it is applied:
 - The rule is removed by the case itself through the editor's Remove command with its confirmation, so no rule
   outlives the run. The registry and the policy file are compared afterwards, and the file is restored from bytes held
   in memory.
-- The case writes no registry value, no policy file apart from the snapshot restore, runs no policy tool, and forces no
-  refresh.
+- The case writes no registry value, no policy file apart from the snapshot restore, and runs no policy tool. It asks
+  Windows to apply the machine's own current policy through the product's public refresher (`UserenvPolicyRefresher`)
+  after the save, after the removal, and after the byte restore, because the registry mirror of `Registry.pol` lags
+  until a refresh. A machine refresh applies only the policy the machine really holds, so it adds nothing of its own.
 
 The launch gates, the whole-folder snapshot with byte-exact restore, and the per-case artifact writer come from
 `tests/Bwc.E2E/Secpol/SecpolLiveCaseSupport.cs`. The `Registry.pol` reader is the shared support's own `PolFileReader`;
-the AppLocker registry reader, the service reader, and the record comparison are this family's own. No policy file and
-no registry value is read, and no application is started, until every gate passed. Out of scope: the executable,
-Windows Installer and packaged app collections, enforcement modes, rule conditions other than Path, and every rule the
-case does not create.
+the AppLocker registry reader, the service reader, and the record comparison are this family's own. Windows' own
+cmdlet decides what lands in `Registry.pol`, so the expectations below describe its native output, not a BWC choice.
+No policy file and no registry value is read, and no application is started, until every gate passed. Out of scope:
+the executable, Windows Installer and packaged app collections, enforcement modes, rule conditions other than Path, and
+every rule the case does not create.
 
 ## Failure cases
 
@@ -87,13 +90,17 @@ case does not create.
     `AppLocker rule applied and verified` within the bounded wait, which allows the two PowerShell round trips the
     cmdlet and the readback need. Containment: the case fails, the policy file and the registry are reread, and the
     restore removes a rule it can attribute to itself. No second save path is used.
-12. **The save does not add exactly one `SrpV2` record.** Detection: the records before and after the save are
-    compared by key path, value name, type, and exact data bytes; exactly one record may be added and none removed or
-    changed. Containment: the case fails with every added and removed record.
-13. **The added record is not the Script rule.** Detection: the key path must be
-    `Software\Policies\Microsoft\Windows\SrpV2\Script\<guid>`, the value must hold text, and that text must name
-    `BWC-E2E-<run-id>` and `S-1-1-0`. Containment: the case fails with the record's key path, type, length, and the
-    decoded text.
+12. **The save does not add the expected `SrpV2` records.** Detection: the records before and after the save are
+    compared by key path, value name, type, and exact data bytes. Exactly one rule record
+    (`SrpV2\Script\<guid>`, value `Value`) may be added. Only when the Script collection key held no record before
+    the case, exactly one native collection record (`SrpV2\Script`, value `AllowWindows`, REG_DWORD, 4 bytes) may be
+    added with it, because Windows' own cmdlet writes it on the first save into a collection. Its data is recorded in
+    the artifact. No other record may be added, and none removed or changed. Containment: the case fails with every
+    added and removed record.
+13. **The added rule record is not the Script rule.** Detection: the key path must be
+    `Software\Policies\Microsoft\Windows\SrpV2\Script\<guid>`, the value name must be `Value`, the value must be
+    REG_SZ, and its text must name `BWC-E2E-<run-id>` and `S-1-1-0`. Containment: the case fails with the record's key
+    path, type, length, and the decoded text.
 14. **A policy file other than `Registry.pol` and `gpt.ini` changed, or a file appeared.** Detection: the
     snapshotted tree is captured again after the save and after the removal, and every difference whose path is not
     one of those two files fails the case. An added folder is tolerated only while it holds no file, because the
@@ -103,10 +110,11 @@ case does not create.
 15. **`gpt.ini` changed without a version increase.** Detection: the `Version` value is read before and after, and a
     changed file whose version did not increase fails the case. Containment: the case fails with both versions, and
     the byte restore puts the original file back.
-16. **The registry does not gain exactly one Script rule.** Detection: the rule keys and every value below
-    `HKLM\SOFTWARE\Policies\Microsoft\Windows\SrpV2` are snapshotted and compared, exactly one Script rule key may be
-    added, and its text must name the rule. The observation also records whether the rule id in `Registry.pol` and the
-    registry rule key agree. Containment: the case fails with both snapshots.
+16. **The registry does not gain exactly one Script rule.** Detection: the case first refreshes machine policy and
+    records that it did and when (case 30), then polls for up to 60 seconds until the rule key with the id found in
+    `Registry.pol` exists. The rule keys and every value below `HKLM\SOFTWARE\Policies\Microsoft\Windows\SrpV2` are
+    then snapshotted and compared, exactly one Script rule key may be added, its id must equal the one in
+    `Registry.pol`, and its text must name the rule. Containment: the case fails with both snapshots.
 17. **The Application Identity service changed state during the save.** Detection: the state is read again after the
     save and must equal the state before it. Containment: the case fails with both states; it never stops a service it
     did not start, and a service it cannot attribute is reported.
@@ -116,14 +124,17 @@ case does not create.
     fails with each step and the sheet status, and the restore still removes the rule.
 19. **The removal does not remove the record, or changes another record.** Detection: after the removal the policy
     file must hold no `SrpV2` record for the rule, and the remaining records must equal the records from before the
-    case by key path, value name, type, and data. Containment: the case fails with every added and removed record, and
-    the byte restore puts the original policy file back.
+    case by key path, value name, type, and data, plus the native residue of case 29 when the save added it.
+    Containment: the case fails with every added and removed record, and the byte restore puts the original policy
+    file back.
 20. **A rule outlives the case.** The case could stop between the save and the removal. Detection: the restore starts
     with a product-side removal, and the policy file and the registry are reread to decide whether one is needed.
     Containment: the shipping application is opened once, the rule is selected, and Remove with its confirmation is
     driven; a rule the case cannot remove is a failed check and the policy file is still restored byte for byte.
-21. **The registry still holds the rule after the product-side removal.** Detection: the registry is reread and polled
-    for up to 30 seconds, before and after the byte restore, and compared with the snapshot. Containment: the only
+21. **The registry still holds the rule after the product-side removal.** Detection: machine policy is refreshed, then
+    the registry is reread and polled for up to 60 seconds, after the removal and after the byte restore (each after
+    its own refresh, cases 30 and 31), and compared with the expected state: after the removal the snapshot plus the
+    native residue of case 29, after the byte restore the snapshot exactly. Containment: the only
     repair is one more product-side removal above, which removes the rule's own key through the shipping
     application, and it runs before the byte restore so the editor still lists the rule. The case writes no registry
     value itself, so a difference it cannot attribute to that removal is reported with both snapshots and fails the
@@ -160,17 +171,49 @@ case does not create.
     run is Inconclusive, reads no policy file or registry value, starts no application, and leaves only the
     inconclusive artifact; an ordinary build never compiles the case into a ship suite.
 
+28. **The first save adds the native collection record.** Windows' own `Set-AppLockerPolicy` writes the collection
+    level value `SrpV2\Script` ; `AllowWindows` ; REG_DWORD (4 bytes) with the first rule of a collection that has no
+    record yet, so the policy file gains two records, not one, and a check for exactly one new record is wrong about the
+    platform. Detection: case 12 accepts that record only when the Script collection key held no record before the
+    case, only with that value name, type, and a 4 byte length, and records its data. A second collection record, a
+    different value, a different type, or another length fails. Containment: the case fails with every added record; it
+    never writes or filters the record itself.
+29. **The last rule's removal leaves the native residue.** After the product-side removal of the only rule, Windows
+    keeps the collection level `AllowWindows` record, so the policy file does not return to its records from before the
+    case and the registry shows the Script collection key holding only that value, with no rule key. Detection: the
+    expected state after the removal is the records from before the case plus that one record, only when the save added
+    it, and the registry snapshot from before the case plus that one value (kind REG_DWORD, same bytes). Any other
+    difference fails. The residue is documented evidence, not a leak: the byte restore of the policy folder and the
+    refresh of case 31 remove it. Containment: the case fails with both snapshots and never deletes the residue itself.
+30. **The registry lags until a refresh, or the refresh fails or times out.** HKLM mirrors `Registry.pol` only after a
+    Group Policy refresh, so a read straight after the save sees nothing. Detection: the case calls
+    `UserenvPolicyRefresher.Refresh(GpoSide.Machine)` and records the call, its UTC time, and its result, then polls for
+    up to 60 seconds. A refresh that throws fails the case with the error and skips the wait; a wait that expires fails
+    the case with the last snapshot and the elapsed time. Containment: no second refresh path and no registry write is
+    tried; a refresh applies only the machine's real, current policy.
+31. **The byte restore leaves a lagging registry.** After `Registry.pol` is put back the registry still shows the
+    native residue until policy applies again. Detection: the case refreshes machine policy again, then polls for up to
+    60 seconds until the key equals the snapshot from before the case exactly (absent, when it was). Containment: the
+    case fails if it still differs after the wait, and never repairs the registry itself.
+32. **`AllowWindows` is present before the case.** A previous run's residue or an administrator may have left
+    `SrpV2\Script` ; `AllowWindows` in the policy file. Detection: the precondition tolerates that single record (and
+    its registry value) and nothing else under `SrpV2`; case 12 then expects exactly one new record, the rule, and
+    the expected state after the removal is the records from before the case with no residue added. Containment: any
+    other `SrpV2` record is Inconclusive as in case 8, and no edit is made.
+
 ## Acceptance artifact
 
 The case writes `artifacts/e2e/secpol-live-save/<run-id>/applocker-script-rule.json` through `LiveCaseEvidence` in
 `finally`, so a run that stops early still leaves what it reached. The artifact records: every launch gate with its
 sentence, the snapshotted tree digest and file count, the policy folder digest from `GpoGuard`, the `Registry.pol`
 records before the case, the AppLocker registry snapshot and the Application Identity service state before the save,
-the staged rule name, SID, action, condition, and path with the sheet status, the applied status, the record the save
-added with its key path, type, length, and decoded text, the registry snapshot and the service state after the save,
-the records after the removal, the per-path restore actions with their results, the product-side removal result, the
-reread comparison of the tree and of the record set, both registry comparisons with their 30 second wait and any
-repair, the `GpoGuard` digest before and after with every difference, and the attempted and accepted artifact writes.
+the staged rule name, SID, action, condition, and path with the sheet status, the applied status, the rule record the
+save added with its key path, type, length, and decoded text, the native collection record with its data (or why none
+was expected), every policy refresh the case requested with its UTC time and result, the registry snapshot and the
+service state after the save, the records after the removal with the native residue, the per-path restore actions with
+their results, the product-side removal result, the reread comparison of the tree and of the record set, both registry
+comparisons with their 60 second wait and any product-side repair, the `GpoGuard` digest before and after with every
+difference, and the attempted and accepted artifact writes.
 The standard E2E result artifact carries each `secpol.live-save.applocker.*` check and the assembly level
 `gpo.real-unchanged` result. A run that stops at a gate writes the artifact with outcome `inconclusive` before it
 reads any policy state, so the file holds the gate sentence and nothing else; an ordinary build never compiles the

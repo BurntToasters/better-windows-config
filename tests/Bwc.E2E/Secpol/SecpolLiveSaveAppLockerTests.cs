@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
+using Bwc.Gpo.Refresh;
 using Bwc.Gpo.Store;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
@@ -17,7 +18,9 @@ namespace Bwc.E2E.Secpol;
 /// collection gains one Allow rule for Everyone with condition Path <c>*</c>, and the same editor removes it again.
 /// The application persists AppLocker through the inbox Set-AppLockerPolicy cmdlet into the machine policy file and the
 /// local AppLocker registry key, so the test proves both with its own readers and restores the policy folder from bytes
-/// held in memory. Failure modes: docs/failure-modes/secpol-live-save-applocker.md.
+/// held in memory. The registry mirror of the policy file lags until policy applies, so the case asks Windows to apply the
+/// machine's own current policy through the product's public refresher before it reads the registry.
+/// Failure modes: docs/failure-modes/secpol-live-save-applocker.md.
 /// </summary>
 [TestClass]
 public sealed class SecpolLiveSaveAppLockerTests
@@ -72,16 +75,22 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private const string RegistryKeyPath = @"SOFTWARE\Policies\Microsoft\Windows\SrpV2";
     private const string RecordKeyPrefix = @"Software\Policies\Microsoft\Windows\SrpV2";
     private const string ScriptCollection = "Script";
-    private const int NativeSettleSeconds = 30;
+    private const string ScriptCollectionKeyPath = RecordKeyPrefix + "\\" + ScriptCollection;
+    private const string CollectionValueName = "AllowWindows";
+    private const string RuleValueName = "Value";
+    private const uint RegDword = 4;
+    private const uint RegSz = 1;
+    private const int RefreshSettleSeconds = 60;
     private const string NotRunReason =
         "not-run: the case stopped before the shipping application was launched, so nothing was edited";
 
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ApplyTimeout = TimeSpan.FromSeconds(120);
-    private static readonly TimeSpan NativeSettleTimeout = TimeSpan.FromSeconds(NativeSettleSeconds);
+    private static readonly TimeSpan RefreshSettleTimeout = TimeSpan.FromSeconds(RefreshSettleSeconds);
 
     private readonly E2EConfig _config;
+    private readonly IPolicyRefresher _refresher = new UserenvPolicyRefresher();
     private readonly int _checkStart;
     private LiveGpoTreeSnapshot? _treeBefore;
     private LiveGpoTreeSnapshot? _treeAfterSave;
@@ -98,6 +107,8 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private bool _removeConfirmed;
     private bool _registryRepairAttempted;
     private bool _editStarted;
+    private bool _collectionRecordBefore;
+    private PolFileRecord? _collectionRecord;
 
     internal AppLockerAllowAllScriptRuleLiveCase(E2EConfig config)
     {
@@ -251,14 +262,18 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private bool CheckPreconditions()
     {
         PolFileRecord[] srpRecords = _polBefore!.Records.Where(IsSrpV2Record).ToArray();
-        Evidence.PolFileRecords.Add($"SrpV2 records before the case: {srpRecords.Length}");
-        if (srpRecords.Length > 0)
+        PolFileRecord[] foreign = srpRecords.Where(record => !IsNativeAllowWindows(record)).ToArray();
+        _collectionRecordBefore = srpRecords.Length > foreign.Length;
+        Evidence.PolFileRecords.Add(
+            $"SrpV2 records before the case: {srpRecords.Length}; native '{ScriptCollection}' collection record " +
+            $"'{CollectionValueName}' present={_collectionRecordBefore}");
+        if (foreign.Length > 0)
         {
             return EndInconclusive(
                 "precondition.no-local-collections",
-                $"The machine policy file already holds {srpRecords.Length} SrpV2 record(s), such as " +
-                $"'{srpRecords[0].Describe}', so this case would replace a configured AppLocker policy and no edit was " +
-                "attempted.");
+                $"The machine policy file already holds {foreign.Length} SrpV2 record(s) besides the native collection " +
+                $"record, such as '{foreign[0].Describe}', so this case would replace a configured AppLocker policy and " +
+                "no edit was attempted.");
         }
 
         if (_registryBefore!.HoldsRuleCollection)
@@ -273,7 +288,8 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
         Record(
             "precondition.no-local-collections",
             true,
-            $"The machine policy file holds {_polBefore.Records.Count} record(s) and no SrpV2 record, and " +
+            $"The machine policy file holds {_polBefore.Records.Count} record(s) and no SrpV2 record other than the " +
+            $"native '{ScriptCollection}' '{CollectionValueName}' record (present={_collectionRecordBefore}), and " +
             $"'{RegistryKeyPath}' is {(_registryBefore.Exists ? "present with no rule key" : "absent")}. The planned rule " +
             $"is '{RuleName}', {AllowAction} for {EveryoneSid}, condition {PathCondition} '{AnyScriptPath}'.");
         return true;
@@ -371,20 +387,44 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
         PolFileContent after = PolFileReader.Read(PolPath);
         (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_polBefore!, after);
         Evidence.PolFileRecords.Add("after the save: " + Describe(after));
-        bool oneNewRecord = after.Valid && added.Count == 1 && removed.Count == 0;
+        PolFileRecord[] ruleRecords = added.Where(item => TryReadScriptRuleId(item.KeyPath, out _)).ToArray();
+        PolFileRecord[] collectionRecords = added.Where(IsScriptCollectionRecord).ToArray();
+        int otherRecords = added.Count - ruleRecords.Length - collectionRecords.Length;
+        PolFileRecord? collection = collectionRecords.Length == 1 ? collectionRecords[0] : null;
+        bool collectionOk = _collectionRecordBefore
+            ? collectionRecords.Length == 0
+            : collection is not null && IsNativeAllowWindows(collection);
+        bool oneNewRecord = after.Valid && removed.Count == 0 && ruleRecords.Length == 1 && otherRecords == 0 &&
+            collectionOk;
+        _collectionRecord = !_collectionRecordBefore && collectionOk ? collection : null;
+        Evidence.PolFileRecords.Add(
+            _collectionRecordBefore
+                ? $"native collection record: '{CollectionValueName}' was present before the case, so none was expected"
+                : collection is null
+                    ? $"native collection record: expected one '{CollectionValueName}' record, found {collectionRecords.Length}"
+                    : $"native collection record: {collection.Describe}; data {Convert.ToHexString(collection.Data)}");
         Record(
             "write.exactly-one-new-record",
             oneNewRecord,
             $"PolFileReader on '{PolPath}': {_polBefore!.Records.Count} record(s) before, {after.Records.Count} after; " +
+            $"expected one rule record under '{ScriptCollection}\\<guid>' plus " +
+            (_collectionRecordBefore
+                ? $"no collection record ('{CollectionValueName}' was present before)"
+                : $"one native '{ScriptCollection}' '{CollectionValueName}' REG_DWORD record of 4 bytes") +
+            $"; rule records={ruleRecords.Length}, collection records={collectionRecords.Length}, other={otherRecords}; " +
             $"added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}].");
 
-        PolFileRecord record = added.Count == 1 ? added[0] : new PolFileRecord(string.Empty, string.Empty, 0, [], 0);
+        PolFileRecord record = ruleRecords.Length == 1
+            ? ruleRecords[0]
+            : new PolFileRecord(string.Empty, string.Empty, 0, [], 0);
         string ruleId = string.Empty;
-        bool scriptRule = added.Count == 1 && TryReadScriptRuleId(record.KeyPath, out ruleId);
-        string text = added.Count == 1 ? RecordText(record) : string.Empty;
+        bool scriptRule = ruleRecords.Length == 1 && TryReadScriptRuleId(record.KeyPath, out ruleId);
+        string text = scriptRule ? RecordText(record) : string.Empty;
+        bool valueName = scriptRule && record.ValueName.Equals(RuleValueName, StringComparison.OrdinalIgnoreCase);
+        bool isText = scriptRule && record.DataType == RegSz;
         bool namesRule = text.Contains(RuleName, StringComparison.Ordinal);
         bool namesEveryone = text.Contains(EveryoneSid, StringComparison.Ordinal);
-        bool holdsRule = scriptRule && namesRule && namesEveryone;
+        bool holdsRule = scriptRule && valueName && isText && namesRule && namesEveryone;
         if (scriptRule)
         {
             _createdKeyPath = record.KeyPath;
@@ -392,17 +432,18 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
             _createdRuleId = ruleId;
         }
 
-        Evidence.PolFileRecords.Add(added.Count == 1
-            ? $"added record: {record.Describe}; text '{Shorten(text)}'"
-            : "added record: none or more than one");
+        Evidence.PolFileRecords.Add(ruleRecords.Length == 1
+            ? $"added rule record: {record.Describe}; text '{Shorten(text)}'"
+            : "added rule record: none or more than one");
         Record(
             "write.script-record-holds-rule",
             holdsRule,
-            added.Count != 1
-                ? "The save did not add exactly one record, so the added record cannot be the Script rule."
-                : $"The added record key path '{record.KeyPath}' is '{ScriptCollection}\\<guid>'={scriptRule}; type " +
-                    $"{PolFileReader.TypeName(record.DataType)}, {record.Data.Length} data bytes; its text names " +
-                    $"'{RuleName}'={namesRule} and '{EveryoneSid}'={namesEveryone}; text='{Shorten(text)}'.");
+            ruleRecords.Length != 1
+                ? "The save did not add exactly one rule record, so the added record cannot be the Script rule."
+                : $"The added record key path '{record.KeyPath}' is '{ScriptCollection}\\<guid>'={scriptRule}; value " +
+                    $"name '{record.ValueName}' is '{RuleValueName}'={valueName}; type " +
+                    $"{PolFileReader.TypeName(record.DataType)} is REG_SZ={isText}, {record.Data.Length} data bytes; its " +
+                    $"text names '{RuleName}'={namesRule} and '{EveryoneSid}'={namesEveryone}; text='{Shorten(text)}'.");
 
         bool treeOk = CheckTree("write.tree-after-save", "after the save");
         bool gptOk = CheckGptIni();
@@ -464,20 +505,34 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private bool VerifyRemoved()
     {
         PolFileContent after = PolFileReader.Read(PolPath);
-        (IReadOnlyList<PolFileRecord> added, IReadOnlyList<PolFileRecord> removed) = CompareRecords(_polBefore!, after);
+        (IReadOnlyList<PolFileRecord> allAdded, IReadOnlyList<PolFileRecord> removed) =
+            CompareRecords(_polBefore!, after);
+        bool residueExpected = _collectionRecord is not null;
+        PolFileRecord[] residues = allAdded.Where(IsNativeAllowWindows).ToArray();
+        PolFileRecord? residue = residueExpected && residues.Length == 1 ? residues[0] : null;
+        PolFileRecord[] added = residue is null
+            ? allAdded.ToArray()
+            : allAdded.Where(item => !ReferenceEquals(item, residue)).ToArray();
+        bool residueOk = !residueExpected || residue is not null;
         bool targetGone = _createdKeyPath is not null
             ? after.Find(_createdKeyPath, _createdValueName!) is null
             : !after.Records.Any(record => IsSrpV2Record(record) && RecordText(record).Contains(RuleName, StringComparison.Ordinal));
         Evidence.PolFileRecords.Add("after the removal: " + Describe(after));
         Evidence.PolFileRecords.Add(
-            $"after the removal: added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}]");
-        bool recordsOk = after.Valid && added.Count == 0 && removed.Count == 0 && targetGone;
+            $"after the removal: added=[{DescribeRecords(allAdded)}]; removed=[{DescribeRecords(removed)}]");
+        Evidence.PolFileRecords.Add(
+            residue is null
+                ? $"native residue after the removal: none (expected={residueExpected})"
+                : $"native residue after the removal: {residue.Describe}; data {Convert.ToHexString(residue.Data)}; at " +
+                    $"the save it was {Convert.ToHexString(_collectionRecord!.Data)}");
+        bool recordsOk = after.Valid && added.Length == 0 && removed.Count == 0 && targetGone && residueOk;
         Record(
             "write.removal-restores-records",
             recordsOk,
             $"After the removal the policy file must hold no SrpV2 record for '{RuleName}' and every other record must " +
-            $"keep its bytes; the target record is absent={targetGone}; added=[{DescribeRecords(added)}]; " +
-            $"removed=[{DescribeRecords(removed)}].");
+            $"keep its bytes, plus the native '{ScriptCollection}' '{CollectionValueName}' collection record when the " +
+            $"save added it (expected={residueExpected}, found={residue is not null}); the target record is " +
+            $"absent={targetGone}; unexplained added=[{DescribeRecords(added)}]; removed=[{DescribeRecords(removed)}].");
         bool treeOk = CheckTree("write.tree-after-removal", "after the removal");
         bool registryOk = CheckRegistryAfterRemoval();
         return recordsOk && treeOk && registryOk;
@@ -563,7 +618,10 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
 
     private bool CheckRegistryAfterSave()
     {
-        AppLockerRegistrySnapshot after = AppLockerSrpV2Registry.Capture();
+        bool refreshed = RequestMachineRefresh("write.refresh-after-save", "after the save");
+        AppLockerRegistrySnapshot after = refreshed
+            ? WaitForRegistry(HoldsCreatedRule, RefreshSettleTimeout)
+            : AppLockerSrpV2Registry.Capture();
         SrpV2Rule[] added = after.Rules
             .Where(rule => !_registryBefore!.Rules.Any(
                 before => before.RelativePath.Equals(rule.RelativePath, StringComparison.OrdinalIgnoreCase)))
@@ -592,13 +650,16 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
         Evidence.RegistryActions.Add(
             $"rule id agreement: policy file '{_createdRuleId ?? "none"}' and registry " +
             $"'{rule?.RuleId ?? "none"}' agree={idAgrees}");
-        bool ok = after.Readable && added.Length == 1 && removed.Length == 0 && script && holdsRule;
+        bool idOk = _createdRuleId is null || idAgrees;
+        bool ok = after.Readable && added.Length == 1 && removed.Length == 0 && script && holdsRule && idOk;
         Record(
             "write.registry",
             ok,
-            $"'{RegistryKeyPath}': {_registryBefore.Rules.Count} rule key(s) before, {after.Rules.Count} after; " +
-            $"added={added.Length}, removed={removed.Length}; the added rule is in the '{ScriptCollection}' " +
-            $"collection={script} and its text names '{RuleName}'={holdsRule}.");
+            $"'{RegistryKeyPath}' after a machine policy refresh (refreshed={refreshed}, waited up to " +
+            $"{RefreshSettleSeconds} seconds): {_registryBefore.Rules.Count} rule key(s) before, {after.Rules.Count} " +
+            $"after; added={added.Length}, removed={removed.Length}; the added rule is in the '{ScriptCollection}' " +
+            $"collection={script}, its id equals the policy file's id={idOk}, and its text names " +
+            $"'{RuleName}'={holdsRule}.");
         return ok;
     }
 
@@ -617,14 +678,21 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
 
     private bool CheckRegistryAfterRemoval()
     {
-        AppLockerRegistrySnapshot settled = WaitForRegistry(_registryBefore!.Digest, NativeSettleTimeout);
-        bool same = string.Equals(settled.Digest, _registryBefore.Digest, StringComparison.Ordinal);
-        Evidence.RegistryActions.Add($"after the removal: {settled.Describe}; matches the snapshot={same}");
+        bool refreshed = RequestMachineRefresh("write.refresh-after-removal", "after the removal");
+        AppLockerRegistrySnapshot expected = ExpectedAfterRemoval();
+        AppLockerRegistrySnapshot settled = refreshed
+            ? WaitForRegistry(snapshot => SameDigest(snapshot, expected), RefreshSettleTimeout)
+            : AppLockerSrpV2Registry.Capture();
+        bool same = SameDigest(settled, expected);
+        Evidence.RegistryActions.Add(
+            $"after the removal: {settled.Describe}; matches the expected native state={same}");
         Record(
             "write.registry-after-removal",
             same,
-            $"'{RegistryKeyPath}' after the removal: {_registryBefore.Describe} before, {settled.Describe} now " +
-            $"(waited up to {NativeSettleSeconds} seconds); digests {(same ? "match" : "differ")}.");
+            $"'{RegistryKeyPath}' after the removal and a machine policy refresh (refreshed={refreshed}) must equal the " +
+            $"snapshot plus the native '{ScriptCollection}' '{CollectionValueName}' value when the policy file holds " +
+            $"it. Before {_registryBefore!.Describe}; expected {expected.Describe}; now {settled.Describe} (waited up " +
+            $"to {RefreshSettleSeconds} seconds); digests {(same ? "match" : "differ")}.");
         return same;
     }
 
@@ -821,8 +889,12 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
             return false;
         }
 
-        AppLockerRegistrySnapshot settled = WaitForRegistry(_registryBefore.Digest, NativeSettleTimeout);
-        bool same = string.Equals(settled.Digest, _registryBefore.Digest, StringComparison.Ordinal);
+        bool refreshed = RequestMachineRefresh(repair ? "restore.refresh-after-removal" : "restore.refresh", when);
+        AppLockerRegistrySnapshot expected = repair ? ExpectedAfterRemoval() : _registryBefore;
+        AppLockerRegistrySnapshot settled = refreshed
+            ? WaitForRegistry(snapshot => SameDigest(snapshot, expected), RefreshSettleTimeout)
+            : AppLockerSrpV2Registry.Capture();
+        bool same = SameDigest(settled, expected);
         if (!same && repair && !_registryRepairAttempted &&
             settled.Values.Any(value => value.Text.Contains(RuleName, StringComparison.Ordinal)))
         {
@@ -831,28 +903,38 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
                 $"registry repair {when}: the key still holds a rule naming '{RuleName}', so one attributable " +
                 "product-side removal is attempted.");
             bool repaired = RemoveOwnRuleThroughProduct("registry repair");
-            settled = WaitForRegistry(_registryBefore.Digest, TimeSpan.FromSeconds(5));
-            same = string.Equals(settled.Digest, _registryBefore.Digest, StringComparison.Ordinal);
+            bool repairRefreshed = RequestMachineRefresh("restore.refresh-after-repair", $"{when}, after the repair");
+            expected = ExpectedAfterRemoval();
+            settled = repairRefreshed
+                ? WaitForRegistry(snapshot => SameDigest(snapshot, expected), RefreshSettleTimeout)
+                : AppLockerSrpV2Registry.Capture();
+            same = SameDigest(settled, expected);
             Evidence.RestoreActions.Add(
                 $"registry repair {when}: the product-side removal reported {repaired}; the digest now " +
-                $"{(same ? "matches" : "still differs from")} the snapshot.");
+                $"{(same ? "matches" : "still differs from")} the expected state.");
         }
 
-        Evidence.RegistryActions.Add($"{when}: {settled.Describe}; matches the snapshot={same}");
-        if (repair)
+        Evidence.RegistryActions.Add($"{when}: {settled.Describe}; matches the expected state={same}");
+        if (!repair)
         {
             Evidence.RegistryRestore = same
                 ? $"the key equals the snapshot: {_registryBefore.Describe}"
-                : $"FAILED: the key differs from the snapshot after a {NativeSettleSeconds} second wait: before " +
-                    $"{_registryBefore.Describe}, now {settled.Describe}";
+                : $"FAILED: the key differs from the snapshot after a refresh and a {RefreshSettleSeconds} second " +
+                    $"wait: before {_registryBefore.Describe}, now {settled.Describe}";
         }
 
         Record(
             checkId,
             same,
-            $"'{RegistryKeyPath}' {when} must equal the snapshot. Before {_registryBefore.Describe}; after " +
-            $"{settled.Describe} (waited up to {NativeSettleSeconds} seconds, repair allowed={repair}, repair " +
-            $"attempted={_registryRepairAttempted}). The case writes no registry value itself.");
+            repair
+                ? $"'{RegistryKeyPath}' {when} must equal the snapshot plus the native '{ScriptCollection}' " +
+                    $"'{CollectionValueName}' value when the policy file still holds it. Before " +
+                    $"{_registryBefore.Describe}; expected {expected.Describe}; after {settled.Describe} " +
+                    $"(refreshed={refreshed}, waited up to {RefreshSettleSeconds} seconds, repair " +
+                    $"attempted={_registryRepairAttempted}). The case writes no registry value itself."
+                : $"'{RegistryKeyPath}' {when} must equal the snapshot exactly. Before {_registryBefore.Describe}; " +
+                    $"after {settled.Describe} (refreshed={refreshed}, waited up to {RefreshSettleSeconds} seconds). " +
+                    "The case writes no registry value itself and repairs nothing.");
         return same;
     }
 
@@ -898,17 +980,77 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
                 : $"The real policy folder differs after the restore: {string.Join("; ", differences.Take(20))}.");
     }
 
-    private AppLockerRegistrySnapshot WaitForRegistry(string expectedDigest, TimeSpan timeout)
+    private static AppLockerRegistrySnapshot WaitForRegistry(Func<AppLockerRegistrySnapshot, bool> done, TimeSpan timeout)
     {
         AppLockerRegistrySnapshot latest = AppLockerSrpV2Registry.Capture();
         DateTime deadline = DateTime.UtcNow + timeout;
-        while (!string.Equals(latest.Digest, expectedDigest, StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        while (!done(latest) && DateTime.UtcNow < deadline)
         {
             Thread.Sleep(1000);
             latest = AppLockerSrpV2Registry.Capture();
         }
 
         return latest;
+    }
+
+    private static bool SameDigest(AppLockerRegistrySnapshot snapshot, AppLockerRegistrySnapshot expected) =>
+        snapshot.Readable && string.Equals(snapshot.Digest, expected.Digest, StringComparison.Ordinal);
+
+    /// <summary>True once the registry holds the new Script rule key with the id the policy file holds and its text.</summary>
+    private bool HoldsCreatedRule(AppLockerRegistrySnapshot snapshot) =>
+        snapshot.Readable && snapshot.Rules.Any(rule =>
+            rule.Collection.Equals(ScriptCollection, StringComparison.OrdinalIgnoreCase) &&
+            !_registryBefore!.Rules.Any(
+                before => before.RelativePath.Equals(rule.RelativePath, StringComparison.OrdinalIgnoreCase)) &&
+            (_createdRuleId is null || rule.RuleId.Equals(_createdRuleId, StringComparison.OrdinalIgnoreCase)) &&
+            snapshot.Values.Any(value =>
+                value.OwnerPath.Equals(rule.RelativePath, StringComparison.OrdinalIgnoreCase) &&
+                value.Text.Contains(RuleName, StringComparison.Ordinal)));
+
+    /// <summary>
+    /// The registry state once the policy file holds only the native residue of the removal: the snapshot from before the
+    /// case, plus the collection level value Windows keeps when the last rule goes, when the policy file holds that record
+    /// and the case did not find it there before. The policy file is read now, because policy applies what it holds.
+    /// </summary>
+    private AppLockerRegistrySnapshot ExpectedAfterRemoval()
+    {
+        PolFileContent current = PolFileReader.Read(PolPath);
+        PolFileRecord? residue = !_collectionRecordBefore && current.Valid
+            ? current.Records.LastOrDefault(IsNativeAllowWindows)
+            : null;
+        return residue is null ? _registryBefore! : _registryBefore!.WithValue(ResidueValue(residue));
+    }
+
+    private static SrpV2Value ResidueValue(PolFileRecord record) => new(
+        ScriptCollection,
+        CollectionValueName,
+        RegistryValueKind.DWord,
+        BitConverter.ToInt32(record.Data, 0).ToString(CultureInfo.InvariantCulture),
+        Convert.ToHexString(SHA256.HashData(record.Data)));
+
+    /// <summary>Asks Windows to apply the machine's current policy through the product's refresher, and records when.</summary>
+    private bool RequestMachineRefresh(string checkId, string when)
+    {
+        DateTimeOffset started = DateTimeOffset.UtcNow;
+        try
+        {
+            _refresher.Refresh(GpoSide.Machine);
+            Evidence.RegistryActions.Add(
+                $"policy refresh {when}: machine, requested {started:O} UTC, returned {DateTimeOffset.UtcNow:O} UTC");
+            Record(
+                checkId,
+                true,
+                $"Machine policy refresh {when} requested at {started:O} UTC through the product's public refresher; it " +
+                "applies only the policy the machine really holds.");
+            return true;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Evidence.RegistryActions.Add(
+                $"policy refresh {when}: machine, requested {started:O} UTC, failed: {error.GetType().Name}: {error.Message}");
+            Record(checkId, false, $"Machine policy refresh {when} failed: {error.GetType().Name}: {error.Message}");
+            return false;
+        }
     }
 
     private bool WaitForRuleGone(SecpolRun run, TimeSpan timeout) =>
@@ -1001,6 +1143,16 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
         record.KeyPath.Equals(RecordKeyPrefix, StringComparison.OrdinalIgnoreCase) ||
         record.KeyPath.StartsWith(RecordKeyPrefix + "\\", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsScriptCollectionRecord(PolFileRecord record) =>
+        record.KeyPath.Equals(ScriptCollectionKeyPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The collection level record Windows writes itself: Script, AllowWindows, REG_DWORD, 4 bytes.</summary>
+    private static bool IsNativeAllowWindows(PolFileRecord record) =>
+        IsScriptCollectionRecord(record) &&
+        record.ValueName.Equals(CollectionValueName, StringComparison.OrdinalIgnoreCase) &&
+        record.DataType == RegDword &&
+        record.Data.Length == 4;
+
     private static bool TryReadScriptRuleId(string keyPath, out string ruleId)
     {
         string prefix = RecordKeyPrefix + "\\" + ScriptCollection + "\\";
@@ -1080,6 +1232,16 @@ internal sealed record AppLockerRegistrySnapshot(
         : $"key {(Exists ? "present" : "absent")}, {Collections.Count} collection node(s), {Rules.Count} rule(s), " +
             $"{Values.Count} value(s), digest {(Readable ? Digest[..16] : "unavailable")}";
 
+    /// <summary>The same snapshot with one more value, as a policy refresh of one more policy file record would add.</summary>
+    internal AppLockerRegistrySnapshot WithValue(SrpV2Value value) => this with
+    {
+        Exists = true,
+        Collections = Collections.Contains(value.OwnerPath, StringComparer.OrdinalIgnoreCase)
+            ? Collections
+            : [.. Collections, value.OwnerPath],
+        Values = [.. Values, value],
+    };
+
     private string DigestText => string.Join(
         "\n",
         Rules.Select(rule => "rule|" + rule.RelativePath.ToLowerInvariant()).Concat(Values.Select(value =>
@@ -1089,7 +1251,7 @@ internal sealed record AppLockerRegistrySnapshot(
                 value.OwnerPath.ToLowerInvariant(),
                 value.Name.ToLowerInvariant(),
                 ((int)value.Kind).ToString(CultureInfo.InvariantCulture),
-                value.Digest))));
+                value.Digest))).Order(StringComparer.Ordinal));
 }
 
 /// <summary>The test's own read of the machine AppLocker key. It calls no product code and writes nothing.</summary>
