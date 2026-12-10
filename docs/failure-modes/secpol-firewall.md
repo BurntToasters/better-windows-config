@@ -227,6 +227,37 @@ read-only check must avoid.
   getter or an odd exception) and `Log` has its own fallback. The helper catches every failure of its own
   formatting and writes nothing in that case; the apply result, the status text, and the refreshed
   snapshot are produced before and independently of the log call.
+- **F79. A rule created with an empty Description fails its own reread.** The NetSecurity provider answers
+  a rule that was created with `Description=""` with a NULL `Description` property, and the firewall read
+  mapped a NULL text property to a failed `description` entry, so `RuleChangesMatchSnapshot` never saw a
+  configured value and the apply was `ReadbackMismatch` for a rule that is correct. A NULL Description on a
+  firewall rule is the same native state as an empty one (the property is optional and unset), so the firewall
+  read maps a Description property that exists with a NULL value to the configured empty string. A
+  Description property that is missing from the instance, or that is not a string, stays a failed entry, and
+  `display-name` keeps its strict mapping. Detection: the create reread compares the drafted empty
+  description with an observed configured empty string. Containment: only the firewall family changes; the
+  connection-security Description keeps its strict null handling.
+- **F80. Profile tokens are compared as an ordered list.** A rule created for Domain, Private and Public
+  can be read back as the native `Any` profile (value 0), and a user can type the same profiles in another
+  order, so an ordinal sequence comparison reports a mismatch for the same native state. The verification
+  compares `profiles` as a set of Domain, Private and Public, where `any` stands for all three, because those
+  are the same applicability. A strict subset never equals `any`, a missing profile never matches, and the
+  read mapping itself is unchanged (an unsupported bit pattern still reads as unsupported). Detection: the
+  create reread and a profiles edit reread compare the normalized sets. Containment: the equivalence applies
+  to the `profiles` token only; every other list stays an exact ordinal sequence.
+- **F81. A readback mismatch names no field.** `ReadbackMismatch` could only say that one of thirteen
+  fields differed, so a failed elevated run could not be fixed without another elevated run. When
+  `RuleChangesMatchSnapshot` fails for a create, a rule edit (including the enabled edit), or a delete, the
+  provider builds one fixed-format detail string and carries it as the inner exception of the failure:
+  `firewall-readback-mismatch fields=<n>; <token> expected=<kind>(<value>) observed=<status>[/<configured>]:<kind>(<value>) [error=<code>]`.
+  The shipping UI writes it as its own `Log.Warn` line next to the failed-apply line. `display-name` and
+  `description` log only their lengths; every other field logs its value, clipped to 120 characters with
+  control characters replaced. Detection: the line lists every mismatched field token, including a missing
+  identity, a duplicate entry, a failed or unknown read, and an unsupported value.
+- **F82. Building or writing the mismatch detail changes the apply result.** The detail is formatted after
+  the comparison has produced its answer, a formatting problem is caught and replaced by a fixed
+  `detail-unavailable` marker for that field, the status, the operations, and the refreshed snapshot are
+  unchanged, and the UI helper catches its own logging failure like F78.
 
 ## Rule authoring acceptance cases written before implementation
 

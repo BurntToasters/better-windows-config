@@ -498,6 +498,8 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 internal static class FirewallApplyDiagnostics
 {
     private const int MaxMessageLength = 300;
+    private const int MaxMismatchLength = 3000;
+    private const string MismatchDetailPrefix = "firewall-readback-mismatch ";
 
     internal static void LogFailure(string context, SecurityPolicyApplyResult result)
     {
@@ -514,6 +516,27 @@ internal static class FirewallApplyDiagnostics
             Log.Warn(
                 $"Firewall {context} failed: status={result.Status}, wrote={result.Wrote}, failedOperations={failedOperations}, " +
                 Describe(result.Error));
+            LogReadbackMismatch(context, result.Error);
+        }
+        catch (Exception)
+        {
+            // A diagnostic problem must not change the apply result.
+        }
+    }
+
+    /// <summary>
+    /// Writes the per-field detail of a readback mismatch as its own line. The provider carries it as the inner
+    /// exception message; display-name and description appear only as lengths.
+    /// </summary>
+    private static void LogReadbackMismatch(string context, SecurityPolicyException? error)
+    {
+        try
+        {
+            if (error?.InnerException is { } inner &&
+                inner.Message.StartsWith(MismatchDetailPrefix, StringComparison.Ordinal))
+            {
+                Log.Warn($"Firewall {context} readback mismatch: " + Sanitize(inner.Message, MaxMismatchLength));
+            }
         }
         catch (Exception)
         {
@@ -563,9 +586,9 @@ internal static class FirewallApplyDiagnostics
         return $"operation={operation}, native={native}, inner={inner}";
     }
 
-    private static string Sanitize(string? message)
+    private static string Sanitize(string? message, int maxLength = MaxMessageLength)
     {
         string text = new((message ?? string.Empty).Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
-        return text.Length <= MaxMessageLength ? text : text[..MaxMessageLength];
+        return text.Length <= maxLength ? text : text[..maxLength];
     }
 }

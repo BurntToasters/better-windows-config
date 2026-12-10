@@ -801,7 +801,9 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
             }
 
             AddNativeRuleText(entries, $"{prefix}.display-name", pair.Rule, "DisplayName");
-            AddNativeRuleText(entries, $"{prefix}.description", pair.Rule, "Description");
+            // A firewall rule created with an empty Description reads back with a NULL one: the same native state.
+            AddNativeRuleText(entries, $"{prefix}.description", pair.Rule, "Description",
+                nullIsEmpty: Family == SecurityPolicyFamily.Firewall);
 
             if (Family == SecurityPolicyFamily.Firewall)
             {
@@ -1490,9 +1492,17 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
         ImmutableArray<SecurityPolicyEntryReadOutcome>.Builder entries,
         string entryId,
         CimInstance rule,
-        string propertyName)
+        string propertyName,
+        bool nullIsEmpty = false)
     {
         var value = GetString(rule, propertyName);
+        if (value is null && nullIsEmpty && GetCimValue(rule, propertyName) is null &&
+            rule.CimInstanceProperties.Any(property => string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase)))
+        {
+            // The property exists and is NULL (unset); a property that is missing or not a string stays a failed entry.
+            value = string.Empty;
+        }
+
         if (value is null)
         {
             entries.Add(FailedOutcome(
@@ -1835,9 +1845,14 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
                     operations.ToImmutable(), wrote, readback.Snapshot is null ? [] : [readback.Snapshot]);
             }
 
-            if (readback.Snapshot is null || !RuleChangesMatchSnapshot(changes, readback.Snapshot, createdIdentities))
+            string mismatchDetail = string.Empty;
+            if (readback.Snapshot is null || !RuleChangesMatchSnapshot(changes, readback.Snapshot, createdIdentities, out mismatchDetail))
             {
-                SecurityPolicyException mismatch = ProviderFailure("VerifyLocalFirewallRuleEdit", "ReadbackMismatch", null);
+                // The detail only travels with the failure so the UI can log it; it never decides the result.
+                SecurityPolicyException mismatch = ProviderFailure(
+                    "VerifyLocalFirewallRuleEdit",
+                    "ReadbackMismatch",
+                    mismatchDetail.Length == 0 ? null : new System.IO.InvalidDataException(mismatchDetail));
                 operations.Add(new SecurityPolicyApplyOperation(
                     "VerifyLocalFirewallRuleEdit",
                     changedIds,
@@ -2451,21 +2466,27 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
     private static bool RuleChangesMatchSnapshot(
         SecurityPolicyChangeSet changes,
         SecurityPolicyFamilySnapshot snapshot,
-        IReadOnlyDictionary<string, string> createdIdentities)
+        IReadOnlyDictionary<string, string> createdIdentities,
+        out string detail)
     {
+        // Every field is compared even after the first mismatch so the detail names all of them; the answer is the
+        // comparison alone and the detail text never feeds back into it.
+        var mismatches = new List<string>();
         foreach (SecurityPolicyEntryChange change in changes.Changes)
         {
             if (change is FirewallRuleCreateChange create)
             {
                 if (!createdIdentities.TryGetValue(create.EntryId, out string? identity))
                 {
-                    return false;
+                    mismatches.Add("identity expected=created observed=none");
+                    continue;
                 }
 
                 string identityEntryId = GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, identity);
                 if (!snapshot.Entries.Any(entry => entry.EntryId == identityEntryId && entry.Status == SecurityPolicyEntryReadStatus.Read))
                 {
-                    return false;
+                    mismatches.Add(DescribeMismatch(snapshot, identityEntryId, "identity", new SecurityPolicyRuleReferenceValue(identity)));
+                    continue;
                 }
 
                 var expectedValues = new Dictionary<string, SecurityPolicyValue>(StringComparer.Ordinal)
@@ -2486,9 +2507,10 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
                 };
                 foreach ((string token, SecurityPolicyValue expectedValue) in expectedValues)
                 {
-                    if (!SnapshotHasConfiguredValue(snapshot, GetRuleFieldEntryId(SecurityPolicyFamily.Firewall, identity, token), expectedValue))
+                    string fieldEntryId = GetRuleFieldEntryId(SecurityPolicyFamily.Firewall, identity, token);
+                    if (!SnapshotHasConfiguredValue(snapshot, fieldEntryId, token, expectedValue))
                     {
-                        return false;
+                        mismatches.Add(DescribeMismatch(snapshot, fieldEntryId, token, expectedValue));
                     }
                 }
 
@@ -2500,23 +2522,39 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
                 if (change is not SecurityPolicyRemoveValueChange ||
                     snapshot.Entries.Any(entry => entry.EntryId == GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, deletedIdentity)))
                 {
-                    return false;
+                    mismatches.Add("rule expected=removed observed=present");
                 }
 
                 continue;
             }
 
-            if (change is not SecurityPolicySetValueChange set ||
-                !SnapshotHasConfiguredValue(snapshot, change.EntryId, set.Value))
+            string editToken = TryParseRuleFieldEntryId(change.EntryId, out _, out FirewallRuleField? editField)
+                ? editField!.Token
+                : "unknown-field";
+            if (change is not SecurityPolicySetValueChange set)
             {
-                return false;
+                mismatches.Add($"{editToken} expected=set observed=unsupported-change");
+            }
+            else if (!SnapshotHasConfiguredValue(snapshot, change.EntryId, editToken, set.Value))
+            {
+                mismatches.Add(DescribeMismatch(snapshot, change.EntryId, editToken, set.Value));
             }
         }
 
-        return true;
+        detail = mismatches.Count == 0
+            ? string.Empty
+            : $"{ReadbackMismatchDetailPrefix}fields={mismatches.Count}; " + string.Join("; ", mismatches);
+        return mismatches.Count == 0;
     }
 
-    private static bool SnapshotHasConfiguredValue(SecurityPolicyFamilySnapshot snapshot, string entryId, SecurityPolicyValue expected)
+    /// <summary>Marks the inner exception of a readback mismatch that carries the per-field detail for the UI log.</summary>
+    private const string ReadbackMismatchDetailPrefix = "firewall-readback-mismatch ";
+
+    private static bool SnapshotHasConfiguredValue(
+        SecurityPolicyFamilySnapshot snapshot,
+        string entryId,
+        string token,
+        SecurityPolicyValue expected)
     {
         SecurityPolicyEntryReadOutcome[] matches = snapshot.Entries.Where(entry => entry.EntryId == entryId).Take(2).ToArray();
         if (matches.Length != 1 || matches[0].Status != SecurityPolicyEntryReadStatus.Read ||
@@ -2525,9 +2563,99 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
             return false;
         }
 
+        if (token == "profiles" && actual is SecurityPolicyStringListValue actualProfiles &&
+            expected is SecurityPolicyStringListValue expectedProfiles)
+        {
+            // Profiles are a set of Domain, Private and Public, and Any applies to all three.
+            ImmutableHashSet<string> actualSet = ToProfileSet(actualProfiles.Values);
+            return actualSet.Count != 0 && actualSet.SetEquals(ToProfileSet(expectedProfiles.Values));
+        }
+
         return actual is SecurityPolicyStringListValue actualList && expected is SecurityPolicyStringListValue expectedList
             ? actualList.Values.SequenceEqual(expectedList.Values, StringComparer.Ordinal)
             : Equals(actual, expected);
+    }
+
+    private static ImmutableHashSet<string> ToProfileSet(ImmutableArray<string> profiles)
+    {
+        var set = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        foreach (string profile in profiles)
+        {
+            string token = profile.ToLowerInvariant();
+            if (token == "any")
+            {
+                return ImmutableHashSet.Create(StringComparer.Ordinal, "domain", "private", "public");
+            }
+
+            set.Add(token);
+        }
+
+        return set.ToImmutable();
+    }
+
+    private static string DescribeMismatch(
+        SecurityPolicyFamilySnapshot snapshot,
+        string entryId,
+        string token,
+        SecurityPolicyValue expected)
+    {
+        try
+        {
+            SecurityPolicyEntryReadOutcome[] matches = snapshot.Entries.Where(entry => entry.EntryId == entryId).Take(3).ToArray();
+            string observed;
+            if (matches.Length == 0)
+            {
+                observed = "absent";
+            }
+            else if (matches.Length > 1)
+            {
+                observed = "duplicate";
+            }
+            else
+            {
+                SecurityPolicyEntryReadOutcome outcome = matches[0];
+                observed = outcome.Status.ToString();
+                if (outcome.Entry?.Configured is { } configured)
+                {
+                    observed += "/" + configured.Status;
+                    if (configured.Value is { } actual)
+                    {
+                        observed += ":" + FormatMismatchValue(token, actual);
+                    }
+                }
+
+                if (outcome.Error?.NativeErrorCode is { } native)
+                {
+                    observed += $" error={ClipMismatchText(native.Code)}";
+                }
+            }
+
+            return $"{token} expected={FormatMismatchValue(token, expected)} observed={observed}";
+        }
+        catch (Exception)
+        {
+            // A formatting problem must not change the apply result.
+            return $"{token} detail-unavailable";
+        }
+    }
+
+    private static string FormatMismatchValue(string token, SecurityPolicyValue value) => value switch
+    {
+        SecurityPolicyStringValue text when token is "display-name" or "description" => $"string(length={text.Value.Length})",
+        SecurityPolicyStringValue text => $"string({ClipMismatchText(text.Value)})",
+        SecurityPolicyEnumValue enumValue => $"enum({ClipMismatchText(enumValue.ValueId)})",
+        SecurityPolicyBooleanValue boolean => $"boolean({boolean.Value})",
+        SecurityPolicyIntegerValue integer => $"integer({integer.Value})",
+        SecurityPolicyRuleReferenceValue => "rule-reference",
+        SecurityPolicyStringListValue list =>
+            $"list[{list.Values.Length}]({string.Join("|", list.Values.Select(ClipMismatchText))})",
+        _ => value.GetType().Name,
+    };
+
+    private static string ClipMismatchText(string text)
+    {
+        string clean = new(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
+        return clean.Length <= 120 ? clean : clean[..120];
     }
 
     private static void AddNotStartedRuleGroups(

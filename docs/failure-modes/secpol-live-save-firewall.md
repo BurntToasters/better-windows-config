@@ -148,6 +148,15 @@ write other than the one rule named above.
     `%LOCALAPPDATA%\BetterWindowsConfig\secpol\logs` by hand. Containment: the log write never changes the apply
     result or the status text, and a method that returns no status is no longer a failure by itself, because the reread
     must show the rule enabled before the wizard reports `Created and verified`.
+25. **Finish reports a readback mismatch for a rule that exists, and the field is unknown.** The create reread
+    failed `VerifyLocalFirewallRuleEdit` with `ReadbackMismatch` after the rule was written. Two native shapes
+    were not equivalent to the draft: a rule created with an empty Description reads back with a NULL Description,
+    and the full Domain, Private, Public profile set can read back as `Any` or in another order (F79 and F80 in
+    `secpol-firewall.md`). Detection: the shipping wizard writes a second `Log.Warn` line that names each mismatched
+    field token with the expected and the observed kind and value (lengths only for the display name and the
+    description), so a still failing run is diagnosed from `%LOCALAPPDATA%\BetterWindowsConfig\secpol\logs` without
+    another guess. Containment: the log never changes the apply result, and an equivalent native shape is accepted
+    only where it is the same native state; a value that differs in effect still fails the create.
 
 ## Acceptance artifact
 
