@@ -178,8 +178,9 @@ Software Restriction Policy, and every write other than the four records named a
     `No local GPO override`, and the effective column containing the display name of the machine default level. That
     name comes from the case's own native read of the machine default level (see case 38), never from a constant, so a
     machine whose default is `Unrestricted` and one whose default is `Disallowed` are each judged against what Windows
-    reports. Containment: the case fails with the page title, status, rows, the raw level, and the expected name, and
-    invokes no command, because a page that was not rendered cannot prove what it offers.
+    reports. The wait for the undefined snapshot takes that same native name, so the wait and the check can never
+    disagree (see case 39). Containment: the case fails with the page title, status, rows, the raw level, and the
+    expected name, and invokes no command, because a page that was not rendered cannot prove what it offers.
 25. **A write command is offered while the policy is undefined.** Detection: each of `Create`, `New Path Rule`,
     `New Hash Rule`, and `New Zone Rule` is read by automation id, and a command that is present and enabled fails the
     case; the identifier of the command and its visible and enabled state are recorded. Containment: the case fails
@@ -262,6 +263,15 @@ Software Restriction Policy, and every write other than the four records named a
     `precondition.default-level` ends Inconclusive with the raw level or the failure in its reason, no page is opened,
     and the buffer is freed in every path. When the read succeeds the raw level and the expected name are recorded in the
     check notes and in the evidence.
+39. **The wait uses a different expected name than the check, or a pass condition hides an input.** The shared wait
+    `WaitForSoftwareRestrictionNoPolicySnapshot` once required the effective column to contain the constant
+    `Disallowed`, while the case judged the column against the native level name, so on a machine whose default is
+    `Unrestricted` the wait timed out and `snapshotReady` was false while every condition printed in the notes was true.
+    Detection: the wait takes the expected effective name as a parameter that defaults to `Disallowed`, which is what the
+    fixture test of the same page expects, and the live case passes the name from its own native read. Every input of a
+    pass condition must also appear in its notes: `app.undefined-state` prints `snapshotReady` next to the status, the
+    configured column, and the effective column, as `app.page-open` already does. Containment: a hidden condition can no
+    longer fail a check silently, and the fixture test keeps its unchanged expectation.
 
 ## Acceptance artifact
 

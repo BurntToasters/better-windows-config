@@ -291,7 +291,7 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
         SecpolRun run = SecpolRun.OpenShipping(shipExecutable, _config.DataRootFor(DataRootName));
         _run = run;
         bool opened = run.OpenSoftwareRestriction();
-        bool snapshotReady = opened && run.WaitForSoftwareRestrictionNoPolicySnapshot(PageTimeout);
+        bool snapshotReady = opened && run.WaitForSoftwareRestrictionNoPolicySnapshot(PageTimeout, _expectedDefaultName);
         string title = run.PageTitle;
         string status = run.PageStatus;
         IReadOnlyList<string> rows = run.ListRows();
@@ -324,7 +324,7 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
         Record(
             "app.undefined-state",
             undefinedState,
-            $"The page must report the undefined state. Status='{status}' names '{UndefinedStatus}'=" +
+            $"The page must report the undefined state. Snapshot ready={snapshotReady}; Status='{status}' names '{UndefinedStatus}'=" +
             $"{status.Contains(UndefinedStatus, StringComparison.OrdinalIgnoreCase)}; configured '{configured}' is " +
             $"'{NoLocalOverride}'={configured.Equals(NoLocalOverride, StringComparison.OrdinalIgnoreCase)}; native default " +
             $"level 0x{_expectedDefaultLevel:X8}, effective '{effective}' names '{_expectedDefaultName}'=" +

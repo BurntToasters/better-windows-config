@@ -13,7 +13,8 @@ internal sealed partial class SecpolRun
         ActivateListRow("Software Restriction Policies") &&
         WaitForPageTitle("Software Restriction Policies", TimeSpan.FromSeconds(10));
 
-    internal bool WaitForSoftwareRestrictionNoPolicySnapshot(TimeSpan timeout) =>
+    // The expected effective name defaults to the fixture's Disallowed; a live run passes the name Windows reports.
+    internal bool WaitForSoftwareRestrictionNoPolicySnapshot(TimeSpan timeout, string expectedEffectiveName = "Disallowed") =>
         ControlTestSupport.WaitUntil(() =>
         {
             IReadOnlyList<string> rows = ListRows();
@@ -23,7 +24,7 @@ internal sealed partial class SecpolRun
                 rows.Contains("Transparent enforcement", StringComparer.Ordinal) &&
                 PageStatus.Contains("No Software Restriction Policies Defined", StringComparison.OrdinalIgnoreCase) &&
                 configured.Equals("No local GPO override", StringComparison.OrdinalIgnoreCase) &&
-                effective.Contains("Disallowed", StringComparison.OrdinalIgnoreCase);
+                effective.Contains(expectedEffectiveName, StringComparison.OrdinalIgnoreCase);
         }, timeout);
 
     internal bool ClickSoftwareRestrictionNewPathRule()
