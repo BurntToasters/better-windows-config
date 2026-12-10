@@ -213,7 +213,7 @@ internal sealed partial class SecpolRun
             timeout);
 
     internal string PublicKeyDialogStatus =>
-        FindDialog("SecpolPublicKeyRecoveryStatus", TimeSpan.FromMilliseconds(250))?.Name ?? string.Empty;
+        NameOrEmpty(FindDialog("SecpolPublicKeyRecoveryStatus", TimeSpan.FromMilliseconds(250)));
 
     internal bool WaitForPublicKeyWizardStatus(string expectedText, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(
@@ -221,10 +221,10 @@ internal sealed partial class SecpolRun
             timeout);
 
     internal string PublicKeyWizardStatus =>
-        FindDialog("SecpolPublicKeyWizardStatus", TimeSpan.FromMilliseconds(250))?.Name ?? string.Empty;
+        NameOrEmpty(FindDialog("SecpolPublicKeyWizardStatus", TimeSpan.FromMilliseconds(250)));
 
     internal string PublicKeyWizardDirectoryScopeReason =>
-        FindDialog("SecpolPublicKeyWizardDirectoryUnavailable", TimeSpan.FromMilliseconds(250))?.Name ?? string.Empty;
+        NameOrEmpty(FindDialog("SecpolPublicKeyWizardDirectoryUnavailable", TimeSpan.FromMilliseconds(250)));
 
     internal bool SelectPublicKeyRecoveryAgent(string thumbprint)
     {

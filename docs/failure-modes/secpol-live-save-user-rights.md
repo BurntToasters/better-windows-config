@@ -147,6 +147,18 @@ gate passed. Out of scope: every other user right, every other family, and any w
     value is checked with `SetLastError`, the string pointer is copied with `PtrToStringUni` on its terminated form,
     and the string is released with `LocalFree` on every path, including a failed copy. Containment: the read is not
     `Available`, records the entry index and the Win32 error, and the case ends Inconclusive before any edit.
+28. **An element has no Name during a window or child search.** An empty status label, an unnamed list item, or a
+    window of another owner can report no UI Automation `Name`, and FlaUI throws `PropertyNotSupportedException` for
+    the bare `Name` read, which ended the case with `execution` before the Add step. Detection: every `Name` read on
+    the case path (the sheet status, the principal list, the policy list rows, the page title, and the row search of
+    the case) goes through a read that reports a missing `Name` as the empty string. Containment: an element with no
+    `Name` is never the target of a search and never equals the wanted caption, status text, or row; the owner
+    process, owned modal, and class name checks of the picker stay as strict as before.
+29. **An execution failure hides where it was thrown.** The top-level catch of the case recorded only the exception
+    type and message, so a bare `PropertyNotSupportedException` left no place to look. Detection: the `execution`
+    check and the evidence problems carry the first six lines of the stack trace, joined on one line. Containment:
+    the frames are only added to the notes; they change no outcome, and the restore and the artifact still run in
+    `finally`.
 
 ## Acceptance artifact
 

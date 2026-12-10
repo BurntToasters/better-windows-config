@@ -121,7 +121,7 @@ internal sealed class UserRightsLiveCase
         }
         catch (Exception error)
         {
-            string message = $"{error.GetType().Name}: {error.Message}";
+            string message = DescribeExecutionFailure(error);
             Evidence.Problems.Add(message);
             Record("execution", false, message);
         }
@@ -135,6 +135,18 @@ internal sealed class UserRightsLiveCase
                 : FailuresSinceStart.Count == 0 ? "pass" : "fail";
             WriteArtifact();
         }
+    }
+
+    /// <summary>The failure type, message, and first six stack frames on one line, so a bare error names its origin.</summary>
+    private static string DescribeExecutionFailure(Exception error)
+    {
+        string[] frames = (error.StackTrace ?? string.Empty)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Take(6)
+            .ToArray();
+        string text = $"{error.GetType().Name}: {error.Message} Stack: " +
+            (frames.Length == 0 ? "no frames." : string.Join(" | ", frames));
+        return text.Replace("\r", " ").Replace("\n", " ");
     }
 
     private void Execute()
@@ -682,7 +694,7 @@ internal sealed class UserRightsLiveCase
 
     private static AutomationElement? FindRow(AutomationElement list, string caption) =>
         list.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .FirstOrDefault(item => string.Equals(item.Name, caption, StringComparison.Ordinal));
+            .FirstOrDefault(item => SecpolRun.NameMatches(item, caption));
 
     private void Record(string suffix, bool pass, string notes) => E2EResults.Record(Prefix + suffix, pass, notes);
 }

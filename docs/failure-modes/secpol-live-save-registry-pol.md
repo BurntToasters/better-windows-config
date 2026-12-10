@@ -224,6 +224,19 @@ Software Restriction Policy, and every write other than the four records named a
     `E2EGuards.RequireE2EOnlyFlavor`, and the first gate requires an elevated token. Containment: an unelevated test
     run is Inconclusive, reads no policy file or registry value, writes no certificate, starts no application, and
     leaves only the inconclusive artifact; an ordinary build never compiles the case into a ship suite.
+35. **An element has no Name during a window or child search.** An empty status label, an unnamed list item, or a
+    window of another owner can report no UI Automation `Name`, and FlaUI throws `PropertyNotSupportedException` for
+    the bare `Name` read, which ended the recovery-agent case with `execution` right after the sheet opened.
+    Detection: every `Name` read on the case path (the sheet and wizard status, the agent and wizard lists, the
+    policy list rows, and the page title) goes through a read that reports a missing `Name` as the empty string.
+    Containment: an element with no `Name` is never the target of a search and never equals the wanted caption,
+    status text, or row; the verified wizard owner, process, class, and Open dialog ownership checks stay as strict
+    as before.
+36. **An execution failure hides where it was thrown.** The top-level catch of the recovery-agent case recorded only
+    the exception type and message, so a bare `PropertyNotSupportedException` left no place to look. Detection: the
+    `execution` check and the evidence problems carry the first six lines of the stack trace, joined on one line.
+    Containment: the frames are only added to the notes; they change no outcome, and the restore and the artifact
+    still run in `finally`.
 
 ## Acceptance artifact
 

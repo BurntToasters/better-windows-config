@@ -608,7 +608,7 @@ internal sealed partial class SecpolRun : IDisposable
 
     internal AppSession Session { get; }
 
-    internal string PageTitle => Session.Find("SecpolPageTitle")?.Name ?? string.Empty;
+    internal string PageTitle => NameOrEmpty(Session.Find("SecpolPageTitle"));
 
     internal string PageStatus => Session.Find("SecpolPageStatus")?.Name ?? string.Empty;
 
@@ -667,7 +667,7 @@ internal sealed partial class SecpolRun : IDisposable
     {
         AutomationElement? list = Session.Find(ListId);
         return list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .Select(item => item.Name ?? string.Empty)
+            .Select(NameOrEmpty)
             .Where(name => name.Length > 0)
             .ToArray() ?? [];
     }
@@ -686,7 +686,7 @@ internal sealed partial class SecpolRun : IDisposable
     {
         AutomationElement? list = Session.Find(ListId);
         AutomationElement? row = list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
+            .FirstOrDefault(item => NameMatches(item, name));
         if (row?.Patterns.Invoke.IsSupported != true)
         {
             return false;

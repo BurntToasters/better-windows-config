@@ -38,7 +38,7 @@ internal sealed partial class SecpolRun
     {
         AutomationElement? list = Session.Find(OverviewListId);
         return list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .Select(item => item.Name ?? string.Empty)
+            .Select(NameOrEmpty)
             .Where(name => name.Length > 0)
             .ToArray() ?? [];
     }
@@ -188,7 +188,7 @@ internal sealed partial class SecpolRun
 
         AutomationElement? list = Session.Find(ListId);
         AutomationElement? row = list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
+            .FirstOrDefault(item => NameMatches(item, name));
         if (row?.Patterns.SelectionItem.IsSupported != true)
         {
             return false;
@@ -1437,6 +1437,17 @@ internal sealed partial class SecpolRun
 
     private AutomationElement? FindDialog(string automationId, TimeSpan timeout) =>
         HubUi.FindInProcess(_dialogAutomation, Session.ProcessId, automationId, timeout);
+
+    /// <summary>
+    /// The UI Automation name of an element, or the empty string when the element is absent or exposes no Name. An empty
+    /// label or an unnamed item has no Name property, and the bare Name read throws for it, so a search reads it here
+    /// and an unnamed element never equals a wanted caption.
+    /// </summary>
+    internal static bool NameMatches(AutomationElement element, string wanted) =>
+        wanted.Length > 0 && string.Equals(NameOrEmpty(element), wanted, StringComparison.Ordinal);
+
+    internal static string NameOrEmpty(AutomationElement? element) =>
+        element is not null && element.Properties.Name.TryGetValue(out string? name) ? name ?? string.Empty : string.Empty;
 
     internal sealed record NativeDialogActivationResult(
         bool BasicWindowFound,

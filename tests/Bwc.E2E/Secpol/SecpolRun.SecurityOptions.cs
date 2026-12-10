@@ -261,7 +261,7 @@ internal sealed partial class SecpolRun
     {
         AutomationElement? list = FindDialog(automationId, TimeSpan.FromSeconds(3));
         return list?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .Select(item => item.Name ?? string.Empty)
+            .Select(NameOrEmpty)
             .Where(name => name.Length > 0)
             .ToArray() ?? [];
     }

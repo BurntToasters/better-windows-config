@@ -156,7 +156,7 @@ internal sealed class EfsRecoveryAgentLiveCase
         }
         catch (Exception error)
         {
-            string message = $"{error.GetType().Name}: {error.Message}";
+            string message = DescribeExecutionFailure(error);
             Evidence.Problems.Add(message);
             Record("execution", false, message);
         }
@@ -170,6 +170,18 @@ internal sealed class EfsRecoveryAgentLiveCase
                 : FailuresSinceStart.Count == 0 ? "pass" : "fail";
             WriteArtifact();
         }
+    }
+
+    /// <summary>The failure type, message, and first six stack frames on one line, so a bare error names its origin.</summary>
+    private static string DescribeExecutionFailure(Exception error)
+    {
+        string[] frames = (error.StackTrace ?? string.Empty)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Take(6)
+            .ToArray();
+        string text = $"{error.GetType().Name}: {error.Message} Stack: " +
+            (frames.Length == 0 ? "no frames." : string.Join(" | ", frames));
+        return text.Replace("\r", " ").Replace("\n", " ");
     }
 
     private void Execute()

@@ -26,7 +26,7 @@ internal sealed partial class SecpolRun
             timeout);
 
     internal string UserRightsDialogStatus =>
-        FindDialog("SecpolUserRightsStatus", TimeSpan.FromMilliseconds(250))?.Name ?? string.Empty;
+        NameOrEmpty(FindDialog("SecpolUserRightsStatus", TimeSpan.FromMilliseconds(250)));
 
     internal bool IsMainWindowEnabled =>
         Session.MainHwnd != 0 && PermissionsNative.IsWindowEnabled(Session.MainHwnd);
