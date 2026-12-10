@@ -726,6 +726,20 @@ runner before any test starts (`docs/elevated-runner.md`); each test checks the 
 | A template or policy file or registry key is left changed after a crash in the test body | The template, policy, and 4-key `BWC-Oracle` backups are in memory, so a hard process crash leaves the files or `BWC-Oracle` keys changed. `GpoGuard` fails the run at assembly cleanup (`gpo.real-unchanged`) for the policy files; the four fixture template names are fixed (BwcOracle.admx, BwcOracleBase.admx and their en-US ADML) and can be removed by hand. A normal failure, including an assertion or a timeout, still runs the `finally` restore and records the cleanup checks. |
 | A test writes a policy file, a template file, or a registry key that is not the fixture | `scripts/check-policy-writer.js` and `scripts/check-registry-writer.js` allow only `GpeditInteropSupport.cs`, with the reason that it writes only the five policy files, the four fixture templates, and the four fixed `BWC-Oracle` registry keys through `AssertAllowed`. Every other file write or registry write in the test project still fails the guard. |
 
+## 50. A click on an open menu item is lost while the popup settles
+
+`Font_FaceStyleAndSizePersistAcrossRestart` failed once in a full E2E flavor run of 638 tests: after the restart the
+Font dialog was never found (`font.persist.restored` read `(no dialog)`). The screenshot showed the View menu still
+open with the Font item on screen. The first session of the same test opened the dialog without trouble. The helper
+saw the item, sent one mouse click, and waited the whole 10 seconds with no second try. The click landed while the
+popup was still settling and the menu did not take it. The product was correct; the harness had one chance.
+
+| Failure | Guard |
+| --- | --- |
+| The one click on `MenuCommand_699` is lost, the menu stays open, and no dialog appears | `FontPersistenceTests.OpenFontDialog` waits 3 seconds for the owned `#32770` "Font" window after each activation and tries again, three attempts in all. The first two attempts click with the mouse, which is the documented way the test opens the item. The third attempt presses the F mnemonic inside the open View popup. Before each retry the helper reads the screen again: a menu item still on screen is activated again, and a menu that closed is reopened with Alt+V and the helper waits for the item. |
+| A retry hides a real product failure, or the check reports the dialog as shown when it is not | The helper returns true only when `WaitForOwnedWindow` returned a real window handle. A dialog that never appears after the three attempts is a failed `font.persist.open` or `font.persist.restored` check. The attempt count is returned and written into the notes of both checks (`attempts=1` is the normal run), so a retry is visible in the artifact and a test that always needs three tries can be seen. The face, style and size comparisons of `font.persist.restored` are unchanged. |
+| The retry opens a second Font dialog, because the first click was slow and not lost | Each retry first looks for the Font window for half a second, and a window found there is the one used. The menu item is activated again only when no Font window exists. The three attempts keep the worst case near the former wait: 3 seconds each, with the 10 second dialog timeout kept for the last attempt. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
