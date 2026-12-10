@@ -529,7 +529,8 @@ internal sealed record PolFileContent(uint Version, IReadOnlyList<PolFileRecord>
 /// The test's own Registry.pol reader, which never calls product code so a product bug cannot hide in its own parser. It
 /// checks the header, both name terminators, the declared size against the bytes that remain, the closing bracket and the
 /// end of the file, and returns a problem instead of a plausible record list. Raw data is kept, so a comparison compares
-/// the bytes the file holds and never a reformatted copy.
+/// the bytes the file holds and never a reformatted copy. The delimiters are UTF-16LE characters of two bytes each, as
+/// Windows writes them (MS-GPREG), and a name is scanned two bytes at a time from its own first byte.
 /// </summary>
 internal static class PolFileReader
 {
@@ -537,9 +538,10 @@ internal static class PolFileReader
     internal const uint SupportedVersion = 1;
 
     private const int HeaderLength = 8;
-    private const byte OpenBracket = (byte)'[';
-    private const byte CloseBracket = (byte)']';
-    private const byte Separator = (byte)';';
+    private const int CharLength = 2;
+    private const char OpenBracket = '[';
+    private const char CloseBracket = ']';
+    private const char Separator = ';';
     private const byte Terminator = 0;
 
     /// <summary>Reads one file. A missing or unreadable file is a problem, never a throw.</summary>
@@ -585,11 +587,6 @@ internal static class PolFileReader
         int index = HeaderLength;
         while (index < bytes.Length)
         {
-            if (bytes.Length - index == 1 && bytes[index] == Terminator)
-            {
-                break;
-            }
-
             if (!ReadRecord(bytes, ref index, out PolFileRecord? record, out string problem))
             {
                 return Fail(version, records, problem);
@@ -623,13 +620,13 @@ internal static class PolFileReader
     {
         record = null;
         int start = index;
-        if (bytes[index] != OpenBracket)
+        if (!IsChar(bytes, index, OpenBracket))
         {
             problem = $"the record at offset {start} does not start with '['";
             return false;
         }
 
-        index += 1;
+        index += CharLength;
         if (!TryReadName(bytes, ref index, out string keyPath, out string nameProblem))
         {
             problem = $"the key path of the record at offset {start}: {nameProblem}";
@@ -693,13 +690,13 @@ internal static class PolFileReader
 
         byte[] data = bytes.AsSpan(index, (int)size).ToArray();
         index += (int)size;
-        if (index >= bytes.Length || bytes[index] != CloseBracket)
+        if (!IsChar(bytes, index, CloseBracket))
         {
             problem = $"the record at offset {start} does not close with ']'";
             return false;
         }
 
-        index += 1;
+        index += CharLength;
         record = new PolFileRecord(keyPath, valueName, dataType, data, start);
         problem = string.Empty;
         return true;
@@ -728,18 +725,23 @@ internal static class PolFileReader
 
     private static bool TryReadSeparator(byte[] bytes, ref int index, out string problem)
     {
-        if (index < bytes.Length && bytes[index] == Separator)
+        if (IsChar(bytes, index, Separator))
         {
-            index += 1;
+            index += CharLength;
             problem = string.Empty;
             return true;
         }
 
-        problem = index >= bytes.Length
+        problem = bytes.Length - index < CharLength
             ? "the record ends before a ';'"
-            : $"the byte at offset {index} is not ';'";
+            : $"the character at offset {index} is not ';'";
         return false;
     }
+
+    /// <summary>True when the two bytes at the offset are the UTF-16LE character, and both bytes exist.</summary>
+    private static bool IsChar(byte[] bytes, int index, char expected) =>
+        index >= 0 && bytes.Length - index >= CharLength &&
+        bytes[index] == (byte)expected && bytes[index + 1] == (byte)(expected >> 8);
 
     private static bool TryReadNumber(byte[] bytes, ref int index, out uint value)
     {

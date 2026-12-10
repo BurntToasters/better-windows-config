@@ -158,6 +158,43 @@ The cases below cover the support itself, not the families that use it.
     actions and result, runs no byte restore, product-side removal, registry repair or native comparison, and records
     no failed check; when the snapshot was complete it may only reread the tree and note the result. When
     `_editStarted` is true, a missing baseline is a failed check that names it, never an exception out of `finally`.
+26. **The PReg reader reads the delimiters as one byte.** In the real format (MS-GPREG) `[`, `;` and `]` are UTF-16LE
+    characters of two bytes each (`5B 00`, `3B 00`, `5D 00`). A reader that takes one byte rejects the real machine file
+    (the record at offset 8: the byte at offset 125 is not ';') and stops three elevated cases Inconclusive, and a fixture
+    that writes one-byte delimiters passes the self-test on the same wrong reader. Detection: the reader compares each
+    delimiter as a two-byte pair, the fixture `PolBytes` writes every delimiter as `Encoding.Unicode` text, and the
+    self-test parses a one-byte-delimiter file and requires a problem. Containment: the self-test also parses the real
+    `Machine\Registry.pol` read-only when it exists and requires every record to parse and the reader to end exactly at
+    the end of the file, so a reader and a fixture can no longer agree on a format Windows does not write.
+27. **A name is scanned across a character boundary.** The scan advances one byte at a time and finds a `00 00` pair
+    that straddles two characters (the high zero byte of one character and the low zero byte of the next), which cuts a
+    name short. Because data of an odd length is allowed, the next record can begin at an odd file offset, so alignment
+    is measured from the first byte of the name, not from the start of the file. Detection: the scan advances by 2 from
+    the first byte of the name and the terminator is a `00 00` pair at a character boundary of that name; a file whose
+    name ends with an odd byte left is reported as unterminated. Containment: the record is not kept and the problem
+    names the record offset.
+28. **A name is not terminated.** The file ends, or a record ends, before the `00 00` that closes a key path or a value
+    name, or the key path is empty. Detection: the scan stops at the last whole character and reports the missing
+    terminator. Containment: the problem names the record offset and which name it was, and only the records before it
+    are kept.
+29. **The type or the size is truncated.** Fewer than four bytes remain for the DWORD, or the delimiter after it is
+    missing. Detection: each number is read only when four bytes remain, and each delimiter is checked as a whole pair.
+    Containment: the problem names the record offset and the field.
+30. **The declared size runs past the end of the file.** The size DWORD is larger than the bytes that remain, or is so
+    large that an unsigned-to-signed conversion turns it negative. Detection: the size is compared as an unsigned value
+    against the bytes that remain before any copy. Containment: the problem names the declared size and the bytes left,
+    and no data is copied.
+31. **The closing bracket is missing, or only half of it is present.** The data is followed by one byte of the `]` pair,
+    by another character, or by the end of the file. Detection: the reader requires both bytes of `5D 00` at the end of
+    the data. Containment: the problem names the record offset, and the record is not kept.
+32. **The header is wrong.** The first four bytes are not `PReg`, the version is not 1, or the file is shorter than the
+    eight header bytes. Detection: the header is checked before any record is read. Containment: no record is returned and
+    the problem names the header.
+33. **A file with only the header, or a stray byte after the last record, is misjudged.** A file that holds the header
+    and no record is a valid empty file, and one stray byte after the last record is not. Detection: the reader accepts
+    the first and reports a record that does not start with `[` for the second, so a file is valid only when the reader
+    ends exactly at its end. Containment: a case that reads such a file treats the second as unreadable and never
+    compares or restores from it.
 
 ## Acceptance artifact
 

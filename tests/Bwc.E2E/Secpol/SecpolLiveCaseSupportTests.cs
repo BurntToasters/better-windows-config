@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using Bwc.E2E.Harness;
+using Bwc.Gpo.Store;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 
@@ -11,7 +12,7 @@ namespace Bwc.E2E.Secpol;
 /// Self test of the shared live-case support, on folders and keys it builds under the run data root. No real policy folder
 /// is named, no HKLM value is written, no window is opened, and nothing is launched. Each case records
 /// <c>secpol.livecase.support.&lt;case&gt;</c>. Failure modes: docs/failure-modes/secpol-live-save.md, section
-/// "Shared support", cases 16 to 25.
+/// "Shared support", cases 16 to 33.
 /// </summary>
 [TestClass]
 public sealed class SecpolLiveCaseSupportTests
@@ -253,6 +254,70 @@ public sealed class SecpolLiveCaseSupportTests
                     !oversize.Valid && oversize.Records.Count == 0,
                 $"missing bracket: '{truncated.Problem}'; bad header: '{wrongHeader.Problem}'; " +
                 $"declared size: '{oversize.Problem}'.");
+
+            // The delimiters are two-byte UTF-16 characters, as Windows writes them (failure mode 26).
+            byte[] legacy = OneByteDelimiterPolBytes(keyOne, "Count", 4u, dword);
+            PolFileContent oneByte = PolFileReader.Parse(legacy);
+            bool framed = bytes[8] == 0x5B && bytes[9] == 0x00 &&
+                bytes.AsSpan().IndexOf(new byte[] { 0x3B, 0x00 }) > 9 &&
+                bytes[^2] == 0x5D && bytes[^1] == 0x00;
+            E2EResults.Record(
+                Prefix + "preg.delimiters",
+                framed && !oneByte.Valid && oneByte.Records.Count == 0,
+                $"the fixture frames records with 5B 00, 3B 00 and 5D 00={framed}; a file with one-byte delimiters is " +
+                $"rejected={!oneByte.Valid} ('{oneByte.Problem}').");
+
+            // Names scan two bytes at a time from their own first byte (failure mode 27). The pair B0 00 00 B1 holds a
+            // 00 00 that straddles two characters, and the 3 byte data leaves the next record on an odd file offset.
+            string straddle = "Software\\Policies\\Bwc°넀";
+            byte[] oddData = [1, 2, 3];
+            PolFileContent aligned = PolFileReader.Parse(PolBytes(
+                (straddle, "Odd", 3u, oddData.Length, oddData),
+                (keyTwo, "After", 4u, dword.Length, dword)));
+            PolFileRecord? straddled = aligned.Find(straddle, "Odd");
+            PolFileRecord? afterOdd = aligned.Find(keyTwo, "After");
+            E2EResults.Record(
+                Prefix + "preg.alignment",
+                aligned.Valid && aligned.Records.Count == 2 && straddled is not null && afterOdd is not null &&
+                    straddled.Data.SequenceEqual(oddData) && afterOdd.Offset % 2 == 1 && afterOdd.Data.SequenceEqual(dword),
+                $"problem='{aligned.Problem ?? "none"}', {aligned.Records.Count} records; the straddling name kept its " +
+                $"characters={straddled is not null}; the record after odd data starts at offset {afterOdd?.Offset.ToString(CultureInfo.InvariantCulture) ?? "none"}.");
+
+            // Every way a record can end early is a problem that names the record, never a short record list (28 to 33).
+            byte[] header = PolBytes();
+            byte[] unterminatedName = [.. header, .. Delimiter('['), .. Encoding.Unicode.GetBytes("Key")];
+            byte[] unterminatedValue = [.. header, .. Delimiter('['), .. Terminated(keyOne), .. Delimiter(';'), .. Encoding.Unicode.GetBytes("Nam")];
+            byte[] truncatedType = [.. header, .. Delimiter('['), .. Terminated(keyOne), .. Delimiter(';'), .. Terminated("N"), .. Delimiter(';'), 4, 0];
+            byte[] noClose = bytes[..^2];
+            byte[] wrongVersion = [.. "PReg"u8.ToArray(), .. BitConverter.GetBytes(2u)];
+            byte[] strayByte = [.. bytes, 0];
+            PolFileContent[] broken =
+            [
+                PolFileReader.Parse(unterminatedName),
+                PolFileReader.Parse(unterminatedValue),
+                PolFileReader.Parse(truncatedType),
+                PolFileReader.Parse(noClose),
+                PolFileReader.Parse(wrongVersion),
+                PolFileReader.Parse(header[..7]),
+                PolFileReader.Parse(strayByte),
+            ];
+            PolFileContent empty = PolFileReader.Parse(header);
+            E2EResults.Record(
+                Prefix + "preg.truncation",
+                broken.All(content => !content.Valid) &&
+                    broken[3].Records.Count == 2 && broken[6].Records.Count == 3 &&
+                    broken[0].Problem!.Contains("key path", StringComparison.Ordinal) &&
+                    broken[1].Problem!.Contains("value name", StringComparison.Ordinal) &&
+                    broken[2].Problem!.Contains("data type", StringComparison.Ordinal) &&
+                    broken[3].Problem!.Contains("does not close", StringComparison.Ordinal) &&
+                    broken[4].Problem!.Contains("version", StringComparison.Ordinal) &&
+                    empty.Valid && empty.Records.Count == 0,
+                $"unterminated key: '{broken[0].Problem}'; unterminated name: '{broken[1].Problem}'; truncated type: " +
+                $"'{broken[2].Problem}'; no closing bracket: '{broken[3].Problem}'; version 2: '{broken[4].Problem}'; " +
+                $"short header: '{broken[5].Problem}'; stray byte: '{broken[6].Problem}'; header only is valid with " +
+                $"{empty.Records.Count} records={empty.Valid}.");
+
+            RecordRealMachineFile();
         }
         finally
         {
@@ -416,23 +481,85 @@ public sealed class SecpolLiveCaseSupportTests
         bytes.AddRange(BitConverter.GetBytes(PolFileReader.SupportedVersion));
         foreach ((string key, string name, uint type, int size, byte[] data) in records)
         {
-            bytes.Add((byte)'[');
+            bytes.AddRange(Delimiter('['));
             bytes.AddRange(Terminated(key));
-            bytes.Add((byte)';');
+            bytes.AddRange(Delimiter(';'));
             bytes.AddRange(Terminated(name));
-            bytes.Add((byte)';');
+            bytes.AddRange(Delimiter(';'));
             bytes.AddRange(BitConverter.GetBytes(type));
-            bytes.Add((byte)';');
+            bytes.AddRange(Delimiter(';'));
             bytes.AddRange(BitConverter.GetBytes(size));
-            bytes.Add((byte)';');
+            bytes.AddRange(Delimiter(';'));
             bytes.AddRange(data);
-            bytes.Add((byte)']');
+            bytes.AddRange(Delimiter(']'));
         }
 
         return bytes.ToArray();
     }
 
+    /// <summary>One record framed with one-byte delimiters, which Windows never writes. Only a negative case uses it.</summary>
+    private static byte[] OneByteDelimiterPolBytes(string key, string name, uint type, byte[] data) =>
+    [
+        .. PolBytes()[..8],
+        (byte)'[', .. Terminated(key), (byte)';', .. Terminated(name), (byte)';',
+        .. BitConverter.GetBytes(type), (byte)';', .. BitConverter.GetBytes(data.Length), (byte)';', .. data, (byte)']',
+    ];
+
+    /// <summary>A delimiter as the format stores it: one UTF-16LE character of two bytes.</summary>
+    private static byte[] Delimiter(char value) => Encoding.Unicode.GetBytes(value.ToString());
+
     private static byte[] Terminated(string value) => [.. Encoding.Unicode.GetBytes(value), 0, 0];
+
+    /// <summary>
+    /// Parses the real machine Registry.pol when it exists and can be read, read-only, and requires every record to parse
+    /// and the records to account for every byte of the file. Without the file the check is not applicable. The file and
+    /// its folder are never written. The product reader is internal to Bwc.Gpo and Bwc.E2E has no InternalsVisibleTo
+    /// access to it, so no cross-check against it is made here.
+    /// </summary>
+    private static void RecordRealMachineFile()
+    {
+        string path = GpoFileNames.PolPath(GpoGuard.RealRoot, GpoSide.Machine);
+        string id = Prefix + "preg.real-file";
+        if (!File.Exists(path))
+        {
+            E2EResults.Note(id, $"not applicable: '{path}' does not exist on this machine, so there is no real file to parse.");
+            return;
+        }
+
+        byte[] real;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            real = buffer.ToArray();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            E2EResults.Note(id, $"not applicable: '{path}' could not be read ({error.GetType().Name}: {error.Message}).");
+            return;
+        }
+
+        PolFileContent parsed = PolFileReader.Parse(real);
+
+        // Each record's framed length is summed from its own parts, so the end is checked without trusting the reader.
+        long expected = 8;
+        bool contiguous = true;
+        foreach (PolFileRecord record in parsed.Records)
+        {
+            contiguous &= record.Offset == expected;
+            expected += 2L + (record.KeyPath.Length * 2L) + 2 + 2 + (record.ValueName.Length * 2L) + 2 + 2 + 4 + 2 + 4 + 2 +
+                record.Data.Length + 2;
+        }
+
+        bool toEnd = parsed.Valid && contiguous && expected == real.Length;
+        E2EResults.Record(
+            id,
+            toEnd,
+            $"read-only parse of '{path}': {real.Length} bytes, {parsed.Records.Count} records, problem='{parsed.Problem ?? "none"}', " +
+            $"records contiguous from offset 8={contiguous}, the last record ends at {expected} of {real.Length} bytes; first record " +
+            $"{(parsed.Records.Count > 0 ? parsed.Records[0].Describe : "none")}.");
+    }
 
     private static void RemoveSandboxFolder(string path, string noteId)
     {
