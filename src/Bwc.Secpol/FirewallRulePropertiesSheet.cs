@@ -142,12 +142,13 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         }
         catch (SecurityPolicyException error)
         {
+            FirewallApplyDiagnostics.LogFailure("rule apply", error);
             SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", error.NativeErrorCode?.Code ?? error.Operation));
             return false;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Log.Warn($"Firewall rule apply failed with {error.GetType().Name}.");
+            FirewallApplyDiagnostics.LogFailure("rule apply", error);
             SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", SecpolStrings.Get("Failed")));
             return false;
         }
@@ -180,6 +181,7 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
             }
 
             SetPageDirty(PageIndex, !result.Wrote);
+            FirewallApplyDiagnostics.LogFailure("rule apply", result);
             SetStatus(SecpolStrings.Format(
                 "FirewallRuleApplyFailedStatusFormat",
                 result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));

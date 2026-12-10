@@ -268,6 +268,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 
             if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
             {
+                FirewallApplyDiagnostics.LogFailure("rule creation", result);
                 SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
                 return;
             }
@@ -282,11 +283,12 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         }
         catch (SecurityPolicyException error)
         {
+            FirewallApplyDiagnostics.LogFailure("rule creation", error);
             SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", error.NativeErrorCode?.Code ?? error.Operation));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Log.Warn($"Firewall rule creation failed with {error.GetType().Name}.");
+            FirewallApplyDiagnostics.LogFailure("rule creation", error);
             SetStatus(SecpolStrings.Get("FirewallRuleReadbackFailedStatus"));
         }
         finally
@@ -486,4 +488,84 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 
     private static ClassicControlDefinition Combo(int id, string automationId, string text, int x, int y, int width) =>
         new(ClassicControlKind.ComboBox, id, automationId, text, x, y, width, 18) { TabStop = true };
+}
+
+/// <summary>
+/// Writes one diagnostic line for a failed firewall apply. It names the failed apply operation and the underlying
+/// exception, and carries no rule name, path, address, or other draft value: the provider's own messages are fixed
+/// text. Building the line never throws, so a logging problem cannot change an apply result.
+/// </summary>
+internal static class FirewallApplyDiagnostics
+{
+    private const int MaxMessageLength = 300;
+
+    internal static void LogFailure(string context, SecurityPolicyApplyResult result)
+    {
+        try
+        {
+            string failedOperations = result.Operations.IsDefaultOrEmpty
+                ? "none"
+                : string.Join(
+                    ",",
+                    result.Operations
+                        .Where(operation => operation.Status == SecurityPolicyOperationStatus.Failed)
+                        .Select(operation => operation.Operation)
+                        .DefaultIfEmpty("none"));
+            Log.Warn(
+                $"Firewall {context} failed: status={result.Status}, wrote={result.Wrote}, failedOperations={failedOperations}, " +
+                Describe(result.Error));
+        }
+        catch (Exception)
+        {
+            // A diagnostic problem must not change the apply result.
+        }
+    }
+
+    internal static void LogFailure(string context, Exception error)
+    {
+        try
+        {
+            Log.Warn($"Firewall {context} failed: " + Describe(error));
+        }
+        catch (Exception)
+        {
+            // A diagnostic problem must not change the apply result.
+        }
+    }
+
+    private static string Describe(Exception? error)
+    {
+        if (error is null)
+        {
+            return "operation=none, native=none, inner=none";
+        }
+
+        string operation = "none";
+        string native = "none";
+        if (error is SecurityPolicyException policy)
+        {
+            operation = policy.Operation;
+            if (policy.NativeErrorCode is { } code)
+            {
+                native = code.Kind + ":" + code.Code;
+            }
+        }
+
+        Exception innermost = error;
+        for (int depth = 0; depth < 8 && innermost.InnerException is { } next; depth++)
+        {
+            innermost = next;
+        }
+
+        string inner = ReferenceEquals(innermost, error) && error is SecurityPolicyException
+            ? "none"
+            : innermost.GetType().Name + ": " + Sanitize(innermost.Message);
+        return $"operation={operation}, native={native}, inner={inner}";
+    }
+
+    private static string Sanitize(string? message)
+    {
+        string text = new((message ?? string.Empty).Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
+        return text.Length <= MaxMessageLength ? text : text[..MaxMessageLength];
+    }
 }

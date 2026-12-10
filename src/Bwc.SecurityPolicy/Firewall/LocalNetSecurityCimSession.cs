@@ -205,7 +205,12 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         _session.DeleteInstance(NamespaceName, rule, options);
     }
 
-    internal uint InvokeRuleMethod(CimInstance rule, string methodName, string? argumentName = null, string? argumentValue = null)
+    /// <summary>
+    /// Invokes a documented rule method. Returns the UInt32 status, or null when the provider answered without one:
+    /// MI providers report a failed method through <see cref="CimException"/>, so an absent status is unknown, not an
+    /// error, and the caller must prove the result by rereading the rule.
+    /// </summary>
+    internal uint? InvokeRuleMethod(CimInstance rule, string methodName, string? argumentName = null, string? argumentValue = null)
     {
         ArgumentNullException.ThrowIfNull(rule);
         if (methodName is not ("Enable" or "Disable" or "Rename"))
@@ -231,12 +236,9 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         using var options = CreatePolicyStoreOptions();
         using var result = _session.InvokeMethod(NamespaceName, rule, methodName, parameters, options);
         var returnValue = result.ReturnValue?.Value;
-        if (returnValue is null)
-        {
-            throw new InvalidOperationException($"The local firewall {methodName} method returned no UInt32 status.");
-        }
-
-        return Convert.ToUInt32(returnValue, System.Globalization.CultureInfo.InvariantCulture);
+        return returnValue is null
+            ? null
+            : Convert.ToUInt32(returnValue, System.Globalization.CultureInfo.InvariantCulture);
     }
 #endif
 

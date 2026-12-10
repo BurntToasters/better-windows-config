@@ -157,10 +157,11 @@ read-only check must avoid.
   switch the wizard's default action when the active page changes. An exception while
   constructing a dialog must leave the page usable and expose its diagnostic in the
   isolated E2E log.
-- **F37. A CIM method response omits its declared return code.** `Enable` and
-  `Disable` return `UInt32`; a missing return value is an indeterminate native result,
-  not success. Preserve the already-created/changed state in a partial result and
-  perform the independent reread.
+- **F37. A CIM method response omits its return code.** `Enable` and
+  `Disable` may answer with no `ReturnValue` (failures arrive as `CimException`). An
+  absent value is an indeterminate native result, neither success nor failure: the
+  provider continues, performs the independent reread, and fails the apply unless the
+  reread proves the requested enabled state (see F73 to F76). A non-zero value fails.
 - **F38. Editing a firewall IPsec filter loses or guesses its authentication
   semantics.** Keep `Authentication` and `Encryption` as their separate documented
   `UInt16` enums, preserve the rest of the linked security filter through sparse
@@ -197,6 +198,36 @@ read-only check must avoid.
   independent ActiveStore count, denied status or unknown status. It never describes
   an unavailable effective count as zero.
 
+- **F73. `Enable` or `Disable` returns no status and the apply is failed or trusted blindly.** The
+  NetSecurity rule methods can answer through a `CimException` and return no `ReturnValue` when they
+  succeed, so an absent status is not a failure by itself and not a success either. The provider treats
+  an absent status as unknown, continues, and lets the post-write reread decide: the create path needs
+  `enabled=true` on the reread rule, and an enable or disable edit needs the requested `enabled` value.
+  Detection: the apply result is Complete only when `RuleChangesMatchSnapshot` passes; an absent status
+  never marks a step Completed on its own authority.
+- **F74. `Enable` or `Disable` returns a non-zero status.** A non-zero `UInt32` is a native refusal.
+  Throw `SetLocalFirewallRuleEnabled` with `EnableReturn:<n>` or `DisableReturn:<n>` and the
+  reread follows as a partial result; a non-zero status is never overridden by the reread.
+- **F75. The create succeeds but the reread does not show the rule.** The create may have been accepted
+  while the enumeration omits the identity or a field differs. `RuleChangesMatchSnapshot` requires the
+  created identity entry to be `Read` and every drafted field to match; otherwise the apply is a
+  `PartialFailure` named `VerifyLocalFirewallRuleEdit` with `ReadbackMismatch`, `Wrote` stays true, and
+  the refreshed snapshot is returned so the page shows the rule that exists.
+- **F76. The reread shows the rule disabled after an absent or zero enable status.** The status is not
+  evidence of the state. The expected `enabled=true` (create) or requested value (edit) is compared on
+  the reread, a disabled rule fails the apply with `ReadbackMismatch`, and no step reports success from
+  the method call alone.
+- **F77. A firewall apply fails and the product log has no line.** The wizard and the properties sheet
+  showed only the native code, and a raw exception type name could not locate its throw site. The UI
+  layer writes one `Log.Warn` per failed apply with the failed operation name (`SecurityPolicyException.Operation`),
+  the result status, whether anything was written, the native error kind and code, and the type and
+  message of the innermost provider exception. It writes no rule name, program path, address, or other
+  draft value; the provider's own messages are fixed text.
+- **F78. Writing the diagnostic changes the apply result.** Building the line could throw (a message
+  getter or an odd exception) and `Log` has its own fallback. The helper catches every failure of its own
+  formatting and writes nothing in that case; the apply result, the status text, and the refreshed
+  snapshot are produced before and independently of the log call.
+
 ## Rule authoring acceptance cases written before implementation
 
 - A configured firewall rule with one each of application/service, protocol/ports,
@@ -228,8 +259,8 @@ read-only check must avoid.
 - The firewall create path never includes read-only `Enabled` in its CIM field set,
   invokes the documented enable method after creation, checks that method's return
   code, and reports a partial outcome if enable or verification fails.
-- A missing `Enable`/`Disable` return code does not count as a successful operation;
-  the result reports the operation as uncertain and rereads the target.
+- A missing `Enable`/`Disable` return code is neither success nor failure; the apply
+  rereads the target and is Complete only when the reread shows the requested enabled state.
 - Editing one authentication or encryption value preserves the other security filter
   fields and every unrelated rule; an unknown native enum stays visible and cannot be
   normalized into a nearby option.

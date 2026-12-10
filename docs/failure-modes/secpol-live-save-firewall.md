@@ -141,6 +141,13 @@ write other than the one rule named above.
 23. **The case runs in an ordinary build or in an unelevated shell.** Detection: the test method starts with
     `E2EGuards.RequireE2EOnlyFlavor`, and the first gate requires an elevated token. Containment: an unelevated test run
     is Inconclusive and writes no live artifact; an ordinary build never compiles the case into a ship suite.
+24. **Finish fails with only a native code and the product log is silent.** The status could name only an exception
+    type, so the throw site was unknown. Detection: the shipping wizard writes one `Log.Warn` line for every failed
+    apply with the operation name, the apply status, the native error code, and the type and message of the underlying
+    provider exception, and no rule name, path, or other draft value; the failing case reads
+    `%LOCALAPPDATA%\BetterWindowsConfig\secpol\logs` by hand. Containment: the log write never changes the apply
+    result or the status text, and a method that returns no status is no longer a failure by itself, because the reread
+    must show the rule enabled before the wizard reports `Created and verified`.
 
 ## Acceptance artifact
 

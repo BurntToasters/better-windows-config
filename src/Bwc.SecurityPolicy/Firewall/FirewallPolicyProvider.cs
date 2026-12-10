@@ -1719,8 +1719,9 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
                         }
 
                         createdIdentities.Add(create.EntryId, identity);
-                        uint enableResult = session.InvokeRuleMethod(created, "Enable");
-                        if (enableResult != 0)
+                        // An absent status is unknown, not a failure; the reread must show the rule enabled.
+                        uint? enableResult = session.InvokeRuleMethod(created, "Enable");
+                        if (enableResult is not (null or 0))
                         {
                             throw ProviderFailure("SetLocalFirewallRuleEnabled", $"EnableReturn:{enableResult}", null);
                         }
@@ -1755,8 +1756,8 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
                             if (field!.Token == "enabled")
                             {
                                 string method = ((SecurityPolicyBooleanValue)set.Value).Value ? "Enable" : "Disable";
-                                uint methodResult = session.InvokeRuleMethod(rule, method);
-                                if (methodResult != 0)
+                                uint? methodResult = session.InvokeRuleMethod(rule, method);
+                                if (methodResult is not (null or 0))
                                 {
                                     throw ProviderFailure("SetLocalFirewallRuleEnabled", $"{method}Return:{methodResult}", null);
                                 }

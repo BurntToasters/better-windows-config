@@ -683,6 +683,7 @@ public sealed partial class SecpolRootView
             }
             else if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
             {
+                FirewallApplyDiagnostics.LogFailure("rule command", result);
                 Shell.StatusText = SecpolStrings.Format(
                     "FirewallRuleApplyFailedStatusFormat",
                     result.Error?.NativeErrorCode?.Code ?? result.Status.ToString());
