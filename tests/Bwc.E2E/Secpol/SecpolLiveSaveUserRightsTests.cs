@@ -713,23 +713,59 @@ internal static class UserRightNative
     private const uint PolicyViewLocalInformation = 0x00000001;
     private const uint PolicyLookupNames = 0x00000800;
     private const uint MaxAccounts = 4096;
+    private const int MaxRightLength = 255;
+    private const uint StatusSuccess = 0x00000000;
+    private const uint StatusNoMoreEntries = 0x8000001A;
+    private const uint StatusObjectNameNotFound = 0xC0000034;
 
-    /// <summary>Reads the accounts that hold one right, sorted and without duplicates.</summary>
+    /// <summary>
+    /// Reads the accounts that hold one right, sorted and without duplicates. Every failure is a returned problem and
+    /// never a crash, because a fault before the edit would end the test host before the restore could run.
+    /// </summary>
     internal static UserRightRead Read(string right)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(right);
-        LsaObjectAttributes attributes = default;
-        attributes.Length = (uint)Marshal.SizeOf<LsaObjectAttributes>();
-        uint status = LsaOpenPolicy(
-            IntPtr.Zero,
-            ref attributes,
-            PolicyViewLocalInformation | PolicyLookupNames,
-            out IntPtr policy);
-        if (status != 0)
+        if (right.Length > MaxRightLength)
         {
-            return new UserRightRead(false, [], $"LsaOpenPolicy returned {DescribeStatus(status)}");
+            return new UserRightRead(false, [], $"The right name is {right.Length} characters, above the {MaxRightLength} bound");
         }
 
+        try
+        {
+            LsaObjectAttributes attributes = default;
+            attributes.Length = (uint)Marshal.SizeOf<LsaObjectAttributes>();
+            uint status = LsaOpenPolicy(
+                IntPtr.Zero,
+                ref attributes,
+                PolicyViewLocalInformation | PolicyLookupNames,
+                out IntPtr policy);
+            if (status != StatusSuccess)
+            {
+                return new UserRightRead(false, [], $"LsaOpenPolicy returned {DescribeStatus(status)}");
+            }
+
+            if (policy == IntPtr.Zero)
+            {
+                return new UserRightRead(false, [], "LsaOpenPolicy succeeded without returning a handle");
+            }
+
+            try
+            {
+                return Enumerate(policy, right);
+            }
+            finally
+            {
+                _ = LsaClose(policy);
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new UserRightRead(false, [], $"The native read threw {error.GetType().Name}: {error.Message}");
+        }
+    }
+
+    private static UserRightRead Enumerate(IntPtr policy, string right)
+    {
         IntPtr buffer = IntPtr.Zero;
         IntPtr name = IntPtr.Zero;
         try
@@ -742,7 +778,12 @@ internal static class UserRightNative
                 Buffer = name,
             };
             uint enumerate = LsaEnumerateAccountsWithUserRight(policy, ref unicode, out buffer, out uint count);
-            if (enumerate != 0)
+            if (enumerate is StatusNoMoreEntries or StatusObjectNameNotFound)
+            {
+                return new UserRightRead(true, [], $"no account holds the right ({DescribeStatus(enumerate)})");
+            }
+
+            if (enumerate != StatusSuccess)
             {
                 return new UserRightRead(
                     false,
@@ -758,17 +799,48 @@ internal static class UserRightNative
                     $"LsaEnumerateAccountsWithUserRight returned {count} entries, above the {MaxAccounts} bound");
             }
 
-            int stride = Marshal.SizeOf<LsaUnicodeString>();
+            if (count > 0 && buffer == IntPtr.Zero)
+            {
+                return new UserRightRead(false, [], $"LsaEnumerateAccountsWithUserRight returned {count} entries and no buffer");
+            }
+
+            // The buffer is an array of LSA_ENUMERATION_INFORMATION: one PSID pointer per entry, stride IntPtr.Size.
             var sids = new List<string>((int)count);
             for (uint index = 0; index < count; index++)
             {
-                var entry = Marshal.PtrToStructure<LsaUnicodeString>(buffer + ((int)index * stride));
-                string? sid = entry.Buffer == IntPtr.Zero || entry.Length == 0
-                    ? null
-                    : Marshal.PtrToStringUni(entry.Buffer, entry.Length / sizeof(char));
+                IntPtr sidPointer = Marshal.ReadIntPtr(buffer, checked((int)index * IntPtr.Size));
+                if (sidPointer == IntPtr.Zero)
+                {
+                    return new UserRightRead(false, [], $"Entry {index} of {count} held a null SID pointer");
+                }
+
+                if (!IsValidSid(sidPointer))
+                {
+                    return new UserRightRead(false, [], $"Entry {index} of {count} held a pointer that is not a valid SID");
+                }
+
+                if (!ConvertSidToStringSidW(sidPointer, out IntPtr text))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    return new UserRightRead(false, [], $"ConvertSidToStringSidW failed for entry {index} of {count} with Win32 error {error}");
+                }
+
+                string? sid;
+                try
+                {
+                    sid = text == IntPtr.Zero ? null : Marshal.PtrToStringUni(text);
+                }
+                finally
+                {
+                    if (text != IntPtr.Zero)
+                    {
+                        _ = LocalFree(text);
+                    }
+                }
+
                 if (string.IsNullOrEmpty(sid))
                 {
-                    return new UserRightRead(false, [], $"Entry {index} of {count} held no SID string");
+                    return new UserRightRead(false, [], $"Entry {index} of {count} converted to an empty SID string");
                 }
 
                 if (!sids.Contains(sid, StringComparer.OrdinalIgnoreCase))
@@ -791,8 +863,6 @@ internal static class UserRightNative
             {
                 Marshal.FreeHGlobal(name);
             }
-
-            _ = LsaClose(policy);
         }
     }
 
@@ -860,6 +930,20 @@ internal static class UserRightNative
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("advapi32.dll", ExactSpelling = true)]
     private static extern uint LsaNtStatusToWinError(uint status);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("advapi32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsValidSid(IntPtr sid);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr stringSid);
+
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern IntPtr LocalFree(IntPtr memory);
 #pragma warning restore SYSLIB1054
 
     [StructLayout(LayoutKind.Sequential)]

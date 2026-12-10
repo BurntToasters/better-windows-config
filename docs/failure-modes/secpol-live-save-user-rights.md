@@ -120,6 +120,33 @@ gate passed. Out of scope: every other user right, every other family, and any w
 22. **The case runs in an ordinary build or in an unelevated shell.** Detection: the test method starts with
     `E2EGuards.RequireE2EOnlyFlavor`, and the first gate requires an elevated token. Containment: an unelevated test run
     is Inconclusive and writes no live artifact; an ordinary build never compiles the case into a ship suite.
+23. **The native read walks the enumeration buffer with the wrong entry layout.** `LsaEnumerateAccountsWithUserRight`
+    returns an array of `LSA_ENUMERATION_INFORMATION`, one `PSID Sid` pointer per entry. Reading it as an array of
+    `LSA_UNICODE_STRING` follows a SID pointer as a text buffer, which ends in an `AccessViolationException` that kills
+    the test host before the restore can run. Detection: the reader declares its own one pointer entry struct with a
+    stride of `IntPtr.Size`, and turns each SID into text with `ConvertSidToStringSidW`, never with a string read.
+    Containment: no native read on the path before the edit may fail as a crash; every unexpected condition ends as a
+    returned problem in `UserRightRead`, and an exception thrown by a native call is caught and returned the same way,
+    so the case ends Inconclusive with the sentence and the restore is never skipped.
+24. **No account holds the right.** `LsaEnumerateAccountsWithUserRight` returns `STATUS_NO_MORE_ENTRIES` (0x8000001A)
+    or `STATUS_OBJECT_NAME_NOT_FOUND` (0xC0000034) when the list is empty, which is an answer and not a failure.
+    Detection: both statuses are matched before the general failure branch. Containment: the read is `Available` with
+    an empty list, the buffer is not touched, and the case's own check on row 6 then rejects it as not exactly
+    `Administrators`; the policy handle is closed on this path too.
+25. **LSA refuses the read when the token is not elevated.** `LsaOpenPolicy` or the enumerate call returns
+    `STATUS_ACCESS_DENIED` (0xC0000022). Detection: any status other than success and the two empty statuses is
+    reported with the call name, the NTSTATUS, and the Win32 code from `LsaNtStatusToWinError`. Containment: the read is
+    not `Available`, the case ends Inconclusive before any edit, and `LsaClose` runs on the policy handle on every path
+    that opened one.
+26. **An entry holds a null SID pointer.** A damaged or truncated buffer, or a count that exceeds what the buffer holds,
+    could give a zero `Sid`. Detection: a zero pointer is checked before any conversion, the count is bounded by
+    `MaxAccounts`, a nonzero count with a null buffer is refused, and `IsValidSid` must accept the pointer before it is
+    converted. Containment: no SID is dereferenced; the read is not `Available`, names the entry index and the count,
+    and the buffer is still released with `LsaFreeMemory`.
+27. **SID conversion fails.** `ConvertSidToStringSidW` returns false, or returns an empty string. Detection: the return
+    value is checked with `SetLastError`, the string pointer is copied with `PtrToStringUni` on its terminated form,
+    and the string is released with `LocalFree` on every path, including a failed copy. Containment: the read is not
+    `Available`, records the entry index and the Win32 error, and the case ends Inconclusive before any edit.
 
 ## Acceptance artifact
 
