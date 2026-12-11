@@ -1,5 +1,8 @@
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using Bwc.E2E.Harness;
+using Bwc.Gpo.Store;
 using Microsoft.Management.Infrastructure;
 using Microsoft.Management.Infrastructure.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -10,7 +13,8 @@ namespace Bwc.E2E.Secpol;
 /// Elevated, effect neutral live save of the Windows Firewall family through the shipping BwcSecpol.exe: the New Rule
 /// wizard creates one Block rule for a program that never exists, the properties sheet changes its description, and the
 /// toolbar deletes it again. The application persists through the NetSecurity CIM provider into the local firewall
-/// store, so the real policy folder must keep its exact bytes for the whole case. Failure modes:
+/// store, which is the local Group Policy object's own firewall store, so only Machine\Registry.pol and gpt.ini may
+/// change, and only as the record level rules of FirewallPolicyFileProof allow. Failure modes:
 /// docs/failure-modes/secpol-live-save-firewall.md.
 /// </summary>
 [TestClass]
@@ -87,6 +91,8 @@ internal sealed class FirewallInertBlockRuleLiveCase
     private bool _createAttempted;
     private bool _deleteConfirmed;
     private bool _editStarted;
+    private PolFileRecord? _ruleRecord;
+    private FirewallPolicyProof? _deleteProof;
 
     internal FirewallInertBlockRuleLiveCase(E2EConfig config)
     {
@@ -96,6 +102,8 @@ internal sealed class FirewallInertBlockRuleLiveCase
         PolicyRoot = GpoGuard.RealRoot;
         RuleName = RunNamePrefix + config.RunId;
         ProgramPath = ProgramPathOf(RuleName);
+        PolRelative = Path.GetRelativePath(PolicyRoot, GpoFileNames.PolPath(PolicyRoot, GpoSide.Machine));
+        GptIniRelative = Path.GetRelativePath(PolicyRoot, GpoFileNames.GptIniPath(PolicyRoot));
         Description = "BWC-E2E firewall rule description " + config.RunId;
         Evidence = new LiveCaseEvidence(Slug, config.RunId, DateTimeOffset.UtcNow);
     }
@@ -105,6 +113,12 @@ internal sealed class FirewallInertBlockRuleLiveCase
     internal string Prefix => "secpol.live-save.firewall.";
 
     internal string PolicyRoot { get; }
+
+    /// <summary>The machine Registry.pol path below the policy root, the only file that holds the firewall rules.</summary>
+    internal string PolRelative { get; }
+
+    /// <summary>The gpt.ini path below the policy root, the only other file the firewall write may change.</summary>
+    internal string GptIniRelative { get; }
 
     /// <summary>The display name the wizard is given, and the only rule name this case may ever delete.</summary>
     internal string RuleName { get; }
@@ -263,6 +277,26 @@ internal sealed class FirewallInertBlockRuleLiveCase
 
         Record("precondition.program-absent", true,
             $"The program path '{ProgramPath}' does not exist, so the Block rule the wizard creates blocks nothing.");
+
+        LiveGpoFile? polFile = _treeBefore!.Find(PolRelative);
+        PolFileContent polBefore = polFile is null
+            ? new PolFileContent(PolFileReader.SupportedVersion, [], null)
+            : PolFileReader.Parse(polFile.Bytes);
+        if (!polBefore.Valid)
+        {
+            Stop("precondition.registry-pol",
+                $"The baseline '{PolRelative}' does not parse ({polBefore.Problem}), so no record comparison can be made " +
+                "and no edit was attempted.");
+            return false;
+        }
+
+        Evidence.PolFileRecords.Add(
+            $"before the case: {(polFile is null ? "absent, read as no records" : polFile.Describe)}; " +
+            $"{polBefore.Records.Count} record(s), {FirewallPolicyFileProof.CountUnderRules(polBefore)} under the " +
+            "firewall rules key");
+        Record("precondition.registry-pol", true,
+            $"The baseline '{PolRelative}' parses with {polBefore.Records.Count} record(s), so every later difference can " +
+            "be read record by record.");
         return true;
     }
 
@@ -375,7 +409,7 @@ internal sealed class FirewallInertBlockRuleLiveCase
                     $"unproven. {rows.Describe}"
                 : $"Expected display name '{RuleName}', direction {InboundDirection}, action {BlockActionCode}, enabled " +
                     $"{EnabledState}, empty description, program '{ProgramPath}'. Observed {row.Describe}.");
-        VerifyTreeUnchanged("write.tree-after-create", "after the create");
+        VerifyPolicyFiles("write.tree-after-create", FirewallPolicyStage.AfterCreate, "after the create");
         return fieldsOk && added == 1 && removed == 0 && countOk;
     }
 
@@ -444,7 +478,7 @@ internal sealed class FirewallInertBlockRuleLiveCase
                     $" {rows.Describe}"
                 : $"Expected description '{Description}' and unchanged display name, direction, action, enabled state, " +
                     $"and program; identity set unchanged={identityKept}. Observed {row.Describe}.");
-        VerifyTreeUnchanged("write.tree-after-edit", "after the description edit");
+        VerifyPolicyFiles("write.tree-after-edit", FirewallPolicyStage.AfterEdit, "after the description edit");
         return descriptionOk && fieldsKept && identityKept;
     }
 
@@ -492,20 +526,74 @@ internal sealed class FirewallInertBlockRuleLiveCase
             $"Baseline digest {_storeBefore.Digest} with {_storeBefore.RuleCount} rules; after the delete " +
             $"{(settled is null ? "unreadable" : $"{settled.Digest} with {settled.RuleCount} rules")} (waited up to " +
             $"{NativeSettleSeconds} seconds); rules carrying '{RuleName}'={rows.Matches.Count}.");
-        VerifyTreeUnchanged("write.tree-after-delete", "after the delete");
-        ComparePolicyFolder("gpo-tree.midcase", "after the delete, before the restore");
+        VerifyPolicyFiles("write.tree-after-delete", FirewallPolicyStage.AfterDelete, "after the delete");
+        CompareMidcase();
         return digestOk && gone;
     }
 
-    private void VerifyTreeUnchanged(string checkId, string when)
+    private void VerifyPolicyFiles(string checkId, FirewallPolicyStage stage, string when)
     {
         LiveGpoTreeSnapshot now = LiveGpoTreeSnapshot.Capture(PolicyRoot);
+        FirewallPolicyProof proof = FirewallPolicyFileProof.Compare(
+            _treeBefore!, now, PolRelative, GptIniRelative, stage, RuleName, ProgramPath, Description, _ruleRecord);
+        if (stage == FirewallPolicyStage.AfterCreate && proof.RuleRecord is not null)
+        {
+            _ruleRecord = proof.RuleRecord;
+        }
+
+        if (stage == FirewallPolicyStage.AfterDelete)
+        {
+            _deleteProof = proof;
+        }
+
         IReadOnlyList<string> differences = _treeBefore!.CompareWith(now);
         Evidence.GpoDifferences.AddRange(differences);
-        Evidence.GpoTreeActions.Add($"{when}: digest {now.Digest}, {differences.Count} difference(s)");
-        Record(checkId, differences.Count == 0,
-            $"The real policy folder must stay byte identical {when}. {now.Describe}, {differences.Count} " +
-            "difference(s): " + (differences.Count == 0 ? "none." : string.Join("; ", differences.Take(20)) + "."));
+        Evidence.GpoTreeActions.Add(
+            $"{when}: digest {now.Digest}, {differences.Count} difference(s) from the snapshot, proof " +
+            (proof.Pass ? "passed" : "FAILED"));
+        Evidence.PolFileRecords.AddRange(proof.Lines.Select(line => $"{when}: {line}"));
+        Record(checkId, proof.Pass, $"{when}. {now.Describe}. {proof.Notes}");
+    }
+
+    /// <summary>
+    /// The run level guard read before the restore. Only the two files the firewall write owns may differ, and the
+    /// record level residue verdict of the delete step must have passed, so the guard is a second reader of the same fact.
+    /// </summary>
+    private void CompareMidcase()
+    {
+        if (_gpoBefore is null)
+        {
+            Record("gpo-tree.midcase", false, "The run-level policy folder baseline was never captured, so it cannot be compared.");
+            return;
+        }
+
+        GpoGuard.Snapshot? after = SecpolElevatedReadOnlyTests.TryCaptureGpo(out string? error);
+        IReadOnlyList<string> differences = after is null
+            ? [$"after capture failed: {error}"]
+            : GpoGuard.Compare(_gpoBefore, after);
+        string[] unexpected = differences.Where(line => !IsOwnFileChange(line)).ToArray();
+        bool residueOk = _deleteProof is { Pass: true };
+        Evidence.GpoTreeActions.Add($"policy folder after the delete, before the restore: digest {after?.Digest ?? "unavailable"}");
+        Evidence.GpoDifferences.AddRange(differences);
+        Record("gpo-tree.midcase", after is not null && unexpected.Length == 0 && residueOk,
+            $"After the delete and before the restore the run level guard lists {differences.Count} difference(s) " +
+            $"({string.Join("; ", differences.Take(20))}); only changes to '{PolRelative}' and '{GptIniRelative}' are allowed, " +
+            $"unexpected={(unexpected.Length == 0 ? "none" : string.Join("; ", unexpected.Take(20)))}; record level residue " +
+            $"verdict of the delete step: {(_deleteProof is null ? "not reached" : _deleteProof.Notes)}.");
+    }
+
+    private bool IsOwnFileChange(string guardLine)
+    {
+        const string changed = "changed: ";
+        int open = guardLine.IndexOf(" (", StringComparison.Ordinal);
+        if (!guardLine.StartsWith(changed, StringComparison.Ordinal) || open < changed.Length)
+        {
+            return false;
+        }
+
+        string path = guardLine[changed.Length..open];
+        return path.Equals(PolRelative, StringComparison.OrdinalIgnoreCase) ||
+            path.Equals(GptIniRelative, StringComparison.OrdinalIgnoreCase);
     }
 
     private void CloseSheet(SecpolRun run)
@@ -778,6 +866,440 @@ internal sealed class FirewallInertBlockRuleLiveCase
 
         return (added, removed, string.Join("; ", lines));
     }
+}
+
+/// <summary>The step of the firewall case whose policy files are compared with the snapshot.</summary>
+internal enum FirewallPolicyStage
+{
+    AfterCreate,
+    AfterEdit,
+    AfterDelete,
+}
+
+/// <summary>
+/// The verdict of one record level comparison: whether it passed, the sentence a check note carries, one evidence line per
+/// finding, and the rule value the create produced when it was found.
+/// </summary>
+internal sealed record FirewallPolicyProof(bool Pass, string Notes, IReadOnlyList<string> Lines, PolFileRecord? RuleRecord);
+
+/// <summary>
+/// The exact comparison of the real policy folder against its snapshot for the firewall case. The local firewall store is
+/// the local Group Policy object, so Machine\Registry.pol and gpt.ini legitimately change. Everything else must keep its
+/// bytes, every Registry.pol record that differs must sit at or below the WindowsFirewall key, the created rule is one
+/// value under FirewallRules proven by its content, and what remains after the delete is residue outside FirewallRules.
+/// A parse failure is a failed comparison, never a pass. Failure modes:
+/// docs/failure-modes/secpol-live-save-firewall.md, cases 12 to 16.
+/// </summary>
+internal static partial class FirewallPolicyFileProof
+{
+    internal const string FirewallKey = @"SOFTWARE\Policies\Microsoft\WindowsFirewall";
+    internal const string RulesKey = FirewallKey + @"\FirewallRules";
+
+    private const int ListLimit = 20;
+    private const string VersionPrefix = "Version=";
+    private const string MachineExtensionsPrefix = "gPCMachineExtensionNames=";
+
+    [GeneratedRegex(@"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}")]
+    private static partial Regex GuidToken();
+
+    /// <summary>The number of records at or below the FirewallRules key, for the baseline evidence line.</summary>
+    internal static int CountUnderRules(PolFileContent content) =>
+        content.Records.Count(record => IsUnder(record.KeyPath, RulesKey));
+
+    internal static FirewallPolicyProof Compare(
+        LiveGpoTreeSnapshot before,
+        LiveGpoTreeSnapshot now,
+        string polRelative,
+        string gptRelative,
+        FirewallPolicyStage stage,
+        string ruleName,
+        string programPath,
+        string description,
+        PolFileRecord? createdRule)
+    {
+        var problems = new List<string>();
+        var lines = new List<string>();
+        string files = CompareFiles(before, now, polRelative, gptRelative, problems);
+        lines.Add("files that differed: " + files);
+
+        PolFileRecord? rule = null;
+        string records = CompareRecords(
+            before, now, polRelative, stage, ruleName, programPath, description, createdRule, problems, lines, out rule);
+        string gpt = CompareGptIni(before, now, gptRelative, problems);
+        lines.Add("gpt.ini: " + gpt);
+
+        string notes = $"Files that differed: {files}. Registry.pol: {records}. gpt.ini: {gpt}. " +
+            (problems.Count == 0 ? "No problem found." : "Problems: " + string.Join("; ", problems.Take(ListLimit)) + ".");
+        return new FirewallPolicyProof(problems.Count == 0, notes, lines, rule);
+    }
+
+    private static string CompareFiles(
+        LiveGpoTreeSnapshot before,
+        LiveGpoTreeSnapshot now,
+        string polRelative,
+        string gptRelative,
+        List<string> problems)
+    {
+        var differed = new List<string>();
+        if (!now.Complete || !now.Exists)
+        {
+            problems.Add($"the policy folder read after the step is incomplete or absent ({now.Describe}; " +
+                $"{string.Join(", ", now.Problems.Take(ListLimit))})");
+        }
+
+        if (before.Exists != now.Exists)
+        {
+            problems.Add("the policy folder root appeared or disappeared");
+        }
+
+        foreach (LiveGpoFile file in before.Files)
+        {
+            LiveGpoFile? after = now.Find(file.RelativePath);
+            if (after is null)
+            {
+                problems.Add($"file removed: '{file.RelativePath}'");
+            }
+            else if (!after.Bytes.AsSpan().SequenceEqual(file.Bytes))
+            {
+                differed.Add($"'{file.RelativePath}' ({file.Bytes.Length} -> {after.Bytes.Length} bytes, sha256 " +
+                    $"{file.Sha256[..12]} -> {after.Sha256[..12]})");
+                if (!IsOwnFile(file.RelativePath, polRelative, gptRelative))
+                {
+                    problems.Add($"file changed that the firewall write does not own: '{file.RelativePath}'");
+                }
+            }
+        }
+
+        foreach (LiveGpoFile file in now.Files.Where(item => before.Find(item.RelativePath) is null))
+        {
+            differed.Add($"'{file.RelativePath}' (absent -> {file.Bytes.Length} bytes, sha256 {file.Sha256[..12]})");
+            if (!IsOwnFile(file.RelativePath, polRelative, gptRelative))
+            {
+                problems.Add($"file added that the firewall write does not own: '{file.RelativePath}'");
+            }
+        }
+
+        foreach (string folder in before.Folders.Where(name => !now.Folders.Contains(name, StringComparer.OrdinalIgnoreCase)))
+        {
+            problems.Add($"folder removed: '{folder}'");
+        }
+
+        foreach (string folder in now.Folders.Where(name => !before.Folders.Contains(name, StringComparer.OrdinalIgnoreCase)))
+        {
+            problems.Add($"folder added: '{folder}'");
+        }
+
+        return differed.Count == 0 ? "none" : string.Join("; ", differed);
+    }
+
+    private static string CompareRecords(
+        LiveGpoTreeSnapshot before,
+        LiveGpoTreeSnapshot now,
+        string polRelative,
+        FirewallPolicyStage stage,
+        string ruleName,
+        string programPath,
+        string description,
+        PolFileRecord? createdRule,
+        List<string> problems,
+        List<string> lines,
+        out PolFileRecord? rule)
+    {
+        rule = null;
+        LiveGpoFile? beforeFile = before.Find(polRelative);
+        LiveGpoFile? nowFile = now.Find(polRelative);
+        PolFileContent baseline = beforeFile is null ? Empty() : PolFileReader.Parse(beforeFile.Bytes);
+        PolFileContent current = nowFile is null ? Empty() : PolFileReader.Parse(nowFile.Bytes);
+        if (!baseline.Valid || !current.Valid)
+        {
+            string unreadable = $"cannot compare records, snapshot {(baseline.Valid ? "parsed" : baseline.Problem)}, " +
+                $"now {(current.Valid ? "parsed" : current.Problem)}";
+            problems.Add(unreadable);
+            lines.Add("records: " + unreadable);
+            return unreadable;
+        }
+
+        (List<PolFileRecord> added, List<PolFileRecord> removed, List<(PolFileRecord Old, PolFileRecord New)> changed) =
+            Diff(baseline, current);
+        string summary = $"{baseline.Records.Count} record(s) before, {current.Records.Count} after; added " +
+            $"[{DescribeAll(added)}]; changed [{DescribeChanged(changed)}]; removed [{DescribeAll(removed)}]";
+        lines.Add("records: " + summary);
+
+        PolFileRecord[] touched = [.. added, .. removed, .. changed.Select(pair => pair.New)];
+        foreach (PolFileRecord record in touched.Where(item => !IsUnder(item.KeyPath, FirewallKey)))
+        {
+            problems.Add($"record outside the firewall key differs: {Describe(record)}");
+        }
+
+        PolFileRecord[] ruleAdded = added.Where(item => IsUnder(item.KeyPath, RulesKey)).ToArray();
+        int ruleChanged = changed.Count(pair => IsUnder(pair.New.KeyPath, RulesKey));
+        int ruleRemoved = removed.Count(item => IsUnder(item.KeyPath, RulesKey));
+        if (stage == FirewallPolicyStage.AfterDelete)
+        {
+            CheckDelete(current, touched, ruleName, nowFile, problems, lines);
+            return summary;
+        }
+
+        if (ruleAdded.Length != 1 || ruleChanged != 0 || ruleRemoved != 0 ||
+            !ruleAdded[0].KeyPath.Equals(RulesKey, StringComparison.OrdinalIgnoreCase))
+        {
+            problems.Add($"exactly one new rule value directly under FirewallRules was expected, found {ruleAdded.Length} " +
+                $"added, {ruleChanged} changed, {ruleRemoved} removed under it");
+            return summary;
+        }
+
+        rule = ruleAdded[0];
+        string text = RecordText(rule);
+        bool namesRule = text.Contains(ruleName, StringComparison.OrdinalIgnoreCase);
+        bool namesProgram = programPath.Length > 0 && text.Contains(programPath, StringComparison.OrdinalIgnoreCase);
+        lines.Add($"rule value: {Describe(rule)}; data text contains the run name={namesRule}, the program path={namesProgram}");
+        if (!namesRule || !namesProgram)
+        {
+            problems.Add($"the new rule value does not carry the run name ({namesRule}) and the program path ({namesProgram})");
+        }
+
+        if (stage == FirewallPolicyStage.AfterEdit)
+        {
+            bool sameValue = createdRule is not null &&
+                createdRule.ValueName.Equals(rule.ValueName, StringComparison.OrdinalIgnoreCase);
+            bool hasDescription = text.Contains(description, StringComparison.OrdinalIgnoreCase);
+            bool dataChanged = createdRule is not null && !createdRule.Data.AsSpan().SequenceEqual(rule.Data);
+            lines.Add($"edited rule value is the created one={sameValue}, its data text contains the new description=" +
+                $"{hasDescription}, its data changed since the create={dataChanged}");
+            if (!sameValue || !hasDescription || !dataChanged)
+            {
+                problems.Add($"the edited rule value must be the created value (={sameValue}), carry the new description " +
+                    $"(={hasDescription}), and differ from the create (={dataChanged})");
+            }
+        }
+
+        return summary;
+    }
+
+    private static void CheckDelete(
+        PolFileContent current,
+        PolFileRecord[] touched,
+        string ruleName,
+        LiveGpoFile? nowFile,
+        List<string> problems,
+        List<string> lines)
+    {
+        PolFileRecord[] named = current.Records.Where(record =>
+            record.KeyPath.Contains(ruleName, StringComparison.OrdinalIgnoreCase) ||
+            record.ValueName.Contains(ruleName, StringComparison.OrdinalIgnoreCase) ||
+            RecordText(record).Contains(ruleName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        bool rawNamed = nowFile is not null &&
+            Encoding.Unicode.GetString(nowFile.Bytes).Contains(ruleName, StringComparison.OrdinalIgnoreCase);
+        lines.Add($"records naming '{ruleName}' after the delete: {named.Length}; raw file text names it={rawNamed}");
+        if (named.Length != 0 || rawNamed)
+        {
+            problems.Add($"{named.Length} record(s) still name '{ruleName}' ({DescribeAll(named)}), raw file text names it={rawNamed}");
+        }
+
+        PolFileRecord[] underRules = touched
+            .Where(record => IsUnder(record.KeyPath, RulesKey) && !IsRulesKeyOnly(record))
+            .ToArray();
+        lines.Add("residue after the delete, by key, value name, type, size: " +
+            $"[{DescribeAll(touched)}]; value records under FirewallRules {underRules.Length}");
+        foreach (PolFileRecord record in underRules)
+        {
+            problems.Add($"residue under FirewallRules is not allowed: {Describe(record)}");
+        }
+    }
+
+    private static string CompareGptIni(
+        LiveGpoTreeSnapshot before,
+        LiveGpoTreeSnapshot now,
+        string gptRelative,
+        List<string> problems)
+    {
+        LiveGpoFile? beforeFile = before.Find(gptRelative);
+        LiveGpoFile? nowFile = now.Find(gptRelative);
+        if (beforeFile is null || nowFile is null)
+        {
+            bool created = beforeFile is null && nowFile is not null &&
+                LiveSaveFiles.GptVersion(LiveSaveFiles.Text(nowFile.Bytes)) is not null;
+            bool bothAbsent = beforeFile is null && nowFile is null;
+            if (!created && !bothAbsent)
+            {
+                problems.Add("gpt.ini disappeared or appeared without a parseable version");
+            }
+
+            return bothAbsent ? "absent before and after" : created ? "absent before, created with a version" : "removed";
+        }
+
+        if (nowFile.Bytes.AsSpan().SequenceEqual(beforeFile.Bytes))
+        {
+            return "byte identical";
+        }
+
+        string[] oldLines = Lines(beforeFile.Bytes);
+        string[] newLines = Lines(nowFile.Bytes);
+        if (oldLines.Length != newLines.Length)
+        {
+            problems.Add($"gpt.ini has {newLines.Length} line(s), the snapshot {oldLines.Length}");
+            return $"line count {oldLines.Length} -> {newLines.Length}";
+        }
+
+        var notes = new List<string>();
+        for (int index = 0; index < oldLines.Length; index++)
+        {
+            if (string.Equals(oldLines[index], newLines[index], StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            notes.Add(CompareGptLine(oldLines[index], newLines[index], problems));
+        }
+
+        return $"{beforeFile.Bytes.Length} -> {nowFile.Bytes.Length} bytes; " + string.Join("; ", notes);
+    }
+
+    private static string CompareGptLine(string oldLine, string newLine, List<string> problems)
+    {
+        if (oldLine.StartsWith(VersionPrefix, StringComparison.OrdinalIgnoreCase) &&
+            newLine.StartsWith(VersionPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            bool oldOk = uint.TryParse(oldLine[VersionPrefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out uint low);
+            bool newOk = uint.TryParse(newLine[VersionPrefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out uint high);
+            if (!oldOk || !newOk || high <= low)
+            {
+                problems.Add($"gpt.ini version line must increase numerically: '{oldLine}' -> '{newLine}'");
+            }
+
+            return $"version {oldLine[VersionPrefix.Length..]} -> {newLine[VersionPrefix.Length..]}";
+        }
+
+        if (oldLine.StartsWith(MachineExtensionsPrefix, StringComparison.OrdinalIgnoreCase) &&
+            newLine.StartsWith(MachineExtensionsPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string oldValue = oldLine[MachineExtensionsPrefix.Length..];
+            string newValue = newLine[MachineExtensionsPrefix.Length..];
+            string[] oldTokens = Tokens(oldValue);
+            string[] newTokens = Tokens(newValue);
+            bool wellFormed = Residue(oldValue).Length == 0 && Residue(newValue).Length == 0;
+            bool kept = IsSubsequence(oldTokens, newTokens);
+            if (!wellFormed || !kept)
+            {
+                problems.Add($"gpt.ini machine extension names may only gain GUID tokens: '{oldLine}' -> '{newLine}'");
+            }
+
+            return $"machine extension names gained {string.Join(" ", newTokens.Except(oldTokens, StringComparer.OrdinalIgnoreCase))}";
+        }
+
+        problems.Add($"gpt.ini line changed beyond the version: '{oldLine}' -> '{newLine}'");
+        return $"line '{oldLine}' -> '{newLine}'";
+    }
+
+    private static string[] Tokens(string value) =>
+        GuidToken().Matches(value).Select(match => match.Value.ToUpperInvariant()).ToArray();
+
+    private static string Residue(string value) =>
+        GuidToken().Replace(value, string.Empty).Replace("[", string.Empty, StringComparison.Ordinal)
+            .Replace("]", string.Empty, StringComparison.Ordinal).Trim();
+
+    private static bool IsSubsequence(string[] kept, string[] all)
+    {
+        int next = 0;
+        foreach (string token in all)
+        {
+            if (next < kept.Length && string.Equals(kept[next], token, StringComparison.Ordinal))
+            {
+                next++;
+            }
+        }
+
+        return next == kept.Length;
+    }
+
+    private static string[] Lines(byte[] bytes) =>
+        LiveSaveFiles.Text(bytes).Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
+
+    private static bool IsOwnFile(string relative, string polRelative, string gptRelative) =>
+        relative.Equals(polRelative, StringComparison.OrdinalIgnoreCase) ||
+        relative.Equals(gptRelative, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRulesKeyOnly(PolFileRecord record) =>
+        record.KeyPath.Equals(RulesKey, StringComparison.OrdinalIgnoreCase) &&
+        record.ValueName.Length == 0 &&
+        record.Data.Length == 0;
+
+    private static PolFileContent Empty() => new(PolFileReader.SupportedVersion, [], null);
+
+    private static bool IsUnder(string keyPath, string root) =>
+        keyPath.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+        keyPath.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
+
+    private static string RecordText(PolFileRecord record) =>
+        Encoding.Unicode.GetString(record.Data).TrimEnd('\0');
+
+    private static string Describe(PolFileRecord record) =>
+        $"'{record.KeyPath}'; '{record.ValueName}'; {PolFileReader.TypeName(record.DataType)}; {record.Data.Length} bytes";
+
+    private static string DescribeAll(IReadOnlyCollection<PolFileRecord> records) =>
+        records.Count == 0
+            ? "none"
+            : string.Join(" | ", records.Take(ListLimit).Select(Describe)) +
+                (records.Count > ListLimit ? $" | and {records.Count - ListLimit} more" : string.Empty);
+
+    private static string DescribeChanged(IReadOnlyCollection<(PolFileRecord Old, PolFileRecord New)> pairs) =>
+        pairs.Count == 0
+            ? "none"
+            : string.Join(" | ", pairs.Take(ListLimit).Select(pair =>
+                $"'{pair.New.KeyPath}'; '{pair.New.ValueName}'; {PolFileReader.TypeName(pair.Old.DataType)} -> " +
+                $"{PolFileReader.TypeName(pair.New.DataType)}; {pair.Old.Data.Length} -> {pair.New.Data.Length} bytes"));
+
+    private static (List<PolFileRecord> Added, List<PolFileRecord> Removed, List<(PolFileRecord Old, PolFileRecord New)> Changed)
+        Diff(PolFileContent before, PolFileContent after)
+    {
+        var remaining = new Dictionary<string, List<PolFileRecord>>(StringComparer.Ordinal);
+        foreach (PolFileRecord record in before.Records)
+        {
+            string key = Signature(record);
+            if (!remaining.TryGetValue(key, out List<PolFileRecord>? bucket))
+            {
+                bucket = [];
+                remaining[key] = bucket;
+            }
+
+            bucket.Add(record);
+        }
+
+        var added = new List<PolFileRecord>();
+        foreach (PolFileRecord record in after.Records)
+        {
+            if (remaining.TryGetValue(Signature(record), out List<PolFileRecord>? bucket) && bucket.Count > 0)
+            {
+                bucket.RemoveAt(bucket.Count - 1);
+                continue;
+            }
+
+            added.Add(record);
+        }
+
+        var removed = remaining.Values.SelectMany(bucket => bucket).ToList();
+        var changed = new List<(PolFileRecord Old, PolFileRecord New)>();
+        foreach (PolFileRecord record in added.ToArray())
+        {
+            PolFileRecord? old = removed.FirstOrDefault(item =>
+                item.KeyPath.Equals(record.KeyPath, StringComparison.OrdinalIgnoreCase) &&
+                item.ValueName.Equals(record.ValueName, StringComparison.OrdinalIgnoreCase));
+            if (old is null)
+            {
+                continue;
+            }
+
+            removed.Remove(old);
+            added.Remove(record);
+            changed.Add((old, record));
+        }
+
+        return (added, removed, changed);
+    }
+
+    private static string Signature(PolFileRecord record) =>
+        string.Join('|', record.KeyPath.ToLowerInvariant(), record.ValueName.ToLowerInvariant(),
+            record.DataType.ToString(CultureInfo.InvariantCulture), Convert.ToHexString(record.Data));
 }
 
 /// <summary>One local firewall rule as the test's own CIM read shows it.</summary>
