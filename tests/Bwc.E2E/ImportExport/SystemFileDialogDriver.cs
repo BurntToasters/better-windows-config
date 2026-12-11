@@ -15,7 +15,8 @@ namespace Bwc.E2E.ImportExport;
 
 /// <summary>
 /// Drives a COM common item dialog with real mouse and keyboard input. UIA is used to find controls
-/// and to read their state after the input, never to invoke a command. The dialog is confirmed
+/// and to read their state after the input, never to invoke a command. The one exception is collapsing an open
+/// file name list through ExpandCollapse before the accept click. The dialog is confirmed
 /// foreground before every click or keystroke.
 /// </summary>
 internal sealed class SystemFileDialogDriver : IDisposable
@@ -426,21 +427,144 @@ internal sealed class SystemFileDialogDriver : IDisposable
     internal bool TryAccept(IntPtr dialog, string acceptText, out string notes)
     {
         AutomationElement? window = WindowElement(dialog);
-        AutomationElement? button = window is null ? null : FindAcceptButton(window, acceptText);
-        if (button is null)
+        if (window is null)
         {
             notes = $"acceptButton '{acceptText}' not found.";
             return false;
         }
 
-        if (!ClickElement(dialog, button))
+        // Typing a path can open the file name list. It is closed first with the ExpandCollapse pattern. Escape is
+        // never sent, because Escape with no list open cancels the whole dialog.
+        bool listCollapsed = CollapseFileNameList(dialog, window, out string collapseNotes);
+        string skippedNotes = string.Empty;
+        string clickedNotes = string.Empty;
+        bool closed = false;
+
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            notes = $"acceptButton '{acceptText}' could not be clicked.";
+            AutomationElement? button = null;
+            var skipped = new List<string>();
+            _ = ControlTestSupport.WaitUntil(
+                () => (button = FindAcceptButton(window, acceptText, allowNameMatch: false, skipped)) is not null,
+                TimeSpan.FromMilliseconds(1500));
+            if (button is null)
+            {
+                skipped.Clear();
+                button = FindAcceptButton(window, acceptText, allowNameMatch: true, skipped);
+            }
+
+            skippedNotes = skipped.Count == 0 ? string.Empty : $" skipped=[{string.Join("; ", skipped.Distinct())}].";
+            if (button is null)
+            {
+                notes = $"acceptButton '{acceptText}' not found. listCollapsed={listCollapsed} ({collapseNotes}).{skippedNotes}";
+                return false;
+            }
+
+            string buttonNotes = $"id='{SafeId(button)}' name='{SafeName(button)}' type={SafeControlType(button)}";
+            if (!ClickElement(dialog, button))
+            {
+                notes = $"acceptButton {buttonNotes} could not be clicked. listCollapsed={listCollapsed} ({collapseNotes}).{skippedNotes}";
+                return false;
+            }
+
+            clickedNotes = attempt == 0 ? buttonNotes : $"{clickedNotes}; again {buttonNotes}";
+            closed = WaitGone(dialog, TimeSpan.FromSeconds(2));
+            if (closed || !Win32.IsWindow(dialog))
+            {
+                closed = true;
+                break;
+            }
+
+            // A click that only dismissed the list leaves the dialog open. Collapse it again and press accept once more.
+            if (attempt == 0 && CollapseFileNameList(dialog, window, out string againNotes))
+            {
+                listCollapsed = true;
+                collapseNotes = $"{collapseNotes}; again: {againNotes}";
+                continue;
+            }
+
+            break;
+        }
+
+        notes = $"acceptButton {clickedNotes} clicked. listCollapsed={listCollapsed} ({collapseNotes}).{skippedNotes} closed={closed}.";
+        return true;
+    }
+
+    /// <summary>
+    /// Collapses the file name list when it is open, through the ExpandCollapse pattern of the combo. Returns true
+    /// only when a list was open and is now collapsed. Never sends a key.
+    /// </summary>
+    private bool CollapseFileNameList(IntPtr dialog, AutomationElement window, out string notes)
+    {
+        AutomationElement? combo = FindFileNameCombo(dialog, window);
+        if (combo is null)
+        {
+            notes = "no file name combo";
             return false;
         }
 
-        notes = $"acceptButton id='{SafeId(button)}' name='{SafeName(button)}' clicked.";
-        return true;
+        try
+        {
+            if (!combo.Patterns.ExpandCollapse.IsSupported)
+            {
+                notes = "combo has no ExpandCollapse pattern";
+                return false;
+            }
+
+            var pattern = combo.Patterns.ExpandCollapse.Pattern;
+            if (!IsListOpen(pattern.ExpandCollapseState.ValueOrDefault))
+            {
+                notes = $"list already {pattern.ExpandCollapseState.ValueOrDefault}";
+                return false;
+            }
+
+            pattern.Collapse();
+            bool collapsed = ControlTestSupport.WaitUntil(
+                () => !IsListOpen(pattern.ExpandCollapseState.ValueOrDefault),
+                TimeSpan.FromSeconds(2));
+            notes = collapsed ? "list was open and is collapsed" : "list was open and did not collapse";
+            return collapsed;
+        }
+        catch (Exception ex)
+        {
+            notes = $"collapse failed: {ex.GetType().Name}";
+            return false;
+        }
+    }
+
+    private static bool IsListOpen(ExpandCollapseState state) =>
+        state is ExpandCollapseState.Expanded or ExpandCollapseState.PartiallyExpanded;
+
+    private AutomationElement? FindFileNameCombo(IntPtr dialog, AutomationElement window)
+    {
+        try
+        {
+            AutomationElement? parent = FindFileNameEdit(dialog)?.Parent;
+            for (var depth = 0; parent is not null && depth < 5; depth++)
+            {
+                if (parent.ControlType == ControlType.ComboBox)
+                {
+                    return parent;
+                }
+
+                parent = parent.Parent;
+            }
+
+            foreach (AutomationElement combo in window.FindAllDescendants(cf => cf.ByControlType(ControlType.ComboBox)))
+            {
+                if (SafeId(combo) == "1148" ||
+                    SafeName(combo).Contains("file name", StringComparison.OrdinalIgnoreCase))
+                {
+                    return combo;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // UIA can throw while the list opens or closes; the caller treats a missing combo as nothing to collapse.
+        }
+
+        return null;
     }
 
     internal bool TryCancel(IntPtr dialog)
@@ -1457,28 +1581,131 @@ internal sealed class SystemFileDialogDriver : IDisposable
         }
     }
 
-    private static AutomationElement? FindAcceptButton(AutomationElement window, string acceptText)
+    /// <summary>
+    /// Finds the accept button. A ComboBox dropdown button (AutomationId DropDown, or any button below a ComboBox) is
+    /// never the answer, because it is named Open or Close and only toggles a list. The id 1 button is preferred, and
+    /// the name match runs only when allowed. Skipped candidates are added to the list for the notes.
+    /// </summary>
+    private static AutomationElement? FindAcceptButton(
+        AutomationElement window,
+        string acceptText,
+        bool allowNameMatch,
+        List<string> skipped)
     {
-        AutomationElement[] buttons = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Button));
+        AutomationElement[] buttons;
+        try
+        {
+            // The Open and Save buttons of the common dialog can be exposed as split buttons, so both types count.
+            buttons = window.FindAllDescendants(cf =>
+                cf.ByControlType(ControlType.Button).Or(cf.ByControlType(ControlType.SplitButton)));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
         foreach (AutomationElement button in buttons)
         {
-            if (SafeId(button) == "1" && IsUsableButton(button))
+            if (SafeId(button) != "1" || IsComboBoxButton(button, skipped))
+            {
+                continue;
+            }
+
+            if (IsUsableButton(button))
             {
                 return button;
             }
+
+            skipped.Add($"id='1' name='{SafeName(button)}' not usable ({DescribeButtonState(button)})");
+        }
+
+        if (!allowNameMatch)
+        {
+            return null;
         }
 
         foreach (AutomationElement button in buttons)
         {
             string name = Normalize(SafeName(button));
-            if (string.Equals(name, acceptText, StringComparison.OrdinalIgnoreCase) &&
-                IsUsableButton(button))
+            if (!string.Equals(name, acceptText, StringComparison.OrdinalIgnoreCase) ||
+                IsComboBoxButton(button, skipped))
+            {
+                continue;
+            }
+
+            if (IsUsableButton(button))
             {
                 return button;
             }
+
+            skipped.Add($"id='{SafeId(button)}' name='{SafeName(button)}' not usable ({DescribeButtonState(button)})");
         }
 
         return null;
+    }
+
+    private static bool IsComboBoxButton(AutomationElement button, List<string> skipped)
+    {
+        string id = SafeId(button);
+        string reason = string.Equals(id, "DropDown", StringComparison.OrdinalIgnoreCase) ? "DropDown id" : string.Empty;
+        if (reason.Length == 0)
+        {
+            try
+            {
+                AutomationElement? parent = button.Parent;
+                for (var depth = 0; parent is not null && depth < 8; depth++)
+                {
+                    if (parent.ControlType == ControlType.ComboBox)
+                    {
+                        reason = "inside a ComboBox";
+                        break;
+                    }
+
+                    if (parent.ControlType == ControlType.Window)
+                    {
+                        break;
+                    }
+
+                    parent = parent.Parent;
+                }
+            }
+            catch (Exception)
+            {
+                // Ancestor navigation is best effort; the id check above already ran.
+            }
+        }
+
+        if (reason.Length == 0)
+        {
+            return false;
+        }
+
+        skipped.Add($"id='{id}' name='{SafeName(button)}' {reason}");
+        return true;
+    }
+
+    private static string DescribeButtonState(AutomationElement button)
+    {
+        try
+        {
+            return $"enabled={button.IsEnabled}, offscreen={button.Properties.IsOffscreen.ValueOrDefault}";
+        }
+        catch (Exception)
+        {
+            return "state unreadable";
+        }
+    }
+
+    private static string SafeControlType(AutomationElement element)
+    {
+        try
+        {
+            return element.ControlType.ToString();
+        }
+        catch (Exception)
+        {
+            return "unknown";
+        }
     }
 
     private static bool IsUsableButton(AutomationElement button)

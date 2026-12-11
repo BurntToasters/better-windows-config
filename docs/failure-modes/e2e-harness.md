@@ -740,6 +740,23 @@ popup was still settling and the menu did not take it. The product was correct; 
 | A retry hides a real product failure, or the check reports the dialog as shown when it is not | The helper returns true only when `WaitForOwnedWindow` returned a real window handle. A dialog that never appears after the three attempts is a failed `font.persist.open` or `font.persist.restored` check. The attempt count is returned and written into the notes of both checks (`attempts=1` is the normal run), so a retry is visible in the artifact and a test that always needs three tries can be seen. The face, style and size comparisons of `font.persist.restored` are unchanged. |
 | The retry opens a second Font dialog, because the first click was slow and not lost | Each retry first looks for the Font window for half a second, and a window found there is the one used. The menu item is activated again only when no Font window exists. The three attempts keep the worst case near the former wait: 3 seconds each, with the 10 second dialog timeout kept for the last attempt. |
 
+## 51. The file name list is open and the accept click lands on its dropdown button
+
+`HiveMountTests.Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu` failed in an elevated run at
+`hives.elevated.load.file`. The path was typed and read back correctly, the driver reported the accept button as
+`id='DropDown' name='Close'` clicked, and the Open dialog was still there. The screenshot showed the File name
+autocomplete history list open under the box, with the real Open and Cancel buttons visible at the bottom right.
+Typing a full path opens that list, and the history grows with every earlier run. The File name ComboBox has its own
+dropdown button that is named "Open" while the list is closed and "Close" while it is open, so the name match for
+"Open" could pick it. That click only toggled the list. The product was correct; the driver clicked the wrong button.
+
+| Failure | Guard |
+| --- | --- |
+| A ComboBox dropdown button named "Open" or "Close" is chosen as the accept button | `SystemFileDialogDriver.FindAcceptButton` never returns a button whose AutomationId is `DropDown` or that sits below a ComboBox. Each skipped candidate is kept with its id, name and reason, and `TryAccept` writes the list into its notes. |
+| The real accept button is missed. The Open button is a split button (control type SplitButton, AutomationId `1`), and an open list can also hide it for a moment | Before the accept click, `TryAccept` finds the File name ComboBox and collapses its list through the ExpandCollapse pattern, then waits briefly until it reads collapsed. It never sends Escape, because Escape with no list open cancels the whole dialog. The button with id `1` is looked for again for up to 1.5 seconds. The search covers both Button and SplitButton controls. The name match runs only after that, and with the ComboBox exclusion. |
+| The accept click is reported as done, but the dialog did not close | After the click `TryAccept` waits for the dialog window to go away. If it is still open and the list is open again, the click only dismissed the list: the list is collapsed and the accept step runs once more. The notes end with `closed=True` or `closed=False`, so a click that only toggled something can be seen in the artifact. The return value still means the click was sent, so a caller that expects a follow-up prompt on the same dialog is not changed. |
+| A later reader cannot tell which button was pressed | The notes name the chosen button by id, name and control type, say whether the list was open and collapsed first (`listCollapsed`), and list the skipped candidates. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
