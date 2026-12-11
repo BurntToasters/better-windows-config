@@ -183,6 +183,14 @@ UI/provider corrections:
   base type.** Compare typed initial, external, and post-refusal DWORDs; require the
   template hash to change for the external update and keep both Registry.pol and
   gpt.ini hashes unchanged after stale Apply.
+- **F41. The principal picker does not preselect groups, so a typed group name
+  reports "Name Not Found".** `SecurityOptionsPrincipalPicker.Scopes()` must set
+  `DSOP_SCOPE_FLAG_DEFAULT_FILTER_USERS` (0x40) and `_GROUPS` (0x80) on every scope,
+  next to the starting scope flag, the same gap as User Rights F29. Without a
+  default filter the picker preselects only users, and a valid group such as
+  `Administrators` is refused until the user changes Object Types by hand. Service
+  accounts are not preselected because this picker's uplevel filter does not offer
+  them.
 
 ## Required proof
 

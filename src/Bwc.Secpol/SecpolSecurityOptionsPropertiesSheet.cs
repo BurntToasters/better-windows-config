@@ -1228,19 +1228,23 @@ internal static class SecurityOptionsPrincipalPicker
         const uint filterGroups = 0x00000004 | 0x00000020 | 0x00000080 | 0x00000200;
         const uint filterDownlevel = 0x80000001 | 0x80000002 | 0x80000004 | 0x80020000;
         uint filter = filterUsers | filterGroups;
+
+        // The default filter preselects users and groups, so that a typed group name such as Administrators resolves
+        // without the user changing Object Types.
+        const uint defaultFilter = 0x00000040 | 0x00000080;
         return
         [
-            new DirectoryObjectPickerScope(targetComputer, startingScope, filter, filter, filter, filterDownlevel),
+            new DirectoryObjectPickerScope(targetComputer, startingScope | defaultFilter, filter, filter, filter, filterDownlevel),
             new DirectoryObjectPickerScope(
                 uplevelJoinedDomain | enterpriseDomain | globalCatalog | userEnteredUplevelScope,
-                0,
+                defaultFilter,
                 filter,
                 filter,
                 filter,
                 0),
             new DirectoryObjectPickerScope(
                 downlevelJoinedDomain | workgroup | userEnteredDownlevelScope,
-                0,
+                defaultFilter,
                 0,
                 0,
                 0,
