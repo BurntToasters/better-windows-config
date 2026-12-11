@@ -304,7 +304,7 @@ internal sealed class UserRightsLiveCase
         }
 
         _applyInvoked = true;
-        bool clicked = run.ClickDialogButton(ApplyButton);
+        bool clicked = run.StartDialogButtonInvoke(ApplyButton);
         bool applied = clicked && run.WaitForUserRightsDialogStatus(AppliedStatus, StatusTimeout);
         Evidence.GpoTreeActions.Add($"apply status='{run.UserRightsDialogStatus}'");
         Record("app.applied", applied, $"Apply invoked={clicked}; status='{run.UserRightsDialogStatus}'.");
@@ -315,7 +315,7 @@ internal sealed class UserRightsLiveCase
             return;
         }
 
-        bool closed = run.ClickDialogButton(OkButton) && run.WaitForDialogGone(StatusControl, DialogTimeout);
+        bool closed = run.StartDialogButtonInvoke(OkButton) && run.WaitForDialogGone(StatusControl, DialogTimeout);
         Record("app.sheet-closed", closed,
             closed ? "OK closed the properties sheet after the apply." : "The properties sheet stayed open after OK.");
     }
@@ -327,7 +327,7 @@ internal sealed class UserRightsLiveCase
             return;
         }
 
-        bool closed = run.ClickDialogButton(CancelButton) && run.WaitForDialogGone(StatusControl, DialogTimeout);
+        bool closed = run.StartDialogButtonInvoke(CancelButton) && run.WaitForDialogGone(StatusControl, DialogTimeout);
         Record("app.sheet-cancelled", closed,
             closed ? "Cancel closed the properties sheet." : "The properties sheet stayed open after Cancel.");
     }
@@ -989,10 +989,13 @@ internal static class UserRightsPicker
 
     private const uint WmSetText = 0x000C;
     private const uint WmGetText = 0x000D;
+    private const uint WmClose = 0x0010;
     private const uint BmClick = 0x00F5;
+    private const uint MessageTimeoutMilliseconds = 5000;
     private const int GwlStyle = -16;
     private const long EsReadOnly = 0x0800;
     private const int OkControlId = 1;
+    private const int CancelControlId = 2;
     private const int TextCapacity = 256;
     private const string DialogClass = "#32770";
     private const string AddButton = "SecpolUserRightsAdd";
@@ -1061,14 +1064,35 @@ internal static class UserRightsPicker
                 "The object picker exposed no visible, enabled OK button, so the typed name was not confirmed.");
         }
 
-        _ = PermissionsNative.SendMessage(ok, BmClick, 0, 0);
-        bool closed = ControlTestSupport.WaitUntil(
-            () => !PermissionsNative.IsWindow(picker.NativeDialogHandle),
-            timeout);
-        if (!closed)
+        // OK is posted, never sent: the picker's OK handler can show a modal name-resolution box from inside the click,
+        // and a synchronous send would not return until that box closed.
+        if (!PermissionsNative.PostMessage(ok, BmClick, 0, 0))
         {
-            return new Outcome(false,
-                $"The object picker stayed open after OK; status='{run.UserRightsDialogStatus}'.");
+            return new Outcome(false, "The click on the object picker OK button could not be posted.");
+        }
+
+        nint resolution = 0;
+        bool settled = ControlTestSupport.WaitUntil(
+            () =>
+            {
+                if (!PermissionsNative.IsWindow(picker.NativeDialogHandle))
+                {
+                    return true;
+                }
+
+                resolution = FindOwnedDialog(picker.NativeDialogHandle);
+                return resolution != 0;
+            },
+            timeout);
+        if (resolution != 0)
+        {
+            return DismissResolutionDialog(run, picker.NativeDialogHandle, resolution, timeout);
+        }
+
+        if (!settled)
+        {
+            string stayed = $"The object picker stayed open after OK; status='{run.UserRightsDialogStatus}'.";
+            return new Outcome(false, $"{stayed} {CancelPicker(picker.NativeDialogHandle, timeout)}");
         }
 
         bool row = run.WaitForDialogItem(StagedRow, timeout);
@@ -1077,6 +1101,73 @@ internal static class UserRightsPicker
         return new Outcome(row && single,
             $"Typed '{AccountName}' into the picker and confirmed with OK; staged row present={row}, " +
             $"principal rows={rows.Count} [{string.Join(" | ", rows)}], status='{run.UserRightsDialogStatus}'.");
+    }
+
+    /// <summary>
+    /// Records a name-resolution box that the picker raised after OK, dismisses it with its Cancel button, cancels the
+    /// picker, and fails the step. All clicks are posted so that no call here can wait on a modal.
+    /// </summary>
+    private static Outcome DismissResolutionDialog(SecpolRun run, nint picker, nint dialog, TimeSpan timeout)
+    {
+        string title = PermissionsNative.TitleOf(dialog);
+        var texts = new List<string>();
+        _ = PermissionsNative.EnumChildWindows(dialog, (child, _) =>
+        {
+            if (string.Equals(PermissionsNative.ClassOf(child), "Static", StringComparison.OrdinalIgnoreCase))
+            {
+                string text = PermissionsNative.TitleOf(child);
+                if (text.Length != 0)
+                {
+                    texts.Add(text);
+                }
+            }
+
+            return true;
+        }, 0);
+
+        nint cancel = FindButton(dialog, CancelControlId);
+        bool posted = cancel != 0
+            ? PermissionsNative.PostMessage(cancel, BmClick, 0, 0)
+            : PermissionsNative.PostMessage(dialog, WmClose, 0, 0);
+        bool gone = ControlTestSupport.WaitUntil(() => !PermissionsNative.IsWindow(dialog), timeout);
+        string picked = CancelPicker(picker, timeout);
+        return new Outcome(false,
+            $"The picker answered OK with the dialog '{title}', text=[{string.Join(" | ", texts)}], so '{AccountName}' " +
+            $"was not resolved. Dismissed with {(cancel != 0 ? "Cancel" : "WM_CLOSE")}: posted={posted}, closed={gone}. " +
+            $"{picked} status='{run.UserRightsDialogStatus}'.");
+    }
+
+    private static string CancelPicker(nint picker, TimeSpan timeout)
+    {
+        if (!PermissionsNative.IsWindow(picker))
+        {
+            return "The object picker was already closed.";
+        }
+
+        nint cancel = FindButton(picker, CancelControlId);
+        bool posted = cancel != 0
+            ? PermissionsNative.PostMessage(cancel, BmClick, 0, 0)
+            : PermissionsNative.PostMessage(picker, WmClose, 0, 0);
+        bool closed = ControlTestSupport.WaitUntil(() => !PermissionsNative.IsWindow(picker), timeout);
+        return $"The object picker was cancelled with {(cancel != 0 ? "Cancel" : "WM_CLOSE")}: posted={posted}, closed={closed}.";
+    }
+
+    private static nint FindOwnedDialog(nint owner)
+    {
+        nint found = 0;
+        _ = PermissionsNative.EnumWindows((window, _) =>
+        {
+            if (PermissionsNative.IsWindowVisible(window) &&
+                string.Equals(PermissionsNative.ClassOf(window), DialogClass, StringComparison.Ordinal) &&
+                PermissionsNative.GetWindow(window, PermissionsNative.GvOwner) == owner)
+            {
+                found = window;
+                return false;
+            }
+
+            return true;
+        }, 0);
+        return found;
     }
 
     private static string Validate(SecpolRun run, nint sheet, SecpolRun.NativePropertiesChildDialogObservation picker)
@@ -1153,16 +1244,53 @@ internal static class UserRightsPicker
     private static extern IntPtr GetWindowLongPtrW(IntPtr hWnd, int index);
 #pragma warning restore SYSLIB1054
 
+    // The text messages open no modal, but a hung picker would still block a plain send, so both go through a bounded
+    // send that gives up on a hung window.
     private static bool WriteText(nint window, string text)
     {
-        IntPtr result = PermissionsNative.SendMessageText(window, WmSetText, IntPtr.Zero, new StringBuilder(text));
-        return result != IntPtr.Zero;
+        IntPtr buffer = Marshal.StringToHGlobalUni(text);
+        try
+        {
+            IntPtr sent = PermissionsNative.SendMessageTimeout(
+                window,
+                WmSetText,
+                IntPtr.Zero,
+                buffer,
+                PermissionsNative.SmtoAbortIfHung,
+                MessageTimeoutMilliseconds,
+                out IntPtr result);
+            return sent != IntPtr.Zero && result != IntPtr.Zero;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     private static string ReadText(nint window)
     {
-        var buffer = new StringBuilder(TextCapacity);
-        IntPtr copied = PermissionsNative.SendMessageText(window, WmGetText, (IntPtr)TextCapacity, buffer);
-        return copied == IntPtr.Zero ? string.Empty : buffer.ToString();
+        int bytes = (TextCapacity + 1) * sizeof(char);
+        IntPtr buffer = Marshal.AllocHGlobal(bytes);
+        try
+        {
+            for (int offset = 0; offset < bytes; offset++)
+            {
+                Marshal.WriteByte(buffer, offset, 0);
+            }
+
+            IntPtr sent = PermissionsNative.SendMessageTimeout(
+                window,
+                WmGetText,
+                (IntPtr)TextCapacity,
+                buffer,
+                PermissionsNative.SmtoAbortIfHung,
+                MessageTimeoutMilliseconds,
+                out IntPtr copied);
+            return sent == IntPtr.Zero || copied == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUni(buffer) ?? string.Empty;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 }

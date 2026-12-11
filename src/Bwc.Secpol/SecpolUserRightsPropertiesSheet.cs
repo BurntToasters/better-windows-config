@@ -578,6 +578,9 @@ internal static class SecpolUserRightsDirectoryObjectPicker
     private const uint ScopeTypeUserEnteredUplevelScope = 0x00000100;
     private const uint ScopeTypeUserEnteredDownlevelScope = 0x00000200;
     private const uint ScopeFlagStartingScope = 0x00000001;
+    private const uint ScopeFlagDefaultFilterUsers = 0x00000040;
+    private const uint ScopeFlagDefaultFilterGroups = 0x00000080;
+    private const uint ScopeFlagDefaultFilterServiceAccounts = 0x00000400;
     private const uint FilterUsers = 0x00000002;
     private const uint FilterBuiltInGroups = 0x00000004;
     private const uint FilterWellKnownPrincipals = 0x00000008;
@@ -608,13 +611,23 @@ internal static class SecpolUserRightsDirectoryObjectPicker
         uint uplevel = FilterUsers | FilterBuiltInGroups | FilterWellKnownPrincipals | FilterUniversalSecurityGroups |
             FilterGlobalSecurityGroups | FilterDomainLocalSecurityGroups | FilterServiceAccounts;
         uint downlevel = FilterDownlevelUsers | FilterDownlevelLocalGroups | FilterDownlevelGlobalGroups | FilterDownlevelAllWellKnownSids;
+
+        // The default filter preselects users, groups, and service accounts, like the classic console, so that a typed
+        // group name such as Administrators resolves without the user changing Object Types.
+        const uint defaultFilter = ScopeFlagDefaultFilterUsers | ScopeFlagDefaultFilterGroups | ScopeFlagDefaultFilterServiceAccounts;
         return
         [
-            new DirectoryObjectPickerScope(ScopeTypeTargetComputer, ScopeFlagStartingScope, uplevel, uplevel, uplevel, downlevel),
+            new DirectoryObjectPickerScope(
+                ScopeTypeTargetComputer,
+                ScopeFlagStartingScope | defaultFilter,
+                uplevel,
+                uplevel,
+                uplevel,
+                downlevel),
             new DirectoryObjectPickerScope(
                 ScopeTypeUplevelJoinedDomain | ScopeTypeEnterpriseDomain | ScopeTypeGlobalCatalog |
                     ScopeTypeExternalUplevelDomain | ScopeTypeUserEnteredUplevelScope,
-                0,
+                defaultFilter,
                 uplevel,
                 uplevel,
                 uplevel,
@@ -622,7 +635,7 @@ internal static class SecpolUserRightsDirectoryObjectPicker
             new DirectoryObjectPickerScope(
                 ScopeTypeDownlevelJoinedDomain | ScopeTypeWorkgroup | ScopeTypeExternalDownlevelDomain |
                     ScopeTypeUserEnteredDownlevelScope,
-                0,
+                defaultFilter,
                 0,
                 0,
                 0,

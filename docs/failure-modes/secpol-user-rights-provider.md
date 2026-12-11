@@ -124,6 +124,14 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   until the picker has closed. A visible same-process native dialog with a bad or ambiguous
   owner is a test failure, never “picker unavailable.”
 
+- **F29. The picker does not preselect groups, so a typed group name reports "Name Not Found".**
+  The User Rights Add picker (`SecpolUserRightsDirectoryObjectPicker.Scopes()`) must preselect users, groups, and
+  service accounts, like the classic "Select Users, Service Accounts, or Groups" picker. Every scope sets
+  `DSOP_SCOPE_FLAG_DEFAULT_FILTER_USERS` (0x40), `_GROUPS` (0x80), and `_SERVICE_ACCOUNTS` (0x400) next to the starting
+  scope flag. Without a default filter the picker preselects only users and well-known principals, and a valid group
+  name such as `Administrators` is refused with a modal "Name Not Found" until the user changes Object Types by hand.
+  The live User Rights case types `Administrators` with no Object Types change, so it fails on this gap.
+
 ### Nested native picker E2E acceptance
 
 - Open User Rights Assignment from the ordinary Security Policy tree, select the existing

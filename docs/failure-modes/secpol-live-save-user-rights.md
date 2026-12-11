@@ -173,6 +173,21 @@ gate passed. Out of scope: every other user right, every other family, and any w
     writable candidate must remain; zero or several mean no text is typed. Containment: the failure notes list every
     candidate with its id, class, visible, enabled, read-only, and text, so a future change of the dialog can be
     diagnosed from the artifact alone.
+32. **A synchronous click that opens a modal hangs the run.** `SendMessage(BM_CLICK)` on the picker's OK button runs the
+    button handler inside the call, and the handler shows a modal "Name Not Found" box from the same call, so the call
+    never returned and the case hung for an hour. Detection: no click that can open a modal is sent synchronously.
+    The picker's OK is clicked with `PostMessage(BM_CLICK)`, and the case then waits, with the dialog timeout, for the
+    picker to close or for a dialog owned by the picker to appear. Apply, OK, and Cancel of the sheet go through the
+    detached UI Automation invoke that Add already uses, and the case waits for their effect with bounded waits.
+    Containment: every wait ends at the timeout and fails the step with the status text; `WM_SETTEXT` and `WM_GETTEXT`
+    open no modal and stay synchronous, but go through `SendMessageTimeout` with `SMTO_ABORTIFHUNG` so a hung picker
+    cannot block them either.
+33. **A name-resolution dialog after OK.** The picker can answer OK with a "Name Not Found" or "Multiple Names Found"
+    box instead of closing. Detection: after the posted click, a `#32770` window owned by the picker, found through
+    `GW_OWNER`, ends the wait. Containment: the case records the dialog title and its static text in the step notes,
+    dismisses it with its Cancel button (control id 2) through `PostMessage`, cancels the picker through `PostMessage`
+    on its Cancel button, waits for the picker to close, and fails the step. Nothing is typed anywhere else, Apply is
+    never invoked, and the restore in `finally` runs as for any other failure.
 
 ## Acceptance artifact
 
