@@ -200,6 +200,12 @@ every rule the case does not create.
     its registry value) and nothing else under `SrpV2`; case 12 then expects exactly one new record, the rule, and
     the expected state after the removal is the records from before the case with no residue added. Containment: any
     other `SrpV2` record is Inconclusive as in case 8, and no edit is made.
+33. **A machine Group Policy refresh makes the next editor apply refuse.** In run 5 the case created the Script rule,
+    requested a refresh that applied the local GPO to `HKLM\SOFTWARE\Policies\Microsoft\Windows\SrpV2`, and the
+    removal then ended with the status 'The AppLocker policy changed elsewhere. The latest values were reloaded;
+    review and apply again.' although nothing outside the editor changed the local GPO. Detection: the same case
+    passes in runs 3 and 4, and the status line appears only after the refresh. Containment: staleness of a local
+    edit is decided by the local GPO revision alone (failure mode AL12a), so the removal applies after the refresh.
 
 ## Acceptance artifact
 

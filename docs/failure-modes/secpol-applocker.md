@@ -43,6 +43,13 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
   been exercised on this host.
 - **AL12. A stale UI snapshot overwrites a policy changed elsewhere.** Compare the expected revision
   under the GPO store's shared write lock; refuse stale edits without writes.
+- **AL12a. A Group Policy refresh that only changes the effective policy refuses the next local edit.**
+  Applying the local rule just saved (a manual or background refresh) changes the effective policy and
+  nothing in the local GPO, and the editor then refused the next apply as stale. Staleness of a local edit
+  is decided by the local GPO revision only, because the write target is the local store. The effective
+  policy stays display data: the snapshot revision still changes when it changes, so the view reloads, but
+  an apply whose expected revision carries the current local part proceeds. A missing or empty local part
+  in the expected revision is refused as stale, and a changed local revision still refuses (AL12).
 - **AL13. A failed native save or rollback is reported as clean success.** Surface the native setter
   error, saved/verified state, backup location and rollback/partial outcome. Do not claim a native
   refresh or exact changed-file list when the cmdlet does not report it.

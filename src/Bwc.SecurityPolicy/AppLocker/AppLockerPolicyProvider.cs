@@ -183,10 +183,14 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                 error: Translate(localReadError, "ReadLocal", changes.Changes.FirstOrDefault()?.EntryId));
         }
 
-        if (!string.Equals(changes.ExpectedRevision, current.Revision, StringComparison.Ordinal))
+        // The write target is the local GPO store, so only the local part of the revision decides staleness.
+        // A refresh that changes the effective policy alone must not refuse the next local edit.
+        string? expectedLocalPart = LocalRevisionPart(changes.ExpectedRevision);
+        if (expectedLocalPart is null ||
+            !string.Equals(expectedLocalPart, LocalRevisionPart(current.Revision), StringComparison.Ordinal))
         {
             return Result(changes.Target, SecurityPolicyApplyStatus.StaleRevision, wrote: false,
-                error: PolicyError("Apply", null, "StaleRevision", "The AppLocker local or effective policy changed after the view was read."));
+                error: PolicyError("Apply", null, "StaleRevision", "The AppLocker local policy changed after the view was read."));
         }
 
         var nativeChanges = ImmutableArray.CreateBuilder<AppLockerPolicyChange>();
@@ -1075,14 +1079,24 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         _ => "path-or-publisher-or-hash",
     };
 
+    private const string RevisionSeparator = ".";
+
+    // The revision is "<local hash>.<effective hash>", both uppercase hex, so '.' cannot appear inside a part.
+    // It changes when either source changes, but only the local part decides whether a local edit is stale.
     private static string ComputeCombinedRevision(PolicySources sources)
     {
         string local = sources.Local?.Revision ?? "local:" + sources.LocalError?.Code;
-        string effective = sources.EffectiveXml is null ? "effective:" + sources.EffectiveError?.Code : HashXml(sources.EffectiveXml);
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(local + "\n" + effective)));
+        string effective = sources.EffectiveXml is null ? "effective:" + sources.EffectiveError?.Code : sources.EffectiveXml;
+        return HashText(local) + RevisionSeparator + HashText(effective);
     }
 
-    private static string HashXml(string xml) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(xml)));
+    private static string? LocalRevisionPart(string revision)
+    {
+        int separator = revision.IndexOf(RevisionSeparator, StringComparison.Ordinal);
+        return separator <= 0 ? null : revision[..separator];
+    }
+
+    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private static bool TryGetEntry(string entryId, out AppLockerCollectionKind collection, out string? ruleId)
     {
