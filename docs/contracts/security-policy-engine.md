@@ -1,8 +1,9 @@
 # Contract: Security Policy engine (`Bwc.SecurityPolicy`)
 
-Status: approved design contract for the planned 0.4.0 work. The provider APIs below are
-requirements for implementation, not claims that code or Windows observations already exist.
-The [failure-mode inventory](../failure-modes/secpol.md) must be reviewed before engine or UI
+Status: approved design contract, implemented in 0.4.0 and proven by the elevated live-save run
+and both x64 gates on commit `8a6b7a3`. The classic `secpol.msc` comparison is still open, so
+the provider APIs below remain requirements, not claims of classic parity. The
+[failure-mode inventory](../failure-modes/secpol.md) must be reviewed before engine or UI
 code is written. The [parity inventory](../parity/secpol-inventory.md) is the authority for
 which locally reachable classic behaviors are in scope. Until its captures are complete, every
 listed behavior remains pending and no tree or row count is assumed.

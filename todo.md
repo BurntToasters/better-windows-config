@@ -20,11 +20,15 @@ candidate notes when one is done, then remove its line here.
 - Native ARM64 execution of Local Security Policy on a real Arm64 device.
 - Local Security Policy on Windows 10 version 2004 (build 19041) or later.
 - Local Security Policy on a domain-joined machine: domain policy shows as effective, and local edits stay local.
-- The first elevated run of the live-save cases on this branch. Account Policies, basic and advanced
-  Audit Policy, User Rights Assignment, Security Options, Windows Defender Firewall rules, AppLocker
-  rules, and Encrypting File System recovery agents have elevated live save and restore cases.
-  Software Restriction Policies has a read-only elevated case only, because the shipping editor cannot
-  create SRP; a live SRP edit stays open for a machine that already has SRP defined.
+- A live account lockout save and restore. The elevated `account` case edits only the password
+  history size.
+- A live Software Restriction Policies edit on a machine that already has SRP defined. The shipping
+  editor cannot create SRP, so the elevated case is read-only.
+- The Registry Editor silent exit: in full x64 gate 1 attempt 1 on `8a6b7a3`, the relaunched process
+  in `FindTests.Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` (check `find.cursor.restart-next`)
+  exited by itself about 15 s after start, with no crash event or dump. It passed 10 of 10 isolated
+  reruns and the two later gates. Add diagnostics (exit code and a kept product log on unexpected
+  exit) so a recurrence can be explained. Evidence: `artifacts/e2e/0.4.0-rc/gate-1-fail-1/`.
 - The classic MMC comparison (oracle) for Local Security Policy, from an Administrator PowerShell with
   Local Security Policy open, in two separate commands:
   `node scripts/oracle.js --tool secpol --only inventory --skip-build`
