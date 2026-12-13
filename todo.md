@@ -33,4 +33,11 @@ candidate notes when one is done, then remove its line here.
   Local Security Policy open, in two separate commands:
   `node scripts/oracle.js --tool secpol --only inventory --skip-build`
   `node scripts/oracle.js --tool secpol --only properties-batch --allow-elevated-reader --skip-build`
+  On 2026-12-13 the classic console crashed on this VM at the first inventory read, twice:
+  `mmc.exe` fail-fast 0xc0000409, sub-code 0xa, Application Error events at 07:51:31Z and
+  07:55:04Z. `mmc.exe` was replaced by the December 9 updates (KB5137282, KB5135565); the
+  December 3 runs, before those updates, did not crash it. Partial artifacts:
+  `artifacts/oracle/secpol/inventory/20261213T075132Z-928dd586.json` and `20261213T075505Z-cf683c18.json`.
+  The properties batch refused both times because the console was not the foreground window.
+  Run again after a Windows fix, or on a machine without these updates.
 - The Local Security Policy icon at Start menu and taskbar sizes. The tool uses the shared `bwc.ico` until a dedicated icon is approved. Record the approved icon with the release candidate.
