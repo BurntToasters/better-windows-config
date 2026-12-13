@@ -3,6 +3,8 @@ using System.Windows.Automation;
 using System.Windows.Forms;
 using Bwc.Oracle.Capture.Gpedit.Probe;
 using Bwc.Oracle.Capture.Gpedit.Session;
+using static Bwc.Oracle.Capture.Secpol.SecpolInventory;
+using Rect = System.Windows.Rect;
 
 namespace Bwc.Oracle.Capture.Secpol;
 
@@ -14,6 +16,11 @@ internal static class SecpolInventoryFixture
     private const string FixtureName = "winforms-mixed-deep-grid-cell-refresh-v3";
     private const int FixtureRowCount = 6;
     private const int StartupTimeoutSeconds = 10;
+
+    // The last row's description exceeds the 400-character ProbeUia.Trim bound and must come back whole.
+    private static string ExpectedDescription(int number) => number == FixtureRowCount
+        ? $"Synthetic detail {number:D3} " + string.Concat(Enumerable.Range(0, 100).Select(part => $"segment{part:D3};"))
+        : $"Synthetic detail {number:D3}";
 
     private sealed record FixtureHandles(IntPtr Window, IntPtr View, IntPtr Tree, IntPtr List);
 
@@ -262,7 +269,7 @@ internal static class SecpolInventoryFixture
                 for (int index = 1; index <= FixtureRowCount; index++)
                 {
                     var row = new ListViewItem($"Fixture row {index:D3}");
-                    row.SubItems.Add($"Synthetic detail {index:D3}");
+                    row.SubItems.Add(ExpectedDescription(index));
                     row.SubItems.Add($"{selected.Text} configured value {index:D3}");
                     list.Items.Add(row);
                 }
@@ -418,6 +425,44 @@ internal static class SecpolInventoryFixture
                 && firstRowValues.All(value => value?["status"]?.GetValue<string>() == "captured");
             Check("each row maps all three column values to its demonstrated headers", allCellValuesCaptured,
                 $"observed {firstRowValues.Count} mapped cell values; expected 3");
+
+            JsonArray allRows = firstList?["rows"]?.AsArray() ?? new JsonArray();
+            bool everyRowReadFromDirectChildren = allRows.Count == FixtureRowCount;
+            for (int rowOrdinal = 0; everyRowReadFromDirectChildren && rowOrdinal < allRows.Count; rowOrdinal++)
+            {
+                JsonArray rowValues = allRows[rowOrdinal]?["values"]?.AsArray() ?? new JsonArray();
+                int number = rowOrdinal + 1;
+                everyRowReadFromDirectChildren = rowValues.Count == 3
+                    && rowValues[0]?["value"]?.GetValue<string>() == $"Fixture row {number:D3}"
+                    && rowValues[1]?["value"]?.GetValue<string>() == ExpectedDescription(number)
+                    && rowValues[2]?["value"]?.GetValue<string>() == $"Security Settings configured value {number:D3}"
+                    && rowValues.All(value => value?["status"]?.GetValue<string>() == "captured"
+                        && !string.IsNullOrWhiteSpace(value["source"]?.GetValue<string>())
+                        && value["mappingEvidence"]?.GetValue<string>()?.StartsWith("direct row child", StringComparison.Ordinal) == true);
+            }
+            string captureMode = firstList?["cellValueCaptureMode"]?.GetValue<string>() ?? string.Empty;
+            Check("every row's three cells are read from its direct children and the mode states GetItem is never called",
+                everyRowReadFromDirectChildren
+                    && captureMode.Contains("GridPattern.GetItem is never called", StringComparison.Ordinal)
+                    && captureMode.Contains("one cached child query per row", StringComparison.Ordinal),
+                $"rows={allRows.Count}; mode={captureMode}");
+
+            string? longValue = allRows.Count == FixtureRowCount
+                ? allRows[FixtureRowCount - 1]?["values"]?[1]?["value"]?.GetValue<string>()
+                : null;
+            JsonNode? longCell = allRows.Count == FixtureRowCount ? allRows[FixtureRowCount - 1]?["values"]?[1] : null;
+            bool boundWhole = ClipCellText(new string('x', 4096), out bool atBound).Length == 4096 && !atBound;
+            bool overBoundFlagged = ClipCellText(new string('x', 4097), out bool overBound).Length == 4096 && overBound;
+            Check("a cell longer than 400 characters comes back whole and only the 4096 character bound is flagged",
+                longValue is { Length: > 400 } && longValue == ExpectedDescription(FixtureRowCount)
+                    && longCell?["status"]?.GetValue<string>() == "captured"
+                    && longCell["valueTruncated"]?.GetValue<bool>() == false
+                    && boundWhole && overBoundFlagged,
+                $"length={longValue?.Length ?? 0}; expected={ExpectedDescription(FixtureRowCount).Length}; bound whole={boundWhole}; over-bound flagged={overBoundFlagged}");
+
+            (bool positionalPass, string positionalDetail) = CheckPositionalMappingDecisions();
+            Check("positional column mapping refuses count, label, bounds, order, and offscreen states it cannot prove",
+                positionalPass, positionalDetail);
 
             JsonArray rootVisibleControls = rootNode?["resultLists"]?["visibleControls"]?.AsArray() ?? new JsonArray();
             bool mixedViewCaptured = rootVisibleControls.Any(control => control?["name"]?.GetValue<string>() == "Selected path: Security Settings")
@@ -585,6 +630,80 @@ internal static class SecpolInventoryFixture
             }
             exited.Wait(TimeSpan.FromSeconds(5));
         }
+    }
+
+    // The fixture's WinForms provider exposes row-child coordinates, so the positional proof is exercised with the bounds measured
+    // on a live classic console: the first child spans the row and every later child matches its header.
+    private static (bool Pass, string Detail) CheckPositionalMappingDecisions()
+    {
+        static Rect Span(double left, double right) => new(left, 200, right - left, 19);
+        Rect[] headers = [Span(639, 909), Span(909, 1038), Span(1038, 1136), Span(1136, 1276), Span(1275, 1308)];
+        Rect[] Visible() => [Span(639, 1308), Span(909, 1038), Span(1038, 1136), Span(1136, 1276), Span(1275, 1308)];
+        string?[] texts = ["Row label", "b", "c", "d", "e"];
+        const string label = "Row label";
+
+        var failures = new List<string>();
+        void Expect(string name, RowMappingVerdict expected, IReadOnlyList<Rect> headerBounds, IReadOnlyList<Rect> children, IReadOnlyList<string?> childTexts, string rowLabel = label, bool[]? columns = null)
+        {
+            RowMappingDecision decision = DecidePositionalRowMapping(headerBounds, children, childTexts, headerBounds.Count, rowLabel);
+            bool reasonOk = expected == RowMappingVerdict.BoundsProven ? decision.Reason.Length == 0 : !string.IsNullOrWhiteSpace(decision.Reason);
+            bool columnsOk = columns is null || decision.VisibleColumns.SequenceEqual(columns);
+            if (decision.Verdict != expected || !reasonOk || !columnsOk) failures.Add($"{name}: {decision.Verdict}");
+        }
+
+        Expect("measured console bounds", RowMappingVerdict.BoundsProven, headers, Visible(), texts);
+        Rect[] withinTolerance = Visible();
+        withinTolerance[1] = Span(911, 1040);
+        Expect("edges 2 px off", RowMappingVerdict.BoundsProven, headers, withinTolerance, texts);
+        Rect[] beyondTolerance = Visible();
+        beyondTolerance[1] = Span(912, 1038);
+        Expect("left edge 3 px off", RowMappingVerdict.BoundsMismatch, headers, beyondTolerance, texts);
+        Rect[] lastRightOff = Visible();
+        lastRightOff[4] = Span(1275, 1313);
+        Expect("last right edge 5 px off", RowMappingVerdict.BoundsMismatch, headers, lastRightOff, texts);
+        Rect[] firstLeftOff = Visible();
+        firstLeftOff[0] = Span(649, 1308);
+        Expect("first left edge off", RowMappingVerdict.BoundsMismatch, headers, firstLeftOff, texts);
+        Rect[] reordered = Visible();
+        (reordered[1], reordered[2]) = (reordered[2], reordered[1]);
+        Expect("reordered columns", RowMappingVerdict.BoundsMismatch, headers, reordered, texts);
+        Expect("too few children", RowMappingVerdict.Refused, headers, Visible().Take(4).ToArray(), texts.Take(4).ToArray());
+        Expect("too many children", RowMappingVerdict.Refused, headers, [.. Visible(), Span(1308, 1400)], [.. texts, "f"]);
+        Expect("first child text differs", RowMappingVerdict.Refused, headers, Visible(), ["Other", "b", "c", "d", "e"]);
+        Expect("first child text unavailable", RowMappingVerdict.Refused, headers, Visible(), [null, "b", "c", "d", "e"]);
+        Expect("empty row label", RowMappingVerdict.Refused, headers, Visible(), ["", "b", "c", "d", "e"], rowLabel: string.Empty);
+        Expect("header without bounds above a child with bounds", RowMappingVerdict.BoundsMismatch, [headers[0], Rect.Empty, headers[2], headers[3], headers[4]], Visible(), texts);
+        Expect("offscreen row without bounds", RowMappingVerdict.OffscreenAwaitingProof, headers, Enumerable.Repeat(Rect.Empty, 5).ToArray(), texts);
+        Rect[] partlyOffscreen = Visible();
+        partlyOffscreen[3] = Rect.Empty;
+        Expect("partly offscreen row", RowMappingVerdict.BoundsMismatch, headers, partlyOffscreen, texts);
+        Expect("offscreen row with wrong child count", RowMappingVerdict.Refused, headers, Enumerable.Repeat(Rect.Empty, 4).ToArray(), texts.Take(4).ToArray());
+
+        // Measured live on a console whose list spans [317,949]: two visible columns, five columns past the right edge.
+        Rect[] clippedHeaders = [Span(320, 620), Span(620, 920), Rect.Empty, Rect.Empty, Rect.Empty, Rect.Empty, Rect.Empty];
+        string?[] clippedTexts = ["Row label", "b", "c", "d", "e", "f", "g"];
+        bool[] clippedVisible = [true, true, false, false, false, false, false];
+        Rect[] ClippedVisibleRow() => [Span(320, 920), Span(620, 920), Rect.Empty, Rect.Empty, Rect.Empty, Rect.Empty, Rect.Empty];
+        Expect("clipped list, visible row", RowMappingVerdict.BoundsProven, clippedHeaders, ClippedVisibleRow(), clippedTexts, columns: clippedVisible);
+        Expect("clipped list, offscreen row", RowMappingVerdict.OffscreenAwaitingProof, clippedHeaders, Enumerable.Repeat(Rect.Empty, 7).ToArray(), clippedTexts, columns: clippedVisible);
+        Rect[] childUnderClipped = ClippedVisibleRow();
+        childUnderClipped[3] = Span(1000, 1100);
+        Expect("clipped list, child bounds under a clipped header", RowMappingVerdict.BoundsMismatch, clippedHeaders, childUnderClipped, clippedTexts);
+        Rect[] childMissingUnderVisible = ClippedVisibleRow();
+        childMissingUnderVisible[1] = Rect.Empty;
+        Expect("clipped list, child without bounds under a visible header", RowMappingVerdict.BoundsMismatch, clippedHeaders, childMissingUnderVisible, clippedTexts);
+        Rect[] clippedEdgeOff = ClippedVisibleRow();
+        clippedEdgeOff[1] = Span(620, 930);
+        Expect("clipped list, visible column right edge off", RowMappingVerdict.BoundsMismatch, clippedHeaders, clippedEdgeOff, clippedTexts);
+        Expect("clipped list, first column clipped", RowMappingVerdict.Refused, [Rect.Empty, .. clippedHeaders.Skip(1)], ClippedVisibleRow(), clippedTexts);
+        Expect("clipped list, first column clipped and row offscreen", RowMappingVerdict.Refused, [Rect.Empty, .. clippedHeaders.Skip(1)], Enumerable.Repeat(Rect.Empty, 7).ToArray(), clippedTexts);
+
+        if (OffscreenRowsMayUsePositionalMapping(0, 0)) failures.Add("offscreen accepted with no proven row");
+        if (!OffscreenRowsMayUsePositionalMapping(1, 0)) failures.Add("offscreen refused despite a proven row");
+        if (OffscreenRowsMayUsePositionalMapping(3, 1)) failures.Add("offscreen accepted despite a failed row");
+        if (OffscreenRowsMayUsePositionalMapping(0, 2)) failures.Add("offscreen accepted with only failed rows");
+
+        return (failures.Count == 0, failures.Count == 0 ? "all refusal and acceptance states decided as required" : string.Join("; ", failures));
     }
 
     private static JsonObject? FindMenuCommand(JsonArray items, uint commandId)

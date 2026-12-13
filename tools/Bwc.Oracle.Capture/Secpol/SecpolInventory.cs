@@ -31,6 +31,22 @@
 // - Cell counts can grow as rows and columns multiply; cap grid dimensions, per-list cells, and cumulative cells, and make any omitted values explicit and partial.
 // - Re-reading a large synthetic grid can exhaust the settle bound before three stable samples; keep the offline fixture small enough for repeatable settlement, while live over-bound views remain explicitly partial.
 // - Overall view changes can be caused by labels as well as settings values; report whether the cell-value fingerprint itself changed during settling so the fixture proves delayed values were sampled.
+// - GridPattern.GetItem crashes the classic MMC list (invalid virtual call in its provider) and, when it survives, returns the column's HeaderItem for row 0 and null for every other row; the oracle never calls it, for any list.
+// - MMC row children expose their text only as Name and carry no GridItem, TableItem, or ValuePattern coordinates; map them by position only after the headers are verified and the child count, row label, and bounds all agree.
+// - A row can have fewer or more direct children than the list has columns (hidden or merged cells, a truncated child list); any count other than the exact column count leaves every value of that row unknown.
+// - Columns can be reordered or resized between the header read and the row read; every child's left edge, and every later child's right edge, must match its header within 2 pixels, otherwise the row stays unknown.
+// - The first column's child can span the whole row, so only its left edge is compared; its right edge proves nothing and must not be required to match.
+// - An offscreen row reports empty bounds and cannot prove its own column positions; accept it only when another row of the same list in the same capture passed the full bounds proof and none failed it.
+// - A row whose children are only partly offscreen has inconsistent bounds; treat it as a failed bounds proof, never as an offscreen row.
+// - An empty or whitespace row label proves nothing about the first child; refuse positional mapping for it.
+// - A cell can have empty text; read ValuePattern or TextPattern as a fallback, and keep it an explicit unknown with a reason when nothing readable remains, never an invented empty string.
+// - ProbeUia.Trim cuts text at 400 characters and appends an ellipsis; a long account list used as a cell value would be a wrong value marked captured, so cell text is taken raw, cut only at MaxVisibleTextCharacters, and flagged truncated when cut.
+// - The row label in the rows JSON is the ProbeUia.Trim form of the row Name; compare it only with the first child's text under the same trimming, while the captured value stays raw.
+// - Columns past the visible right edge report empty header bounds and empty child bounds; each such column is an explicit unknown saying it is outside the visible area, never a guess and never a reason to drop the visible columns.
+// - A visible row's child must expose bounds exactly where its header does; a child with bounds under a clipped header, or without bounds under a visible header, is a bounds mismatch.
+// - If the first column's header has no bounds, nothing anchors the positional mapping; refuse the whole row.
+// - An offscreen row accepted through other proven rows can read only the columns whose header has bounds; the clipped columns stay unknown.
+// - Probing coordinate patterns on every cell of a large list wastes cross-process calls when the provider has none; decide per list from its first rows, and map rows without coordinates only by the positional proof.
 
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -39,6 +55,7 @@ using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Bwc.Oracle.Capture.Gpedit.Probe;
 using Bwc.Oracle.Capture.Gpedit.Session;
+using Rect = System.Windows.Rect;
 
 namespace Bwc.Oracle.Capture.Secpol;
 
@@ -72,6 +89,10 @@ internal static class SecpolInventory
     private const int MaxPaneObservationDepth = 4;
     private const int MaxCellValuesPerList = 4800;
     private const int MaxTotalCellValues = 24000;
+    private const int CoordinateProbeRows = 3;
+    private const double BoundsTolerancePixels = 2;
+    private const string ClippedColumnReason = "column is outside the visible area of the list (its header exposes no bounds); widening the console window makes it readable";
+    private const string CachedNameSource = "cached Name of direct row child";
 
     internal sealed record PathPart(string Name, int SiblingIndex);
     internal sealed record ConsoleView(AutomationElement EmbeddedView, AutomationElement Tree);
@@ -122,7 +143,6 @@ internal static class SecpolInventory
         string? Source,
         string? Reason,
         bool Truncated,
-        CellCoordinates? Coordinates,
         bool ValueAvailable);
 
     private sealed record ViewSample(
@@ -2177,6 +2197,9 @@ internal static class SecpolInventory
         }
 
         bool hasGrid = listControl.TryGetCurrentPattern(GridPattern.Pattern, out object? gridObject);
+        int columnCount = items.HeaderCount;
+        string? refusal = null;
+        bool refusalHeadersVerified = false;
         if (hasGrid)
         {
             CheckDeadline(deadline, "Secpol list GridPattern read");
@@ -2185,6 +2208,7 @@ internal static class SecpolInventory
             CheckDeadline(deadline, "Secpol list grid row count read");
             int gridColumns = grid.Current.ColumnCount;
             CheckDeadline(deadline, "Secpol list grid column count read");
+            columnCount = gridColumns;
             bool headerMappingVerified = TryReadTableColumnHeaders(listControl, items, gridColumns, deadline, out string headerFailure);
 
             if (gridColumns <= 0 || gridColumns > MaxHeadersPerList || gridColumns != items.HeaderCount)
@@ -2194,291 +2218,295 @@ internal static class SecpolInventory
                 if (gridColumns > MaxHeadersPerList) truncated = true;
             }
             if (!headerMappingVerified)
+                refusal = headerFailure;
+            else if (gridRows < items.RowElements.Count)
             {
-                for (int rowIndex = 0; rowIndex < items.Rows.Count; rowIndex++)
-                {
-                    var values = new JsonArray();
-                    int capturedBefore = captured;
-                    int unknownBefore = unknown;
-                    AddUnknownColumns(values, headerFailure, mappingVerified: false);
-                    StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, truncated);
-                    if (observed >= valueLimit && rowIndex + 1 < items.Rows.Count) truncated = true;
-                }
-                string unknownStatus = captured == 0 ? unknown == 0 ? "unsupported" : "unknown" : unknown == 0 ? "captured" : "partially-unknown";
-                return new(captured, unknown, observed, truncated, unknownStatus,
-                    "GridPattern.GetItem was available, but TablePattern column headers did not demonstrably match the observed HeaderItem order; values remain unknown.");
+                refusal = $"GridPattern.RowCount {gridRows} is smaller than the {items.RowElements.Count} observed row controls.";
+                refusalHeadersVerified = true;
             }
+        }
+        else if (!TryReadTableColumnHeaders(listControl, items, columnCount, deadline, out string directHeaderFailure))
+            refusal = "GridPattern is unavailable and " + directHeaderFailure;
 
-            if (gridRows < items.RowElements.Count)
-            {
-                for (int rowIndex = 0; rowIndex < items.Rows.Count; rowIndex++)
-                {
-                    var values = new JsonArray();
-                    int capturedBefore = captured;
-                    int unknownBefore = unknown;
-                    AddUnknownColumns(values, $"GridPattern.RowCount {gridRows} is smaller than the {items.RowElements.Count} observed row controls.", mappingVerified: true);
-                    StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, truncated);
-                }
-                return new(captured, unknown, observed, truncated, "unknown", "GridPattern dimensions did not map to the observed row controls; per-column values are unknown.");
-            }
-
+        if (refusal is not null)
+        {
             for (int rowIndex = 0; rowIndex < items.Rows.Count; rowIndex++)
             {
                 var values = new JsonArray();
                 int capturedBefore = captured;
                 int unknownBefore = unknown;
-                bool rowTruncated = false;
-                var cellReads = new List<CellValueRead?>();
-                var cellLimitOmitted = new List<bool>();
-                for (int columnIndex = 0; columnIndex < gridColumns; columnIndex++)
-                {
-                    if (observed + cellReads.Count >= valueLimit)
-                    {
-                        truncated = true;
-                        rowTruncated = true;
-                        cellReads.Add(null);
-                        cellLimitOmitted.Add(true);
-                        continue;
-                    }
-
-                    try
-                    {
-                        CheckDeadline(deadline, "Secpol GridPattern.GetItem");
-                        AutomationElement? cell = grid.GetItem(rowIndex, columnIndex);
-                        CheckDeadline(deadline, "Secpol GridPattern.GetItem");
-                        cellReads.Add(cell is null
-                            ? null
-                            : ReadCellValue(cell, deadline));
-                        cellLimitOmitted.Add(false);
-                    }
-                    catch (ArgumentOutOfRangeException error)
-                    {
-                        cellReads.Add(new CellValueRead(null, null, "GridPattern.GetItem failed: " + error.Message, false, null, false));
-                        cellLimitOmitted.Add(false);
-                    }
-                    catch (InvalidOperationException error)
-                    {
-                        cellReads.Add(new CellValueRead(null, null, "GridPattern.GetItem failed: " + error.Message, false, null, false));
-                        cellLimitOmitted.Add(false);
-                    }
-                }
-
-                var directColumns = new HashSet<int>();
-                for (int columnIndex = 0; columnIndex < gridColumns; columnIndex++)
-                {
-                    CellValueRead? cell = cellReads[columnIndex];
-                    bool omittedByLimit = cellLimitOmitted[columnIndex];
-                    if (!omittedByLimit && (cell is null
-                        || !cell.ValueAvailable
-                        || cell.Coordinates is { } coordinates
-                            && !CoordinatesMatch(coordinates, listControl, rowIndex, coordinates.Column)))
-                    {
-                        directColumns.Add(columnIndex);
-                    }
-                }
-                bool directTruncated = false;
-                Dictionary<int, CellValueRead> directCells = directColumns.Count > 0
-                    ? ReadDirectRowCellValues(listControl, items.RowElements[rowIndex], rowIndex, gridColumns, directColumns, deadline, out directTruncated)
-                    : [];
-                if (directColumns.Count > 0 && directTruncated)
-                {
-                    truncated = true;
-                    rowTruncated = true;
-                }
-
-                string rowName = items.Rows[rowIndex]?["name"]?.GetValue<string>() ?? string.Empty;
-                CellValueRead? firstCell = cellReads.Count > 0 ? cellReads[0] : null;
-                bool firstCellCoordinatesMatch = firstCell?.Coordinates is null
-                    || CoordinatesMatch(firstCell.Coordinates, listControl, rowIndex, 0);
-                if ((firstCell is null || !firstCell.ValueAvailable || !firstCellCoordinatesMatch)
-                    && directCells.TryGetValue(0, out CellValueRead? directFirstCell))
-                {
-                    firstCell = directFirstCell;
-                }
-                bool firstCellCoordinatesValid = firstCell?.Coordinates is null
-                    || (firstCell.Coordinates.Row == rowIndex
-                        && firstCell.Coordinates.Column == 0
-                        && firstCell.Coordinates.ContainingGrid is not null
-                        && firstCell.Coordinates.ContainingGrid.Equals(listControl));
-                bool rowCoordinatesValid = TryReadCellCoordinates(items.RowElements[rowIndex], deadline) is { } rowCoordinates
-                    && rowCoordinates.Row == rowIndex
-                    && rowCoordinates.Column == 0
-                    && rowCoordinates.ContainingGrid is not null
-                    && rowCoordinates.ContainingGrid.Equals(listControl);
-                bool rowLabelMatched = firstCell is { ValueAvailable: true }
-                    && string.Equals(firstCell.Value, rowName, StringComparison.Ordinal);
-                bool rowMappingVerified = firstCellCoordinatesValid && (rowCoordinatesValid || rowLabelMatched);
-
-                for (int columnIndex = 0; columnIndex < gridColumns; columnIndex++)
-                {
-                    CellValueRead? cell = columnIndex < cellReads.Count ? cellReads[columnIndex] : null;
-                    string headerName = headerNames[columnIndex];
-                    if (cell is null && directCells.TryGetValue(columnIndex, out CellValueRead? nullCellFallback))
-                        cell = nullCellFallback;
-                    if (cell is null)
-                    {
-                        bool omittedByLimit = columnIndex < cellLimitOmitted.Count && cellLimitOmitted[columnIndex];
-                        AddUnknown(values, columnIndex, columnIndex, headerName, omittedByLimit
-                            ? "cell value was not observed because the bounded per-list cell-value limit was reached"
-                            : "GridPattern.GetItem returned no cell element and direct row children exposed no coordinate-mapped cell");
-                        rowTruncated |= omittedByLimit;
-                        continue;
-                    }
-                    bool coordinatesMatch = cell.Coordinates is not { } cellCoordinates
-                        || CoordinatesMatch(cellCoordinates, listControl, rowIndex, columnIndex);
-                    if ((!cell.ValueAvailable || !coordinatesMatch)
-                        && directCells.TryGetValue(columnIndex, out CellValueRead? directCell)
-                        && directCell.ValueAvailable)
-                    {
-                        cell = directCell;
-                        coordinatesMatch = directCell.Coordinates is { } directCoordinates
-                            && CoordinatesMatch(directCoordinates, listControl, rowIndex, columnIndex);
-                    }
-                    if (!rowMappingVerified)
-                    {
-                        AddUnknown(values, columnIndex, columnIndex, headerName,
-                            "GridPattern row could not be linked to the captured row label or matching GridItem/TableItem coordinates");
-                    }
-                    else if (!coordinatesMatch)
-                    {
-                        AddUnknown(values, columnIndex, columnIndex, headerName,
-                            $"cell pattern coordinates did not match GridPattern.GetItem({rowIndex},{columnIndex})");
-                    }
-                    else if (!cell.ValueAvailable)
-                    {
-                        AddUnknown(values, columnIndex, columnIndex, headerName, cell.Reason ?? "cell provider exposes no readable value");
-                    }
-                    else
-                    {
-                        bool directMapping = directCells.TryGetValue(columnIndex, out CellValueRead? mappedDirectCell)
-                            && ReferenceEquals(cell, mappedDirectCell);
-                        string mappingEvidence = directMapping
-                            ? "direct row child GridItem/TableItem coordinates matched TablePattern headers and captured row label"
-                            : "GridPattern.GetItem(row,column); TablePattern headers matched HeaderItem order; row label or row coordinates verified";
-                        AddCaptured(values, columnIndex, columnIndex, headerName, cell, mappingEvidence);
-                        rowTruncated |= cell.Truncated;
-                    }
-                }
-                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, rowTruncated);
+                AddUnknownColumns(values, refusal, refusalHeadersVerified);
+                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, truncated);
+                if (observed >= valueLimit && rowIndex + 1 < items.Rows.Count) truncated = true;
             }
-
-            string gridStatus = captured == 0 ? unknown == 0 ? "unsupported" : "unknown" : unknown == 0 ? "captured" : "partially-unknown";
-            return new(captured, unknown, observed, truncated, gridStatus,
-                "GridPattern.GetItem coordinates verified against TablePattern headers and captured row labels or row coordinates; cell properties are read-only.");
+            return new(captured, unknown, observed, truncated, CellValueStatus(captured, unknown),
+                DescribeCellValueMethod(hasGrid, false, false, false, false) + " The column mapping was refused: " + refusal);
         }
 
-        bool directHeaderMappingVerified = TryReadTableColumnHeaders(listControl, items, items.HeaderCount, deadline, out string directHeaderFailure);
+        CacheRequest rowCache = NewListElementCache();
+        Rect[] headerBounds = items.Headers.Select(header => RectFromJson(header?["rect"])).ToArray();
+        int plannedRows = Math.Min(items.Rows.Count, (valueLimit + columnCount - 1) / columnCount);
+        var plans = new List<RowCellPlan>(plannedRows);
+        bool probeCoordinates = true;
+        bool coordinatesSeen = false;
+        int rowsWithoutCoordinates = 0;
+        int boundsProvenRows = 0;
+        int boundsMismatchedRows = 0;
+        for (int rowIndex = 0; rowIndex < plannedRows; rowIndex++)
+        {
+            string rowName = items.Rows[rowIndex]?["name"]?.GetValue<string>() ?? string.Empty;
+            List<AutomationElement> children = ReadRowChildren(rowCache, items.RowElements[rowIndex], deadline);
+            if (children.Count > MaxHeadersPerList)
+            {
+                truncated = true;
+                children = children.Take(MaxHeadersPerList).ToList();
+            }
+
+            var coordinateCells = new Dictionary<int, AutomationElement>();
+            bool anyCoordinates = false;
+            if (probeCoordinates)
+            {
+                foreach (AutomationElement child in children)
+                {
+                    CellCoordinates? coordinates = TryReadCellCoordinates(child, deadline);
+                    if (coordinates is null) continue;
+                    anyCoordinates = true;
+                    if (coordinates.ContainingGrid is not null
+                        && coordinates.ContainingGrid.Equals(listControl)
+                        && coordinates.Row == rowIndex
+                        && coordinates.Column >= 0
+                        && coordinates.Column < columnCount)
+                        coordinateCells.TryAdd(coordinates.Column, child);
+                }
+                if (anyCoordinates) coordinatesSeen = true;
+                else if (!coordinatesSeen && children.Count > 0 && ++rowsWithoutCoordinates >= CoordinateProbeRows)
+                    probeCoordinates = false;
+            }
+
+            RowMappingDecision? decision = null;
+            if (coordinateCells.Count == 0)
+            {
+                var childBounds = new List<Rect>(children.Count);
+                var childTexts = new List<string?>(children.Count);
+                foreach (AutomationElement child in children)
+                {
+                    AutomationElement.AutomationElementInformation info = child.Cached;
+                    childBounds.Add(info.BoundingRectangle);
+                    childTexts.Add(info.IsPassword ? null : ProbeUia.Trim(info.Name));
+                }
+                decision = DecidePositionalRowMapping(headerBounds, childBounds, childTexts, columnCount, rowName);
+                if (decision.Verdict == RowMappingVerdict.BoundsProven) boundsProvenRows++;
+                else if (decision.Verdict == RowMappingVerdict.BoundsMismatch) boundsMismatchedRows++;
+            }
+            plans.Add(new RowCellPlan(children, coordinateCells, decision));
+        }
+        bool offscreenRowsAccepted = OffscreenRowsMayUsePositionalMapping(boundsProvenRows, boundsMismatchedRows);
+        bool usedCoordinates = false;
+        bool usedBounds = false;
+        bool usedOffscreen = false;
+        bool usedClipped = false;
+
         for (int rowIndex = 0; rowIndex < items.Rows.Count; rowIndex++)
         {
             var values = new JsonArray();
             int capturedBefore = captured;
             int unknownBefore = unknown;
             bool rowTruncated = false;
-            if (!directHeaderMappingVerified)
+            if (rowIndex >= plans.Count)
             {
-                AddUnknownColumns(values, "GridPattern is unavailable and " + directHeaderFailure, mappingVerified: false);
-                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, rowTruncated);
+                AddUnknownColumns(values, "cell value was not observed because the bounded per-list cell-value limit was reached", mappingVerified: true);
+                truncated = true;
+                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, true);
                 continue;
             }
 
-            var requestedColumns = new HashSet<int>();
-            for (int columnIndex = 0; columnIndex < items.HeaderCount; columnIndex++)
-            {
-                if (observed + requestedColumns.Count >= valueLimit)
-                {
-                    truncated = true;
-                    rowTruncated = true;
-                    break;
-                }
-                requestedColumns.Add(columnIndex);
-            }
-            bool directRowTruncated = false;
-            Dictionary<int, CellValueRead> byColumn = requestedColumns.Count > 0
-                ? ReadDirectRowCellValues(listControl, items.RowElements[rowIndex], rowIndex, items.HeaderCount, requestedColumns, deadline, out directRowTruncated)
-                : [];
-            if (requestedColumns.Count > 0 && directRowTruncated)
+            RowCellPlan plan = plans[rowIndex];
+            string rowName = items.Rows[rowIndex]?["name"]?.GetValue<string>() ?? string.Empty;
+            int requested = Math.Max(0, Math.Min(columnCount, valueLimit - observed));
+            if (requested < columnCount)
             {
                 truncated = true;
                 rowTruncated = true;
             }
 
-            string rowName = items.Rows[rowIndex]?["name"]?.GetValue<string>() ?? string.Empty;
-            bool rowCoordinatesValid = TryReadCellCoordinates(items.RowElements[rowIndex], deadline) is { } rowCoordinates
-                && rowCoordinates.Row == rowIndex
-                && rowCoordinates.Column == 0
-                && rowCoordinates.ContainingGrid is not null
-                && rowCoordinates.ContainingGrid.Equals(listControl);
-            bool rowLabelMatched = byColumn.TryGetValue(0, out CellValueRead? firstCell)
-                && firstCell.ValueAvailable
-                && string.Equals(firstCell.Value, rowName, StringComparison.Ordinal);
-            bool rowMappingVerified = rowCoordinatesValid || rowLabelMatched;
+            void AddLimitUnknown(int columnIndex) => AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex],
+                "cell value was not observed because the bounded per-list cell-value limit was reached");
 
-            for (int columnIndex = 0; columnIndex < items.HeaderCount; columnIndex++)
+            if (plan.CoordinateCells.Count > 0)
             {
-                if (!requestedColumns.Contains(columnIndex))
+                var reads = new Dictionary<int, CellValueRead>();
+                foreach ((int column, AutomationElement child) in plan.CoordinateCells)
+                    if (column < requested) reads[column] = ReadCellValue(child, deadline, nameFirst: false);
+                bool rowLabelMatched = reads.TryGetValue(0, out CellValueRead? firstCell)
+                    && firstCell.ValueAvailable
+                    && string.Equals(ProbeUia.Trim(firstCell.Value), rowName, StringComparison.Ordinal);
+                bool rowMappingVerified = rowLabelMatched
+                    || TryReadCellCoordinates(items.RowElements[rowIndex], deadline) is { } rowCoordinates
+                        && CoordinatesMatch(rowCoordinates, listControl, rowIndex, 0);
+                string coordinateEvidence = "direct row child GridItem/TableItem coordinates matched TablePattern headers; "
+                    + (rowLabelMatched ? "row proven by the captured row label" : "row proven by its own GridItem/TableItem coordinates");
+                for (int columnIndex = 0; columnIndex < columnCount; columnIndex++)
                 {
-                    AddUnknown(values, columnIndex, columnIndex, headerNames.ElementAtOrDefault(columnIndex),
-                        "cell value was not observed because the bounded per-list cell-value limit was reached");
-                    rowTruncated = true;
+                    if (columnIndex >= requested) AddLimitUnknown(columnIndex);
+                    else if (!reads.TryGetValue(columnIndex, out CellValueRead? cell))
+                        AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex],
+                            "direct row children did not expose a cell with verifiable GridItem/TableItem row and column coordinates");
+                    else if (!rowMappingVerified)
+                        AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex],
+                            "direct row cells could not be linked to the captured row label or row coordinates");
+                    else if (!cell.ValueAvailable)
+                        AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex], cell.Reason ?? "cell provider exposes no readable value");
+                    else
+                    {
+                        AddCaptured(values, columnIndex, columnIndex, headerNames[columnIndex], cell, coordinateEvidence);
+                        usedCoordinates = true;
+                        rowTruncated |= cell.Truncated;
+                    }
+                }
+                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, rowTruncated);
+                continue;
+            }
+
+            RowMappingDecision decision = plan.Decision!;
+            bool offscreen = decision.Verdict == RowMappingVerdict.OffscreenAwaitingProof;
+            bool accepted = decision.Verdict == RowMappingVerdict.BoundsProven || offscreen && offscreenRowsAccepted;
+            if (!accepted)
+            {
+                string reason = offscreen
+                    ? boundsMismatchedRows > 0
+                        ? "row is offscreen without bounds and another row of this list failed the bounds proof; positional mapping is not accepted"
+                        : "row is offscreen without bounds and no other row of this list passed the bounds proof; positional mapping is not accepted"
+                    : decision.Reason;
+                for (int columnIndex = 0; columnIndex < columnCount; columnIndex++)
+                {
+                    if (columnIndex >= requested) AddLimitUnknown(columnIndex);
+                    else AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex], reason);
+                }
+                StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, rowTruncated);
+                continue;
+            }
+
+            string positionalEvidence = "positional direct row child; TablePattern headers verified; child count equals the column count; first child text equals the row label; "
+                + (offscreen
+                    ? $"row is offscreen without bounds, accepted because {boundsProvenRows} other row(s) of this list passed the bounds proof and none failed it; only columns whose header has bounds are read"
+                    : $"child bounds matched header bounds within {BoundsTolerancePixels} px for every column whose header has bounds");
+            for (int columnIndex = 0; columnIndex < columnCount; columnIndex++)
+            {
+                if (columnIndex >= requested)
+                {
+                    AddLimitUnknown(columnIndex);
                     continue;
                 }
-                if (!byColumn.TryGetValue(columnIndex, out CellValueRead? cell))
+                if (!decision.VisibleColumns[columnIndex])
                 {
-                    AddUnknown(values, columnIndex, columnIndex, headerNames.ElementAtOrDefault(columnIndex),
-                        "direct row children did not expose a cell with verifiable GridItem/TableItem row and column coordinates");
+                    AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex], ClippedColumnReason);
+                    usedClipped = true;
+                    continue;
                 }
-                else if (!rowMappingVerified)
+                CellValueRead cell = ReadCellValue(plan.Children[columnIndex], deadline, nameFirst: true);
+                if (!cell.ValueAvailable)
                 {
-                    AddUnknown(values, columnIndex, columnIndex, headerNames.ElementAtOrDefault(columnIndex),
-                        "direct row cells could not be linked to the captured row label or row coordinates");
+                    AddUnknown(values, columnIndex, columnIndex, headerNames[columnIndex], cell.Reason ?? "cell provider exposes no readable value");
+                    continue;
                 }
-                else if (!cell.ValueAvailable)
-                {
-                    AddUnknown(values, columnIndex, columnIndex, headerNames.ElementAtOrDefault(columnIndex), cell.Reason ?? "cell provider exposes no readable value");
-                }
-                else
-                {
-                    AddCaptured(values, columnIndex, columnIndex, headerNames.ElementAtOrDefault(columnIndex), cell,
-                        "direct row child GridItem/TableItem coordinates matched TablePattern headers and captured row label");
-                    rowTruncated |= cell.Truncated;
-                }
+                AddCaptured(values, columnIndex, columnIndex, headerNames[columnIndex], cell, positionalEvidence);
+                if (offscreen) usedOffscreen = true;
+                else usedBounds = true;
+                rowTruncated |= cell.Truncated;
             }
             StoreRowValues(rowIndex, values, capturedBefore, unknownBefore, rowTruncated);
         }
 
-        string status = captured == 0 ? unknown == 0 ? "unsupported" : "unknown" : unknown == 0 ? "captured" : "partially-unknown";
-        return new(captured, unknown, observed, truncated, status,
-            "GridPattern unavailable; direct row children are used only when TableItem/GridItem coordinates and header order prove the column mapping.");
+        return new(captured, unknown, observed, truncated, CellValueStatus(captured, unknown),
+            DescribeCellValueMethod(hasGrid, usedCoordinates, usedBounds, usedOffscreen, usedClipped));
     }
 
-    private static Dictionary<int, CellValueRead> ReadDirectRowCellValues(
-        AutomationElement listControl,
-        AutomationElement rowElement,
-        int rowIndex,
-        int columnCount,
-        IReadOnlySet<int> requestedColumns,
-        DateTime deadline,
-        out bool truncated)
+    private static string CellValueStatus(int captured, int unknown) =>
+        captured == 0 ? unknown == 0 ? "unsupported" : "unknown" : unknown == 0 ? "captured" : "partially-unknown";
+
+    private static string DescribeCellValueMethod(bool gridPresent, bool coordinates, bool bounds, bool offscreen, bool clipped)
     {
-        var cells = new Dictionary<int, CellValueRead>();
-        List<AutomationElement> children = ProbeUia.Find(rowElement, TreeScope.Children, Condition.TrueCondition);
-        CheckDeadline(deadline, "Secpol direct row-cell child lookup");
-        truncated = children.Count > MaxHeadersPerList;
-        foreach (AutomationElement child in children.Take(MaxHeadersPerList))
+        var proofs = new List<string>();
+        if (coordinates)
+            proofs.Add("GridItem/TableItem coordinates of direct row children matched TablePattern headers and a captured row label or row coordinates");
+        if (bounds)
+            proofs.Add($"direct row children mapped by position after TablePattern headers, exact child count, row label, and child bounds within {BoundsTolerancePixels} px of the header bounds agreed");
+        if (offscreen)
+            proofs.Add("offscreen rows without bounds mapped by position only because other rows of the same list passed the bounds proof and none failed it");
+        if (clipped)
+            proofs.Add("columns whose headers expose no bounds lie outside the visible area of the list and stay unknown");
+        string mapping = proofs.Count == 0 ? "no row cell mapping was proven, so values remain unknown" : string.Join("; ", proofs);
+        return (gridPresent ? "GridPattern row and column counts checked" : "GridPattern unavailable")
+            + "; cells are read from each row's direct children with one cached child query per row and GridPattern.GetItem is never called; "
+            + mapping + ".";
+    }
+
+    private sealed record RowCellPlan(
+        List<AutomationElement> Children,
+        Dictionary<int, AutomationElement> CoordinateCells,
+        RowMappingDecision? Decision);
+
+    internal enum RowMappingVerdict { BoundsProven, OffscreenAwaitingProof, BoundsMismatch, Refused }
+
+    internal sealed record RowMappingDecision(RowMappingVerdict Verdict, string Reason, IReadOnlyList<bool>? Columns = null)
+    {
+        internal IReadOnlyList<bool> VisibleColumns => Columns ?? [];
+    }
+
+    private static Rect RectFromJson(JsonNode? rect) =>
+        rect is JsonArray { Count: 4 } parts
+            ? new Rect(parts[0]!.GetValue<int>(), parts[1]!.GetValue<int>(), parts[2]!.GetValue<int>(), parts[3]!.GetValue<int>())
+            : Rect.Empty;
+
+    private static bool HasBounds(Rect bounds) =>
+        !bounds.IsEmpty && double.IsFinite(bounds.Left) && double.IsFinite(bounds.Right);
+
+    // Positional column mapping is a proof, not a guess: the caller supplies header and child bounds in column order.
+    // The first child may span the whole row, so only its left edge is compared. A column whose header has no bounds lies past the
+    // visible right edge: it is reported as not visible and never mapped. A visible row's child must have bounds exactly where its header does.
+    internal static RowMappingDecision DecidePositionalRowMapping(
+        IReadOnlyList<Rect> headerBounds,
+        IReadOnlyList<Rect> childBounds,
+        IReadOnlyList<string?> childTexts,
+        int columnCount,
+        string rowLabel)
+    {
+        if (columnCount <= 0 || headerBounds.Count != columnCount)
+            return new(RowMappingVerdict.Refused, $"{headerBounds.Count} header bounds were available for {columnCount} columns");
+        if (childBounds.Count != columnCount || childTexts.Count != columnCount)
+            return new(RowMappingVerdict.Refused, $"row has {childBounds.Count} direct children but the list has {columnCount} columns");
+        if (string.IsNullOrEmpty(rowLabel) || !string.Equals(childTexts[0], rowLabel, StringComparison.Ordinal))
+            return new(RowMappingVerdict.Refused, "first direct child text did not equal the row label");
+        if (!HasBounds(headerBounds[0]))
+            return new(RowMappingVerdict.Refused, "the first column header exposed no bounds");
+
+        bool[] visible = headerBounds.Select(HasBounds).ToArray();
+        if (!childBounds.Any(HasBounds))
+            return new(RowMappingVerdict.OffscreenAwaitingProof, "row children expose no bounds", visible);
+        for (int column = 0; column < columnCount; column++)
         {
-            CellCoordinates? coordinates = TryReadCellCoordinates(child, deadline);
-            if (coordinates is null
-                || coordinates.ContainingGrid is null
-                || !coordinates.ContainingGrid.Equals(listControl)
-                || coordinates.Row != rowIndex
-                || coordinates.Column < 0
-                || coordinates.Column >= columnCount
-                || !requestedColumns.Contains(coordinates.Column))
-                continue;
-            CellValueRead value = ReadCellValue(child, deadline, coordinates);
-            cells.TryAdd(coordinates.Column, value);
+            if (HasBounds(childBounds[column]) != visible[column])
+                return new(RowMappingVerdict.BoundsMismatch, $"direct child {column} bounds presence disagreed with its column header");
+            if (!visible[column]) continue;
+            if (Math.Abs(childBounds[column].Left - headerBounds[column].Left) > BoundsTolerancePixels)
+                return new(RowMappingVerdict.BoundsMismatch, $"direct child {column} left edge did not match its column header");
+            if (column > 0 && Math.Abs(childBounds[column].Right - headerBounds[column].Right) > BoundsTolerancePixels)
+                return new(RowMappingVerdict.BoundsMismatch, $"direct child {column} right edge did not match its column header");
         }
-        return cells;
+        return new(RowMappingVerdict.BoundsProven, string.Empty, visible);
+    }
+
+    internal static bool OffscreenRowsMayUsePositionalMapping(int boundsProvenRows, int boundsMismatchedRows) =>
+        boundsProvenRows > 0 && boundsMismatchedRows == 0;
+
+    private static List<AutomationElement> ReadRowChildren(CacheRequest cache, AutomationElement rowElement, DateTime deadline)
+    {
+        CheckDeadline(deadline, "Secpol row child lookup");
+        List<AutomationElement> children;
+        using (cache.Activate())
+            children = ProbeUia.Find(rowElement, TreeScope.Children, Condition.TrueCondition);
+        CheckDeadline(deadline, "Secpol row child lookup");
+        return children;
     }
 
     private static bool CoordinatesMatch(CellCoordinates coordinates, AutomationElement grid, int row, int column) =>
@@ -2557,29 +2585,38 @@ internal static class SecpolInventory
         return null;
     }
 
-    private static CellValueRead ReadCellValue(AutomationElement element, DateTime deadline, CellCoordinates? verifiedCoordinates = null)
+    // Cell text is raw: ProbeUia.Trim would cut it at 400 characters unmarked, so the only cut is the flagged MaxVisibleTextCharacters bound.
+    internal static string ClipCellText(string observed, out bool truncated)
     {
-        if (element is null)
-            return new(null, null, "cell element was not returned by the UI Automation provider", false, null, false);
-        CheckDeadline(deadline, "Secpol cell cached value read");
-        AutomationElement cached = element.GetUpdatedCache(NewListElementCache());
-        CheckDeadline(deadline, "Secpol cell cached value read");
-        AutomationElement.AutomationElementInformation info = cached.Cached;
-        if (info.IsPassword)
-            return new(null, null, "password cell value is excluded", false, null, false);
+        truncated = observed.Length > MaxVisibleTextCharacters;
+        return truncated ? observed[..MaxVisibleTextCharacters] : observed;
+    }
 
-        CellCoordinates? coordinates = verifiedCoordinates ?? TryReadCellCoordinates(element, deadline);
+    private static CellValueRead NameRead(string name)
+    {
+        string value = ClipCellText(name, out bool truncated);
+        return new(value, CachedNameSource, null, truncated, true);
+    }
+
+    private static CellValueRead ReadCellValue(AutomationElement cachedElement, DateTime deadline, bool nameFirst)
+    {
+        AutomationElement.AutomationElementInformation info = cachedElement.Cached;
+        if (info.IsPassword)
+            return new(null, null, "password cell value is excluded", false, false);
+
+        string name = info.Name ?? string.Empty;
+        if (nameFirst && !string.IsNullOrWhiteSpace(name)) return NameRead(name);
+
         try
         {
             CheckDeadline(deadline, "Secpol cell ValuePattern lookup");
-            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out object? valueObject))
+            if (cachedElement.TryGetCurrentPattern(ValuePattern.Pattern, out object? valueObject))
             {
                 CheckDeadline(deadline, "Secpol cell ValuePattern read");
                 string observed = ((ValuePattern)valueObject).Current.Value;
                 CheckDeadline(deadline, "Secpol cell ValuePattern value read");
-                bool isTruncated = observed.Length > MaxVisibleTextCharacters;
-                string value = ProbeUia.Trim(isTruncated ? observed[..MaxVisibleTextCharacters] : observed) ?? string.Empty;
-                return new(value, "ValuePattern.Value", null, isTruncated, coordinates, true);
+                string value = ClipCellText(observed, out bool isTruncated);
+                return new(value, "ValuePattern.Value", null, isTruncated, true);
             }
         }
         catch (ElementNotAvailableException)
@@ -2588,23 +2625,21 @@ internal static class SecpolInventory
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            return new(null, null, "ValuePattern read failed: " + error.GetType().Name + ": " + error.Message, false, coordinates, false);
+            return new(null, null, "ValuePattern read failed: " + error.GetType().Name + ": " + error.Message, false, false);
         }
 
-        string name = ProbeUia.Trim(info.Name) ?? string.Empty;
-        if (!string.IsNullOrWhiteSpace(name)) return new(name, "Name", null, false, coordinates, true);
+        if (!string.IsNullOrWhiteSpace(name)) return NameRead(name);
 
         try
         {
             CheckDeadline(deadline, "Secpol cell TextPattern lookup");
-            if (element.TryGetCurrentPattern(TextPattern.Pattern, out object? textObject))
+            if (cachedElement.TryGetCurrentPattern(TextPattern.Pattern, out object? textObject))
             {
                 CheckDeadline(deadline, "Secpol cell TextPattern read");
                 string observed = ((TextPattern)textObject).DocumentRange.GetText(MaxVisibleTextCharacters + 1);
                 CheckDeadline(deadline, "Secpol cell TextPattern value read");
-                bool isTruncated = observed.Length > MaxVisibleTextCharacters;
-                string value = ProbeUia.Trim(isTruncated ? observed[..MaxVisibleTextCharacters] : observed) ?? string.Empty;
-                return new(value, "TextPattern.DocumentRange", null, isTruncated, coordinates, true);
+                string value = ClipCellText(observed, out bool isTruncated);
+                return new(value, "TextPattern.DocumentRange", null, isTruncated, true);
             }
         }
         catch (ElementNotAvailableException)
@@ -2613,9 +2648,9 @@ internal static class SecpolInventory
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            return new(null, null, "TextPattern read failed: " + error.GetType().Name + ": " + error.Message, false, coordinates, false);
+            return new(null, null, "TextPattern read failed: " + error.GetType().Name + ": " + error.Message, false, false);
         }
-        return new(null, null, "cell exposes no non-password ValuePattern, Name, or TextPattern value", false, coordinates, false);
+        return new(null, null, "cell exposes no non-password ValuePattern, Name, or TextPattern value", false, false);
     }
 
     internal static PaneItems FindPaneItems(
