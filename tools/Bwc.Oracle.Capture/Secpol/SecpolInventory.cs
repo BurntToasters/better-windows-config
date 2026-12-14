@@ -56,6 +56,10 @@
 // - A read-family skip must name every skipped family (and those it implies), keep their values unknown with the reason "skipped by operator", and never report captured or return 0; the tree and the view walk cannot be skipped.
 // - Control text cut by ProbeUia.Trim at 400 characters without textTruncated would be a wrong value presented as whole; control text is taken raw and cut only at the flagged MaxVisibleTextCharacters bound.
 // - An unelevated reader of an elevated console cannot hold the process handle; the exit code is then unknown with the reason and the run continues on the window probe.
+// - Header identity must be the raw UIA Name on both sides: ProbeUia.Clean deletes ampersands and trims, so a genuine 'Audit Events ' HeaderItem was
+//   refused against the cleaned TablePattern name and every value of that column stayed unknown.
+// - The headers JSON description is ProbeUia.Trim-cut at 400 characters; identity must come from the full cached raw HeaderItem Name, and a header
+//   description that was cut must be refused rather than matched as a prefix or presented as the full column name.
 
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -2852,11 +2856,23 @@ internal static class SecpolInventory
         }
         for (int column = 0; column < expectedColumnCount; column++)
         {
-            string observedHeader = items.Headers[column]?["name"]?.GetValue<string>() ?? string.Empty;
+            // Both sides are the raw UIA Name: ProbeUia.Clean deletes '&' and trims, which would turn a genuine trailing space into a mismatch.
+            string observedHeader = items.HeaderElements[column].Cached.Name ?? string.Empty;
+            string describedHeader = items.Headers[column]?["name"]?.GetValue<string>() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(observedHeader))
+            {
+                failure = $"observed HeaderItem column {column} has an empty or whitespace-only Name";
+                return false;
+            }
+            if (!string.Equals(describedHeader, observedHeader, StringComparison.Ordinal))
+            {
+                failure = $"observed HeaderItem column {column} description '{describedHeader}' is not the full raw Name '{observedHeader}'; a truncated description is refused";
+                return false;
+            }
             SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "TablePattern header Name read column", null, column);
-            string tableHeader = ProbeUia.Clean(ProbeUia.NameOf(tableHeaders[column]));
+            string tableHeader = ProbeUia.NameOf(tableHeaders[column]);
             CheckDeadline(deadline, "Secpol TablePattern header identity read");
-            if (string.IsNullOrWhiteSpace(observedHeader)
+            if (string.IsNullOrWhiteSpace(tableHeader)
                 || !string.Equals(observedHeader, tableHeader, StringComparison.Ordinal))
             {
                 failure = $"TablePattern column {column} header '{tableHeader}' did not match observed HeaderItem '{observedHeader}'";
@@ -3013,7 +3029,8 @@ internal static class SecpolInventory
                 if (headerNodes.Count < headerLimit)
                 {
                     headerNodes.Add(DescribeCachedListElement(cached));
-                    headerElements.Add(element);
+                    // The cached element carries the full raw Name; the JSON description is ProbeUia.Trim-cut and cannot prove identity.
+                    headerElements.Add(cached);
                 }
                 else truncated = true;
                 continue;

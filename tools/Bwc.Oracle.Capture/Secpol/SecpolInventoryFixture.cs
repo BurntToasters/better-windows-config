@@ -34,6 +34,10 @@ namespace Bwc.Oracle.Capture.Secpol;
 //   settled nonempty root observation before the loss. The normal parent fixture keeps its delayed repaint and stale-cell assertions.
 // - A skipped family must appear in the artifact with the reason "skipped by operator", keep its values unknown, and leave the run partial;
 //   an implied family must be listed as implied and a family that was not skipped must still be captured.
+// - A genuine WinForms header can retain a trailing space in its UIA Name; the fixture's second column keeps that space so a cleaned or trimmed
+//   comparison would refuse the whole column, while the artifact must preserve the raw Name and map every value to the exact ordinal header.
+// - A header description cut by the 400-character ProbeUia.Trim bound cannot prove a full name; the ordinary fixture headers stay below that
+//   bound, and the inventory must refuse a truncated description rather than accept it as the full column identity.
 internal static class SecpolInventoryFixture
 {
     private const string FixtureName = "winforms-mixed-deep-grid-cell-refresh-v3";
@@ -124,7 +128,8 @@ internal static class SecpolInventoryFixture
                 Name = "FixtureResults",
             };
             list.Columns.Add("Name", 230);
-            list.Columns.Add("Description", 360);
+            // The trailing space is real: classic console HeaderItem Names are raw, so cleaning or trimming them breaks exact mapping.
+            list.Columns.Add("Description ", 360);
             list.Columns.Add("Configured Value", 260);
 
             unsupportedList = new ListBox
@@ -635,9 +640,10 @@ internal static class SecpolInventoryFixture
             JsonArray headerNames = firstList?["headers"]?.AsArray() ?? new JsonArray();
             JsonArray rowNames = firstList?["rows"]?.AsArray() ?? new JsonArray();
             bool headersCaptured = firstList?["headerCount"]?.GetValue<int>() == 3
-                && headerNames.Any(header => header?["name"]?.GetValue<string>() == "Name")
-                && headerNames.Any(header => header?["name"]?.GetValue<string>() == "Description")
-                && headerNames.Any(header => header?["name"]?.GetValue<string>() == "Configured Value");
+                && headerNames.Count == 3
+                && headerNames[0]?["name"]?.GetValue<string>() == "Name"
+                && headerNames[1]?["name"]?.GetValue<string>() == "Description "
+                && headerNames[2]?["name"]?.GetValue<string>() == "Configured Value";
             Check("cached direct header capture reads all fixture columns", headersCaptured,
                 $"observed {firstList?["headerCount"]?.GetValue<int>() ?? 0} header controls");
             bool rowsCaptured = firstList?["rowCount"]?.GetValue<int>() == FixtureRowCount
@@ -652,7 +658,7 @@ internal static class SecpolInventoryFixture
             bool allCellValuesCaptured = firstRowValues.Count == 3
                 && firstRowValues[0]?["columnName"]?.GetValue<string>() == "Name"
                 && firstRowValues[0]?["value"]?.GetValue<string>() == "Fixture row 001"
-                && firstRowValues[1]?["columnName"]?.GetValue<string>() == "Description"
+                && firstRowValues[1]?["columnName"]?.GetValue<string>() == "Description "
                 && firstRowValues[1]?["value"]?.GetValue<string>() == "Synthetic detail 001"
                 && firstRowValues[2]?["columnName"]?.GetValue<string>() == "Configured Value"
                 && firstRowValues[2]?["value"]?.GetValue<string>() == "Security Settings configured value 001"
@@ -680,6 +686,21 @@ internal static class SecpolInventoryFixture
                     && captureMode.Contains("GridPattern.GetItem is never called", StringComparison.Ordinal)
                     && captureMode.Contains("one cached child query per row", StringComparison.Ordinal),
                 $"rows={allRows.Count}; mode={captureMode}");
+
+            bool trailingSpaceHeaderMapped = headerNames.Count == 3
+                && headerNames[1]?["name"]?.GetValue<string>() == "Description "
+                && allRows.Count == FixtureRowCount;
+            for (int rowOrdinal = 0; trailingSpaceHeaderMapped && rowOrdinal < allRows.Count; rowOrdinal++)
+            {
+                JsonArray rowValues = allRows[rowOrdinal]?["values"]?.AsArray() ?? new JsonArray();
+                trailingSpaceHeaderMapped = rowValues.Count == 3
+                    && rowValues[1]?["columnName"]?.GetValue<string>() == "Description "
+                    && rowValues[1]?["value"]?.GetValue<string>() == ExpectedDescription(rowOrdinal + 1)
+                    && rowValues[1]?["status"]?.GetValue<string>() == "captured";
+            }
+            Check("a genuine header with a trailing space is preserved in the artifact and maps every value to its exact ordinal",
+                trailingSpaceHeaderMapped,
+                $"header='{headerNames.ElementAtOrDefault(1)?["name"]?.GetValue<string>() ?? "missing"}'; captured={allRows.Count(row => row?["values"]?[1]?["columnName"]?.GetValue<string>() == "Description " && row["values"]?[1]?["status"]?.GetValue<string>() == "captured")}");
 
             string? longValue = allRows.Count == FixtureRowCount
                 ? allRows[FixtureRowCount - 1]?["values"]?[1]?["value"]?.GetValue<string>()
