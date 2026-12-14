@@ -21,17 +21,25 @@ public abstract class ClassicPropertySheet : ClassicDialog
     protected ClassicPropertySheet(ClassicPropertySheetDefinition definition)
         : base(GetFrameTemplate(definition))
     {
-        _pageCount = definition.Pages.Count;
-        foreach (ClassicPropertySheetPageDefinition page in definition.Pages)
+        try
         {
-            ArgumentNullException.ThrowIfNull(page);
-            AddPage(page.Template, page.X, page.Y, page.Title);
-        }
+            _pageCount = definition.Pages.Count;
+            foreach (ClassicPropertySheetPageDefinition page in definition.Pages)
+            {
+                ArgumentNullException.ThrowIfNull(page);
+                AddPage(page.Template, page.X, page.Y, page.Title);
+            }
 
-        _applyButton = RequireControl<Button>(ApplyButtonIdAutomationId(definition.FrameTemplate));
-        _okButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 1));
-        _cancelButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 2));
-        _applyButton.IsEnabled = false;
+            _applyButton = RequireControl<Button>(ApplyButtonIdAutomationId(definition.FrameTemplate));
+            _okButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 1));
+            _cancelButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 2));
+            _applyButton.IsEnabled = false;
+        }
+        catch
+        {
+            ReleaseAfterConstructorFailure();
+            throw;
+        }
     }
 
     /// <summary>Prevents title-bar close while an asynchronous page commit is running.</summary>

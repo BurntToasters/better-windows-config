@@ -542,6 +542,25 @@ the wrong order.
 Guard: callers open follow-up dialogs after `ShowAsync` returns, which the Registry Editor already
 does through `await`.
 
+### 8.4 Constructor failure leaks the WinUI window and palette subscription
+
+A classic dialog creates its `Window` in the `ModalDialogWindow` base constructor, before any
+template validation or control creation. If the `ClassicDialog` constructor throws (a duplicate
+mnemonic in `ClassicDialogSurface.AddHosted`, for example), or `ClassicPropertySheet` throws in
+`AddPage` (a duplicate page automation id, or a page mnemonic that collides with the frame),
+`ShowAsync` is never called. `_dialogHwnd` is still zero, so `ModalDialogWindow.Close` completes the
+close without calling `Window.Close`, and the allocated WinUI window and its `BwcTheme.Changed`
+subscription survive. The E2E host then cannot exit on `WM_CLOSE`, and the session is killed (the
+`duplicate`, `sheet-duplicate-id`, and `sheet-mnemonic-collision` scenarios).
+
+Guard: `ClassicDialog` wraps its constructor body and `ClassicPropertySheet` wraps its page adds. On
+a failure both call the shared private protected cleanup, which detaches the palette subscription
+and calls `Window.Close` directly (a cast to `Window`, not `ModalDialogWindow.Close`), then rethrows
+the original exception with `throw;`. The cleanup calls no virtual hook on the half-built dialog and
+does not run for a dialog that constructs normally. E2E: the three constructor rejection tests keep
+their report assertions, record that the host is still live before `Session.Close`, and record
+`ExitCodeIfExited == 0` after it, so a forced kill fails.
+
 ## 9. Classic value editors (RF5)
 
 These are the editors migrated to the classic template in this batch: Edit Multi-String

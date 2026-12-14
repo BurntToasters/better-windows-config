@@ -70,56 +70,64 @@ public class ClassicDialog : ModalDialogWindow
     private ClassicDialog(string caption, ClassicFontSpec font, ClassicDialogDefinition? template)
         : base(fluentLayout: false)
     {
-        ArgumentException.ThrowIfNullOrEmpty(caption);
-
-        Title = caption;
-        _font = font;
-        _template = template;
-        _styles = new ResourceDictionary { Source = new Uri(StylesSource) };
-        _surface = new ClassicDialogSurface(_styles, _font, OnCommand);
-
-        _root = new DialogRootControl
+        try
         {
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            VerticalContentAlignment = VerticalAlignment.Stretch,
-            IsTabStop = false,
-            FontFamily = new FontFamily(font.Face),
-            FontSize = font.DipSize,
-        };
-        // The Fluent parts of the controls read theme keys. Those keys map to the palette here, so the dialog paints from
-        // the palette under high contrast too (see BwcDialogResources).
-        _root.Resources = BwcDialogResources.Create();
-        AutomationProperties.SetAutomationId(_root, "DialogRoot");
-        _root.Style = StyleFor("BwcClassicRootStyle") ?? _root.Style;
-        ApplyPalette();
-        BwcTheme.Changed += OnPaletteChanged;
-        // Handled events too: a focused Button marks Enter handled, and the dialog still needs Enter and Escape.
-        _root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
-        _root.KeyUp += OnRootKeyUp;
-        _root.Loaded += OnRootLoaded;
-        Activated += OnActivated;
+            ArgumentException.ThrowIfNullOrEmpty(caption);
 
-        if (template is not null)
-        {
-            ValidateTemplate(template);
-            // The surface paints the face itself. A ContentControl background is not painted on this root,
-            // so the window backing (black) showed through and the palette text was drawn on it.
-            _canvas = _surface;
-            _canvas.Background = BwcBrushes.Face;
-            _root.Content = _canvas;
-            foreach (ClassicControlDefinition definition in template.Controls)
+            Title = caption;
+            _font = font;
+            _template = template;
+            _styles = new ResourceDictionary { Source = new Uri(StylesSource) };
+            _surface = new ClassicDialogSurface(_styles, _font, OnCommand);
+
+            _root = new DialogRootControl
             {
-                ClassicHostedControl hosted = _surface.AddHosted(definition);
-                _canvas.Children.Add(hosted.Element);
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                IsTabStop = false,
+                FontFamily = new FontFamily(font.Face),
+                FontSize = font.DipSize,
+            };
+            // The Fluent parts of the controls read theme keys. Those keys map to the palette here, so the dialog paints from
+            // the palette under high contrast too (see BwcDialogResources).
+            _root.Resources = BwcDialogResources.Create();
+            AutomationProperties.SetAutomationId(_root, "DialogRoot");
+            _root.Style = StyleFor("BwcClassicRootStyle") ?? _root.Style;
+            ApplyPalette();
+            BwcTheme.Changed += OnPaletteChanged;
+            // Handled events too: a focused Button marks Enter handled, and the dialog still needs Enter and Escape.
+            _root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
+            _root.KeyUp += OnRootKeyUp;
+            _root.Loaded += OnRootLoaded;
+            Activated += OnActivated;
+
+            if (template is not null)
+            {
+                ValidateTemplate(template);
+                // The surface paints the face itself. A ContentControl background is not painted on this root,
+                // so the window backing (black) showed through and the palette text was drawn on it.
+                _canvas = _surface;
+                _canvas.Background = BwcBrushes.Face;
+                _root.Content = _canvas;
+                foreach (ClassicControlDefinition definition in template.Controls)
+                {
+                    ClassicHostedControl hosted = _surface.AddHosted(definition);
+                    _canvas.Children.Add(hosted.Element);
+                }
+
+                if (template.Resizable)
+                {
+                    _root.SizeChanged += OnRootSizeChanged;
+                }
             }
 
-            if (template.Resizable)
-            {
-                _root.SizeChanged += OnRootSizeChanged;
-            }
+            Content = _root;
         }
-
-        Content = _root;
+        catch
+        {
+            ReleaseAfterConstructorFailure();
+            throw;
+        }
     }
 
     /// <summary>True when the template is <see cref="ClassicDialogDefinition.Resizable"/>. Flow dialogs override.</summary>
@@ -329,6 +337,26 @@ public class ClassicDialog : ModalDialogWindow
     {
         BwcTheme.Changed -= OnPaletteChanged;
         base.OnDialogWindowClosed();
+    }
+
+    /// <summary>
+    /// Releases what a constructor that failed allocated. No ShowAsync has run, so ModalDialogWindow has no cached
+    /// dialog HWND and its Close would only complete the result task; the WinUI window must be closed directly.
+    /// No virtual hook runs here, because the dialog is only partly initialized. The caller rethrows the original
+    /// exception.
+    /// </summary>
+    private protected void ReleaseAfterConstructorFailure()
+    {
+        BwcTheme.Changed -= OnPaletteChanged;
+        try
+        {
+            // Call Window.Close, not ModalDialogWindow.Close: without a cached HWND the latter never closes the window.
+            ((Window)this).Close();
+        }
+        catch (Exception)
+        {
+            // A window that was never shown may refuse the close. The constructor failure is the error to report.
+        }
     }
 
     /// <summary>
