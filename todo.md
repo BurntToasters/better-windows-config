@@ -26,9 +26,11 @@ candidate notes when one is done, then remove its line here.
   editor cannot create SRP, so the elevated case is read-only.
 - The Registry Editor silent exit: in full x64 gate 1 attempt 1 on `8a6b7a3`, the relaunched process
   in `FindTests.Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` (check `find.cursor.restart-next`)
-  exited by itself about 15 s after start, with no crash event or dump. It passed 10 of 10 isolated
-  reruns and the two later gates. Add diagnostics (exit code and a kept product log on unexpected
-  exit) so a recurrence can be explained. Evidence: `artifacts/e2e/0.4.0-rc/gate-1-fail-1/`.
+  was observed gone by the time of failure; the 15 s `WaitForTreeSelection` timed out. `aliveMs=15464.6`
+  measures through disposal, not the precise exit time. No crash event or dump was recorded, and the
+  cause is unknown. It passed 10 of 10 isolated reruns, the two later gates and both `f925ca8` gates.
+  Diagnostics are implemented in `fcc6243` (PID, exit code when available, bounded isolated log
+  retention); inspect any recurrence. Evidence: `artifacts/e2e/0.4.0-rc/gate-1-fail-1/`.
 - The classic Security Policy comparison: 18 unknown cells, incomplete frame and menu evidence
   including three truncated toolbar searches, a missing `Explain` tab on 234 BWC counterparts,
   and unverified classic editor behavior, pickers and precedence. The read-only inventory and
