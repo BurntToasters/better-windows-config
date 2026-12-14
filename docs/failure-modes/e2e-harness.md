@@ -757,6 +757,34 @@ dropdown button that is named "Open" while the list is closed and "Close" while 
 | The accept click is reported as done, but the dialog did not close | After the click `TryAccept` waits for the dialog window to go away. If it is still open and the list is open again, the click only dismissed the list: the list is collapsed and the accept step runs once more. The notes end with `closed=True` or `closed=False`, so a click that only toggled something can be seen in the artifact. The return value still means the click was sent, so a caller that expects a follow-up prompt on the same dialog is not changed. |
 | A later reader cannot tell which button was pressed | The notes name the chosen button by id, name and control type, say whether the list was open and collapsed first (`listCollapsed`), and list the skipped candidates. |
 
+## 52. Find cursor restart exit evidence
+
+`FindTests.Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` failed once in full x64 gate 1
+attempt 1 at `find.cursor.restart-next`. The relaunched Registry Editor lost its window before the
+tree restore and exited about 15 seconds after it started. No crash event or dump was recorded and
+the cause is not known. The test's `finally` deleted its data root, so the product log was gone and
+the failed check did not report the process exit code. The diagnostics below are scoped to this test
+and do not change its checks, waits, retries or cleanup.
+
+| Failure | Guard |
+| --- | --- |
+| A check fails after the process exited or while it is still running, and the failure text does not say which | The test records through one local helper. On a failed check it reads `AppSession.ProcessId` and `AppSession.ExitCodeIfExited` before `Close` or `Dispose` and appends `phase=<phase>, pid=<pid>, exit=<state>` to the check notes. The state is `running`, the exit code as `0xXXXXXXXX` including `0x00000000`, or `unknown (<exception>)` when the process state cannot be read. The same text is a `find.cursor.diagnostic` note, so it survives even when the test never reaches its final assertion. |
+| A failure or exception bypasses the normal `Record` calls | Each session block catches exceptions while its `AppSession` is still undisposed, samples the process state and rethrows the original exception. A `find.cursor.exception` note holds only the exception type, phase and process state; the exception message is never copied. The `finally` retains the log after the session has closed. The original failure is never caught as a pass or replaced. |
+| `DeleteDataRoot` removes the only product log before anyone can read it | Before the data root is deleted, the helper retains one most recent nonempty regular product log named `log-yyyyMMdd[.part].txt` at or under 5 MiB. It rejects a reparse point on the file or on the `dataRoot`, `regedit` or `logs` directory, and copies in bounded chunks into `artifacts/e2e/find-cursor-logs/<runId>/<guid>-<phase>/`. Unrelated log-shaped files are never copied. The cursor test calls it only after a failure. A `find.cursor.log-retained` note names the file relative to the repository root, or states why the log is unavailable. Log contents are never written to the result. |
+| A retained log folder from an earlier attempt is overwritten | The destination is a new GUID folder with `FileMode.CreateNew`; there is no suffix loop and no existing file is replaced. |
+| An ordinary passing run leaves failure logs behind | The cursor test retains only after a check failed or an exception was caught. A successful `Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` run records no `find.cursor.log-retained` note and copies nothing. |
+| A diagnostic read or copy throws and hides the original failure | Every sample and copy is in its own try block. A sample that cannot be read becomes `unknown (<exception type>)` and a log that cannot be copied becomes `log unavailable: <exception type>` in the notes. The original check result, the original exception rethrow and the cleanup still run. |
+
+Regression evidence: `FindTests.Find_CursorDiagnosticsReportAnExitedProcessAndRetainStartupLog` is
+a real GUI `Find`/`E2EOnly` test. It starts one Registry Editor through `AppSession` with a fresh
+data root and the sandbox root, closes it with a normal `AppSession.Close` (no kill), and reads the
+same process helper while the session is still undisposed. It checks that the formatted state has
+the true PID and `exit=0x00000000`, not only that `ExitCodeIfExited` is zero. It then adds a decoy
+`log-unrelated.txt` sentinel beside the real log, retains through the same helper, deletes the
+original data root, and streams the retained file. It checks that the product log survived cleanup,
+is the only retained file, has the startup line, and contains neither the decoy nor the settings
+sentinel. All of its checks pass in a normal run and it records no failed check on purpose.
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
