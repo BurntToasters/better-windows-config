@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="SecurityOptions.Caption_001" xml:space="preserve"><value>Accounts: Administrator account status</value></data>
+  <data name="SecurityOptions.Choice_002_01" xml:space="preserve"><value>This policy is disabled</value></data>
+  <data name="SecurityOptions.Choice_002_02" xml:space="preserve"><value>Users can&apos;t add Microsoft accounts</value></data>
+  <data name="SecurityOptions.Choice_002_03" xml:space="preserve"><value>Users can&apos;t add or log on with Microsoft accounts</value></data>
+  <data name="SecurityOptions.Caption_002" xml:space="preserve"><value>Accounts: Block Microsoft accounts</value></data>
+  <data name="SecurityOptions.Caption_003" xml:space="preserve"><value>Accounts: Guest account status</value></data>
+  <data name="SecurityOptions.Caption_004" xml:space="preserve"><value>Accounts: Limit local account use of blank passwords to console logon only</value></data>
+  <data name="SecurityOptions.Caption_005" xml:space="preserve"><value>Accounts: Rename administrator account</value></data>
+  <data name="SecurityOptions.Caption_006" xml:space="preserve"><value>Accounts: Rename guest account</value></data>
+  <data name="SecurityOptions.Caption_007" xml:space="preserve"><value>Audit: Audit the access of global system objects</value></data>
+  <data name="SecurityOptions.Caption_008" xml:space="preserve"><value>Audit: Audit the use of Backup and Restore privilege</value></data>
+  <data name="SecurityOptions.Caption_009" xml:space="preserve"><value>Audit: Force audit policy subcategory settings (Windows Vista or later) to override audit policy category settings</value></data>
+  <data name="SecurityOptions.Caption_010" xml:space="preserve"><value>Audit: Shut down system immediately if unable to log security audits</value></data>
+  <data name="SecurityOptions.Caption_011" xml:space="preserve"><value>DCOM: Machine Access Restrictions in Security Descriptor Definition Language (SDDL) syntax</value></data>
+  <data name="SecurityOptions.Caption_012" xml:space="preserve"><value>DCOM: Machine Launch Restrictions in Security Descriptor Definition Language (SDDL) syntax</value></data>
+  <data name="SecurityOptions.Caption_013" xml:space="preserve"><value>Devices: Allow undock without having to log on</value></data>
+  <data name="SecurityOptions.Choice_014_01" xml:space="preserve"><value>Administrators</value></data>
+  <data name="SecurityOptions.Choice_014_02" xml:space="preserve"><value>Administrators and Power Users</value></data>
+  <data name="SecurityOptions.Choice_014_03" xml:space="preserve"><value>Administrators and Interactive Users</value></data>
+  <data name="SecurityOptions.Caption_014" xml:space="preserve"><value>Devices: Allowed to format and eject removable media</value></data>
+  <data name="SecurityOptions.Caption_015" xml:space="preserve"><value>Devices: Prevent users from installing printer drivers</value></data>
+  <data name="SecurityOptions.Caption_016" xml:space="preserve"><value>Devices: Restrict CD-ROM access to locally logged-on user only</value></data>
+  <data name="SecurityOptions.Caption_017" xml:space="preserve"><value>Devices: Restrict floppy access to locally logged-on user only</value></data>
+  <data name="SecurityOptions.Caption_018" xml:space="preserve"><value>Domain controller: Allow computer account re-use during domain join</value></data>
+  <data name="SecurityOptions.Caption_019" xml:space="preserve"><value>Domain controller: Allow server operators to schedule tasks</value></data>
+  <data name="SecurityOptions.Caption_020" xml:space="preserve"><value>Domain controller: Allow vulnerable Netlogon secure channel connections</value></data>
+  <data name="SecurityOptions.Choice_021_01" xml:space="preserve"><value>Never</value></data>
+  <data name="SecurityOptions.Choice_021_02" xml:space="preserve"><value>When supported</value></data>
+  <data name="SecurityOptions.Choice_021_03" xml:space="preserve"><value>Always</value></data>
+  <data name="SecurityOptions.Caption_021" xml:space="preserve"><value>Domain controller: LDAP server channel binding token requirements</value></data>
+  <data name="SecurityOptions.Choice_022_01" xml:space="preserve"><value>None</value></data>
+  <data name="SecurityOptions.Choice_022_02" xml:space="preserve"><value>Require signing</value></data>
+  <data name="SecurityOptions.Caption_022" xml:space="preserve"><value>Domain controller: LDAP server signing requirements</value></data>
+  <data name="SecurityOptions.Caption_023" xml:space="preserve"><value>Domain controller: LDAP server signing requirements Enforcement</value></data>
+  <data name="SecurityOptions.Caption_024" xml:space="preserve"><value>Domain controller: Refuse machine account password changes</value></data>
+  <data name="SecurityOptions.Caption_025" xml:space="preserve"><value>Domain controller: Refuse setting default machine account password</value></data>
+  <data name="SecurityOptions.Caption_026" xml:space="preserve"><value>Domain member: Digitally encrypt or sign secure channel data (always)</value></data>
+  <data name="SecurityOptions.Caption_027" xml:space="preserve"><value>Domain member: Digitally encrypt secure channel data (when possible)</value></data>
+  <data name="SecurityOptions.Caption_028" xml:space="preserve"><value>Domain member: Digitally sign secure channel data (when possible)</value></data>
+  <data name="SecurityOptions.Caption_029" xml:space="preserve"><value>Domain member: Disable machine account password changes</value></data>
+  <data name="SecurityOptions.Caption_030" xml:space="preserve"><value>Domain member: Maximum machine account password age</value></data>
+  <data name="SecurityOptions.Caption_030_Unit" xml:space="preserve"><value>days</value></data>
+  <data name="SecurityOptions.Caption_031" xml:space="preserve"><value>Domain member: Require strong (Windows 2000 or later) session key</value></data>
+  <data name="SecurityOptions.Choice_032_01" xml:space="preserve"><value>User display name, domain and user names</value></data>
+  <data name="SecurityOptions.Choice_032_02" xml:space="preserve"><value>User display name only</value></data>
+  <data name="SecurityOptions.Choice_032_03" xml:space="preserve"><value>Do not display user information</value></data>
+  <data name="SecurityOptions.Choice_032_04" xml:space="preserve"><value>Domain and user names only</value></data>
+  <data name="SecurityOptions.Caption_032" xml:space="preserve"><value>Interactive logon: Display user information when the session is locked</value></data>
+  <data name="SecurityOptions.Caption_033" xml:space="preserve"><value>Interactive logon: Do not require CTRL+ALT+DEL</value></data>
+  <data name="SecurityOptions.Caption_034" xml:space="preserve"><value>Interactive logon: Don&apos;t display last signed-in</value></data>
+  <data name="SecurityOptions.Caption_035" xml:space="preserve"><value>Interactive logon: Don&apos;t display username at sign-in</value></data>
+  <data name="SecurityOptions.Caption_036" xml:space="preserve"><value>Interactive logon: Machine account lockout threshold</value></data>
+  <data name="SecurityOptions.Caption_036_Unit" xml:space="preserve"><value>invalid logon attempts</value></data>
+  <data name="SecurityOptions.Caption_037" xml:space="preserve"><value>Interactive logon: Machine inactivity limit</value></data>
+  <data name="SecurityOptions.Caption_037_Unit" xml:space="preserve"><value>seconds</value></data>
+  <data name="SecurityOptions.Caption_038" xml:space="preserve"><value>Interactive logon: Message text for users attempting to log on</value></data>
+  <data name="SecurityOptions.Caption_039" xml:space="preserve"><value>Interactive logon: Message title for users attempting to log on</value></data>
+  <data name="SecurityOptions.Caption_040" xml:space="preserve"><value>Interactive logon: Number of previous logons to cache (in case domain controller is not available)</value></data>
+  <data name="SecurityOptions.Caption_040_Unit" xml:space="preserve"><value>logons</value></data>
+  <data name="SecurityOptions.Caption_041" xml:space="preserve"><value>Interactive logon: Prompt user to change password before expiration</value></data>
+  <data name="SecurityOptions.Caption_041_Unit" xml:space="preserve"><value>days</value></data>
+  <data name="SecurityOptions.Caption_042" xml:space="preserve"><value>Interactive logon: Require Domain Controller authentication to unlock workstation</value></data>
+  <data name="SecurityOptions.Caption_043" xml:space="preserve"><value>Interactive logon: Require Windows Hello for Business or smart card</value></data>
+  <data name="SecurityOptions.Choice_044_01" xml:space="preserve"><value>No Action</value></data>
+  <data name="SecurityOptions.Choice_044_02" xml:space="preserve"><value>Lock Workstation</value></data>
+  <data name="SecurityOptions.Choice_044_03" xml:space="preserve"><value>Force Logoff</value></data>
+  <data name="SecurityOptions.Choice_044_04" xml:space="preserve"><value>Disconnect if a remote Remote Desktop Services session</value></data>
+  <data name="SecurityOptions.Choice_044_05" xml:space="preserve"><value>Disconnect if a remote Remote Desktop Services session, regardless of logon method</value></data>
+  <data name="SecurityOptions.Caption_044" xml:space="preserve"><value>Interactive logon: Smart card removal behavior</value></data>
+  <data name="SecurityOptions.Caption_045" xml:space="preserve"><value>Microsoft network client: Digitally sign communications (always)</value></data>
+  <data name="SecurityOptions.Caption_046" xml:space="preserve"><value>Microsoft network client: Digitally sign communications (if server agrees)</value></data>
+  <data name="SecurityOptions.Caption_047" xml:space="preserve"><value>Microsoft network client: Send unencrypted password to third-party SMB servers</value></data>
+  <data name="SecurityOptions.Caption_048" xml:space="preserve"><value>Microsoft network server: Amount of idle time required before suspending session</value></data>
+  <data name="SecurityOptions.Caption_048_Unit" xml:space="preserve"><value>minutes</value></data>
+  <data name="SecurityOptions.Choice_049_01" xml:space="preserve"><value>Default</value></data>
+  <data name="SecurityOptions.Choice_049_02" xml:space="preserve"><value>Enabled</value></data>
+  <data name="SecurityOptions.Choice_049_03" xml:space="preserve"><value>Disabled</value></data>
+  <data name="SecurityOptions.Caption_049" xml:space="preserve"><value>Microsoft network server: Attempt S4U2Self to obtain claim information</value></data>
+  <data name="SecurityOptions.Caption_050" xml:space="preserve"><value>Microsoft network server: Digitally sign communications (always)</value></data>
+  <data name="SecurityOptions.Caption_051" xml:space="preserve"><value>Microsoft network server: Digitally sign communications (if client agrees)</value></data>
+  <data name="SecurityOptions.Caption_052" xml:space="preserve"><value>Microsoft network server: Disconnect clients when logon hours expire</value></data>
+  <data name="SecurityOptions.Choice_053_01" xml:space="preserve"><value>Off</value></data>
+  <data name="SecurityOptions.Choice_053_02" xml:space="preserve"><value>Accept if provided by client</value></data>
+  <data name="SecurityOptions.Choice_053_03" xml:space="preserve"><value>Required from client</value></data>
+  <data name="SecurityOptions.Caption_053" xml:space="preserve"><value>Microsoft network server: Server SPN target name validation level</value></data>
+  <data name="SecurityOptions.Caption_054" xml:space="preserve"><value>Network access: Allow anonymous SID/Name translation</value></data>
+  <data name="SecurityOptions.Caption_055" xml:space="preserve"><value>Network access: Do not allow anonymous enumeration of SAM accounts</value></data>
+  <data name="SecurityOptions.Caption_056" xml:space="preserve"><value>Network access: Do not allow anonymous enumeration of SAM accounts and shares</value></data>
+  <data name="SecurityOptions.Caption_057" xml:space="preserve"><value>Network access: Do not allow storage of passwords and credentials for network authentication</value></data>
+  <data name="SecurityOptions.Caption_058" xml:space="preserve"><value>Network access: Let Everyone permissions apply to anonymous users</value></data>
+  <data name="SecurityOptions.Caption_059" xml:space="preserve"><value>Network access: Named Pipes that can be accessed anonymously</value></data>
+  <data name="SecurityOptions.Caption_060" xml:space="preserve"><value>Network access: Remotely accessible registry paths</value></data>
+  <data name="SecurityOptions.Caption_061" xml:space="preserve"><value>Network access: Remotely accessible registry paths and sub-paths</value></data>
+  <data name="SecurityOptions.Caption_062" xml:space="preserve"><value>Network access: Restrict anonymous access to Named Pipes and Shares</value></data>
+  <data name="SecurityOptions.Caption_063" xml:space="preserve"><value>Network access: Restrict clients allowed to make remote calls to SAM</value></data>
+  <data name="SecurityOptions.Caption_064" xml:space="preserve"><value>Network access: Shares that can be accessed anonymously</value></data>
+  <data name="SecurityOptions.Choice_065_01" xml:space="preserve"><value>Classic - local users authenticate as themselves</value></data>
+  <data name="SecurityOptions.Choice_065_02" xml:space="preserve"><value>Guest only - local users authenticate as Guest</value></data>
+  <data name="SecurityOptions.Caption_065" xml:space="preserve"><value>Network access: Sharing and security model for local accounts</value></data>
+  <data name="SecurityOptions.Caption_066" xml:space="preserve"><value>Network security: Allow Local System to use computer identity for NTLM</value></data>
+  <data name="SecurityOptions.Caption_067" xml:space="preserve"><value>Network security: Allow LocalSystem NULL session fallback</value></data>
+  <data name="SecurityOptions.Caption_068" xml:space="preserve"><value>Network security: Allow PKU2U authentication requests to this computer to use online identities.
+
+</value></data>
+  <data name="SecurityOptions.Flag_069_01" xml:space="preserve"><value>DES_CBC_CRC</value></data>
+  <data name="SecurityOptions.Flag_069_02" xml:space="preserve"><value>DES_CBC_MD5</value></data>
+  <data name="SecurityOptions.Flag_069_03" xml:space="preserve"><value>RC4_HMAC_MD5</value></data>
+  <data name="SecurityOptions.Flag_069_04" xml:space="preserve"><value>AES128_HMAC_SHA1</value></data>
+  <data name="SecurityOptions.Flag_069_05" xml:space="preserve"><value>AES256_HMAC_SHA1</value></data>
+  <data name="SecurityOptions.Flag_069_06" xml:space="preserve"><value>Future encryption types</value></data>
+  <data name="SecurityOptions.Caption_069" xml:space="preserve"><value>Network security: Configure encryption types allowed for Kerberos</value></data>
+  <data name="SecurityOptions.Caption_070" xml:space="preserve"><value>Network security: Force logoff when logon hours expire</value></data>
+  <data name="SecurityOptions.Choice_071_01" xml:space="preserve"><value>Send LM &amp; NTLM responses</value></data>
+  <data name="SecurityOptions.Choice_071_02" xml:space="preserve"><value>Send LM &amp; NTLM - use NTLMv2 session security if negotiated</value></data>
+  <data name="SecurityOptions.Choice_071_03" xml:space="preserve"><value>Send NTLM response only</value></data>
+  <data name="SecurityOptions.Choice_071_04" xml:space="preserve"><value>Send NTLMv2 response only</value></data>
+  <data name="SecurityOptions.Choice_071_05" xml:space="preserve"><value>Send NTLMv2 response only. Refuse LM</value></data>
+  <data name="SecurityOptions.Choice_071_06" xml:space="preserve"><value>Send NTLMv2 response only. Refuse LM &amp; NTLM</value></data>
+  <data name="SecurityOptions.Caption_071" xml:space="preserve"><value>Network security: LAN Manager authentication level</value></data>
+  <data name="SecurityOptions.Choice_072_01" xml:space="preserve"><value>None</value></data>
+  <data name="SecurityOptions.Choice_072_02" xml:space="preserve"><value>Negotiate sealing</value></data>
+  <data name="SecurityOptions.Choice_072_03" xml:space="preserve"><value>Require sealing</value></data>
+  <data name="SecurityOptions.Caption_072" xml:space="preserve"><value>Network security: LDAP client encryption requirements</value></data>
+  <data name="SecurityOptions.Choice_073_01" xml:space="preserve"><value>None</value></data>
+  <data name="SecurityOptions.Choice_073_02" xml:space="preserve"><value>Negotiate signing</value></data>
+  <data name="SecurityOptions.Choice_073_03" xml:space="preserve"><value>Require signing</value></data>
+  <data name="SecurityOptions.Caption_073" xml:space="preserve"><value>Network security: LDAP client signing requirements</value></data>
+  <data name="SecurityOptions.Flag_074_01" xml:space="preserve"><value>Require NTLMv2 session security</value></data>
+  <data name="SecurityOptions.Flag_074_02" xml:space="preserve"><value>Require 128-bit encryption</value></data>
+  <data name="SecurityOptions.Caption_074" xml:space="preserve"><value>Network security: Minimum session security for NTLM SSP based (including secure RPC) clients</value></data>
+  <data name="SecurityOptions.Flag_075_01" xml:space="preserve"><value>Require NTLMv2 session security</value></data>
+  <data name="SecurityOptions.Flag_075_02" xml:space="preserve"><value>Require 128-bit encryption</value></data>
+  <data name="SecurityOptions.Caption_075" xml:space="preserve"><value>Network security: Minimum session security for NTLM SSP based (including secure RPC) servers</value></data>
+  <data name="SecurityOptions.Caption_076" xml:space="preserve"><value>Network security: Restrict NTLM: Add remote server exceptions for NTLM authentication</value></data>
+  <data name="SecurityOptions.Caption_077" xml:space="preserve"><value>Network security: Restrict NTLM: Add server exceptions in this domain</value></data>
+  <data name="SecurityOptions.Choice_078_01" xml:space="preserve"><value>Disable</value></data>
+  <data name="SecurityOptions.Choice_078_02" xml:space="preserve"><value>Enable auditing for domain accounts</value></data>
+  <data name="SecurityOptions.Choice_078_03" xml:space="preserve"><value>Enable auditing for all accounts</value></data>
+  <data name="SecurityOptions.Caption_078" xml:space="preserve"><value>Network security: Restrict NTLM: Audit Incoming NTLM Traffic</value></data>
+  <data name="SecurityOptions.Choice_079_01" xml:space="preserve"><value>Disable</value></data>
+  <data name="SecurityOptions.Choice_079_02" xml:space="preserve"><value>Enable for domain accounts to domain servers</value></data>
+  <data name="SecurityOptions.Choice_079_03" xml:space="preserve"><value>Enable for domain accounts</value></data>
+  <data name="SecurityOptions.Choice_079_04" xml:space="preserve"><value>Enable for domain servers</value></data>
+  <data name="SecurityOptions.Choice_079_05" xml:space="preserve"><value>Enable all</value></data>
+  <data name="SecurityOptions.Caption_079" xml:space="preserve"><value>Network security: Restrict NTLM: Audit NTLM authentication in this domain</value></data>
+  <data name="SecurityOptions.Choice_080_01" xml:space="preserve"><value>Allow all</value></data>
+  <data name="SecurityOptions.Choice_080_02" xml:space="preserve"><value>Deny all domain accounts</value></data>
+  <data name="SecurityOptions.Choice_080_03" xml:space="preserve"><value>Deny all accounts</value></data>
+  <data name="SecurityOptions.Caption_080" xml:space="preserve"><value>Network security: Restrict NTLM: Incoming NTLM traffic</value></data>
+  <data name="SecurityOptions.Choice_081_01" xml:space="preserve"><value>Disable</value></data>
+  <data name="SecurityOptions.Choice_081_02" xml:space="preserve"><value>Deny for domain accounts to domain servers</value></data>
+  <data name="SecurityOptions.Choice_081_03" xml:space="preserve"><value>Deny for domain accounts</value></data>
+  <data name="SecurityOptions.Choice_081_04" xml:space="preserve"><value>Deny for domain servers</value></data>
+  <data name="SecurityOptions.Choice_081_05" xml:space="preserve"><value>Deny all</value></data>
+  <data name="SecurityOptions.Caption_081" xml:space="preserve"><value>Network security: Restrict NTLM: NTLM authentication in this domain</value></data>
+  <data name="SecurityOptions.Choice_082_01" xml:space="preserve"><value>Allow all</value></data>
+  <data name="SecurityOptions.Choice_082_02" xml:space="preserve"><value>Audit all</value></data>
+  <data name="SecurityOptions.Choice_082_03" xml:space="preserve"><value>Deny all</value></data>
+  <data name="SecurityOptions.Caption_082" xml:space="preserve"><value>Network security: Restrict NTLM: Outgoing NTLM traffic to remote servers</value></data>
+  <data name="SecurityOptions.Caption_083" xml:space="preserve"><value>Recovery console: Allow automatic administrative logon</value></data>
+  <data name="SecurityOptions.Caption_084" xml:space="preserve"><value>Recovery console: Allow floppy copy and access to all drives and all folders</value></data>
+  <data name="SecurityOptions.Caption_085" xml:space="preserve"><value>Shutdown: Allow system to be shut down without having to log on</value></data>
+  <data name="SecurityOptions.Caption_086" xml:space="preserve"><value>Shutdown: Clear virtual memory pagefile</value></data>
+  <data name="SecurityOptions.Choice_087_01" xml:space="preserve"><value>User input is not required when new keys are stored and used</value></data>
+  <data name="SecurityOptions.Choice_087_02" xml:space="preserve"><value>User is prompted when the key is first used</value></data>
+  <data name="SecurityOptions.Choice_087_03" xml:space="preserve"><value>User must enter a password each time they use a key</value></data>
+  <data name="SecurityOptions.Caption_087" xml:space="preserve"><value>System cryptography: Force strong key protection for user keys stored on the computer</value></data>
+  <data name="SecurityOptions.Caption_088" xml:space="preserve"><value>System cryptography: Use FIPS compliant algorithms for encryption, hashing, and signing</value></data>
+  <data name="SecurityOptions.Caption_089" xml:space="preserve"><value>System objects: Require case insensitivity for non-Windows subsystems</value></data>
+  <data name="SecurityOptions.Caption_090" xml:space="preserve"><value>System objects: Strengthen default permissions of internal system objects (e.g. Symbolic Links)</value></data>
+  <data name="SecurityOptions.Caption_091" xml:space="preserve"><value>System settings: Optional subsystems</value></data>
+  <data name="SecurityOptions.Caption_092" xml:space="preserve"><value>System settings: Use Certificate Rules on Windows Executables for Software Restriction Policies</value></data>
+  <data name="SecurityOptions.Caption_093" xml:space="preserve"><value>User Account Control: Admin Approval Mode for the Built-in Administrator account</value></data>
+  <data name="SecurityOptions.Caption_094" xml:space="preserve"><value>User Account Control: Allow remote logon with elevated privileges for domain users in the local Administrators group when Administrator protection is enabled</value></data>
+  <data name="SecurityOptions.Caption_095" xml:space="preserve"><value>User Account Control: Allow remote logon with elevated privileges for specified domain users and groups when Administrator protection is enabled</value></data>
+  <data name="SecurityOptions.Caption_096" xml:space="preserve"><value>User Account Control: Allow UIAccess applications to prompt for elevation without using the secure desktop</value></data>
+  <data name="SecurityOptions.Choice_097_01" xml:space="preserve"><value>Elevate without prompting</value></data>
+  <data name="SecurityOptions.Choice_097_02" xml:space="preserve"><value>Prompt for credentials on the secure desktop</value></data>
+  <data name="SecurityOptions.Choice_097_03" xml:space="preserve"><value>Prompt for consent on the secure desktop</value></data>
+  <data name="SecurityOptions.Choice_097_04" xml:space="preserve"><value>Prompt for credentials</value></data>
+  <data name="SecurityOptions.Choice_097_05" xml:space="preserve"><value>Prompt for consent</value></data>
+  <data name="SecurityOptions.Choice_097_06" xml:space="preserve"><value>Prompt for consent for non-Windows binaries</value></data>
+  <data name="SecurityOptions.Caption_097" xml:space="preserve"><value>User Account Control: Behavior of the elevation prompt for administrators in Admin Approval Mode</value></data>
+  <data name="SecurityOptions.Choice_098_01" xml:space="preserve"><value>Prompt for credentials on the secure desktop</value></data>
+  <data name="SecurityOptions.Choice_098_02" xml:space="preserve"><value>Prompt for consent on the secure desktop</value></data>
+  <data name="SecurityOptions.Caption_098" xml:space="preserve"><value>User Account Control: Behavior of the elevation prompt for administrators running with Administrator protection</value></data>
+  <data name="SecurityOptions.Choice_099_01" xml:space="preserve"><value>Automatically deny elevation requests</value></data>
+  <data name="SecurityOptions.Choice_099_02" xml:space="preserve"><value>Prompt for credentials on the secure desktop</value></data>
+  <data name="SecurityOptions.Choice_099_03" xml:space="preserve"><value>Prompt for credentials</value></data>
+  <data name="SecurityOptions.Caption_099" xml:space="preserve"><value>User Account Control: Behavior of the elevation prompt for standard users</value></data>
+  <data name="SecurityOptions.Choice_100_01" xml:space="preserve"><value>Legacy Admin Approval Mode (Default)</value></data>
+  <data name="SecurityOptions.Choice_100_02" xml:space="preserve"><value>Admin Approval Mode with Administrator protection</value></data>
+  <data name="SecurityOptions.Caption_100" xml:space="preserve"><value>User Account Control: Configure type of Admin Approval Mode</value></data>
+  <data name="SecurityOptions.Caption_101" xml:space="preserve"><value>User Account Control: Detect application installations and prompt for elevation</value></data>
+  <data name="SecurityOptions.Caption_102" xml:space="preserve"><value>User Account Control: Only elevate executables that are signed and validated</value></data>
+  <data name="SecurityOptions.Caption_103" xml:space="preserve"><value>User Account Control: Only elevate UIAccess applications that are installed in secure locations</value></data>
+  <data name="SecurityOptions.Caption_104" xml:space="preserve"><value>User Account Control: Run all administrators in Admin Approval Mode</value></data>
+  <data name="SecurityOptions.Caption_105" xml:space="preserve"><value>User Account Control: Switch to the secure desktop when prompting for elevation</value></data>
+  <data name="SecurityOptions.Caption_106" xml:space="preserve"><value>User Account Control: Virtualize file and registry write failures to per-user locations</value></data>
+  <data name="SecurityOptions.PropertyConfiguredValueLabel" xml:space="preserve"><value>Configured value</value></data>
+  <data name="SecurityOptions.PropertyEffectiveValueLabel" xml:space="preserve"><value>Effective value</value></data>
+  <data name="SecurityOptions.DisplayUnitLabel" xml:space="preserve"><value>Display unit</value></data>
+  <data name="SecurityOptions.BooleanValueLabel" xml:space="preserve"><value>Value</value></data>
+  <data name="SecurityOptions.ChoiceValueLabel" xml:space="preserve"><value>Value</value></data>
+  <data name="SecurityOptions.IntegerValueLabel" xml:space="preserve"><value>Value</value></data>
+  <data name="SecurityOptions.StringValueLabel" xml:space="preserve"><value>Value</value></data>
+  <data name="SecurityOptions.StringListLabel" xml:space="preserve"><value>Values</value></data>
+  <data name="SecurityOptions.StringListNewValueLabel" xml:space="preserve"><value>New value</value></data>
+  <data name="SecurityOptions.StringListAdd" xml:space="preserve"><value>Add</value></data>
+  <data name="SecurityOptions.StringListRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="SecurityOptions.StringListEmptyList" xml:space="preserve"><value>Store an empty list</value></data>
+  <data name="SecurityOptions.PrincipalListLabel" xml:space="preserve"><value>Users and groups</value></data>
+  <data name="SecurityOptions.PrincipalAdd" xml:space="preserve"><value>Add...</value></data>
+  <data name="SecurityOptions.PrincipalRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="SecurityOptions.FlagsLabel" xml:space="preserve"><value>Options</value></data>
+  <data name="SecurityOptions.UnknownBitsLabel" xml:space="preserve"><value>Unknown bits</value></data>
+  <data name="SecurityOptions.SecurityDescriptorLabel" xml:space="preserve"><value>Security descriptor</value></data>
+  <data name="SecurityOptions.SecurityDescriptorVariant" xml:space="preserve"><value>DaclSecurityDescriptor</value></data>
+  <data name="SecurityOptions.EditSecurity" xml:space="preserve"><value>Edit Security...</value></data>
+  <data name="SecurityOptions.RemoveOverride" xml:space="preserve"><value>Remove local policy override</value></data>
+  <data name="SecurityOptions.Undo" xml:space="preserve"><value>Undo changes</value></data>
+  <data name="SecurityOptions.StatusReadOnly" xml:space="preserve"><value>This policy entry is read-only.</value></data>
+  <data name="SecurityOptions.StatusApplied" xml:space="preserve"><value>Applied and verified</value></data>
+  <data name="SecurityOptions.StatusStale" xml:space="preserve"><value>The local policy changed since it was read. Review the latest value before applying again.</value></data>
+  <data name="SecurityOptions.StatusApplyFailed" xml:space="preserve"><value>The policy value could not be applied.</value></data>
+  <data name="SecurityOptions.StatusCancelled" xml:space="preserve"><value>The policy change was cancelled.</value></data>
+  <data name="SecurityOptions.StatusReadbackFailed" xml:space="preserve"><value>The policy was written, but its updated value could not be read back.</value></data>
+  <data name="SecurityOptions.StatusPickerUnavailable" xml:space="preserve"><value>The account picker is unavailable or returned an invalid account.</value></data>
+  <data name="SecurityOptions.StatusPickerCancelled" xml:space="preserve"><value>No account was selected.</value></data>
+  <data name="SecurityOptions.StatusAdded" xml:space="preserve"><value>Added {0} account(s); skipped {1} duplicate(s).</value></data>
+  <data name="SecurityOptions.StatusRemoved" xml:space="preserve"><value>Selected values were removed.</value></data>
+  <data name="SecurityOptions.StatusInvalidValue" xml:space="preserve"><value>Enter a valid value for this policy.</value></data>
+  <data name="SecurityOptions.StatusDaclUnavailable" xml:space="preserve"><value>The detached security editor is unavailable.</value></data>
+  <data name="SecurityOptions.StatusDaclCancelled" xml:space="preserve"><value>The security edit was cancelled.</value></data>
+  <data name="SecurityOptions.StatusDaclFailed" xml:space="preserve"><value>The security editor failed with code {0}.</value></data>
+  <data name="SecurityOptions.EditorTypeLabel" xml:space="preserve"><value>Editor type</value></data>
+  <data name="SecurityOptions.EmptyStringItem" xml:space="preserve"><value>(empty string)</value></data>
+  <data name="SecurityOptions.NoFlagsSet" xml:space="preserve"><value>No options set</value></data>
+</root>

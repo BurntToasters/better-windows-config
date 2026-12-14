@@ -71,6 +71,18 @@ const TOOL_ROWS = [
     executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
     flavorIsolated: true,
   },
+  {
+    id: "secpol",
+    project: "Bwc.Secpol.App",
+    projectFile: "src/Bwc.Secpol.App/Bwc.Secpol.App.csproj",
+    projectDir: "src/Bwc.Secpol.App",
+    exe: "BwcSecpol.exe",
+    assembly: "BwcSecpol.dll",
+    sourceManifest: "src/Bwc.Secpol.App/app.manifest",
+    icon: { png: "resources/bwc.png", ico: "resources/bwc.ico" },
+    executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
+    flavorIsolated: true,
+  },
 ];
 
 const UPDATE_ROW = {
@@ -103,7 +115,7 @@ assertUnique([...TOOL_ROWS, UPDATE_ROW], "id");
 assertUnique([...TOOL_ROWS, UPDATE_ROW], "exe");
 assertUnique([...TOOL_ROWS, UPDATE_ROW], "project");
 
-/** The suite exe heads in build order: the Hub, the Registry Editor, the Local Group Policy Editor. */
+/** The suite exe heads in build order: the Hub, then its tools. */
 export const TOOLS = Object.freeze(TOOL_ROWS.map(freezeRow));
 
 /** The NativeAOT updater helper, kept apart from TOOLS. */

@@ -42,6 +42,10 @@ internal static class InstallerChecks
         {
             versions["oldTwoToolLayout"] = inputs.OldTwoToolVersion;
         }
+        if (inputs.OldThreeToolVersion is not null)
+        {
+            versions["oldThreeToolLayout"] = inputs.OldThreeToolVersion;
+        }
 
         var document = new Dictionary<string, object?>(StringComparer.Ordinal)
         {

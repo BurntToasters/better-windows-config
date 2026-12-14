@@ -172,6 +172,19 @@ public sealed class ClassicPropertySheetTests
                     report.GetProperty("exception").GetString() == nameof(InvalidOperationException) &&
                     error.Contains(detail, StringComparison.OrdinalIgnoreCase),
                 $"state={report.GetProperty("state").GetString()}, exception={report.GetProperty("exception").GetString()}, error='{error}'.");
+
+            int? exitBeforeClose = host.Session.ExitCodeIfExited;
+            bool hostWindowLive = Win32.IsWindow(host.Session.MainHwnd);
+            E2EResults.Record(
+                $"classic-dialog.{scenario}.host-alive",
+                exitBeforeClose is null && hostWindowLive,
+                $"Host process still running after the constructor failure: exit={exitBeforeClose}, window={hostWindowLive}.");
+            host.Session.Close();
+            int? exitAfterClose = host.Session.ExitCodeIfExited;
+            E2EResults.Record(
+                $"classic-dialog.{scenario}.clean-exit",
+                exitAfterClose == 0,
+                $"Host exited cleanly after Session.Close: exit={exitAfterClose}, expected 0 (a forced kill fails).");
         }
 
         ClassicDialogHostTestSupport.Finish(start, "invalid classic property sheets");

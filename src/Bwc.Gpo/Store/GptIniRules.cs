@@ -15,6 +15,18 @@ public static class GptIniRules
     /// <summary>The User Configuration snap-in GUID of the pair.</summary>
     public const string UserTool = "{D02B1F73-3407-48AE-BA88-E8213C6761F1}";
 
+    /// <summary>The security policy client-side extension GUID.</summary>
+    public const string SecurityTemplateExtension = "{827D319E-6EAC-11D2-A4EA-00C04F79F83A}";
+
+    /// <summary>The security policy administrative tool extension GUID for computer settings.</summary>
+    public const string SecurityTemplateMachineTool = "{803E14A0-B4FB-11D0-A0D0-00A0C90F574B}";
+
+    /// <summary>The MS-GPAC advanced audit configuration client-side extension GUID.</summary>
+    public const string AdvancedAuditExtension = "{f3ccc681-b74c-4060-9f26-cd84525dca2a}";
+
+    /// <summary>The MS-GPAC Computer Configuration administrative tool extension GUID.</summary>
+    public const string AdvancedAuditMachineTool = "{0F3F3735-573D-9804-99E4-AB2A69BA5FD4}";
+
     /// <summary>The section that holds every key.</summary>
     public const string GeneralSection = "General";
 
@@ -146,10 +158,19 @@ public static class GptIniRules
     /// <returns>True when the groups changed.</returns>
     public static bool AddPair(List<List<string>> groups, GpoSide side)
     {
-        var tool = Tool(side);
+        return AddPair(groups, RegistryExtension, Tool(side));
+    }
+
+    /// <summary>Adds one explicit client-side/tool extension GUID pair to the machine extension list.</summary>
+    /// <param name="groups">The groups; the first entry of each is the extension GUID.</param>
+    /// <param name="extension">The client-side extension GUID, including braces.</param>
+    /// <param name="tool">The administrative tool GUID, including braces.</param>
+    /// <returns>True when the groups changed.</returns>
+    public static bool AddPair(List<List<string>> groups, string extension, string tool)
+    {
         foreach (var group in groups)
         {
-            if (!string.Equals(group[0], RegistryExtension, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(group[0], extension, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -164,8 +185,8 @@ public static class GptIniRules
             return true;
         }
 
-        var index = groups.FindIndex(g => string.Compare(g[0], RegistryExtension, StringComparison.OrdinalIgnoreCase) > 0);
-        groups.Insert(index < 0 ? groups.Count : index, [RegistryExtension, tool]);
+        var index = groups.FindIndex(g => string.Compare(g[0], extension, StringComparison.OrdinalIgnoreCase) > 0);
+        groups.Insert(index < 0 ? groups.Count : index, [extension, tool]);
         return true;
     }
 }

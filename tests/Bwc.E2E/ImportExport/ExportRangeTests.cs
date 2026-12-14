@@ -492,6 +492,31 @@ public sealed class ExportRangeTests
                 progress != IntPtr.Zero && progressClosed,
                 $"progress window found={progress != IntPtr.Zero}, closed after the import={progressClosed}.");
 
+            // The host shows the modal result message after the progress window closes. Read and dismiss that
+            // owned message, and wait for the re-enabled owner, so teardown does not race the modal loop.
+            IntPtr result = ImportExportWindows.WaitForResult(
+                session.MainHwnd,
+                text => text.Contains("successfully added to the registry", StringComparison.Ordinal),
+                TimeSpan.FromSeconds(15));
+            string resultText = result == IntPtr.Zero ? string.Empty : AppServicesSupport.DialogText(result);
+            E2EResults.Record(
+                "importprogress.dark.result",
+                progressClosed && result != IntPtr.Zero &&
+                    resultText.Contains("successfully added to the registry", StringComparison.Ordinal),
+                $"progressClosed={progressClosed}, owned result shown={result != IntPtr.Zero}, text='{resultText}'.");
+            bool dismissed = result != IntPtr.Zero && AppServicesSupport.DismissMessage(result, TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "importprogress.dark.dismissed",
+                dismissed && !Win32.IsWindow(result),
+                $"owned result dismissed with Enter={dismissed}, window gone={!Win32.IsWindow(result)}.");
+            bool mainEnabled = ControlTestSupport.WaitUntil(
+                () => Win32.IsWindowEnabled(session.MainHwnd),
+                TimeSpan.FromSeconds(10));
+            E2EResults.Record(
+                "importprogress.dark.main-enabled",
+                mainEnabled,
+                $"main window enabled after the import result={mainEnabled}.");
+
             FailIfNeeded(checkStart);
         }
         finally

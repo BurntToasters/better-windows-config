@@ -318,13 +318,13 @@ in the elevated runner (the unelevated run reports them as not run).
 
 ## Third tool: Local Group Policy Editor (0.2.0)
 
-At 0.2.0 Gpedit was the third app and added the third shortcut. The current 0.3.0 suite includes Services, so installer E2E reads
-four shortcuts and their identities from `InstallerRun.ProductShortcuts` rather than keeping duplicate lists. See installer.md M53 to M59
+At 0.2.0 Gpedit was the third app and added the third shortcut. The current suite includes Services and Secpol, so installer E2E reads
+five shortcuts and their identities from `InstallerRun.ProductShortcuts` rather than keeping duplicate lists. See installer.md M53 to M59
 for the original Gpedit requirements and M73 to M76 for Services.
 
 92. **The shortcut count is incomplete.** Every silent E2E install (`<case>.a.shortcuts`, `<case>.b.shortcuts`) requires exactly
-    `ProductShortcuts.Length` links in the sandbox folder. Missing Gpedit or Services links and extra links fail the check. The machine
-    test (Elevated) requires the same four links in the all-users folder.
+    `ProductShortcuts.Length` links in the sandbox folder. Missing tool links and extra links fail the check. The machine
+    test (Elevated) requires the same five links in the all-users folder.
 93. **A shortcut is missing its AUMID.** `<case>.a.aumid` reads the Hub, Registry Editor, Local Group Policy Editor, and Services ids
     through the shell property store. The Elevated run checks the Services id as `fresh.shortcuts.servicesAumid`. A missing or wrong id
     fails the check; the install warning alone is not proof (88).
@@ -334,7 +334,7 @@ for the original Gpedit requirements and M73 to M76 for Services.
 95. **The Hub refuses while both tools are open.** The "regedit" update case now also starts `BwcGpedit.exe` from the install folder
     (`regedit.gpedit.open`), and the Hub's refusal text must name `Registry Editor` and `Local Group Policy Editor` (`regedit.hub.refusesWhileToolsOpen`).
     The process names the test stops at cleanup come from the same table.
-96. **Uninstall removes every shortcut.** `uninstall.shortcuts` requires 0 remaining, including the Gpedit and Services links.
+96. **Uninstall removes every shortcut.** `uninstall.shortcuts` requires 0 remaining, including Gpedit, Services, and Secpol links.
 
 ## Audit fixes (0.2.0): first-install rollback and template cleanup (installer.md M60 to M66)
 
@@ -387,19 +387,20 @@ only. No case reads or writes the real `%ProgramData%`, the real registry, or Pr
 ## Update from the 0.1.x layout (R1, retained)
 
 This coverage was originally added for 0.2.0 and remains enabled. The 0.1.x fixture has Hub and Registry Editor executables and two
-Start menu shortcuts; Gpedit and Services are absent. It is built from the current tree at version 0.1.99 and updates through the Hub to
-installer B (0.3.1 when the package version is 0.3.0). The old version has no migration code, so this proves a clean update from the
-modeled layout, not compatibility with an external old release. The old layout is never built by `scripts/build-installer.js`; the test
-uses a filtered publish and a patched NSIS copy. The case id prefix is `old`; it runs unelevated in the per-user sandbox and is not built
-by `--prepare`.
+Start menu shortcuts; Gpedit, Services, and Secpol are absent. It is built from the current tree at version 0.1.99. The test first
+injects a failed upgrade to actual installer A (0.4.0), verifies the old payload, registration, shortcuts, and data are restored, then
+presses the real update through the Hub to A. The separate ordinary update cases continue to test A to synthetic B (0.4.1). The old
+version has no migration code, so this proves a clean update from the modeled layout, not compatibility with an external old release.
+The old layout is never built by `scripts/build-installer.js`; the test uses a filtered publish and a patched NSIS copy. The case id
+prefix is `old`; it runs unelevated in the per-user sandbox and is not built by `--prepare`.
 
 ### Building the old layout (scripts/test-installer-e2e.js)
 
 107. **The old payload contains a later tool.** The old setup is built from a publish of the current app projects at version 0.1.99
-     (`publish/<rid>-e2e-old`, with the same flavor check as B), and the file list drops every Gpedit and Services/SCM output. The script
+     (`publish/<rid>-e2e-old`, with the same flavor check as A), and the file list drops every Gpedit, Services/SCM, and Secpol output. The script
      stops when no later-tool file was dropped, either exe remains, or the Hub, Registry Editor, or updater was lost. The installed
-     manifest (`old.a.manifest`) must omit `BwcGpedit.exe` and `BwcServices.exe` and retain the Hub, Registry Editor, and updater.
-108. **The old setup writes a later shortcut.** The patched NSIS copy removes the Gpedit and Services shortcut and AUMID statements.
+     manifest (`old.a.manifest`) must omit `BwcGpedit.exe`, `BwcServices.exe`, and `BwcSecpol.exe` and retain the Hub, Registry Editor, and updater.
+108. **The old setup writes a later shortcut.** The patched NSIS copy removes the Gpedit, Services, and Secpol shortcut and AUMID statements.
      Each expected line must occur once, or the driver stops instead of producing a fixture with the wrong shortcut set. The source
      `installer/bwc.nsi` is never written.
 109. **The copied script cannot find its includes.** `bwc.nsi` takes `BWC_ROOT` from `__FILEDIR__`, which would be the work folder. The
@@ -423,30 +424,41 @@ by `--prepare`.
 114. **A later tool remains in the old layout.** `BwcGpedit.exe` and `BwcServices.exe` must be absent (`old.a.noGpeditExe`,
      `old.a.noServicesExe`). The Hub shows Registry Editor as `Installed`, and Gpedit and Services as `Not installed` (`old.hub.rows.before`).
 115. **Data is seeded wrongly.** The test writes a random 512-byte file under the case's scoped data root (never the real folders) and
-     keeps its SHA-256 for 120. Nothing is written to a policy path, so `scripts/check-policy-writer.js` is unaffected.
+     keeps its SHA-256 through failed rollback, successful update, and uninstall. Nothing is written to a policy path, so
+     `scripts/check-policy-writer.js` is unaffected.
+
+115a. **The failed update does not restore the historical install.** The old manifest and all listed payload file hashes, the two old
+      shortcut bytes, uninstall version, and seeded data are captured. A failure injected after the new DisplayVersion write must exit
+      nonzero and restore the exact original payload (`old.rollback.payloadRestored`), exact shortcut set and bytes
+      (`old.rollback.shortcutsRestored`), and data hash (`old.rollback.userData`), with no `.new` or `.old` folder left.
 
 ### The update and after it (`old.*`, `old.after.*`)
 
-The press, the redirect, the helper, the staging folders, the relaunch, and the installed Hub version are the existing checks of case 1
-(`old.hub.*`, `old.feed.*`, `old.installer.*`, `old.installed.version`, `old.relaunch.*`; 24 to 30).
+After rollback, the 0.1.x fixture is upgraded through its own Hub to installer A at 0.4.0. The press, redirect, helper, staging folders,
+relaunch, and installed Hub version are the existing checks of case 1 (`old.hub.*`, `old.feed.*`, `old.installer.*`,
+`old.installed.version`, `old.relaunch.*`; 24 to 30). The feed is parameterized to A; it does not use the synthetic B target.
 
-116. **A stale shortcut set after the update.** Exactly four shortcuts named from `InstallerRun.ProductShortcuts`, no extra file
+116. **A stale shortcut set after the update.** Exactly five shortcuts named from `InstallerRun.ProductShortcuts`, no extra file
      (`old.after.shortcuts`). Each shortcut's target is its own exe in the install folder (`old.after.targets`, read through
      `IShellLinkW.GetPath`), carries its AppUserModelID (`old.after.aumid`) and its own icon (`old.after.icons`). A failure here is a
      product defect: report it, do not change the installer or the test to fit.
-117. **A tool is missing or has the wrong version after the update.** Gpedit and Services must exist and report B's version
-     (`old.after.gpedit.version`, `.services.version`); the manifest must name the Hub, all three tools, and updater
+117. **A tool is missing or has the wrong version after the update.** The Hub and all four tools must exist and report A's 0.4.0 version
+     (`old.after.hub.version`, `.regedit.version`, `.gpedit.version`, `.services.version`, `.secpol.version`); the manifest must name the Hub, all four tools, and updater
      (`old.after.manifest`). A missing file is a product defect.
-118. **Gpedit or Services does not start.** Each test starts the exe from the install folder with the scoped data root and requires its
-     process to stay alive and a window titled "Local Group Policy Editor" or "Services" within 20 s (`old.after.gpedit.starts`,
-     `old.after.services.starts`). Each process is tracked, and
+118. **A tool does not start.** The test starts Gpedit, Services, and Secpol from the install folder with the scoped data root and requires
+     each process to stay alive with a window titled "Local Group Policy Editor", "Services", or "Local Security Policy" within 20 s
+     (`old.after.gpedit.starts`, `.services.starts`, `.secpol.starts`). Each process is tracked, and
      `InstallerRun.Dispose` stops it by pid and image path before the folder is deleted (34, 35).
-119. **The relaunched Hub does not list every tool.** The Hub the installer started must show `ToolRow_regedit`, `ToolRow_gpedit`, and
-     `ToolRow_services`, all "Installed" (`old.after.hub.rows`).
-120. **User data is lost or rewritten.** The seeded file of 115 must still exist with the same SHA-256 (`old.after.userData`).
+119. **The relaunched Hub does not list every tool.** The Hub the installer started must show `ToolRow_regedit`, `ToolRow_gpedit`,
+     `ToolRow_services`, and `ToolRow_secpol`, all "Installed" (`old.after.hub.rows`).
+120. **User data is lost or rewritten.** The seeded file of 115 must still exist with the same SHA-256 after rollback, update, and uninstall
+     (`old.rollback.userData`, `.after.userData`, `.uninstall.userData`).
+120a. **Uninstall leaves part of the upgraded product.** After successful 0.4.0 install, uninstall must remove the payload, sandbox
+      registration, and five shortcuts while preserving the seeded user data (`old.uninstall.payload`, `.uninstall.registration`,
+      `.uninstall.shortcuts`, `.uninstall.userData`).
 121. **The case is skipped without notice.** A run where the gate is off writes no checks (11). The script also requires the proof ids
-     `old.a.noGpeditExe`, `old.a.noServicesExe`, `old.a.servicesShortcutAbsent`, `old.after.shortcuts`,
-     `old.after.gpedit.starts`, `old.after.services.starts`, `old.after.services.version`, and `old.after.userData` to be present and passed in the
+     `old.rollback.payloadRestored`, `.rollback.shortcutsRestored`, `.rollback.userData`, `old.installed.version`,
+     `old.after.shortcuts`, `old.after.secpol.starts`, and all `old.uninstall.*` proofs to be present and passed in the
      result; a result without them is a failure, so a filter that dropped the case cannot pass.
 122. **Elevation.** Everything here is the asInvoker E2E setup in the per-user sandbox, run unelevated. No step prompts for UAC, elevates,
      or touches the elevated runner or its task, and the old setup is not part of `--prepare` or of `installer-inputs.json`.
@@ -455,7 +467,7 @@ The press, the redirect, the helper, the staging folders, the relaunch, and the 
      the next run.
 
 124. **Shortcut AppUserModelIDs are empty after an in-app update (fixed).** The checks `old.after.aumid`, `old.installed.aumid` and
-     `update.installed.aumid` failed with all three ids empty after an update from the Hub, while the same read passed after a silent
+     `update.installed.aumid` failed with all shortcut ids empty after an update from the Hub, while the same read passed after a silent
      install, a setup run directly over an older layout, and a setup run over itself. Cause: the installed
      `BwcUpdate.exe --set-aumid` was refused with `PathRejected` (exit 3, "the shortcut is not in the folder the installer writes
      to"), which the installer logs as a non-fatal warning. The helper starts the setup with TEMP and TMP set to its protected copy
@@ -498,31 +510,67 @@ These scenarios run in the unelevated per-user sandbox. UAC, machine writes and 
      four shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
      proof ids.
 
-## Update from the two-tool 0.2.x layout to 0.3.0 (S2)
+## Update from the two-tool 0.2.x layout to 0.4.0 (S2)
 
-The retained 0.1.x scenario remains covered by `Installer_Update_From01xLayoutAddsGpedit` and the `old.*` checks above; it updates
-to B, which is 0.3.1 while the package version is 0.3.0.
+The retained 0.1.x scenario remains covered by `Installer_Update_From01xLayoutAddsAllTools` and the `old.*` checks above; it now
+rolls back and then updates to actual installer A, which is 0.4.0. Ordinary updates still use A to synthetic B, 0.4.1.
 This scenario is a second, distinct installer fixture: it installs a versioned 0.2.99 payload with Hub, Registry Editor, and
-Local Group Policy Editor, while Services and its shortcut are absent. The installer updates that layout to the current 0.3.0
-payload. The fixture and checks are created before changing the distribution code, per AGENTS.md.
+Local Group Policy Editor, while Services, Secpol, and their shortcuts are absent. The installer attempts 0.4.0, proves rollback of
+the full old state, then retries the same actual 0.4.0 payload. The fixture and checks were written before changing the distribution
+code, per AGENTS.md.
 
 129. **The prior layout is not a real pre-Services 0.2.x install.** Build a separate E2E payload at version 0.2.99 with the
      Services exe/dll and its shortcut/AUMID writes omitted; install its Hub, Registry Editor, Local Group Policy Editor, and
      three shortcuts. Before update, assert Services exe and shortcut are absent, the Hub version is 0.2.99, and the Services
      row says `Not installed`. This keeps the existing 0.1.x fixture (`old.a.*`) intact.
-130. **The update drops user settings or installs the wrong version.** Seed a Hub settings file and hash it before update. The
-     test records 0.2.99 as the source layout and 0.3.0 as the target; it checks the Services exe reports 0.3.0, the new manifest
-     lists the Hub, all three tools, and updater, and the settings bytes remain unchanged (`versions.oldTwoToolLayout`,
-     `old02.before.hubVersion`, `old02.after.services.version`, `.manifest`, `.userData`).
-131. **The new shortcut set is incomplete or mapped incorrectly.** After update exactly four shortcuts exist, every target is the
+130. **Rollback loses old state or the retry targets synthetic B.** Capture every file in the original manifest, all three shortcut bytes,
+     the old uninstall version, and a seeded settings hash. Inject the failure after the registration write; require exact payload and
+     shortcut restoration, the original DisplayVersion, no `.new` or `.old`, and unchanged settings (`old02.rollback.payloadRestored`,
+     `.rollback.shortcutsRestored`, `.rollback.userData`). Retry installer A and require DisplayVersion 0.4.0.
+131. **The new shortcut set is incomplete or mapped incorrectly.** After update exactly five shortcuts exist, every target is the
      corresponding executable in the install directory, each shortcut icon location is that same executable at index 0, and all
-     four AUMIDs match the app identity table (`old02.after.shortcuts`, `.targets`, `.icons`, `.aumid`). Uninstall removes all four.
-132. **A failed late upgrade leaves the newly introduced Services shortcut behind or loses old bytes.** The two-tool fixture
-     injects a failure after registration; rollback must restore the old payload and all three old shortcuts byte for byte, leave
-     no Services shortcut, and allow a successful retry (`old02.rollback.payloadRestored`, `.rollback.shortcutsRestored`).
+     five AUMIDs match the app identity table (`old02.after.shortcuts`, `.targets`, `.icons`, `.aumid`). The Hub and four tools must
+     report 0.4.0, the manifest includes all app executables, and Services/Secpol open independently. Uninstall removes the payload,
+     registration and shortcuts, while preserving settings (`old02.after.*`, `old02.uninstall.*`).
 133. **A shared or stale installer result file is mistaken for this invocation's proof.** Every full test invocation writes an owned result path and
      a random run id; the parent accepts only a result matching its rid, `e2e` flavor, run id, source version, target version, old
-     0.1.x and 0.2.x layout versions, a nonempty set of passing required checks, and a child exit status of zero. A result for another invocation,
+     0.1.x, 0.2.x, and 0.3.0 layout versions, a nonempty set of passing required checks, and a child exit status of zero. A result for another invocation,
      a missing/empty proof list, a failed check, or a nonzero child status fails the invocation. The driver reads only the
      run-owned file; `artifacts/e2e/installer-update.json` records the current run's summary and owned-result path. Proof:
      isolated result-binding self-test plus the normal artifact run.
+
+## Direct historical migrations to 0.4.0 (S3)
+
+Written before changing the installer E2E cases and version metadata, per AGENTS.md. These run unelevated through the E2E
+installer in per-user temporary install, shortcut, registration, and data roots. The historical fixtures are 0.1.99,
+0.2.99, and 0.3.0; each must upgrade to installer A at the package version 0.4.0. Installer B remains the synthetic
+0.4.1 target for the separate ordinary A-to-B update and rollback cases.
+
+134. **A historical fixture is not the intended source layout.** Before attempting the update, require the exact old
+     executable, manifest, and shortcut set for each fixture; require the old Hub and uninstall registration to report
+     its fixture version; and require absent later apps to stay absent. Proof ids retain the `old`, `old02`, and `old03`
+     prefixes.
+135. **A failed 0.4.0 upgrade partly replaces an old payload.** For each historical source, inject failure after the
+     new DisplayVersion registration write. Require a nonzero setup exit, the original Hub file version and uninstall
+     version, byte-identical hashes for every file listed in the original installed-files manifest, the exact original
+     shortcut set with every `.lnk` byte unchanged, no new Secpol shortcut for sources that lacked it, and no `.new` or
+     `.old` staging folders. Record these as `<case>.rollback.payloadRestored` and
+     `<case>.rollback.shortcutsRestored`.
+136. **Rollback loses user data or an unknown registration value.** Seed per-case user data and record its SHA-256 before
+     the failing attempt. Require its bytes to remain unchanged after rollback (`<case>.rollback.userData`). Keep the
+     unrecognized registration marker check in the separate late-registration A-to-B case proves that shell-state rollback
+     preserves it.
+137. **The retry targets the synthetic B instead of actual 0.4.0 A.** Retry each historical fixture with installer A,
+     requiring the Hub and uninstall version to become 0.4.0. The `<case>.after` proofs also require the current manifest,
+     all five shortcuts with the correct targets, icons, and AUMIDs, installed Hub rows, 0.4.0 versions of all tools, and
+     the seeded user-data hash.
+138. **Secpol is present in the manifest but cannot start on its own.** After each successful historical upgrade, start
+     `BwcSecpol.exe` directly from the installed folder and require a live process with the `Local Security Policy`
+     window. Track and stop that process by PID and image path before cleanup (`<case>.after.secpol.starts`).
+139. **Uninstall leaves the upgraded product behind or deletes user data.** Uninstall each 0.4.0 target and require its
+     product payload, five shortcuts, and uninstall registration to be gone, with the run's data root still byte-identical
+     (`<case>.uninstall`).
+140. **The historical scenarios silently stop proving direct 0.4.0 migration.** The driver requires passing result ids
+     for rollback, retry version, Secpol start, and uninstall for each of `old`, `old02`, and `old03`; it also binds the
+     result's package target version to 0.4.0. A passing ordinary A-to-synthetic-B case cannot substitute for any one of
+     these historical proofs.

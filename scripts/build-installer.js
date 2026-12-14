@@ -473,9 +473,9 @@ function printSigningPlan({ signing, publishDir, publishPresent, names }) {
 
 /**
  * Files the installer cannot work without. BwcUpdate.exe is the one the installer runs for the close
- * step, so a publish without it cannot produce a working upgrade.
+ * step; bwc.ico is read by the Hub for its Secpol row.
  */
-export const REQUIRED_PUBLISH_FILES = Object.freeze(BWC_ROOT_APPS.map((name) => `${name}.exe`));
+export const REQUIRED_PUBLISH_FILES = Object.freeze([...BWC_ROOT_APPS.map((name) => `${name}.exe`), "bwc.ico"]);
 
 /**
  * BwcRollback must remove the payload folders that the move-in created (installer.md M60) and must end a first install

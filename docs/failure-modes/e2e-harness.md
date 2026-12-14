@@ -726,6 +726,96 @@ runner before any test starts (`docs/elevated-runner.md`); each test checks the 
 | A template or policy file or registry key is left changed after a crash in the test body | The template, policy, and 4-key `BWC-Oracle` backups are in memory, so a hard process crash leaves the files or `BWC-Oracle` keys changed. `GpoGuard` fails the run at assembly cleanup (`gpo.real-unchanged`) for the policy files; the four fixture template names are fixed (BwcOracle.admx, BwcOracleBase.admx and their en-US ADML) and can be removed by hand. A normal failure, including an assertion or a timeout, still runs the `finally` restore and records the cleanup checks. |
 | A test writes a policy file, a template file, or a registry key that is not the fixture | `scripts/check-policy-writer.js` and `scripts/check-registry-writer.js` allow only `GpeditInteropSupport.cs`, with the reason that it writes only the five policy files, the four fixture templates, and the four fixed `BWC-Oracle` registry keys through `AssertAllowed`. Every other file write or registry write in the test project still fails the guard. |
 
+## 50. A click on an open menu item is lost while the popup settles
+
+`Font_FaceStyleAndSizePersistAcrossRestart` failed once in a full E2E flavor run of 638 tests: after the restart the
+Font dialog was never found (`font.persist.restored` read `(no dialog)`). The screenshot showed the View menu still
+open with the Font item on screen. The first session of the same test opened the dialog without trouble. The helper
+saw the item, sent one mouse click, and waited the whole 10 seconds with no second try. The click landed while the
+popup was still settling and the menu did not take it. The product was correct; the harness had one chance.
+
+| Failure | Guard |
+| --- | --- |
+| The one click on `MenuCommand_699` is lost, the menu stays open, and no dialog appears | `FontPersistenceTests.OpenFontDialog` waits 3 seconds for the owned `#32770` "Font" window after each activation and tries again, three attempts in all. The first two attempts click with the mouse, which is the documented way the test opens the item. The third attempt presses the F mnemonic inside the open View popup. Before each retry the helper reads the screen again: a menu item still on screen is activated again, and a menu that closed is reopened with Alt+V and the helper waits for the item. |
+| A retry hides a real product failure, or the check reports the dialog as shown when it is not | The helper returns true only when `WaitForOwnedWindow` returned a real window handle. A dialog that never appears after the three attempts is a failed `font.persist.open` or `font.persist.restored` check. The attempt count is returned and written into the notes of both checks (`attempts=1` is the normal run), so a retry is visible in the artifact and a test that always needs three tries can be seen. The face, style and size comparisons of `font.persist.restored` are unchanged. |
+| The retry opens a second Font dialog, because the first click was slow and not lost | Each retry first looks for the Font window for half a second, and a window found there is the one used. The menu item is activated again only when no Font window exists. The three attempts keep the worst case near the former wait: 3 seconds each, with the 10 second dialog timeout kept for the last attempt. |
+
+## 51. The file name list is open and the accept click lands on its dropdown button
+
+`HiveMountTests.Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu` failed in an elevated run at
+`hives.elevated.load.file`. The path was typed and read back correctly, the driver reported the accept button as
+`id='DropDown' name='Close'` clicked, and the Open dialog was still there. The screenshot showed the File name
+autocomplete history list open under the box, with the real Open and Cancel buttons visible at the bottom right.
+Typing a full path opens that list, and the history grows with every earlier run. The File name ComboBox has its own
+dropdown button that is named "Open" while the list is closed and "Close" while it is open, so the name match for
+"Open" could pick it. That click only toggled the list. The product was correct; the driver clicked the wrong button.
+
+| Failure | Guard |
+| --- | --- |
+| A ComboBox dropdown button named "Open" or "Close" is chosen as the accept button | `SystemFileDialogDriver.FindAcceptButton` never returns a button whose AutomationId is `DropDown` or that sits below a ComboBox. Each skipped candidate is kept with its id, name and reason, and `TryAccept` writes the list into its notes. |
+| The real accept button is missed. The Open button is a split button (control type SplitButton, AutomationId `1`), and an open list can also hide it for a moment | Before the accept click, `TryAccept` finds the File name ComboBox and collapses its list through the ExpandCollapse pattern, then waits briefly until it reads collapsed. It never sends Escape, because Escape with no list open cancels the whole dialog. The button with id `1` is looked for again for up to 1.5 seconds. The search covers both Button and SplitButton controls. The name match runs only after that, and with the ComboBox exclusion. |
+| The accept click is reported as done, but the dialog did not close | After the click `TryAccept` waits for the dialog window to go away. If it is still open and the list is open again, the click only dismissed the list: the list is collapsed and the accept step runs once more. The notes end with `closed=True` or `closed=False`, so a click that only toggled something can be seen in the artifact. The return value still means the click was sent, so a caller that expects a follow-up prompt on the same dialog is not changed. |
+| A later reader cannot tell which button was pressed | The notes name the chosen button by id, name and control type, say whether the list was open and collapsed first (`listCollapsed`), and list the skipped candidates. |
+
+## 52. Find cursor restart exit evidence
+
+`FindTests.Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` failed once in full x64 gate 1
+attempt 1 at `find.cursor.restart-next`. The relaunched Registry Editor lost its window before the
+tree restore and exited about 15 seconds after it started. No crash event or dump was recorded and
+the cause is not known. The test's `finally` deleted its data root, so the product log was gone and
+the failed check did not report the process exit code. The diagnostics below are scoped to this test
+and do not change its checks, waits, retries or cleanup.
+
+| Failure | Guard |
+| --- | --- |
+| A check fails after the process exited or while it is still running, and the failure text does not say which | The test records through one local helper. On a failed check it reads `AppSession.ProcessId` and `AppSession.ExitCodeIfExited` before `Close` or `Dispose` and appends `phase=<phase>, pid=<pid>, exit=<state>` to the check notes. The state is `running`, the exit code as `0xXXXXXXXX` including `0x00000000`, or `unknown (<exception>)` when the process state cannot be read. The same text is a `find.cursor.diagnostic` note, so it survives even when the test never reaches its final assertion. |
+| A failure or exception bypasses the normal `Record` calls | Each session block catches exceptions while its `AppSession` is still undisposed, samples the process state and rethrows the original exception. A `find.cursor.exception` note holds only the exception type, phase and process state; the exception message is never copied. The `finally` retains the log after the session has closed. The original failure is never caught as a pass or replaced. |
+| `DeleteDataRoot` removes the only product log before anyone can read it | Before the data root is deleted, the helper retains one most recent nonempty regular product log named `log-yyyyMMdd[.part].txt` at or under 5 MiB. It rejects a reparse point on the file or on the `dataRoot`, `regedit` or `logs` directory, and copies in bounded chunks into `artifacts/e2e/find-cursor-logs/<runId>/<guid>-<phase>/`. Unrelated log-shaped files are never copied. The cursor test calls it only after a failure. A `find.cursor.log-retained` note names the file relative to the repository root, or states why the log is unavailable. Log contents are never written to the result. |
+| A retained log folder from an earlier attempt is overwritten | The destination is a new GUID folder with `FileMode.CreateNew`; there is no suffix loop and no existing file is replaced. |
+| An ordinary passing run leaves failure logs behind | The cursor test retains only after a check failed or an exception was caught. A successful `Find_RestoresOnlyCursorIdentityAfterMatchingLargeData` run records no `find.cursor.log-retained` note and copies nothing. |
+| A diagnostic read or copy throws and hides the original failure | Every sample and copy is in its own try block. A sample that cannot be read becomes `unknown (<exception type>)` and a log that cannot be copied becomes `log unavailable: <exception type>` in the notes. The original check result, the original exception rethrow and the cleanup still run. |
+
+Regression evidence: `FindTests.Find_CursorDiagnosticsReportAnExitedProcessAndRetainStartupLog` is
+a real GUI `Find`/`E2EOnly` test. It starts one Registry Editor through `AppSession` with a fresh
+data root and the sandbox root, closes it with a normal `AppSession.Close` (no kill), and reads the
+same process helper while the session is still undisposed. It checks that the formatted state has
+the true PID and `exit=0x00000000`, not only that `ExitCodeIfExited` is zero. It then adds a decoy
+`log-unrelated.txt` sentinel beside the real log, retains through the same helper, deletes the
+original data root, and streams the retained file. It checks that the product log survived cleanup,
+is the only retained file, has the startup line, and contains neither the decoy nor the settings
+sentinel. All of its checks pass in a normal run and it records no failed check on purpose.
+
+## 53. Secpol modal dialogs left open at session close
+
+Both 0.4.0 full x64 gates on `8a6b7a3` show 9 `BwcSecpol.exe` sessions that needed a kill after the
+10 second `AppSession.Close` wait. Targeted run `20261214T094301Z-048e9855` reproduced 3 kills:
+session ids 2 and 3 in `SecpolAdvancedAudit_SaveReopenAndClearOneOverride` after
+Apply, and id 8 in `SecpolFirewall_ReadbackFailureReportsCommittedPartialWrite`. The other six are the
+same pattern in `SecpolGlobalObjectAccess_UsesDetachedPickerAndCommitsOnlySelectedSddl` (3),
+`SecpolFirewall_PortRuleWizardCreatesOnFinishAndCancelDoesNotWrite` (1), and
+`SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters` (2).
+
+The tests finished while a known modal dialog was still open. `AppSession.Close` sends a close to the
+main window, which the modal owner has disabled, so the wait expires and the session is killed. The
+applied cases had committed their writes. The Firewall readback test injects a post-write readback
+failure, so its readback did not succeed; the committed partial write was visible. The first Global
+Object Access session only inspected the detached picker. The test, not the product, left the modal
+open.
+
+Properties sheets and the invalid-port wizard page are dismissed explicitly with Cancel. A successful
+Finish is different: `FirewallRuleWizard.cs` lines 280-282 set the created status, wait 750 ms and call
+`Accept`, so the test waits for the common wizard marker to disappear and sends no Cancel.
+
+| Failure | Guard |
+| --- | --- |
+| A properties sheet or invalid wizard page is left open, so session close kills the process | After the original checks, the test clicks the dialog's Cancel and waits for the same marker to disappear with `WaitForDialogGone`. The check passes only when the click succeeded, the marker is gone and the fixture hash is unchanged. |
+| A successful Finish leaves the wizard in its post-status busy window when the session closes | No Cancel is sent. The test waits for the common `SecpolFirewallWizardCancel` marker to disappear and checks that the fixture hash is unchanged. |
+| A dismissal check passes without a real close, or Cancel changes fixture bytes | Explicit Cancel requires clicked, dismissed and unchanged. The auto-close path requires the common marker gone and the hash unchanged. |
+| A retry, fixed sleep or general teardown change hides the open dialog | Explicit Cancel makes one click and one WaitForDialogGone. Auto-close makes one WaitForDialogGone. No retry or sleep is added, and `AppSession` teardown is not changed. |
+
+The original check ids, pass expressions and timeouts are unchanged. Each dismissal adds its own
+check id and failure detail.
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run

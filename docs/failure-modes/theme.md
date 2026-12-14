@@ -221,6 +221,43 @@ Native `MessageBoxW` windows (`CrashHandler`, `RegeditPolicy`, and `RegistryPerm
 created by the system, not by a BWC window class, so they are outside this helper. Their captions
 stay as the system draws them.
 
+### The caption case selects the outer Find window for the message box
+
+`AppSession.Dispose` posts a close to the Registry Editor main window and waits 10 s before it
+kills the process. The Find dialog disables the main window while it is open, so a case that ends
+with Find open spends the wait in the forced teardown. Both archived d31c2ac x64 gates show it:
+session 36 (dark) and session 39 (light) close at 10072.7 to 10080.2 ms with killed=true in both
+gates. Session 42 (high contrast) also closes at 10081.4 ms with killed=true in gate 1, while the
+same session closes in 103 ms in gate 2. Those artifacts do not record which window each caption
+check used, so the cause of those kills is not established here.
+
+The confirmed window-selection failure is retry run `20261214T141449Z-109a6672`, which failed all
+three caption cases at `theme.caption.message.foreground`. The check target was the outer Find
+HWND, and the actual foreground HWND was the nested message window. The screenshot is 616 by 296
+and shows the outer Find window with the smaller active message inside it. `FindWindowWithId`
+searched the UIA descendants of every top-level window, and UIA reports an owned popup under its
+parent, so the `DialogMessage` search selected Find. `RecordCaption` then read the Find caption for
+the message, and `ForegroundGuard.Ensure` targeted Find while the message held the foreground.
+
+Guard: `WaitForWindowWithId` and `FindWindowWithId` take an expected owner and require
+`Win32.HasOwner(hwnd, owner)` before any UIA lookup, in addition to the existing process id,
+visibility, and main-window exclusion. The Find search names the main window. The message search
+names the Find HWND, which is the owner passed by `FindDialog.ShowMessageAsync` to
+`box.ShowAsync(WindowNative.GetWindowHandle(this))`. A message that is not found records a failed
+`regedit.message.open` and returns before any key is sent.
+
+Guard: every keyboard batch goes to a window that `ForegroundGuard.Ensure` has confirmed, and its
+result is checked before any key is sent. The test waits for the original message HWND to be gone,
+then waits for the original Find HWND to be live, visible, owned by the main window, and holding
+keyboard focus in `FindText`. It checks the foreground again and only then sends Escape. After
+Escape it waits for the original Find HWND to be gone and for the live main window to be enabled.
+The caption attribute and picture checks are unchanged and still run for the main window, Find, and
+the message box. Each step is a case-specific check: `regedit.main.foreground`,
+`regedit.find.foreground`, `regedit.message.foreground`, `regedit.message.closed`,
+`regedit.find.restored`, `regedit.find.escapeForeground`, `regedit.find.closed`, and
+`regedit.main.enabled`. No fixed sleep or topmost flag is added, no click is used, and the existing
+timeouts are unchanged.
+
 ## Overrides and environment variables
 
 ### The E2E override is compiled out of ship builds

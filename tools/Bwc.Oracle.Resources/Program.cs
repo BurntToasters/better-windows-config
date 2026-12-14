@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
 using Bwc.Oracle.Resources.Managed;
 using Bwc.Oracle.Resources.Model;
 using Bwc.Oracle.Resources.Msc;
 using Bwc.Oracle.Resources.Native;
 using Bwc.Oracle.Resources.Output;
+using Bwc.Oracle.Resources.Secpol;
 
 namespace Bwc.Oracle.Resources;
 
@@ -17,16 +19,32 @@ namespace Bwc.Oracle.Resources;
 ///   docs/failure-modes/oracle-gpedit-static.md).
 ///   --tool services: filemgmt.dll, the MMC modules and their en-US MUI, ServDeps.dll and its en-US MUI, and services.msc into
 ///   docs/parity/oracle/services (see docs/failure-modes/oracle-services.md).
+///   --tool secpol: secpol.msc, required and optional security-policy snap-in modules, available en-US MUI, and MMC modules into
+///   artifacts/oracle/secpol/resources. Missing optional snap-ins and MUI files are listed in secpol-inputs.json; static
+///   Windows Firewall connection-security wizard strings are recorded in secpol-firewall-wizard-resources.json.
 internal static class Program
 {
     private const string DefaultOutRelative = "docs/parity/oracle";
     private const string GpeditOutRelative = "docs/parity/oracle/gpedit";
     private const string ServicesOutRelative = "docs/parity/oracle/services";
+    private const string SecpolOutRelative = "artifacts/oracle/secpol/resources";
     private const string JsonFileName = "regedit-resources.json";
     private const string MarkdownFileName = "regedit-resources.md";
 
     private static readonly string[] GpeditModules = ["gpedit.dll", "admtmpl.dll", "mmc.exe", "mmcndmgr.dll", "mmcbase.dll"];
     private static readonly string[] ServicesModules = ["filemgmt.dll", "mmc.exe", "mmcndmgr.dll", "mmcbase.dll"];
+    private static readonly (string Name, bool Required)[] SecpolModules =
+    [
+        ("mmc.exe", true),
+        ("mmcndmgr.dll", true),
+        ("mmcbase.dll", true),
+        ("wsecedit.dll", true),
+        ("auditpolmsg.dll", false),
+        ("AuthFWGP.dll", false),
+        ("certmgr.dll", false),
+        ("SrpUxNativeSnapIn.dll", false),
+        ("ipsecsnp.dll", false),
+    ];
     private const string EditorAssembly = "Microsoft.GroupPolicy.AdmTmplEditor";
     private const string EditorSatellite = "Microsoft.GroupPolicy.AdmTmplEditor.Resources";
 
@@ -59,9 +77,9 @@ internal static class Program
                 }
             }
 
-            if (tool is not ("regedit" or "gpedit" or "services"))
+            if (tool is not ("regedit" or "gpedit" or "services" or "secpol"))
             {
-                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit, services)");
+                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit, services, secpol)");
                 PrintUsage();
                 return 2;
             }
@@ -71,6 +89,7 @@ internal static class Program
             {
                 "gpedit" => GpeditOutRelative,
                 "services" => ServicesOutRelative,
+                "secpol" => SecpolOutRelative,
                 _ => DefaultOutRelative,
             };
             string outDir = Path.GetFullPath(Path.Combine(repoRoot, outArg ?? defaultOut));
@@ -78,6 +97,7 @@ internal static class Program
             {
                 "gpedit" => RunGpedit(outDir),
                 "services" => RunServices(outDir),
+                "secpol" => RunSecpol(outDir),
                 _ => RunRegedit(outDir),
             };
         }
@@ -286,6 +306,87 @@ internal static class Program
         return 0;
     }
 
+    private static int RunSecpol(string outDir)
+    {
+        string systemDir = Environment.SystemDirectory;
+        var specs = new List<(string Module, string Path, bool Required, string Kind)>();
+        foreach ((string name, bool required) in SecpolModules)
+        {
+            specs.Add((name, Path.Combine(systemDir, name), required, "module"));
+            specs.Add((name + ".mui", Path.Combine(systemDir, "en-US", name + ".mui"), false, "mui"));
+        }
+        string mscPath = Path.Combine(systemDir, "secpol.msc");
+        specs.Add(("secpol.msc", mscPath, true, "console"));
+
+        List<string> missingRequired = specs
+            .Where(source => source.Required && !File.Exists(source.Path))
+            .Select(source => $"required {source.Kind} not found: {source.Path}")
+            .ToList();
+        if (missingRequired.Count > 0)
+        {
+            throw new FileNotFoundException("Secpol static oracle inputs are missing:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", missingRequired));
+        }
+
+        var golden = new GoldenFile();
+        foreach (var source in specs.Where(source => (source.Kind is "module" or "mui") && File.Exists(source.Path)))
+        {
+            AddModule(golden, source.Module, source.Path);
+        }
+
+        var msc = ConsoleFileParser.Parse(mscPath);
+        IndexFile index = ResourceIndex.Build(golden, "secpol");
+        string indexText = ResourceIndex.Serialize(index);
+        JsonObject firewallWizardResources = SecpolFirewallWizardResources.Collect(systemDir);
+        var inputs = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["tool"] = "secpol-resource-inputs",
+            ["sources"] = new JsonArray(specs.Select(source => (JsonNode?)new JsonObject
+            {
+                ["module"] = source.Module,
+                ["path"] = source.Path,
+                ["kind"] = source.Kind,
+                ["required"] = source.Required,
+                ["present"] = File.Exists(source.Path),
+            }).ToArray()),
+        };
+
+        Directory.CreateDirectory(outDir);
+        string[] written =
+        [
+            Path.Combine(outDir, "secpol-resources.json"),
+            Path.Combine(outDir, "secpol-resources.md"),
+            Path.Combine(outDir, "secpol-msc.json"),
+            Path.Combine(outDir, "secpol-resource-index.json"),
+            Path.Combine(outDir, "secpol-inputs.json"),
+            Path.Combine(outDir, "secpol-firewall-wizard-resources.json"),
+        ];
+        WriteAtomic(written[0], GoldenJson.Serialize(golden));
+        WriteAtomic(
+            written[1],
+            GoldenMarkdown.Render(
+                golden,
+                title: "Classic Local Security Policy resource oracle",
+                source: "secpol.msc, required and available security-policy snap-in modules, available `en-US` MUI files, and common MMC modules",
+                regenerate: "npm run oracle -- --tool secpol --only resources"));
+        WriteAtomic(written[2], GoldenJson.Serialize(msc));
+        WriteAtomic(written[3], indexText);
+        WriteAtomic(written[4], inputs.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+        WriteAtomic(written[5], firewallWizardResources.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+
+        foreach (string path in written)
+        {
+            Console.WriteLine($"wrote {path}");
+        }
+        Console.WriteLine($"Windows Firewall wizard resources: {firewallWizardResources["availability"]}");
+        PrintModuleSummary(golden);
+        foreach (var source in specs.Where(source => !source.Required && !File.Exists(source.Path)))
+        {
+            Console.WriteLine($"optional missing: {source.Module} ({source.Kind}) at {source.Path}");
+        }
+        return 0;
+    }
+
     /// The Editor form is the reason the extractor exists, so its absence or failure fails the run.
     private static void CheckForms(FormsFile forms)
     {
@@ -413,8 +514,8 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit|services] [--out <dir>]");
-        Console.Error.WriteLine("  --tool <name>  regedit (default), gpedit, or services");
-        Console.Error.WriteLine($"  --out <dir>    output folder, relative to the repository root (default: {DefaultOutRelative}, {GpeditOutRelative} for gpedit, or {ServicesOutRelative} for services)");
+        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit|services|secpol] [--out <dir>]");
+        Console.Error.WriteLine("  --tool <name>  regedit (default), gpedit, services, or secpol");
+        Console.Error.WriteLine($"  --out <dir>    output folder, relative to the repository root (default: {DefaultOutRelative}, {GpeditOutRelative} for gpedit, {ServicesOutRelative} for services, or {SecpolOutRelative} for secpol)");
     }
 }

@@ -77,8 +77,8 @@ export const NATIVE_AOT_EXPORT = "DotNetRuntimeDebugHeader";
 // ReadyToRun images. Native apphosts do not contain it.
 const METADATA_SIGNATURE = Buffer.from("BSJB", "ascii");
 // Exe heads and the source manifest each one is built from. Bwc.Hub and Bwc.Update, like
-// Bwc.Regedit.App and Bwc.Gpedit.App, pick app.e2e.manifest through a BwcFlavor condition in their csproj.
-// The report lists the Registry Editor, the Local Group Policy Editor, the Hub, then BwcUpdate; that order is kept.
+// the tool apps, pick app.e2e.manifest through a BwcFlavor condition in their csproj.
+// The report follows the tool catalog, then the Hub and BwcUpdate.
 const EXE_HEADS = [...TOOLS.filter((tool) => tool.id !== "hub"), toolById("hub"), BWC_UPDATE].map((tool) => ({
   name: tool.exe,
   sourceManifest: tool.sourceManifest,

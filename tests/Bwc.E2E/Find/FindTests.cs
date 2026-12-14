@@ -8,6 +8,7 @@ using FlaUI.Core.WindowsAPI;
 using FlaUI.UIA3;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -454,50 +455,84 @@ public sealed class FindTests
             [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
             ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
         };
+        string phase = "first-launch";
+        string? failurePhase = null;
+
+        void RecordCursor(AppSession? session, string id, bool pass, string notes)
+        {
+            if (!pass)
+            {
+                failurePhase ??= phase;
+                string state = DescribeProcess(session);
+                E2EResults.Note("find.cursor.diagnostic", $"{id}; phase={phase}; {state}");
+                notes = $"{notes} phase={phase}, {state}.";
+            }
+
+            _ = E2EResults.Record(id, pass, notes);
+        }
+
+        void NoteException(AppSession? session, Exception exception)
+        {
+            failurePhase ??= phase;
+            E2EResults.Note(
+                "find.cursor.exception",
+                $"{exception.GetType().Name}; phase={phase}; {DescribeProcess(session)}");
+        }
 
         try
         {
             using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
             using (var driver = new FindDialogDriver(session))
             {
-                bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
-                bool legacyOpened = navigated && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
-                bool legacyRestored = legacyOpened &&
-                    string.Equals(driver.TextOf("FindText"), "LegacyDraft", StringComparison.Ordinal) &&
-                    !driver.IsChecked("FindKeys") &&
-                    driver.IsChecked("FindValues") &&
-                    driver.IsChecked("FindData") &&
-                    !driver.IsChecked("FindSubtree");
-                bool legacyClosed = legacyOpened && driver.SendFindKey(VirtualKeyShort.ESCAPE) && driver.WaitForFindClosed();
-                Record(
-                    "find.cursor.legacy-settings",
-                    legacyRestored && legacyClosed,
-                    $"old settings draft and flags restored={legacyRestored}, dialog closed={legacyClosed}.");
+                try
+                {
+                    bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+                    bool legacyOpened = navigated && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
+                    bool legacyRestored = legacyOpened &&
+                        string.Equals(driver.TextOf("FindText"), "LegacyDraft", StringComparison.Ordinal) &&
+                        !driver.IsChecked("FindKeys") &&
+                        driver.IsChecked("FindValues") &&
+                        driver.IsChecked("FindData") &&
+                        !driver.IsChecked("FindSubtree");
+                    bool legacyClosed = legacyOpened && driver.SendFindKey(VirtualKeyShort.ESCAPE) && driver.WaitForFindClosed();
+                    RecordCursor(
+                        session,
+                        "find.cursor.legacy-settings",
+                        legacyRestored && legacyClosed,
+                        $"old settings draft and flags restored={legacyRestored}, dialog closed={legacyClosed}.");
 
-                bool opened = legacyClosed && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
-                bool prepared = opened &&
-                    driver.SetChecked("FindKeys", false) &&
-                    driver.SetChecked("FindValues", false) &&
-                    driver.SetChecked("FindData", true) &&
-                    driver.SetChecked("FindSubtree", false) &&
-                    driver.TypeFindText(query);
-                bool clicked = prepared && driver.Click("DialogPrimary");
-                bool findClosed = clicked && driver.WaitForFindClosed();
-                bool progressOpened = findClosed && driver.WaitForProgressOpen();
-                bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
-                AutomationElement? largeRow = ControlTestSupport.FindRowByName(
-                    session,
-                    ControlTestSupport.ListControl,
-                    ControlType.DataItem,
-                    "AlphaLargeData");
-                bool firstHit = progressClosed && largeRow is not null && ControlTestSupport.IsSelected(largeRow);
-                Record(
-                    "find.cursor.large-hit",
-                    prepared && firstHit,
-                    $"prepared={prepared}, progress={progressOpened}/{progressClosed}, large data value selected={firstHit}.");
-                session.Close();
+                    bool opened = legacyClosed && SendAccelerator(session, "CONTROL+KEY_F") && driver.WaitForFindOpen();
+                    bool prepared = opened &&
+                        driver.SetChecked("FindKeys", false) &&
+                        driver.SetChecked("FindValues", false) &&
+                        driver.SetChecked("FindData", true) &&
+                        driver.SetChecked("FindSubtree", false) &&
+                        driver.TypeFindText(query);
+                    bool clicked = prepared && driver.Click("DialogPrimary");
+                    bool findClosed = clicked && driver.WaitForFindClosed();
+                    bool progressOpened = findClosed && driver.WaitForProgressOpen();
+                    bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
+                    AutomationElement? largeRow = ControlTestSupport.FindRowByName(
+                        session,
+                        ControlTestSupport.ListControl,
+                        ControlType.DataItem,
+                        "AlphaLargeData");
+                    bool firstHit = progressClosed && largeRow is not null && ControlTestSupport.IsSelected(largeRow);
+                    RecordCursor(
+                        session,
+                        "find.cursor.large-hit",
+                        prepared && firstHit,
+                        $"prepared={prepared}, progress={progressOpened}/{progressClosed}, large data value selected={firstHit}.");
+                    session.Close();
+                }
+                catch (Exception ex)
+                {
+                    NoteException(session, ex);
+                    throw;
+                }
             }
 
+            phase = "settings-minimal";
             string settings = File.Exists(settingsPath) ? File.ReadAllText(settingsPath) : string.Empty;
             bool retainedIdentity = settings.Contains("AlphaLargeData", StringComparison.Ordinal) &&
                 settings.Contains("FindLastHitKind", StringComparison.Ordinal);
@@ -507,47 +542,195 @@ public sealed class FindTests
                 !settings.Contains("LEGACY-EXTRA-MATCHED-TEXT", StringComparison.Ordinal);
             long settingsLength = File.Exists(settingsPath) ? new FileInfo(settingsPath).Length : -1;
             bool settingsBounded = settingsLength is >= 0 and < 32 * 1024;
-            Record(
+            RecordCursor(
+                null,
                 "find.cursor.settings-minimal",
                 retainedIdentity && omittedMatchedData && settingsBounded,
                 $"key/value identity retained={retainedIdentity}, matched data omitted={omittedMatchedData}, settings bytes={settingsLength}.");
 
+            phase = "restart";
             using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
             using (var driver = new FindDialogDriver(session))
             {
-                bool restoredKey = ControlTestSupport.WaitForTreeSelection(
-                    session, config.RunId, TimeSpan.FromSeconds(15));
-                bool restoredRows = restoredKey && ControlTestSupport.WaitUntil(
-                    () =>
-                    {
-                        string[] names = ControlTestSupport.ListRowNames(session);
-                        return names.Contains("AlphaLargeData", StringComparer.Ordinal) &&
-                            names.Contains("ZuluNextData", StringComparer.Ordinal);
-                    },
-                    TimeSpan.FromSeconds(15));
-                bool nextSent = restoredRows && SendAccelerator(session, "F3");
-                bool progressOpened = nextSent && driver.WaitForProgressOpen();
-                bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
-                AutomationElement? nextRow = ControlTestSupport.FindRowByName(
-                    session,
-                    ControlTestSupport.ListControl,
-                    ControlType.DataItem,
-                    "ZuluNextData");
-                bool nextHit = progressClosed && nextRow is not null && ControlTestSupport.IsSelected(nextRow);
-                Record(
-                    "find.cursor.restart-next",
-                    nextSent && progressOpened && progressClosed && nextHit && !driver.FindOpen,
-                    $"restored key/rows={restoredKey}/{restoredRows}, F3 sent={nextSent}, progress={progressOpened}/{progressClosed}, next value selected={nextHit}, Find reopened={driver.FindOpen}.");
-                session.Close();
+                try
+                {
+                    bool restoredKey = ControlTestSupport.WaitForTreeSelection(
+                        session, config.RunId, TimeSpan.FromSeconds(15));
+                    bool restoredRows = restoredKey && ControlTestSupport.WaitUntil(
+                        () =>
+                        {
+                            string[] names = ControlTestSupport.ListRowNames(session);
+                            return names.Contains("AlphaLargeData", StringComparer.Ordinal) &&
+                                names.Contains("ZuluNextData", StringComparer.Ordinal);
+                        },
+                        TimeSpan.FromSeconds(15));
+                    bool nextSent = restoredRows && SendAccelerator(session, "F3");
+                    bool progressOpened = nextSent && driver.WaitForProgressOpen();
+                    bool progressClosed = progressOpened && driver.WaitForProgressClosed(TimeSpan.FromSeconds(15));
+                    AutomationElement? nextRow = ControlTestSupport.FindRowByName(
+                        session,
+                        ControlTestSupport.ListControl,
+                        ControlType.DataItem,
+                        "ZuluNextData");
+                    bool nextHit = progressClosed && nextRow is not null && ControlTestSupport.IsSelected(nextRow);
+                    RecordCursor(
+                        session,
+                        "find.cursor.restart-next",
+                        nextSent && progressOpened && progressClosed && nextHit && !driver.FindOpen,
+                        $"restored key/rows={restoredKey}/{restoredRows}, F3 sent={nextSent}, progress={progressOpened}/{progressClosed}, next value selected={nextHit}, Find reopened={driver.FindOpen}.");
+                    session.Close();
+                }
+                catch (Exception ex)
+                {
+                    NoteException(session, ex);
+                    throw;
+                }
             }
 
+            phase = "final-checks";
             FailIfNeeded();
+        }
+        catch (Exception ex)
+        {
+            if (failurePhase is null)
+            {
+                NoteException(null, ex);
+            }
+
+            throw;
+        }
+        finally
+        {
+            if (failurePhase is not null)
+            {
+                (_, string note) = RetainFindLog(config, dataRoot, failurePhase);
+                E2EResults.Note("find.cursor.log-retained", note);
+            }
+
+            ControlTestSupport.CleanupRegistry(config);
+            DeleteDataRoot(dataRoot);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Find")]
+    [TestCategory("E2EOnly")]
+    public void Find_CursorDiagnosticsReportAnExitedProcessAndRetainStartupLog()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        sandbox.Cleanup();
+        using (sandbox.CreateSubKey(string.Empty))
+        {
+        }
+
+        string dataRoot = CreateFreshDataRoot(config, "find-cursor-diagnostics");
+        const string settingsSentinel = "SETTINGS-LEAK-SENTINEL";
+        const string decoySentinel = "DECOY-LOG-SENTINEL";
+        string settingsPath = Path.Combine(dataRoot, "regedit", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        File.WriteAllText(settingsPath, "{\"FindText\":\"" + settingsSentinel + "\"}");
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+            ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+        };
+
+        try
+        {
+            using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
+            {
+                try
+                {
+                    bool opened = session.MainHwnd != 0 && session.IsEnabled;
+                    Record(
+                        "find.cursor.diagnostics.open",
+                        opened,
+                        $"Registry Editor window opened={opened}.");
+                    if (!opened)
+                    {
+                        FailIfNeeded();
+                        return;
+                    }
+
+                    // A normal Close is the only way this test ends the process. It never calls Kill.
+                    session.Close();
+                    int? exitCode = session.ExitCodeIfExited;
+                    string state = DescribeProcess(session);
+                    string pid = session.ProcessId.ToString(CultureInfo.InvariantCulture);
+                    bool truePid = state.Contains($"pid={pid},", StringComparison.Ordinal);
+                    bool zeroExit = state.Contains("exit=0x00000000", StringComparison.Ordinal);
+                    Record(
+                        "find.cursor.diagnostics.exit",
+                        exitCode == 0 && truePid && zeroExit,
+                        $"normal Close exited={exitCode is not null}; {state}.");
+                    if (exitCode != 0 || !truePid || !zeroExit)
+                    {
+                        FailIfNeeded();
+                        return;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    E2EResults.Note(
+                        "find.cursor.exception",
+                        $"{ex.GetType().Name}; phase=closed-process; {DescribeProcess(session)}");
+                    throw;
+                }
+            }
+
+            string logsDir = Path.Combine(dataRoot, "regedit", "logs");
+            Directory.CreateDirectory(logsDir);
+            File.WriteAllText(Path.Combine(logsDir, "log-unrelated.txt"), decoySentinel);
+            (string? retainedFile, string retainedNote) = RetainFindLog(config, dataRoot, "closed-process");
+            E2EResults.Note("find.cursor.log-retained", retainedNote);
+
+            DeleteDataRoot(dataRoot);
+            bool rootDeleted = !Directory.Exists(dataRoot);
+            string? retainedFolder = retainedFile is null ? null : Path.GetDirectoryName(retainedFile);
+            bool fileExists = retainedFile is not null && File.Exists(retainedFile) &&
+                new FileInfo(retainedFile).Length > 0;
+            bool onlyProductFile = retainedFolder is not null &&
+                retainedFile is not null &&
+                IsProductLogName(Path.GetFileName(retainedFile)) &&
+                Directory.GetFiles(retainedFolder, "*", SearchOption.TopDirectoryOnly).Length == 1;
+            bool startupLine = false;
+            bool decoyCopied = false;
+            bool settingsCopied = false;
+            if (retainedFile is not null && File.Exists(retainedFile))
+            {
+                int lineNumber = 0;
+                foreach (string line in File.ReadLines(retainedFile))
+                {
+                    if (lineNumber++ < 20 &&
+                        line.Contains("Registry Editor ", StringComparison.Ordinal) &&
+                        line.Contains(" starting.", StringComparison.Ordinal))
+                    {
+                        startupLine = true;
+                    }
+
+                    decoyCopied |= line.Contains(decoySentinel, StringComparison.Ordinal);
+                    settingsCopied |= line.Contains(settingsSentinel, StringComparison.Ordinal);
+                }
+            }
+
+            Record(
+                "find.cursor.diagnostics.retained-log",
+                rootDeleted && fileExists && onlyProductFile && startupLine && !decoyCopied && !settingsCopied,
+                $"root deleted={rootDeleted}, product log survived cleanup={fileExists}, only product file={onlyProductFile}, " +
+                $"startup line={startupLine}, decoy copied={decoyCopied}, settings sentinel copied={settingsCopied}; {retainedNote}.");
         }
         finally
         {
             ControlTestSupport.CleanupRegistry(config);
             DeleteDataRoot(dataRoot);
         }
+
+        FailIfNeeded();
     }
 
     [TestMethod]
@@ -975,6 +1158,163 @@ public sealed class FindTests
     }
 
     private readonly record struct AppletFindFlags(bool Present, int Value);
+
+    private const long MaxRetainedLogBytes = 5L * 1024 * 1024;
+
+    private static string DescribeProcess(AppSession? session)
+    {
+        if (session is null)
+        {
+            return "pid=unavailable, exit=unknown (no AppSession was active)";
+        }
+
+        string pid = session.ProcessId.ToString(CultureInfo.InvariantCulture);
+        try
+        {
+            int? exitCode = session.ExitCodeIfExited;
+            return exitCode is null
+                ? $"pid={pid}, exit=running"
+                : $"pid={pid}, exit=0x{exitCode.Value:X8}";
+        }
+        catch (Exception ex)
+        {
+            return $"pid={pid}, exit=unknown ({ex.GetType().Name})";
+        }
+    }
+
+    private static (string? File, string Note) RetainFindLog(E2EConfig config, string dataRoot, string phase)
+    {
+        try
+        {
+            string regeditDir = Path.Combine(dataRoot, "regedit");
+            string logsDir = Path.Combine(regeditDir, "logs");
+            if (!IsUsableDirectory(dataRoot))
+            {
+                return (null, $"log unavailable: '{RelativePath(config, dataRoot)}' is missing or a reparse point");
+            }
+
+            if (!IsUsableDirectory(regeditDir))
+            {
+                return (null, $"log unavailable: '{RelativePath(config, regeditDir)}' is missing or a reparse point");
+            }
+
+            if (!IsUsableDirectory(logsDir))
+            {
+                return (null, $"log unavailable: '{RelativePath(config, logsDir)}' is missing or a reparse point");
+            }
+
+            FileInfo? source = Directory.EnumerateFiles(logsDir, "log-*.txt", SearchOption.TopDirectoryOnly)
+                .Select(path => new FileInfo(path))
+                .Where(info => IsProductLogName(info.Name))
+                .Where(info => (info.Attributes & FileAttributes.ReparsePoint) == 0)
+                .Where(info => info.Length > 0 && info.Length <= MaxRetainedLogBytes)
+                .OrderByDescending(info => info.LastWriteTimeUtc)
+                .ThenByDescending(info => info.Name, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (source is null)
+            {
+                return (null, $"log unavailable: no nonempty product log at or under 5 MiB in '{RelativePath(config, logsDir)}'");
+            }
+
+            string folder = Path.Combine(
+                config.ArtifactsDir,
+                "find-cursor-logs",
+                config.RunId,
+                $"{Guid.NewGuid():N}-{SafePhase(phase)}");
+            Directory.CreateDirectory(folder);
+            string target = Path.Combine(folder, source.Name);
+            bool copied;
+            try
+            {
+                copied = TryCopyBounded(source.FullName, target);
+            }
+            catch (Exception ex)
+            {
+                TryDelete(target);
+                return (null, $"log unavailable: {ex.GetType().Name}");
+            }
+
+            if (!copied)
+            {
+                TryDelete(target);
+                return (null, $"log unavailable: '{RelativePath(config, source.FullName)}' changed while it was read");
+            }
+
+            return (target, $"log retained: '{RelativePath(config, target)}'");
+        }
+        catch (Exception ex)
+        {
+            return (null, $"log unavailable: {ex.GetType().Name}");
+        }
+    }
+
+    private static bool IsUsableDirectory(string path) =>
+        Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0;
+
+    private static bool IsProductLogName(string? name)
+    {
+        if (name is null ||
+            !name.StartsWith("log-", StringComparison.Ordinal) ||
+            !name.EndsWith(".txt", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] parts = name[4..^4].Split('.');
+        return parts.Length is 1 or 2 &&
+            DateOnly.TryParseExact(
+                parts[0],
+                "yyyyMMdd",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out _) &&
+            (parts.Length == 1 ||
+                parts[1].Length > 0 && parts[1][0] != '0' && parts[1].All(char.IsAsciiDigit));
+    }
+
+    private static bool TryCopyBounded(string source, string target)
+    {
+        using var input = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (input.Length <= 0 || input.Length > MaxRetainedLogBytes)
+        {
+            return false;
+        }
+
+        using var output = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        byte[] buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            total += read;
+            if (total > MaxRetainedLogBytes)
+            {
+                return false;
+            }
+
+            output.Write(buffer, 0, read);
+        }
+
+        return total > 0;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception)
+        {
+            // The note already says the log was not retained.
+        }
+    }
+
+    private static string RelativePath(E2EConfig config, string path) =>
+        Path.GetRelativePath(config.RepoRoot, path).Replace('\\', '/');
+
+    private static string SafePhase(string phase) =>
+        string.Concat(phase.Select(c => char.IsAsciiLetterOrDigit(c) || c == '-' ? c : '-'));
 
     /// <summary>
     /// Drives the modal Find dialog, the progress dialog, and the finished message box. Each dialog

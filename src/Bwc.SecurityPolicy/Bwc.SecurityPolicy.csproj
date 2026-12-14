@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Management.Infrastructure" />
+    <PackageReference Include="System.Management" />
+    <ProjectReference Include="..\Bwc.Gpo\Bwc.Gpo.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="SecurityOptions\security-options-catalog.json"
+                      LogicalName="Bwc.SecurityPolicy.SecurityOptions.security-options-catalog.json" />
+  </ItemGroup>
+</Project>

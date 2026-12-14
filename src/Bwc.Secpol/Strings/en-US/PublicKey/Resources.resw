@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="PublicKey.EfsRecoveryAgents" xml:space="preserve"><value>Encrypting File System</value></data>
+  <data name="PublicKey.DataProtectionRecoveryAgents" xml:space="preserve"><value>Data Protection</value></data>
+  <data name="PublicKey.BitLockerRecoveryAgents" xml:space="preserve"><value>BitLocker Drive Encryption</value></data>
+  <data name="PublicKey.EnrollmentPolicyServers" xml:space="preserve"><value>Certificate Services Client - Certificate Enrollment Policy</value></data>
+  <data name="PublicKey.PathValidationOptions" xml:space="preserve"><value>Certificate Path Validation Settings</value></data>
+  <data name="PublicKey.AutoEnrollmentPolicyState" xml:space="preserve"><value>Certificate Services Client - Auto-Enrollment</value></data>
+  <data name="PublicKey.AutoEnrollmentManageMyStore" xml:space="preserve"><value>Manage certificates in the user's certificate store</value></data>
+  <data name="PublicKey.AutoEnrollmentTemplateCheck" xml:space="preserve"><value>Update certificates that use certificate templates</value></data>
+  <data name="PublicKey.AutoEnrollmentBalloonNotifications" xml:space="preserve"><value>Display enrollment notifications</value></data>
+  <data name="PublicKey.AutoEnrollmentExpirationPercentage" xml:space="preserve"><value>Expiration notification percentage</value></data>
+  <data name="PublicKey.AutoEnrollmentStoreNames" xml:space="preserve"><value>Additional certificate stores</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesCaption" xml:space="preserve"><value>Enrollment Policy Configuration</value></data>
+  <data name="PublicKey.AutoEnrollmentStateEnabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="PublicKey.AutoEnrollmentStateDisabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="PublicKey.AutoEnrollmentConfigured" xml:space="preserve"><value>Configured</value></data>
+  <data name="PublicKey.AutoEnrollmentEffective" xml:space="preserve"><value>Effective</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesListName" xml:space="preserve"><value>Auto-enrollment policy values in native field order</value></data>
+  <data name="PublicKey.AutoEnrollmentConfiguredValueFormat" xml:space="preserve"><value>Configured: {0}</value></data>
+  <data name="PublicKey.AutoEnrollmentEffectiveValueFormat" xml:space="preserve"><value>Effective: {0}</value></data>
+  <data name="PublicKey.AutoEnrollmentFieldAccessibilityFormat" xml:space="preserve"><value>{0}. {1}. {2}</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesPolicyState" xml:space="preserve"><value>Configuration Model</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesManageMyStore" xml:space="preserve"><value>Renew expired certificates, update pending certificates, and remove revoked certificates</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesTemplateCheck" xml:space="preserve"><value>Update certificates that use certificate templates</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesExpirationPercentage" xml:space="preserve"><value>Log expiry events and show expiry notifications when the percentage of remaining certificate lifetime is</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesStoreNames" xml:space="preserve"><value>Additional stores. Use &quot;,&quot; to separate multiple stores. For example: &quot;Store1, Store2, Store3&quot;</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesBalloonNotifications" xml:space="preserve"><value>Display user notifications for expiring certificates in user and machine MY store</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesOk" xml:space="preserve"><value>OK</value></data>
+  <data name="PublicKey.AutoEnrollmentPropertiesCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PublicKey.EfsNoAgentsWarning" xml:space="preserve"><value>Warning. No Encrypting File System Policies Defined. This group policy has no Encrypting File System policies defined directly on it. To define a policy you can click on the Encrypting File System node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
+  <data name="PublicKey.DataProtectionNoAgentsWarning" xml:space="preserve"><value>Warning. No Data Protection Policies Defined. This group policy has no Data Protection policies defined directly on it. To define a policy you can click on the Data Protection node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
+  <data name="PublicKey.BitLockerNoAgentsWarning" xml:space="preserve"><value>Warning. No BitLocker Drive Encryption Data Recovery Agents Defined. This group policy has no BitLocker Drive Encryption Data Recovery Agents defined directly on it. To define Data Recovery Agents you can click on the BitLocker Drive Encryption node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
+  <data name="PublicKey.RecoveryAgentsCaption" xml:space="preserve"><value>Encrypting File System Recovery Agents</value></data>
+  <data name="PublicKey.RecoveryAgentsConfigured" xml:space="preserve"><value>Configured Local GPO recovery agents</value></data>
+  <data name="PublicKey.RecoveryAgentsEffective" xml:space="preserve"><value>Effective recovery agents</value></data>
+  <data name="PublicKey.RecoveryAgentsEmpty" xml:space="preserve"><value>No recovery agents are configured.</value></data>
+  <data name="PublicKey.RecoveryAgentAdd" xml:space="preserve"><value>Add Data Recovery Agent</value></data>
+  <data name="PublicKey.RecoveryAgentRemove" xml:space="preserve"><value>Remove</value></data>
+  <data name="PublicKey.RecoveryAgentUndoLabel" xml:space="preserve"><value>Undo</value></data>
+  <data name="PublicKey.RecoveryAgentRemoveOverride" xml:space="preserve"><value>Remove Local GPO Override</value></data>
+  <data name="PublicKey.PropertiesTab" xml:space="preserve"><value>General</value></data>
+  <data name="PublicKey.RecoveryAgentApply" xml:space="preserve"><value>Apply</value></data>
+  <data name="PublicKey.RecoveryAgentOk" xml:space="preserve"><value>OK</value></data>
+  <data name="PublicKey.RecoveryAgentCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PublicKey.RecoveryAgentReadOnly" xml:space="preserve"><value>This EFS recovery policy could not be safely edited.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCaption" xml:space="preserve"><value>Add Recovery Agent Wizard</value></data>
+  <data name="PublicKey.RecoveryAgentWizardWelcomeHeading" xml:space="preserve"><value>Welcome to the Add Recovery Agent Wizard</value></data>
+  <data name="PublicKey.RecoveryAgentWizardWelcomeCopy" xml:space="preserve"><value>This wizard helps you designate selected users as recovery agents for files that have been encrypted by other users. Recovery agents can decrypt files using their certificates and public keys.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardWelcomeScope" xml:space="preserve"><value>In Group Policy Editor, you can specify the scope (domain or organizational unit) of a recovery agent.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardWelcomeNext" xml:space="preserve"><value>To continue, click Next.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardSelectCopy" xml:space="preserve"><value>Select the users you want to designate as recovery agents. You may select the users directly from Active Directory if the certificates are published in the directory. Otherwise, you need certificate (.cer) files for the users you want to designate.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardSelectHeading" xml:space="preserve"><value>Recovery agents:</value></data>
+  <data name="PublicKey.RecoveryAgentWizardBrowseDirectory" xml:space="preserve"><value>Browse &amp;Directory...</value></data>
+  <data name="PublicKey.RecoveryAgentWizardBrowseFolders" xml:space="preserve"><value>Browse &amp;Folders...</value></data>
+  <data name="PublicKey.RecoveryAgentWizardDirectoryUnavailable" xml:space="preserve"><value>Active Directory selection is unavailable. Choose a certificate (.cer) file instead.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardDirectoryUnavailableWorkgroup" xml:space="preserve"><value>This computer is joined to a workgroup, so Active Directory recovery agents are not available. Choose a certificate (.cer) file.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardDirectoryUnavailableUnjoined" xml:space="preserve"><value>This computer is not joined to a domain. Choose a certificate (.cer) file.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardDirectoryUnavailableDomain" xml:space="preserve"><value>This computer is domain joined, but Active Directory agent selection is not implemented in this Local GPO editor. Choose a certificate (.cer) file.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardDirectoryUnavailableUnknown" xml:space="preserve"><value>The computer's domain-join state could not be determined. Active Directory selection is unavailable; choose a certificate (.cer) file.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCerFilter" xml:space="preserve"><value>Certificate Files (*.cer)</value></data>
+  <data name="PublicKey.RecoveryAgentWizardSelectionCancelled" xml:space="preserve"><value>Selection canceled.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardSelectAtLeastOne" xml:space="preserve"><value>Select at least one recovery-agent certificate before continuing.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCertificateAdded" xml:space="preserve"><value>The public certificate was added to this wizard.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardOpenFailed" xml:space="preserve"><value>The certificate Open dialog could not be shown.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardFileUnavailable" xml:space="preserve"><value>The selected certificate file could not be read.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCompletionHeading" xml:space="preserve"><value>Completing the Add Recovery Agent Wizard</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCompletionSuccess" xml:space="preserve"><value>You have successfully completed the Add Recovery Agent wizard.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCompletionAgents" xml:space="preserve"><value>The following users have been designated as recovery agents:</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCompletionClose" xml:space="preserve"><value>To close this wizard, click Finish.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardBack" xml:space="preserve"><value>&amp;Back</value></data>
+  <data name="PublicKey.RecoveryAgentWizardNext" xml:space="preserve"><value>&amp;Next</value></data>
+  <data name="PublicKey.RecoveryAgentWizardFinish" xml:space="preserve"><value>Fini&amp;sh</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCertificateExpired" xml:space="preserve"><value>The selected recovery certificate has expired.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCertificateNotYetValid" xml:space="preserve"><value>The selected recovery certificate is not yet valid.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PublicKey.RecoveryAgentWizardUnavailable" xml:space="preserve"><value>The recovery-agent wizard could not be opened.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardCancelled" xml:space="preserve"><value>The recovery-agent wizard was canceled; no certificate was staged.</value></data>
+  <data name="PublicKey.RecoveryAgentSelected" xml:space="preserve"><value>Certificate selected.</value></data>
+  <data name="PublicKey.RecoveryAgentAlreadyPresent" xml:space="preserve"><value>This certificate is already in the recovery-agent list.</value></data>
+  <data name="PublicKey.RecoveryAgentRemoved" xml:space="preserve"><value>The selected recovery agent was removed from the draft.</value></data>
+  <data name="PublicKey.RecoveryAgentUndo" xml:space="preserve"><value>The original recovery-agent list was restored.</value></data>
+  <data name="PublicKey.RecoveryAgentOverrideRemovalStaged" xml:space="preserve"><value>The Local GPO recovery-agent override is staged for removal.</value></data>
+  <data name="PublicKey.RecoveryAgentInvalidCertificate" xml:space="preserve"><value>The selected certificate is not a valid EFS recovery agent.</value></data>
+  <data name="PublicKey.RecoveryAgentApplied" xml:space="preserve"><value>Applied and verified.</value></data>
+  <data name="PublicKey.RecoveryAgentApplyCancelled" xml:space="preserve"><value>The Local GPO update was canceled.</value></data>
+  <data name="PublicKey.RecoveryAgentApplyFailed" xml:space="preserve"><value>The EFS recovery-agent policy could not be applied.</value></data>
+  <data name="PublicKey.RecoveryAgentReadbackFailed" xml:space="preserve"><value>The Local GPO was written, but its independent readback could not be completed.</value></data>
+  <data name="PublicKey.RecoveryAgentStale" xml:space="preserve"><value>The local policy changed since it was read. Review the refreshed value before applying.</value></data>
+  <data name="PublicKey.RecoveryAgentAccessDenied" xml:space="preserve"><value>Access was denied while saving the Local GPO policy.</value></data>
+  <data name="PublicKey.RecoveryAgentPartial" xml:space="preserve"><value>The EFS policy was written, but refresh or independent readback did not complete.</value></data>
+  <data name="PublicKey.RecoveryAgentRemoveLast" xml:space="preserve"><value>Removing the last recovery agent removes the EFS policy override.</value></data>
+</root>

@@ -14,10 +14,12 @@ public sealed class SetAumidTests
     private const string RegeditLnk = Programs + @"\Registry Editor (BWC).lnk";
     private const string GpeditLnk = Programs + @"\Local Group Policy Editor (BWC).lnk";
     private const string ServicesLnk = Programs + @"\Services (BWC).lnk";
+    private const string SecpolLnk = Programs + @"\Local Security Policy (BWC).lnk";
     private const string HubId = "BetterWindowsConfig.Hub";
     private const string RegeditId = "BetterWindowsConfig.Regedit";
     private const string GpeditId = "BetterWindowsConfig.Gpedit";
     private const string ServicesId = "BetterWindowsConfig.Services";
+    private const string SecpolId = "BetterWindowsConfig.Secpol";
 
     // SA1, SA3
     [TestMethod]
@@ -25,6 +27,7 @@ public sealed class SetAumidTests
     [DataRow(new[] { "--set-aumid", RegeditLnk, RegeditId }, true)]
     [DataRow(new[] { "--set-aumid", GpeditLnk, GpeditId }, true)]
     [DataRow(new[] { "--set-aumid", ServicesLnk, ServicesId }, true)]
+    [DataRow(new[] { "--set-aumid", SecpolLnk, SecpolId }, true)]
     [DataRow(new[] { "--set-aumid", GpeditLnk, "betterwindowsconfig.gpedit" }, false)]
     [DataRow(new[] { "--set-aumid", GpeditLnk, "BetterWindowsConfig.Gpedit2" }, false)]
     [DataRow(new[] { "--set-aumid" }, false)]
@@ -82,10 +85,12 @@ public sealed class SetAumidTests
     [DataRow(RegeditLnk, RegeditId, true)]
     [DataRow(GpeditLnk, GpeditId, true)]
     [DataRow(ServicesLnk, ServicesId, true)]
+    [DataRow(SecpolLnk, SecpolId, true)]
     [DataRow(Programs + @"\local group policy editor (bwc).LNK", GpeditId, true)]
     [DataRow(GpeditLnk, HubId, false)]
     [DataRow(ServicesLnk, HubId, false)]
     [DataRow(ServicesLnk, GpeditId, false)]
+    [DataRow(SecpolLnk, ServicesId, false)]
     [DataRow(GpeditLnk, RegeditId, false)]
     [DataRow(RegeditLnk, GpeditId, false)]
     [DataRow(HubLnk, GpeditId, false)]
@@ -108,7 +113,7 @@ public sealed class SetAumidTests
     [TestMethod]
     public void SetAumid_Table_Matches_AppIdentity_And_Installer()
     {
-        string[] fromIdentity = [AppIdentity.HubAppUserModelId, AppIdentity.RegeditAppUserModelId, AppIdentity.GpeditAppUserModelId, AppIdentity.ServicesAppUserModelId];
+        string[] fromIdentity = [AppIdentity.HubAppUserModelId, AppIdentity.RegeditAppUserModelId, AppIdentity.GpeditAppUserModelId, AppIdentity.ServicesAppUserModelId, AppIdentity.SecpolAppUserModelId];
         CollectionAssert.AreEqual(fromIdentity, ShortcutAumidRules.Shortcuts.Select(row => row.AppId).ToArray());
         Assert.AreEqual(ToolCatalog.Tools.Count + 1, ShortcutAumidRules.Shortcuts.Count, "the Hub and every tool of the catalog");
         Assert.AreEqual(

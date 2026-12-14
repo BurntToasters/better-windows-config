@@ -526,6 +526,8 @@ Section "Better Windows Config" SecMain
   IfErrors BwcSec_writeFailed 0
   CreateShortCut "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "$INSTDIR\${BWC_SERVICES_EXE}" "" "$INSTDIR\${BWC_SERVICES_EXE}" 0
   IfErrors BwcSec_writeFailed 0
+  CreateShortCut "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" "$INSTDIR\${BWC_SECPOL_EXE}" "" "$INSTDIR\${BWC_SECPOL_EXE}" 0
+  IfErrors BwcSec_writeFailed 0
 
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayName" "${BWC_PRODUCT}"
   WriteRegStr SHCTX "$BwcUninstallKey" "DisplayVersion" "${BWC_VERSION}"
@@ -563,6 +565,7 @@ Section "Better Windows Config" SecMain
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" "${BWC_REGEDIT_AUMID}"
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "${BWC_GPEDIT_AUMID}"
   !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "${BWC_SERVICES_AUMID}"
+  !insertmacro BWC_SET_AUMID_BODY "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" "${BWC_SECPOL_AUMID}"
   Goto BwcSec_written
   BwcSec_writeFailed:
   Call BwcWriteFailed
@@ -590,7 +593,7 @@ Section "Uninstall"
   ; Stop the apps first. Abort, with nothing removed, when they stay.
   Call un.BwcCloseRunningApps
 
-  ; Shortcuts. Ship: the four all-users shortcuts, in the folder the installer used ($SMPROGRAMS with the all-users
+  ; Shortcuts. Ship: the five all-users shortcuts, in the folder the installer used ($SMPROGRAMS with the all-users
   ; context). E2E: the folder that the install recorded; the /MACHINE sandbox also removes its own Start menu folder
   ; when it is empty.
   !ifdef BWC_E2E
@@ -603,6 +606,7 @@ Section "Uninstall"
   Delete "$R0\${BWC_REGEDIT_SHORTCUT}"
   Delete "$R0\${BWC_GPEDIT_SHORTCUT}"
   Delete "$R0\${BWC_SERVICES_SHORTCUT}"
+  Delete "$R0\${BWC_SECPOL_SHORTCUT}"
   !ifdef BWC_E2E
     StrCmp $BwcMachine "1" 0 BwcUn_noShortcuts
     RMDir "$R0"

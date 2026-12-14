@@ -10,6 +10,9 @@ public enum GpoWriteKind
     /// <summary>A file is now in place (created or replaced).</summary>
     FileWritten,
 
+    /// <summary>A file was removed as part of a scoped recovery.</summary>
+    FileDeleted,
+
     /// <summary>A line was appended to a file.</summary>
     LineAppended,
 
@@ -129,6 +132,44 @@ public sealed class GpoFileWriter
         }
 
         _observer?.Invoke(new GpoWriteEvent(GpoWriteKind.FileWritten, full));
+    }
+
+    /// <summary>Removes one file after the write policy has checked its scope and reparse-point chain.</summary>
+    /// <param name="path">The file to remove.</param>
+    /// <exception cref="GpoStoreException">The policy refuses, the path is a directory, or removal fails.</exception>
+    public void DeleteFile(string path)
+    {
+        _policy.EnsureRemoveAllowed(path);
+        var full = Path.GetFullPath(path);
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(full);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw GpoStoreException.FromIo("InspectForRemove", full, e);
+        }
+
+        if ((attributes & FileAttributes.Directory) != 0)
+        {
+            throw GpoPathChecks.Denied("Remove", full, "the target is a directory");
+        }
+
+        try
+        {
+            File.Delete(full);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw GpoStoreException.FromIo("Remove", full, e);
+        }
+
+        _observer?.Invoke(new GpoWriteEvent(GpoWriteKind.FileDeleted, full));
     }
 
     /// <summary>Appends one line (UTF-8, no byte order mark, CRLF) to a file, creating it and its folder when needed.</summary>

@@ -23,6 +23,31 @@
  *     docs/parity/oracle/services. Microsoft text is ignored locally; only services-resource-index.json is tracked.
  *   The run record goes to artifacts/oracle/services/last-run.json.
  *
+ * Tool secpol. Steps, in order:
+ *   resources: dump secpol.msc, present security-policy snap-ins, available en-US MUI, and common MMC modules into
+ *     artifacts/oracle/secpol/resources. Missing optional modules are recorded in secpol-inputs.json.
+ *   selftest: exercise the command boundary without inspecting live MMC or local security state.
+ *   capture: observe one already-open local Security Policy MMC window; it never starts or controls MMC.
+ *   inventory: explicit-only; temporarily expands/selects the tree, records every path's list, and restores the original tree view.
+ *     If the console exits or stops responding the run stops at once and writes a target-lost artifact (read in progress, recent reads,
+ *     exit code, build identity); the exit status is 1. --skip <family>[,<family>...] leaves read families unread and records them as
+ *     skipped by operator; such a run is never reported as captured. Skippable: list-headers-rows (implies cell-values and
+ *     native-list-count), cell-values, native-list-count, control-text, frame-commands. The tree and view-walk families cannot be skipped.
+ *   properties: explicit-only; with a standard-integrity shell and a preselected supported row, observes its exact Properties
+ *     sheet and closes only that new sheet through Cancel. Supply --family and --row; no setting is edited.
+ *     The global-object-access family accepts only File system and Registry at its verified GOU tree path.
+ *     The public-key-auto-enrollment family accepts only Certificate Services Client - Auto-Enrollment at Public Key Policies.
+ *   properties-batch: explicit-only, bounded fixed-family row navigation; opens each row's Properties sheet through the row's default
+ *     action, Cancels it, records skipped/unsupported entries and per-row time, and restores initial tree/row/focus state.
+ *     It requires an already-open MMC; the console need not be the foreground window and may start with no selected row.
+ *     Use --allow-elevated-reader only from an already elevated shell for an elevated MMC; the script never requests elevation.
+ *   route-check: explicit-only mechanics check of one already-open standard-integrity classic Services console; opens the first visible
+ *     and the last row's Properties sheet through the row's default action, Cancels both and restores the row selection.
+ *     It never starts, closes or elevates a console and never changes a service. It is classic MMC mechanics evidence, not policy evidence.
+ *   fixture: explicit-only offline E2E coverage for mixed views, native list-count mismatch, Properties scope, redaction, Cancel and batch restoration.
+ *   The run record goes to artifacts/oracle/secpol/last-run.json; observation and explicit inventory evidence go to
+ *     artifacts/oracle/secpol/live and artifacts/oracle/secpol/inventory. Inventory never runs in the default step list.
+ *
  * Usage:
  *   npm run oracle
  *   npm run oracle -- --only dialogs
@@ -30,6 +55,18 @@
  *   npm run oracle -- --list
  *   npm run oracle -- --tool gpedit --only resources
  *   npm run oracle -- --tool services --only resources
+ *   npm run oracle -- --tool secpol --only resources
+ *   npm run oracle -- --tool secpol --only selftest
+ *   npm run oracle -- --tool secpol --only capture  (requires an already-open local Security Policy console)
+ *   npm run oracle -- --tool secpol --only inventory  (explicit; temporarily navigates the UI tree and restores it)
+ *   npm run oracle -- --tool secpol --only inventory --skip cell-values,frame-commands  (explicit; the skipped families stay unread)
+ *   npm run oracle -- --tool secpol --only properties --family password --row "Minimum password length"
+ *   npm run oracle -- --tool secpol --only properties --family global-object-access --row "File system"
+ *   npm run oracle -- --tool secpol --only properties --family public-key-auto-enrollment --row "Certificate Services Client - Auto-Enrollment"
+ *   npm run oracle -- --tool secpol --only properties-batch (explicit; read-only GUI navigation)
+ *   npm run oracle -- --tool secpol --only properties-batch --allow-elevated-reader (explicit; already elevated shell only)
+ *   npm run oracle -- --tool secpol --only route-check (explicit; already-open standard-integrity Services console only)
+ *   npm run oracle -- --tool secpol --only fixture  (offline synthetic E2E only; no live MMC)
  *   npm run oracle -- --tool gpedit --list
  *
  * Safety rules, enforced by the tools this script runs (see docs/failure-modes/oracle.md):
@@ -44,6 +81,12 @@
  * The run record (step names, exit codes, timings) is written to artifacts/oracle/last-run.json.
  * Tracked outputs carry no timestamps, so a second run produces identical tracked files.
  */
+// --skip failure cases considered before implementation:
+// - --skip is not --skip-build; each flag is matched whole, so one can never be read as the other.
+// - --skip on any tool or step but secpol inventory would silently drop reads from a run that never reports skips, so it is refused.
+// - A missing value, a value that is the next flag, or a second --skip is refused here; the capture tool refuses unknown, empty,
+//   repeated, tree, and view-walk family names with the usage exit status, so the family list is validated in one place.
+// - A skipped run is partial by construction; the tool never exits 0 for it, so a skip cannot pass as a complete capture.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -89,13 +132,22 @@ const TOOLS = {
     runRecord: path.join(ROOT, "artifacts", "oracle", "services", "last-run.json"),
     resourcesOut: "docs/parity/oracle/services",
   },
+  secpol: {
+    steps: ["resources", "selftest", "capture"],
+    optionalSteps: ["inventory", "properties", "properties-batch", "route-check", "fixture"],
+    runRecord: path.join(ROOT, "artifacts", "oracle", "secpol", "last-run.json"),
+    resourcesOut: "artifacts/oracle/secpol/resources",
+  },
 };
 
 const RESOURCES_PROJECT = "tools/Bwc.Oracle.Resources/Bwc.Oracle.Resources.csproj";
 const CAPTURE_PROJECT = "tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj";
 
 function printHelp() {
-  const stepLines = Object.entries(TOOLS).map(([name, tool]) => `  ${name}: ${tool.steps.join(", ")}`);
+  const stepLines = Object.entries(TOOLS).map(([name, tool]) => {
+    const optional = tool.optionalSteps?.length ? `, ${tool.optionalSteps.join(", ")} (explicit only)` : "";
+    return `  ${name}: ${tool.steps.join(", ")}${optional}`;
+  });
   console.log(`Usage: node ${SCRIPT} [--tool ${Object.keys(TOOLS).join("|")}] [--only <step>[,<step>...]] [--skip-build] [--list]
 
 Tools: ${Object.keys(TOOLS).join(", ")} (default regedit)
@@ -104,11 +156,14 @@ ${stepLines.join("\n")}
   --tool <name>   which classic tool to capture
   --only <steps>  run only these steps (comma separated or repeated)
   --skip-build    use the existing tool binaries
+  --skip <families>  inventory only (--tool secpol --only inventory): leave read families unread, comma separated:
+                  list-headers-rows (implies cell-values and native-list-count), cell-values, native-list-count, control-text, frame-commands
+  --allow-elevated-reader  batch only; require this shell already be elevated, no elevation is requested
   --list          print the steps of the chosen tool and exit`);
 }
 
 function parseArgs(argv) {
-  const options = { tool: "regedit", only: null, skipBuild: false, list: false, help: false };
+  const options = { tool: "regedit", only: null, skipBuild: false, list: false, help: false, family: null, row: null, allowElevatedReader: false, skip: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
@@ -117,6 +172,14 @@ function parseArgs(argv) {
       options.list = true;
     } else if (arg === "--skip-build") {
       options.skipBuild = true;
+    } else if (arg === "--allow-elevated-reader") {
+      options.allowElevatedReader = true;
+    } else if (arg === "--skip") {
+      const value = argv[i + 1];
+      if (options.skip !== null) throw new Error("--skip may be given only once; list every family in one comma separated value");
+      if (!value || value.startsWith("--")) throw new Error("--skip needs a comma separated list of read families, for example --skip cell-values");
+      options.skip = value;
+      i += 1;
     } else if (arg === "--tool") {
       const value = argv[i + 1];
       if (!value || !Object.hasOwn(TOOLS, value)) {
@@ -131,18 +194,57 @@ function parseArgs(argv) {
       }
       options.only = [...(options.only ?? []), ...value.split(",").map((s) => s.trim()).filter(Boolean)];
       i += 1;
+    } else if (arg === "--family") {
+      const value = argv[i + 1];
+      if (!value) throw new Error("--family needs one supported Secpol family id");
+      options.family = value;
+      i += 1;
+    } else if (arg === "--row") {
+      const value = argv[i + 1];
+      if (!value || value.length > 256 || /[\r\n\0]/.test(value))
+        throw new Error("--row needs one exact Secpol row caption of at most 256 characters");
+      options.row = value;
+      i += 1;
     } else {
       throw new Error(`unknown argument '${arg}'`);
     }
   }
 
   if (options.only) {
-    const valid = TOOLS[options.tool].steps;
+    const valid = [...TOOLS[options.tool].steps, ...(TOOLS[options.tool].optionalSteps ?? [])];
     const unknown = options.only.filter((name) => !valid.includes(name));
     if (unknown.length > 0) {
       throw new Error(`unknown step(s) for tool ${options.tool}: ${unknown.join(", ")}. Valid: ${valid.join(", ")}`);
     }
   }
+
+  const hasPropertyArgs = options.family !== null || options.row !== null;
+  const propertiesOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "properties";
+  if (options.tool === "secpol" && options.only?.includes("properties") && !propertiesOnly)
+    throw new Error("properties must be the only selected step because it requires one exact family and row request");
+  if (hasPropertyArgs && !propertiesOnly) throw new Error("--family and --row are accepted only with --tool secpol --only properties");
+  if (propertiesOnly) {
+    const families = ["password", "lockout", "basic-audit", "advanced-audit", "global-object-access", "public-key-auto-enrollment", "security-options", "user-rights"];
+    if (!families.includes(options.family ?? "")) throw new Error(`--family must be one of: ${families.join(", ")}`);
+    if (!options.row || options.row.trim().length === 0) throw new Error("--row must contain the exact selected policy row caption");
+    if (options.family === "global-object-access" && !["File system", "Registry"].includes(options.row))
+      throw new Error('--family global-object-access accepts only the exact rows "File system" or "Registry"');
+    if (options.family === "public-key-auto-enrollment" && options.row !== "Certificate Services Client - Auto-Enrollment")
+      throw new Error('--family public-key-auto-enrollment accepts only the exact row "Certificate Services Client - Auto-Enrollment"');
+  }
+  const propertiesBatchOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "properties-batch";
+  if (options.tool === "secpol" && options.only?.includes("properties-batch") && !propertiesBatchOnly)
+    throw new Error("properties-batch must be the only selected step because it navigates and restores the verified MMC tree");
+  if (hasPropertyArgs && propertiesBatchOnly) throw new Error("--family and --row apply only to the selected-row properties command");
+  if (options.allowElevatedReader && !propertiesBatchOnly)
+    throw new Error("--allow-elevated-reader is accepted only with --tool secpol --only properties-batch");
+  const routeCheckOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "route-check";
+  if (options.tool === "secpol" && options.only?.includes("route-check") && !routeCheckOnly)
+    throw new Error("route-check must be the only selected step because it selects and restores rows in the one open Services console");
+  if (hasPropertyArgs && routeCheckOnly) throw new Error("--family and --row do not apply to route-check");
+  const inventoryOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "inventory";
+  if (options.skip !== null && !inventoryOnly)
+    throw new Error("--skip is accepted only with --tool secpol --only inventory");
 
   return options;
 }
@@ -201,6 +303,13 @@ function projectsForSteps(toolName, steps) {
     return [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
   }
 
+  if (toolName === "secpol") {
+    return [
+      ...(steps.includes("resources") ? [RESOURCES_PROJECT] : []),
+      ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : []),
+    ];
+  }
+
   return [RESOURCES_PROJECT];
 }
 
@@ -214,6 +323,9 @@ function main() {
   const tool = TOOLS[options.tool];
   if (options.list) {
     console.log(tool.steps.join("\n"));
+    for (const step of tool.optionalSteps ?? []) {
+      console.log(`${step} (explicit only)`);
+    }
     return 0;
   }
 
@@ -255,6 +367,24 @@ function main() {
     if (options.tool === "gpedit") {
       // The command is written in the capture tool. It needs administrator rights, so it is run by hand.
       const outcome = run(captureExe, ["gpedit", step], `capture gpedit ${step}`);
+      results.push(outcome);
+      if (outcome.status !== 0) {
+        console.error(`oracle: step '${step}' failed with status ${outcome.status}`);
+      }
+      continue;
+    }
+
+    if (options.tool === "secpol") {
+      const secpolArgs = step === "fixture"
+        ? ["secpol", "fixture-e2e"]
+        : step === "properties"
+          ? ["secpol", "properties", options.family, options.row]
+          : step === "properties-batch"
+            ? ["secpol", "properties-batch", ...(options.allowElevatedReader ? ["--allow-elevated-reader"] : [])]
+            : step === "inventory"
+              ? ["secpol", "inventory", ...(options.skip !== null ? ["--skip", options.skip] : [])]
+              : ["secpol", step];
+      const outcome = run(captureExe, secpolArgs, `capture secpol ${step}`);
       results.push(outcome);
       if (outcome.status !== 0) {
         console.error(`oracle: step '${step}' failed with status ${outcome.status}`);

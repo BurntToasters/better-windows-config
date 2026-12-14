@@ -107,6 +107,7 @@ public sealed class FileDialogStringTests
             using var session = StartApp(config, sandbox, "file-dialog-extension");
             using var driver = new EditingDriver(session);
             using var dialogs = new SystemFileDialogDriver(session);
+            using var automation = new UIA3Automation();
 
             bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
             E2EResults.Record("defext.navigate", navigated, $"navigated={navigated}.");
@@ -148,6 +149,15 @@ public sealed class FileDialogStringTests
             {
                 _ = dialogs.TryCancel(dialog);
             }
+
+            // The file is moved before the export progress dialog's 700 ms minimum ends, so the test waits
+            // for that dialog to close instead of letting teardown race its modal loop.
+            bool mainLive = Win32.IsWindow(session.MainHwnd);
+            bool idle = ExportRangeTests.WaitForExportIdle(session, automation, TimeSpan.FromSeconds(15));
+            E2EResults.Record(
+                "defext.idle",
+                mainLive && idle,
+                $"main window live={mainLive}, no export progress and main enabled={idle}, files=[{string.Join(",", written)}].");
 
             FailIfNeeded(checkStart);
         }

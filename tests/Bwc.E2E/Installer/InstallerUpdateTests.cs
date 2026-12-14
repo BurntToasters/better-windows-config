@@ -170,7 +170,7 @@ public sealed partial class InstallerUpdateTests
 
     /// <summary>
     /// Presses Check for Updates, Download and Install in the Hub, then checks what the update did: the Hub closed,
-    /// the feed redirect was followed with the query intact, the installer ran (its uninstall key shows B), the new Hub
+    /// the feed redirect was followed with the query intact, the target installer ran, the new Hub
     /// started from the install folder, and no staging folder is left.
     /// </summary>
     private static void RunUpdateFromHub(
@@ -180,17 +180,21 @@ public sealed partial class InstallerUpdateTests
         string caseId,
         bool holdRegedit,
         Action<UIA3Automation, int>? afterHubStart = null,
-        Action<UIA3Automation, int>? afterRelaunch = null)
+        Action<UIA3Automation, int>? afterRelaunch = null,
+        string? targetSetup = null,
+        string? targetVersion = null)
     {
+        targetSetup ??= inputs.InstallerB;
+        targetVersion ??= inputs.VersionB;
         if (holdRegedit)
         {
             _ = StartRegedit(config, run, caseId);
             _ = StartGpedit(config, run, caseId);
         }
-        string installerName = Path.GetFileName(inputs.InstallerB);
-        byte[] installerBytes = File.ReadAllBytes(inputs.InstallerB);
+        string installerName = Path.GetFileName(targetSetup);
+        byte[] installerBytes = File.ReadAllBytes(targetSetup);
         using var server = new RedirectFeedServer(installerBytes, installerName);
-        using var feed = InstallerFixture.Create(config, installerBytes, installerName, inputs.VersionB, config.Rid);
+        using var feed = InstallerFixture.Create(config, installerBytes, installerName, targetVersion, config.Rid);
         (byte[] manifest, byte[] signature) = feed.BuildManifest(server.InstallerUrl);
         server.Offer(manifest, signature);
 
@@ -205,7 +209,7 @@ public sealed partial class InstallerUpdateTests
         AutomationElement? item = HubUi.FindInProcess(automation, hubPid, CheckMenuId, ElementTimeout);
         HubUi.ClickMenuItem(item);
         AutomationElement? available = HubUi.FindWindowInProcess(automation, hubPid, AvailableTitle, DialogTimeout);
-        InstallerChecks.Record(caseId + ".hub.available", available is not null, "The Update Available window shows " + inputs.VersionB + ".");
+        InstallerChecks.Record(caseId + ".hub.available", available is not null, "The Update Available window shows " + targetVersion + ".");
         if (available is null)
         {
             return;
@@ -282,8 +286,8 @@ public sealed partial class InstallerUpdateTests
         string? displayVersion = run.ReadUninstallValue("DisplayVersion");
         InstallerChecks.Record(
             caseId + ".installer.ran",
-            displayVersion == inputs.VersionB,
-            $"After the update the uninstall key shows DisplayVersion '{displayVersion}', expected {inputs.VersionB}.");
+            displayVersion == targetVersion,
+            $"After the update the uninstall key shows DisplayVersion '{displayVersion}', expected {targetVersion}.");
         InstallerChecks.Record(
             caseId + ".installer.noStaging",
             !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
@@ -292,8 +296,8 @@ public sealed partial class InstallerUpdateTests
         string? fileVersion = InstallerRun.VersionOf(run.HubExe);
         InstallerChecks.Record(
             caseId + ".installed.version",
-            fileVersion == inputs.VersionB,
-            $"The installed {InstallerRun.HubExeName} reports {fileVersion}, expected {inputs.VersionB}.");
+            fileVersion == targetVersion,
+            $"The installed {InstallerRun.HubExeName} reports {fileVersion}, expected {targetVersion}.");
         InstallerChecks.Record(
             caseId + ".installed.aumid",
             ShortcutAumidsAre(run, out string updatedAumidNotes),

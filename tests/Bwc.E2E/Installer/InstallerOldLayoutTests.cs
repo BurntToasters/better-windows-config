@@ -8,10 +8,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Bwc.E2E.Installer;
 
 /// <summary>
-/// The update from the 0.1.x layout to the current version (docs/failure-modes/installer-e2e.md 107 to 124). The old
-/// setup is built from the current tree by scripts/test-installer-e2e.js with no Gpedit or Services files/shortcuts and
-/// version 0.1.99. It is installed silently, the real update to B is pressed in its Hub, and the result must be the full
-/// tool layout. 0.1.x carries no migration code, so this proves a clean install over
+/// The update from the 0.1.x layout to 0.4.0 (docs/failure-modes/installer-e2e.md S3). The old
+/// setup is built from the current tree by scripts/test-installer-e2e.js with no Gpedit, Services,
+/// or Secpol files/shortcuts and version 0.1.99. It is installed silently, rollback is injected and checked, then the real
+/// update to A is pressed in its Hub.
+/// The result must be the full tool layout. 0.1.x carries no migration code, so this proves a clean install over
 /// the old layout and nothing more.
 /// Unelevated, per-user sandbox, like the other update cases.
 /// </summary>
@@ -25,7 +26,7 @@ public sealed partial class InstallerUpdateTests
     [TestMethod]
     [TestCategory("Installer")]
     [TestCategory("E2EOnly")]
-    public void Installer_Update_From01xLayoutAddsGpedit()
+    public void Installer_Update_From01xLayoutAddsAllTools()
     {
         InstallerInputs? inputs = InstallerInputs.TryRead();
         if (inputs is null)
@@ -48,7 +49,7 @@ public sealed partial class InstallerUpdateTests
         E2EConfig config = GuiGate.Config;
         E2EGuards.RequireE2EOnlyFlavor(config);
         RequireFile(oldSetup);
-        RequireFile(inputs.InstallerB);
+        RequireFile(inputs.InstallerA);
 
         int start = InstallerChecks.Count;
         var stopwatch = Stopwatch.StartNew();
@@ -60,9 +61,38 @@ public sealed partial class InstallerUpdateTests
             if (InstallSilently(run, oldSetup, oldVersion, OldCaseId + ".a", InstallerRun.OldLayoutShortcuts))
             {
                 CheckOldLayoutBeforeUpdate(run, oldVersion);
+                string[] oldManifest = ReadManifest(run);
+                Dictionary<string, string> oldPayload = SnapshotInstalledPayload(run, oldManifest);
+                Dictionary<string, byte[]> oldShortcuts = SnapshotShortcutBytes(run, InstallerRun.OldLayoutShortcuts);
                 string keepPath = Path.Combine(config.DataRootFor("installer-" + OldCaseId), "e2e-user-data", "keep.bin");
                 WriteBytes(keepPath, 512);
                 string keepHash = Hash(keepPath);
+
+                var failAfterRegistration = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["BWC_E2E_INSTALLER_FAIL_AFTER_DISPLAY_VERSION"] = "1",
+                };
+                int failedExit = run.RunSetup(inputs.InstallerA, SetupTimeout, environment: failAfterRegistration);
+                bool payloadMatches = InstalledPayloadMatches(run, oldManifest, oldPayload, out string payloadNotes);
+                bool oldVersionRestored = run.ReadUninstallValue("DisplayVersion") == oldVersion
+                    && InstallerRun.VersionOf(run.HubExe) == oldVersion
+                    && !Directory.Exists(run.InstallDir + ".new")
+                    && !Directory.Exists(run.InstallDir + ".old")
+                    && payloadMatches;
+                InstallerChecks.Record(
+                    OldCaseId + ".rollback.payloadRestored",
+                    failedExit != 0 && oldVersionRestored,
+                    $"The injected 0.4.0 setup exited {failedExit}; the uninstall version and Hub stayed at {oldVersion}; {payloadNotes}; no staging or backup folder remained.");
+                bool oldShortcutBytesRestored = ShortcutBytesMatch(run, InstallerRun.OldLayoutShortcuts, oldShortcuts, out string shortcutNotes);
+                InstallerChecks.Record(
+                    OldCaseId + ".rollback.shortcutsRestored",
+                    failedExit != 0 && oldShortcutBytesRestored,
+                    shortcutNotes);
+                bool userDataRestored = File.Exists(keepPath) && Hash(keepPath) == keepHash;
+                InstallerChecks.Record(
+                    OldCaseId + ".rollback.userData",
+                    failedExit != 0 && userDataRestored,
+                    userDataRestored ? "The seeded user file is unchanged after rollback." : "The seeded user file was changed or removed during rollback.");
 
                 RunUpdateFromHub(
                     config,
@@ -70,10 +100,13 @@ public sealed partial class InstallerUpdateTests
                     inputs,
                     OldCaseId,
                     holdRegedit: false,
-                    afterHubStart: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".hub.rows.before", gpeditInstalled: false, servicesInstalled: false),
-                    afterRelaunch: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".after.hub.rows", gpeditInstalled: true, servicesInstalled: true));
+                    targetSetup: inputs.InstallerA,
+                    targetVersion: inputs.VersionA,
+                    afterHubStart: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".hub.rows.before", gpeditInstalled: false, servicesInstalled: false, secpolInstalled: false),
+                    afterRelaunch: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".after.hub.rows", gpeditInstalled: true, servicesInstalled: true, secpolInstalled: true));
 
-                CheckLayoutAfterUpdate(config, run, inputs, keepPath, keepHash);
+                CheckLayoutAfterUpdate(config, run, inputs.VersionA, keepPath, keepHash);
+                CheckLayoutUninstall(run, OldCaseId, keepPath, keepHash);
             }
         }
         catch (Exception ex)
@@ -89,7 +122,7 @@ public sealed partial class InstallerUpdateTests
         AssertNoFailures(start);
     }
 
-    /// <summary>Before the update: no Gpedit or Services exe/shortcut, and the Hub has the old version.</summary>
+    /// <summary>Before the update: no Gpedit, Services, or Secpol exe/shortcut, and the Hub has the old version.</summary>
     private static void CheckOldLayoutBeforeUpdate(InstallerRun run, string oldVersion)
     {
         InstallerChecks.Record(
@@ -113,15 +146,26 @@ public sealed partial class InstallerUpdateTests
             !File.Exists(Path.Combine(run.ShortcutDir, servicesShortcut)),
             "The shortcut '" + servicesShortcut + "' " + (File.Exists(Path.Combine(run.ShortcutDir, servicesShortcut)) ? "exists" : "does not exist") + " before the update.");
 
+        string secpolShortcut = InstallerRun.ProductShortcuts.Single(shortcut => shortcut.ExeName == InstallerRun.SecpolExeName).Name;
+        InstallerChecks.Record(
+            OldCaseId + ".a.noSecpolExe",
+            !File.Exists(run.SecpolExe),
+            File.Exists(run.SecpolExe) ? InstallerRun.SecpolExeName + " is in the install folder of the old layout." : InstallerRun.SecpolExeName + " is not in the install folder.");
+        InstallerChecks.Record(
+            OldCaseId + ".a.secpolShortcutAbsent",
+            !File.Exists(Path.Combine(run.ShortcutDir, secpolShortcut)),
+            "The shortcut '" + secpolShortcut + "' " + (File.Exists(Path.Combine(run.ShortcutDir, secpolShortcut)) ? "exists" : "does not exist") + " before the update.");
+
         string[] listed = ReadManifest(run);
         bool manifestOk = !listed.Contains(InstallerRun.GpeditExeName, StringComparer.OrdinalIgnoreCase)
             && !listed.Contains(InstallerRun.ServicesExeName, StringComparer.OrdinalIgnoreCase)
+            && !listed.Contains(InstallerRun.SecpolExeName, StringComparer.OrdinalIgnoreCase)
             && new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.UpdaterExeName }
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase));
         InstallerChecks.Record(
             OldCaseId + ".a.manifest",
             manifestOk,
-            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, Registry Editor and updater exes and not {InstallerRun.GpeditExeName} or {InstallerRun.ServicesExeName}.");
+            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, Registry Editor and updater exes and not {InstallerRun.GpeditExeName}, {InstallerRun.ServicesExeName}, or {InstallerRun.SecpolExeName}.");
 
         string? hubVersion = InstallerRun.VersionOf(run.HubExe);
         InstallerChecks.Record(
@@ -130,9 +174,11 @@ public sealed partial class InstallerUpdateTests
             $"The old {InstallerRun.HubExeName} reports {hubVersion}, expected {oldVersion}.");
     }
 
-    /// <summary>After the update: four shortcuts, Gpedit and Services present and starting, data kept.</summary>
-    private static void CheckLayoutAfterUpdate(E2EConfig config, InstallerRun run, InstallerInputs inputs, string keepPath, string keepHash)
+    /// <summary>After the update: five shortcuts, all four tools present and starting, data kept.</summary>
+    private static void CheckLayoutAfterUpdate(E2EConfig config, InstallerRun run, string targetVersion, string keepPath, string keepHash)
     {
+        RecordInstalledVersion(run, InstallerRun.HubExeName, targetVersion, OldCaseId + ".after.hub.version");
+        RecordInstalledVersion(run, InstallerRun.RegeditExeName, targetVersion, OldCaseId + ".after.regedit.version");
         IReadOnlyList<InstallerRun.ProductShortcut> table = InstallerRun.ProductShortcuts;
         string[] found = Directory.Exists(run.ShortcutDir)
             ? Directory.GetFiles(run.ShortcutDir, "*.lnk", SearchOption.AllDirectories).Select(path => Path.GetRelativePath(run.ShortcutDir, path)).ToArray()
@@ -150,25 +196,33 @@ public sealed partial class InstallerUpdateTests
         string? gpeditVersion = InstallerRun.VersionOf(run.GpeditExe);
         InstallerChecks.Record(
             OldCaseId + ".after.gpedit.version",
-            gpeditVersion == inputs.VersionB,
+            gpeditVersion == targetVersion,
             gpeditVersion is null
                 ? InstallerRun.GpeditExeName + " is missing from the install folder after the update."
-                : $"The installed {InstallerRun.GpeditExeName} reports {gpeditVersion}, expected {inputs.VersionB}.");
+                : $"The installed {InstallerRun.GpeditExeName} reports {gpeditVersion}, expected {targetVersion}.");
 
         string? servicesVersion = InstallerRun.VersionOf(run.ServicesExe);
         InstallerChecks.Record(
             OldCaseId + ".after.services.version",
-            servicesVersion == inputs.VersionB,
+            servicesVersion == targetVersion,
             servicesVersion is null
                 ? InstallerRun.ServicesExeName + " is missing from the install folder after the update."
-                : $"The installed {InstallerRun.ServicesExeName} reports {servicesVersion}, expected {inputs.VersionB}.");
+                : $"The installed {InstallerRun.ServicesExeName} reports {servicesVersion}, expected {targetVersion}.");
+
+        string? secpolVersion = InstallerRun.VersionOf(run.SecpolExe);
+        InstallerChecks.Record(
+            OldCaseId + ".after.secpol.version",
+            secpolVersion == targetVersion,
+            secpolVersion is null
+                ? InstallerRun.SecpolExeName + " is missing from the install folder after the update."
+                : $"The installed {InstallerRun.SecpolExeName} reports {secpolVersion}, expected {targetVersion}.");
 
         string[] listed = ReadManifest(run);
         InstallerChecks.Record(
             OldCaseId + ".after.manifest",
-            new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.UpdaterExeName }
+            new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.SecpolExeName, InstallerRun.UpdaterExeName }
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase)),
-            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, all three tools and the updater.");
+            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, all four tools and the updater.");
 
         bool keptExists = File.Exists(keepPath);
         InstallerChecks.Record(
@@ -178,6 +232,7 @@ public sealed partial class InstallerUpdateTests
 
         CheckGpeditStarts(config, run);
         CheckServicesStarts(config, run);
+        CheckSecpolStarts(config, run);
     }
 
     /// <summary>Starts BwcGpedit.exe from the install folder and requires a live process with the editor's window.</summary>
@@ -233,11 +288,42 @@ public sealed partial class InstallerUpdateTests
         }
     }
 
+    private static void CheckSecpolStarts(E2EConfig config, InstallerRun run)
+    {
+        if (!File.Exists(run.SecpolExe))
+        {
+            InstallerChecks.Record(OldCaseId + ".after.secpol.starts", false, InstallerRun.SecpolExeName + " is missing, so it cannot start.");
+            return;
+        }
+
+        var environment = new Dictionary<string, string>(config.DataRootEnvironment("installer-" + OldCaseId), StringComparer.Ordinal)
+        {
+            ["__COMPAT_LAYER"] = "RunAsInvoker",
+        };
+        Process secpol = run.StartTracked(run.SecpolExe, environment);
+        using var automation = new UIA3Automation();
+        bool alive = !secpol.HasExited;
+        AutomationElement? window = alive ? HubUi.FindWindowInProcess(automation, secpol.Id, "Local Security Policy", DialogTimeout) : null;
+        InstallerChecks.Record(
+            OldCaseId + ".after.secpol.starts",
+            alive && window is not null,
+            alive
+                ? (window is null ? $"{InstallerRun.SecpolExeName} (pid {secpol.Id}) ran but showed no 'Local Security Policy' window." : $"{InstallerRun.SecpolExeName} (pid {secpol.Id}) started and showed its Local Security Policy window.")
+                : $"{InstallerRun.SecpolExeName} exited with code {secpol.ExitCode} right after it started.");
+        secpol.CloseMainWindow();
+        _ = secpol.WaitForExit(TimeSpan.FromSeconds(5));
+        if (!secpol.HasExited)
+        {
+            secpol.Kill(entireProcessTree: true);
+            _ = secpol.WaitForExit(TimeSpan.FromSeconds(5));
+        }
+    }
+
     /// <summary>
-    /// The Hub lists all three tools by row id and shows each one's install status. The Registry Editor is installed in both
-    /// layouts; Gpedit and Services are "Not installed" before the update and "Installed" after.
+    /// The Hub lists all four tools by row id and shows each one's install status. The Registry Editor is installed in both
+    /// layouts; Gpedit, Services, and Secpol are "Not installed" before the update and "Installed" after.
     /// </summary>
-    private static void CheckHubToolRows(UIA3Automation automation, int hubPid, string checkId, bool gpeditInstalled, bool servicesInstalled)
+    private static void CheckHubToolRows(UIA3Automation automation, int hubPid, string checkId, bool gpeditInstalled, bool servicesInstalled, bool secpolInstalled)
     {
         var notes = new List<string>();
         bool all = true;
@@ -246,6 +332,7 @@ public sealed partial class InstallerUpdateTests
             ("ToolRow_regedit", true),
             ("ToolRow_gpedit", gpeditInstalled),
             ("ToolRow_services", servicesInstalled),
+            ("ToolRow_secpol", secpolInstalled),
         })
         {
             AutomationElement? row = HubUi.FindInProcess(automation, hubPid, rowId, ElementTimeout);

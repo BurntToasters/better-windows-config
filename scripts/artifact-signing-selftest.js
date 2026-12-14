@@ -33,7 +33,16 @@ import {
   SIGNING_REQUIRED_VARIABLES,
 } from "./release-policy.js";
 import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
-import { installerResultPath, installerResultProblems } from "./test-installer-e2e.js";
+import {
+  installerResultPath,
+  installerResultProblems,
+  oldLayoutFiles,
+  oldLayoutNsisSource,
+  threeToolLayoutFiles,
+  threeToolLayoutNsisSource,
+  twoToolLayoutFiles,
+  twoToolLayoutNsisSource,
+} from "./test-installer-e2e.js";
 import { generateNugetNotices } from "./generate-nuget-licenses.js";
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -72,6 +81,12 @@ const PUBLISH_FIXTURE = [
   "BwcServices.exe",
   "BwcServices.dll",
   "BwcServices.pdb",
+  "BwcSecpol.exe",
+  "BwcSecpol.dll",
+  "BwcSecpol.pdb",
+  "Bwc.Secpol.dll",
+  "Bwc.SecurityPolicy.dll",
+  "bwc.ico",
   "BwcUpdate.exe",
   "Bwc.Core.dll",
   "Bwc.Registry.dll",
@@ -95,12 +110,16 @@ const EXPECTED_TARGETS = [
   "Bwc.Regedit.dll",
   "Bwc.Registry.dll",
   "Bwc.Scm.dll",
+  "Bwc.Secpol.dll",
+  "Bwc.SecurityPolicy.dll",
   "Bwc.Services.dll",
   "Bwc.UI.dll",
   "BwcGpedit.dll",
   "BwcGpedit.exe",
   "BwcRegedit.dll",
   "BwcRegedit.exe",
+  "BwcSecpol.dll",
+  "BwcSecpol.exe",
   "BwcServices.dll",
   "BwcServices.exe",
   "BwcUpdate.exe",
@@ -325,7 +344,8 @@ function checkToolCatalog() {
       HUB: "regeditCheck",
       REGEDIT: "gpeditCheck",
       GPEDIT: "servicesCheck",
-      SERVICES: "done",
+      SERVICES: "secpolCheck",
+      SECPOL: "done",
     }[key];
     const nextCheckLabel = `BwcRestoreShell_${nextCheck}`;
     const deleteFailureLabel = `BwcRestoreShell_${restoreKey}DeleteFailed`;
@@ -420,6 +440,12 @@ function checkToolLists() {
   if (packageJson.scripts?.["run:services"] !== "node scripts/run-app.js services") {
     problems.push(`package.json run:services is ${JSON.stringify(packageJson.scripts?.["run:services"])}, expected node scripts/run-app.js services`);
   }
+  if (packageJson.scripts?.["run:secpol"] !== "node scripts/run-app.js secpol") {
+    problems.push(`package.json run:secpol is ${JSON.stringify(packageJson.scripts?.["run:secpol"])}, expected node scripts/run-app.js secpol`);
+  }
+  if (!REQUIRED_PUBLISH_FILES.includes("bwc.ico")) {
+    problems.push("bwc.ico is not a required publish asset for the Hub's Secpol row icon");
+  }
   const rowCount = (catalogSource.match(/\bnew\(/g) ?? []).length;
   if (rowCount !== catalogRows.length) {
     problems.push(`src/Bwc.Core/ToolCatalog.cs: ${rowCount - catalogRows.length} row(s) do not have the shape the guard reads`);
@@ -428,7 +454,7 @@ function checkToolLists() {
     ["src/Bwc.Core/ToolCatalog.cs ids", toolRows.map((tool) => tool.id), catalogRows.map((row) => row.id)],
     ["src/Bwc.Core/ToolCatalog.cs exe names", toolRows.map((tool) => tool.exe), catalogRows.map((row) => row.exe)],
     ["src/Bwc.Core/ToolCatalog.cs icon files", toolRows.map((tool) => path.basename(tool.icon.ico)), catalogRows.map((row) => row.icon)],
-    ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
+    ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.filter((tool) => tool.id !== "secpol").map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
     ["scripts/release-policy.js BWC_ROOT_APPS", rootExes, BWC_ROOT_APPS.map((app) => `${app}.exe`)],
     ["installer/include/bwc-common.nsh BWC_*_EXE defines", rootExes, [...readRepoFile("installer", "include", "bwc-common.nsh").matchAll(/^!define BWC_[A-Z]+_EXE "([^"]+)"/gm)].map((match) => match[1])],
   ];
@@ -447,6 +473,9 @@ function checkToolLists() {
       problems.push(`src/Bwc.Core/ToolCatalog.cs: ${row.exe} names icon ${row.icon}, which is not under resources/`);
     }
   }
+  if (!readRepoFile("tests", "Bwc.E2E", "Secpol", "SecpolFrameTests.cs").includes('"BwcSecpol.exe"')) {
+    problems.push("SecpolFrameTests.cs does not resolve the BwcSecpol.exe head from E2EConfig.PublishDir");
+  }
   for (const tool of toolRows) {
     for (const file of [tool.icon.png, tool.icon.ico]) {
       if (!fs.existsSync(path.join(REPO_ROOT, file))) problems.push(`scripts/lib/tools.js: ${tool.exe} names ${file}, which does not exist`);
@@ -454,6 +483,38 @@ function checkToolLists() {
   }
   if (problems.length) fail(name, problems.join("; "));
   else pass(name, `${TOOLS.length} exe heads and BwcUpdate agree with the catalog, Directory.Build.props, E2EConfig.cs, BWC_ROOT_APPS, and the NSIS defines`);
+}
+
+/** Historical setup inventories exclude Secpol outputs while retaining the shared suite icon and older tools. */
+function checkHistoricalInstallerLayouts() {
+  const name = "installer E2E: legacy layouts omit Secpol without losing shared assets";
+  const files = PUBLISH_FIXTURE.map((rel) => ({ rel, abs: rel, size: 0 }));
+  const cases = [
+    ["0.1.x", oldLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
+    ["0.2.x", twoToolLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
+    ["0.3.0", threeToolLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
+  ];
+  const problems = [];
+  for (const [label, kept, dropped] of cases) {
+    const names = kept.map((file) => file.rel);
+    for (const file of dropped) {
+      if (names.includes(file)) problems.push(`${label} legacy payload still contains ${file}`);
+    }
+    if (!names.includes("bwc.ico")) problems.push(`${label} legacy payload lost shared bwc.ico`);
+  }
+  const source = readRepoFile("installer", "bwc.nsi");
+  const old01 = oldLayoutNsisSource(source, "C:\\installer");
+  const old02 = twoToolLayoutNsisSource(source, "C:\\installer");
+  const old03 = threeToolLayoutNsisSource(source, "C:\\installer");
+  for (const [label, text] of [["0.1.x", old01], ["0.2.x", old02], ["0.3.0", old03]]) {
+    if (/CreateShortCut[^\n]*BWC_SECPOL_SHORTCUT/.test(text)) problems.push(`${label} NSIS fixture creates the Secpol shortcut`);
+    if (/BWC_SET_AUMID_BODY[^\n]*BWC_SECPOL_AUMID/.test(text)) problems.push(`${label} NSIS fixture sets the Secpol AUMID`);
+    if (!text.includes('!define BWC_ROOT "C:\\installer"')) problems.push(`${label} NSIS fixture did not point BWC_ROOT at the installer folder`);
+  }
+  if (!/CreateShortCut[^\n]*BWC_SERVICES_SHORTCUT/.test(old03)) problems.push("0.3.0 NSIS fixture lost the Services shortcut");
+  if (!/BWC_SET_AUMID_BODY[^\n]*BWC_SERVICES_AUMID/.test(old03)) problems.push("0.3.0 NSIS fixture lost the Services AUMID");
+  if (problems.length) fail(name, problems.join("; "));
+  else pass(name, "0.1.x, 0.2.x, and 0.3.0 payloads omit Secpol, preserve bwc.ico, and retain the prior shortcut sets");
 }
 
 function checkRunAppHelp() {
@@ -467,6 +528,7 @@ function checkRunAppHelp() {
     problems.push("usage listed " + (usage?.[1] ?? "(no app list)") + ", expected " + expected);
   }
   if (!result.output.toLowerCase().includes("services")) problems.push("help omitted the Services tool");
+  if (!result.output.toLowerCase().includes("secpol")) problems.push("help omitted the Secpol tool");
   if (problems.length) fail(name, problems.join("; "));
   else pass(name, expected + " shown by --help without launching an app");
 }
@@ -619,7 +681,7 @@ function checkInstallerResultBinding() {
     rid: "win-x64",
     flavor: "e2e",
     runId: "20261201T120000Z-deadbeef",
-    versions: { from: "0.3.0", to: "0.3.1", oldLayout: "0.1.99", oldTwoToolLayout: "0.2.99" },
+    versions: { from: "0.3.0", to: "0.3.1", oldLayout: "0.1.99", oldTwoToolLayout: "0.2.99", oldThreeToolLayout: "0.3.0" },
   };
   const valid = {
     schema: 1,
@@ -637,6 +699,7 @@ function checkInstallerResultBinding() {
     ["different target version", { ...valid, versions: { ...expected.versions, to: "0.3.2" } }, 0, required, true],
     ["different 0.1.x version", { ...valid, versions: { ...expected.versions, oldLayout: "0.1.98" } }, 0, required, true],
     ["different 0.2.x version", { ...valid, versions: { ...expected.versions, oldTwoToolLayout: "0.2.98" } }, 0, required, true],
+    ["different 0.3.0 legacy version", { ...valid, versions: { ...expected.versions, oldThreeToolLayout: "0.3.1" } }, 0, required, true],
     ["empty checks", { ...valid, checks: [] }, 0, required, true],
     ["failed check", { ...valid, pass: false, checks: [{ id: "proof.required", pass: false }] }, 0, required, true],
     ["missing proof", valid, 0, ["proof.missing"], true],
@@ -885,6 +948,7 @@ function main() {
       () => checkTargets(publishDir),
       checkToolCatalog,
       checkToolLists,
+      checkHistoricalInstallerLayouts,
       checkRunAppHelp,
       checkNoticeFlavorSelection,
       checkInstallerResultBinding,

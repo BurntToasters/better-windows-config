@@ -20,6 +20,7 @@ namespace Bwc.E2E.Theme;
 [TestClass]
 public sealed class FontPersistenceTests
 {
+    private const int OpenAttempts = 3;
     private const int MenuView = 514;
     private const int CommandFont = 699;
     private const string NativeDialogClass = "#32770";
@@ -75,8 +76,11 @@ public sealed class FontPersistenceTests
         {
             using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
             {
-                bool dialogShown = OpenFontDialog(session, out IntPtr dialog);
-                Record("font.persist.open", dialogShown, $"View > Font opened the ChooseFont dialog={dialogShown}.");
+                bool dialogShown = OpenFontDialog(session, out IntPtr dialog, out int openAttempts);
+                Record(
+                    "font.persist.open",
+                    dialogShown,
+                    $"View > Font opened the ChooseFont dialog={dialogShown}, attempts={openAttempts}.");
                 if (!dialogShown)
                 {
                     FailIfNeeded();
@@ -112,7 +116,7 @@ public sealed class FontPersistenceTests
 
             using (var session = new AppSession(config, config.RegeditExePath, environment: environment))
             {
-                bool dialogShown = OpenFontDialog(session, out IntPtr dialog);
+                bool dialogShown = OpenFontDialog(session, out IntPtr dialog, out int openAttempts);
                 string face = dialogShown ? ComboText(dialog, FaceComboId) : "(no dialog)";
                 string style = dialogShown ? ComboText(dialog, StyleComboId) : "(no dialog)";
                 string size = dialogShown ? ComboText(dialog, SizeComboId) : "(no dialog)";
@@ -123,7 +127,7 @@ public sealed class FontPersistenceTests
                 Record(
                     "font.persist.restored",
                     restored,
-                    $"after restart the Font dialog shows face='{face}', style='{style}', size='{size}'.");
+                    $"after restart the Font dialog shows face='{face}', style='{style}', size='{size}' (open attempts={openAttempts}).");
 
                 if (dialogShown)
                 {
@@ -140,29 +144,66 @@ public sealed class FontPersistenceTests
         FailIfNeeded();
     }
 
-    /// <summary>Alt+V opens View, then the Font item is clicked with the mouse. Returns the dialog handle.</summary>
-    private static bool OpenFontDialog(AppSession session, out IntPtr dialog)
+    /// <summary>
+    /// Alt+V opens View, then the Font item is clicked with the mouse. A click on a menu popup that is still
+    /// settling can be lost, which leaves the menu open and no dialog on screen, so the activation is tried up to
+    /// three times. After each try the helper waits a short time for the Font window. If it is missing, the helper
+    /// reads the screen again: an item still on screen is activated again, and a closed menu is reopened with
+    /// Alt+V first. The first two tries click with the mouse. The last try presses F, the mnemonic of the Font item
+    /// inside the open View popup, because the mouse failed twice. The dialog is reported as shown only when its
+    /// window exists. Returns the dialog handle and the number of tries it took.
+    /// </summary>
+    private static bool OpenFontDialog(AppSession session, out IntPtr dialog, out int attempts)
     {
         dialog = IntPtr.Zero;
-        // The View menu is open when its Font item is on screen. A closed menu keeps the item off screen.
-        bool itemShown = false;
-        for (int attempt = 0; attempt < 2 && !itemShown; attempt++)
+        attempts = 0;
+        for (int attempt = 1; attempt <= OpenAttempts; attempt++)
         {
-            ControlTestSupport.SendKeys(session, "ALT+KEY_V");
-            itemShown = ControlTestSupport.WaitUntil(
-                () => session.Find("MenuCommand_" + CommandFont) is { } item && !item.Properties.IsOffscreen.ValueOrDefault,
-                TimeSpan.FromSeconds(3));
+            attempts = attempt;
+
+            // A slow dialog from the previous try is taken as is. A second activation would open a second dialog.
+            if (attempt > 1)
+            {
+                dialog = AppServicesSupport.WaitForOwnedWindow(
+                    session.MainHwnd, NativeDialogClass, FontDialogTitle, TimeSpan.FromMilliseconds(500));
+                if (dialog != IntPtr.Zero)
+                {
+                    return true;
+                }
+            }
+
+            // The View menu is open when its Font item is on screen. A closed menu keeps the item off screen.
+            if (!IsFontItemShown(session))
+            {
+                ControlTestSupport.SendKeys(session, "ALT+KEY_V");
+                if (!ControlTestSupport.WaitUntil(() => IsFontItemShown(session), TimeSpan.FromSeconds(3)))
+                {
+                    continue;
+                }
+            }
+
+            if (attempt < OpenAttempts)
+            {
+                session.Find("MenuCommand_" + CommandFont)?.Click();
+            }
+            else
+            {
+                ControlTestSupport.SendKeys(session, "KEY_F");
+            }
+
+            TimeSpan wait = attempt < OpenAttempts ? TimeSpan.FromSeconds(3) : DialogTimeout;
+            dialog = AppServicesSupport.WaitForOwnedWindow(session.MainHwnd, NativeDialogClass, FontDialogTitle, wait);
+            if (dialog != IntPtr.Zero)
+            {
+                return true;
+            }
         }
 
-        if (!itemShown)
-        {
-            return false;
-        }
-
-        session.Find("MenuCommand_" + CommandFont)?.Click();
-        dialog = AppServicesSupport.WaitForOwnedWindow(session.MainHwnd, NativeDialogClass, FontDialogTitle, DialogTimeout);
-        return dialog != IntPtr.Zero;
+        return false;
     }
+
+    private static bool IsFontItemShown(AppSession session) =>
+        session.Find("MenuCommand_" + CommandFont) is { } item && !item.Properties.IsOffscreen.ValueOrDefault;
 
     /// <summary>
     /// The text in a combo box is held by its edit child. The combo window itself has no text. A combo with no

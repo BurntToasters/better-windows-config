@@ -96,3 +96,52 @@ piece that holds the token.
 The manager owns solution membership, version files, gate wiring, the service-engine contract,
 the Services app resources and native method list. Each UI piece owns its own resource file and
 E2E cases. One piece at a time owns the shared publish folder and desktop.
+
+## 0.4.0 additions (Local Security Policy)
+
+The 0.4.0 goal is a standalone `BwcSecpol.exe` with classic parity for the locally reachable
+`secpol.msc` surface, BWC-themed pages and Windows-native pickers. The local tree inventory
+decides family scope; candidate nodes do not count as captured or implemented behavior. The
+contract is `docs/contracts/security-policy-engine.md`; the pre-implementation failure list is
+`docs/failure-modes/secpol.md`.
+
+### Manager-owned shared files and boundaries
+
+- `BetterWindowsConfig.slnx`, build metadata, version files, installer wiring, gate wiring and
+  shared publish layout.
+- The `App.xaml` and native method lists for `src/Bwc.Secpol.App` and other new projects.
+- `docs/contracts/security-policy-engine.md`, this file and the release audit. The docs lane
+  owns the parity inventory and failure-mode list until its handoff.
+- The standalone app command table and any shared Hub catalog or shortcut registration.
+- `Bwc.Gpo` remains the only direct Group Policy file writer. Where the classic oracle
+  identifies a security extension as GPO-backed, Security Policy delegates authoring through
+  the approved `Bwc.Gpo` API and preserves unrelated GPO data. It does not write protected
+  files directly or route writes through the Group Policy editor UI.
+- The manager grants the one-at-a-time desktop token for FlaUI tests and live elevated runs.
+  The existing live-write harness requires its explicit real-save marker; this harness
+  prerequisite is not a statement about user authorization.
+
+### New lanes
+
+| Lane | Owns | Work |
+| --- | --- | --- |
+| Docs foundation | `docs/contracts/security-policy-engine.md`, `docs/failure-modes/secpol.md`, `docs/parity/secpol-inventory.md`, `docs/audits/0.4.0.md`, this addition | 0.4.0 contract and evidence plan |
+| Security Policy engine | `src/Bwc.SecurityPolicy/` by provider subfolder | Snapshot model, typed provider errors, validation, native reads and family-owned writes |
+| Security Policy view | `src/Bwc.Secpol/` by page or family subfolder | BWC-themed pages, navigation, Windows pickers, localized presentation and cancellation |
+| Standalone app head | `src/Bwc.Secpol.App/` except manager-owned `App.xaml` and native method list | Executable composition and launch integration |
+| Oracle and capture | `tools/Bwc.Oracle.Capture/Secpol/` and its owned capture resources | Local classic inventory and repeatable capture artifacts |
+| E2E and live interop | `tests/Bwc.E2E/Secpol/` by family; the manager assigns the shared elevated-runner batch | Compile-only fixture seams and guarded shipping-provider checks with independent per-family restore proof |
+| Distribution | `installer/`, publish/release files and owned installer E2E cases | New executable packaging, old-layout upgrade and rollback |
+
+Each family provider has one named native writer. Before a provider is implemented, the
+manager assigns its exact subfolder and native method list. A UI worker owns only its page and
+page-local resources; shared shell or resource files require a manager handoff. The E2E lane
+preserves the existing FlaUI process mutex and writes separate, repeatable outcome artifacts.
+Live tests snapshot original presence as well as value, restore each family independently and
+prove restoration by rereading native state.
+
+The acceptance token is serialized: two full x64 gates must run on the same clean commit,
+installer coverage must include previous layouts, upgrades and rollback, elevated shipping
+edits must restore with independent proof, and a manual shipping walkthrough must be recorded.
+ARM64 cross-publishing, native ARM64, Windows 10 and domain-joined coverage remain separate
+items in the audit. Workers do not commit; the manager owns accepted checkpoints.

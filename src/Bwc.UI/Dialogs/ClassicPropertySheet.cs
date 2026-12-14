@@ -21,17 +21,25 @@ public abstract class ClassicPropertySheet : ClassicDialog
     protected ClassicPropertySheet(ClassicPropertySheetDefinition definition)
         : base(GetFrameTemplate(definition))
     {
-        _pageCount = definition.Pages.Count;
-        foreach (ClassicPropertySheetPageDefinition page in definition.Pages)
+        try
         {
-            ArgumentNullException.ThrowIfNull(page);
-            AddPage(page.Template, page.X, page.Y, page.Title);
-        }
+            _pageCount = definition.Pages.Count;
+            foreach (ClassicPropertySheetPageDefinition page in definition.Pages)
+            {
+                ArgumentNullException.ThrowIfNull(page);
+                AddPage(page.Template, page.X, page.Y, page.Title);
+            }
 
-        _applyButton = RequireControl<Button>(ApplyButtonIdAutomationId(definition.FrameTemplate));
-        _okButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 1));
-        _cancelButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 2));
-        _applyButton.IsEnabled = false;
+            _applyButton = RequireControl<Button>(ApplyButtonIdAutomationId(definition.FrameTemplate));
+            _okButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 1));
+            _cancelButton = RequireControl<Button>(ButtonAutomationId(definition.FrameTemplate, 2));
+            _applyButton.IsEnabled = false;
+        }
+        catch
+        {
+            ReleaseAfterConstructorFailure();
+            throw;
+        }
     }
 
     /// <summary>Prevents title-bar close while an asynchronous page commit is running.</summary>
@@ -67,6 +75,11 @@ public abstract class ClassicPropertySheet : ClassicDialog
 
     /// <summary>Runs when the user invokes Cancel. Return false to keep the sheet open.</summary>
     protected virtual bool OnCancel() => true;
+
+    /// <summary>Runs after an asynchronous apply completes and page controls have been reenabled.</summary>
+    protected virtual void OnApplyCompleted()
+    {
+    }
 
     /// <summary>Routes the frame's OK, Cancel and Apply commands through the page hooks.</summary>
     protected override void OnCommand(int id, string automationId)
@@ -170,6 +183,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
             _okButton.IsEnabled = true;
             _cancelButton.IsEnabled = true;
             _applyButton.IsEnabled = _dirtyPages.Count > 0;
+            OnApplyCompleted();
         }
 
         if (accepted)

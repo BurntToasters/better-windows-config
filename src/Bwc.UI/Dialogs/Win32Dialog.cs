@@ -49,6 +49,9 @@ internal static partial class Win32Dialog
     internal static partial nint SetActiveWindow(nint hWnd);
 
     [LibraryImport("user32.dll")]
+    internal static partial int IsWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
     internal static partial uint GetDpiForWindow(nint hWnd);
 
     [LibraryImport("user32.dll")]

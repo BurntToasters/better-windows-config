@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Collections.Immutable;
 using Bwc.Core;
 
 namespace Bwc.UI.Dialogs;
@@ -42,7 +43,11 @@ public sealed record DirectoryObjectPickerSelection(
     string? AdsPath,
     string? ClassName,
     string? Upn,
-    uint ScopeType);
+    uint ScopeType)
+{
+    /// <summary>The requested native objectSid value, decoded to its canonical SID string.</summary>
+    public string? ObjectSid { get; init; }
+}
 
 /// <summary>The picker outcome, number of selections, and first selection when available.</summary>
 /// <param name="Outcome">Whether the picker selected, canceled, or could not run.</param>
@@ -51,7 +56,11 @@ public sealed record DirectoryObjectPickerSelection(
 public readonly record struct DirectoryObjectPickerResult(
     DirectoryObjectPickerOutcome Outcome,
     uint SelectionCount,
-    DirectoryObjectPickerSelection? Selection);
+    DirectoryObjectPickerSelection? Selection)
+{
+    /// <summary>All selected entries when the caller used <see cref="DirectoryObjectPicker.ShowMultiple"/>.</summary>
+    public ImmutableArray<DirectoryObjectPickerSelection> Selections { get; init; }
+}
 
 /// <summary>Shared COM and data-object transport for Windows directory-object pickers.</summary>
 public static partial class DirectoryObjectPicker
@@ -66,7 +75,18 @@ public static partial class DirectoryObjectPicker
     /// <returns>The outcome, reported selection count, and copied first selection.</returns>
     public static DirectoryObjectPickerResult Show(
         nint ownerHwnd,
-        IReadOnlyList<DirectoryObjectPickerScope> scopes)
+        IReadOnlyList<DirectoryObjectPickerScope> scopes) => ShowCore(ownerHwnd, scopes, multiSelect: false, requestObjectSid: false);
+
+    /// <summary>Shows a multi-select picker and requests each selected object's objectSid directly.</summary>
+    public static DirectoryObjectPickerResult ShowMultiple(
+        nint ownerHwnd,
+        IReadOnlyList<DirectoryObjectPickerScope> scopes) => ShowCore(ownerHwnd, scopes, multiSelect: true, requestObjectSid: true);
+
+    private static DirectoryObjectPickerResult ShowCore(
+        nint ownerHwnd,
+        IReadOnlyList<DirectoryObjectPickerScope> scopes,
+        bool multiSelect,
+        bool requestObjectSid)
     {
         ArgumentNullException.ThrowIfNull(scopes);
         if (scopes.Count == 0)
@@ -77,6 +97,8 @@ public static partial class DirectoryObjectPicker
         IDsObjectPicker? picker = null;
         nint nativeScopes = nint.Zero;
         nint initialization = nint.Zero;
+        nint attributeName = nint.Zero;
+        nint attributeNames = nint.Zero;
         try
         {
             Type? pickerType;
@@ -120,15 +142,22 @@ public static partial class DirectoryObjectPicker
                 Marshal.StructureToPtr(nativeScope, nint.Add(nativeScopes, index * scopeSize), fDeleteOld: false);
             }
 
+            if (requestObjectSid)
+            {
+                attributeName = Marshal.StringToHGlobalUni("objectSid");
+                attributeNames = Marshal.AllocHGlobal(IntPtr.Size);
+                Marshal.WriteIntPtr(attributeNames, attributeName);
+            }
+
             var nativeInitialization = new DsopInitInfo
             {
                 CbSize = (uint)initializationSize,
                 TargetComputer = nint.Zero,
                 ScopeCount = (uint)scopeSpecifications.Length,
                 ScopeInfos = nativeScopes,
-                Options = 0,
-                AttributeCount = 0,
-                AttributeNames = nint.Zero,
+                Options = multiSelect ? DsopFlagMultiSelect : 0,
+                AttributeCount = requestObjectSid ? 1u : 0u,
+                AttributeNames = attributeNames,
             };
             initialization = Marshal.AllocHGlobal(initializationSize);
             Marshal.StructureToPtr(nativeInitialization, initialization, fDeleteOld: false);
@@ -155,7 +184,7 @@ public static partial class DirectoryObjectPicker
                     return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Cancelled, 0, null);
                 }
 
-                return ReadSelection(selections, selectionSize);
+                return ReadSelection(selections, selectionSize, requestObjectSid);
             }
             finally
             {
@@ -183,6 +212,16 @@ public static partial class DirectoryObjectPicker
                 Marshal.FreeHGlobal(nativeScopes);
             }
 
+            if (attributeNames != nint.Zero)
+            {
+                Marshal.FreeHGlobal(attributeNames);
+            }
+
+            if (attributeName != nint.Zero)
+            {
+                Marshal.FreeHGlobal(attributeName);
+            }
+
             if (picker is not null && Marshal.IsComObject(picker))
             {
                 _ = Marshal.ReleaseComObject(picker);
@@ -192,7 +231,8 @@ public static partial class DirectoryObjectPicker
 
     private static DirectoryObjectPickerResult ReadSelection(
         System.Runtime.InteropServices.ComTypes.IDataObject selections,
-        int selectionSize)
+        int selectionSize,
+        bool hasObjectSid)
     {
         uint formatId = RegisterClipboardFormat(SelectionListFormat);
         if (formatId == 0)
@@ -237,19 +277,58 @@ public static partial class DirectoryObjectPicker
                     return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Cancelled, 0, null);
                 }
 
-                if (memorySize < (nuint)(sizeof(uint) * 2 + selectionSize))
+                if (selectionCount > 2048 || memorySize < (nuint)(sizeof(uint) * 2 + selectionSize * selectionCount))
                 {
                     return Unavailable();
                 }
 
-                nint selected = nint.Add(memory, sizeof(uint) * 2);
-                var selection = new DirectoryObjectPickerSelection(
-                    ReadString(selected, 0),
-                    ReadString(selected, IntPtr.Size),
-                    ReadString(selected, IntPtr.Size * 2),
-                    ReadString(selected, IntPtr.Size * 3),
-                    unchecked((uint)Marshal.ReadInt32(selected, IntPtr.Size * 5)));
-                return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Selected, selectionCount, selection);
+                uint fetchedAttributeCount = unchecked((uint)Marshal.ReadInt32(memory, sizeof(uint)));
+                if (hasObjectSid && fetchedAttributeCount < 1)
+                {
+                    return Unavailable();
+                }
+
+                var picked = ImmutableArray.CreateBuilder<DirectoryObjectPickerSelection>(checked((int)selectionCount));
+                nint first = nint.Add(memory, sizeof(uint) * 2);
+                for (int index = 0; index < selectionCount; index++)
+                {
+                    nint selected = nint.Add(first, checked(index * selectionSize));
+                    string? objectSid = null;
+                    if (hasObjectSid)
+                    {
+                        nint fetchedAttributes = Marshal.ReadIntPtr(selected, IntPtr.Size * 4);
+                        object? fetched = fetchedAttributes == nint.Zero ? null : Marshal.GetObjectForNativeVariant(fetchedAttributes);
+                        if (fetched is not byte[] sidBytes || sidBytes.Length is < 8 or > 68)
+                        {
+                            return Unavailable();
+                        }
+
+                        try
+                        {
+                            objectSid = new System.Security.Principal.SecurityIdentifier(sidBytes, 0).Value;
+                        }
+                        catch (ArgumentException)
+                        {
+                            return Unavailable();
+                        }
+                    }
+
+                    picked.Add(new DirectoryObjectPickerSelection(
+                        ReadString(selected, 0),
+                        ReadString(selected, IntPtr.Size),
+                        ReadString(selected, IntPtr.Size * 2),
+                        ReadString(selected, IntPtr.Size * 3),
+                        unchecked((uint)Marshal.ReadInt32(selected, IntPtr.Size * 5)))
+                    {
+                        ObjectSid = objectSid,
+                    });
+                }
+
+                DirectoryObjectPickerSelection firstSelection = picked[0];
+                return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Selected, selectionCount, firstSelection)
+                {
+                    Selections = picked.ToImmutable(),
+                };
             }
             finally
             {
@@ -293,6 +372,8 @@ public static partial class DirectoryObjectPicker
     private static int ExpectedInitializationSize => IntPtr.Size == 8 ? 48 : 28;
 
     private static int ExpectedSelectionSize => IntPtr.Size == 8 ? 48 : 24;
+
+    private const uint DsopFlagMultiSelect = 0x00000001;
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint RegisterClipboardFormat(string format);
