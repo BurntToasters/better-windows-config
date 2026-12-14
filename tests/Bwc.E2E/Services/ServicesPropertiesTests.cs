@@ -213,6 +213,11 @@ public sealed class ServicesPropertiesTests
                 "services.properties.general-stop-accepted-dependent-order",
                 progressCompleted && stillOpenAndDirty && leafFirst,
                 $"Accepted={accepted}, progress completed={progressCompleted}, sheet and Apply remain={stillOpenAndDirty}, leaf-first={leafFirst}.");
+            bool canceledAfterStop = CancelOwnedSheetWithoutWrites(sandbox, driver, out string cancelDetail);
+            E2EResults.Record(
+                "services.properties.general-stop-cancel-closes-without-writes",
+                canceledAfterStop,
+                $"The dirty sheet canceled explicitly after the dependent Stop; {cancelDetail}.");
         }
 
         string evidence = sandbox.PublishEvidence("properties-general-stop-dependents");
@@ -711,6 +716,11 @@ public sealed class ServicesPropertiesTests
                     && errorDismissed && validRecovery && retry && applyCallsCompleted
                     && applyCompleted && finalConfigWrites == 1 && finalRecoveryWrites == 1 && applyCleared,
                 $"Dispatcher responsive with Cancel/tabs guarded={dispatcherResponsiveAndGuarded}, General writes before Recovery validation failure={firstConfigWrites}, recovery writes before retry={recoveryWritesAfterFailure}, failed page stayed dirty={failedPageRetained}, Apply calls completed={applyCallsCompleted}, retry settled with Cancel/tabs enabled, Apply cleared, no error, and Recovery write={applyCompleted}, final writes config/recovery={finalConfigWrites}/{finalRecoveryWrites} from one journal snapshot, Apply cleared={applyCleared}.");
+            bool canceledAfterApply = CancelOwnedSheetWithoutWrites(sandbox, driver, out string cancelDetail);
+            E2EResults.Record(
+                "services.properties.multipage-apply-cancel-closes-without-writes",
+                canceledAfterApply,
+                $"The sheet canceled explicitly after the completed multi-page Apply; {cancelDetail}.");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
@@ -1056,6 +1066,11 @@ public sealed class ServicesPropertiesTests
                     && !dependenciesSelectedInitially && noErrorBeforePage && pageSelected && errorShown && errorOwned
                     && noPartialNodes && errorDismissed && laterNavigation && noWrites,
                 $"Initial page General/Dependencies={generalSelectedInitially}/{dependenciesSelectedInitially}, child config reads before open/selection={childReadsBeforeOpen}/{dependencyReadsBeforePage}, error shown before selection={noErrorBeforePage == false}; page/error/owned-by-sheet={pageSelected}/{errorShown}/{errorOwned}, partial prerequisite nodes absent={noPartialNodes}, navigation recovered={laterNavigation}, no write operations={noWrites}.");
+            bool canceledOnGeneral = CancelOwnedSheetWithoutWrites(sandbox, driver, out string cancelDetail);
+            E2EResults.Record(
+                "services.properties.dependencies-read-failure-cancel-closes-without-writes",
+                canceledOnGeneral,
+                $"The recovered sheet canceled explicitly on General after the read failure; {cancelDetail}.");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
@@ -1173,6 +1188,9 @@ public sealed class ServicesPropertiesTests
         }
 
         System.Drawing.Rectangle? previousCellBounds = null;
+        System.Drawing.Point lastPoint = default;
+        IntPtr lastHit = IntPtr.Zero;
+        IntPtr lastRoot = IntPtr.Zero;
         int stableSamples = 0;
         bool geometrySettled = WaitUntil(() =>
         {
@@ -1186,6 +1204,12 @@ public sealed class ServicesPropertiesTests
             System.Drawing.Rectangle? cellBounds = row is null ? null : VisibleNameCellBounds(run, row);
             if (!IsTargetSelected(run, row, serviceName)
                 || !cellBounds.HasValue || cellBounds.Value.Width < 8 || cellBounds.Value.Height < 6)
+            {
+                stableSamples = 0;
+                return false;
+            }
+
+            if (!TryGetVerifiedNameCellHit(run, cellBounds.Value, out lastPoint, out lastHit, out lastRoot))
             {
                 stableSamples = 0;
                 return false;
@@ -1207,8 +1231,10 @@ public sealed class ServicesPropertiesTests
         if (!geometrySettled)
         {
             throw new InvalidOperationException(
-                $"The selected row and visible Name-cell geometry did not settle before physical {action}; " +
-                $"selected='{run.SelectedServiceName()}', cell={previousCellBounds}.");
+                $"The selected row, Name-cell geometry, and center hit did not settle before physical {action}; " +
+                $"selected='{run.SelectedServiceName()}', cell={previousCellBounds}, " +
+                $"point=({lastPoint.X},{lastPoint.Y}), hit=0x{lastHit.ToInt64():X}, root=0x{lastRoot.ToInt64():X}, " +
+                $"expectedMain=0x{run.Session.MainHwnd.ToInt64():X}, expectedPid={run.Session.ProcessId}.");
         }
 
         // Reacquire the row and cell only after foreground and geometry have settled.
@@ -1234,14 +1260,7 @@ public sealed class ServicesPropertiesTests
             throw new InvalidOperationException($"The Services main HWND lost the foreground before physical {action}.");
         }
 
-        System.Drawing.Point point = new(
-            currentBounds.Value.Left + currentBounds.Value.Width / 2,
-            currentBounds.Value.Top + currentBounds.Value.Height / 2);
-        IntPtr hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
-        IntPtr hitRoot = Win32.RootWindowOf(hit);
-        if (hit == IntPtr.Zero
-            || hitRoot != run.Session.MainHwnd
-            || Win32.ProcessIdOf(hitRoot) != unchecked((uint)run.Session.ProcessId))
+        if (!TryGetVerifiedNameCellHit(run, currentBounds.Value, out System.Drawing.Point point, out IntPtr hit, out IntPtr hitRoot))
         {
             throw new InvalidOperationException(
                 $"The verified Name-cell point does not belong to the Services app before physical {action}; " +
@@ -1250,6 +1269,23 @@ public sealed class ServicesPropertiesTests
         }
 
         return point;
+    }
+
+    private static bool TryGetVerifiedNameCellHit(
+        ServicesRun run,
+        System.Drawing.Rectangle cellBounds,
+        out System.Drawing.Point point,
+        out IntPtr hit,
+        out IntPtr root)
+    {
+        point = new System.Drawing.Point(
+            cellBounds.Left + cellBounds.Width / 2,
+            cellBounds.Top + cellBounds.Height / 2);
+        hit = Win32.WindowFromPoint(new Win32.NativePoint(point.X, point.Y));
+        root = Win32.RootWindowOf(hit);
+        return hit != IntPtr.Zero
+            && root == run.Session.MainHwnd
+            && Win32.ProcessIdOf(root) == unchecked((uint)run.Session.ProcessId);
     }
 
     private static bool IsServicesForeground(ServicesRun run, out IntPtr foreground)
@@ -1657,6 +1693,23 @@ public sealed class ServicesPropertiesTests
         {
             // The Apply button can become disabled between the two concurrent requests.
         }
+    }
+
+    private static bool CancelOwnedSheetWithoutWrites(ServicesSandbox sandbox, EditingDriver driver, out string detail)
+    {
+        static bool IsMutation(ServicesJournalCall call) => call.Operation is "StartService" or "ControlService"
+            or "ChangeServiceConfig" or "ChangeServiceFailureActions" or "GrantLogonRight";
+        ServicesJournalCall[] writesBefore = sandbox.JournalCalls().Where(IsMutation).ToArray();
+        bool sheetOpen = driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromSeconds(1))?.IsEnabled == true;
+        bool owned = sheetOpen && driver.IsForegroundOwnedDialog();
+        bool invoked = owned && driver.Invoke("ServicesPropertySheetCancel");
+        bool closed = invoked && driver.WaitForNoDialog(TimeSpan.FromSeconds(5))
+            && driver.WaitForElement("ServicesPropertySheetCancel", TimeSpan.FromMilliseconds(100)) is null;
+        ServicesJournalCall[] writesAfter = sandbox.JournalCalls().Where(IsMutation).ToArray();
+        bool unchanged = writesBefore.SequenceEqual(writesAfter);
+        detail = $"sheet open/owned/invoked/closed={sheetOpen}/{owned}/{invoked}/{closed}, "
+            + $"mutation journal count before/after={writesBefore.Length}/{writesAfter.Length}, unchanged={unchanged}";
+        return sheetOpen && owned && invoked && closed && unchanged;
     }
 
     private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
