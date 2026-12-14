@@ -269,10 +269,10 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         SecurityPolicyValue? initialValue = firstDefinitionAccountValue ? null : CurrentValue(entry);
         string configuredText = entry is null
             ? SecpolValueFormatter.EntryStatus(outcome.Status)
-            : SecpolValueFormatter.Configured(entry.Configured, family);
+            : SecpolValueFormatter.Configured(entry.Configured, family, outcome.EntryId);
         string effectiveText = entry is null
             ? SecpolValueFormatter.EntryStatus(outcome.Status)
-            : SecpolValueFormatter.Effective(entry.Effective);
+            : SecpolValueFormatter.Effective(entry.Effective, family, outcome.EntryId);
         string configuredLabel = family is SecurityPolicyFamily.AccountPassword or SecurityPolicyFamily.AccountLockout or SecurityPolicyFamily.BasicAudit or
             SecurityPolicyFamily.AdvancedAudit or SecurityPolicyFamily.GlobalObjectAccessAudit or SecurityPolicyFamily.AppLocker
             ? SecpolStrings.Get("LocalGpoOverrideConfiguredValueLabel")
@@ -404,15 +404,17 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                     ClassicControlKind.CheckBox,
                     5115,
                     "SecpolPropertyForever",
-                    SecpolStrings.Get("Forever"),
+                    family == SecurityPolicyFamily.AccountLockout && entry.Definition.Id == "lockout.duration"
+                        ? SecpolStrings.Get("LockoutIndefiniteDuration")
+                        : SecpolStrings.Get("Forever"),
                     101,
                     107,
                     199,
                     14)
                 {
                     Checked = currentValue is SecurityPolicyIndefiniteDurationValue,
-                    Disabled = !editable || !AllowsIndefinite(entry.Definition),
-                    TabStop = editable && AllowsIndefinite(entry.Definition),
+                    Disabled = !editable || !AllowsIndefinite(family, entry.Definition),
+                    TabStop = editable && AllowsIndefinite(family, entry.Definition),
                 });
                 break;
             case SecurityPolicyValueKind.Enum:
@@ -624,10 +626,10 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             _editable = IsEditable(outcome, snapshot.Family);
             _configuredValue.Text = entry is null
                 ? SecpolValueFormatter.EntryStatus(outcome.Status)
-                : SecpolValueFormatter.Configured(entry.Configured, snapshot.Family);
+                : SecpolValueFormatter.Configured(entry.Configured, snapshot.Family, outcome.EntryId);
             _effectiveValue.Text = entry is null
                 ? SecpolValueFormatter.EntryStatus(outcome.Status)
-                : SecpolValueFormatter.Effective(entry.Effective);
+                : SecpolValueFormatter.Effective(entry.Effective, snapshot.Family, outcome.EntryId);
             _constraintDescription.Text = entry is null
                 ? SecpolStrings.Get("Unknown")
                 : ConstraintText(entry.Definition, snapshot.Family);
@@ -696,7 +698,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             if (_forever is not null)
             {
                 _forever.IsChecked = current is SecurityPolicyIndefiniteDurationValue;
-                _forever.IsEnabled = _editable && entry is not null && AllowsIndefinite(entry.Definition);
+                _forever.IsEnabled = _editable && entry is not null && AllowsIndefinite(snapshot.Family, entry.Definition);
             }
 
             if (_enumValue is not null)
@@ -834,7 +836,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             case SecurityPolicyValueKind.Duration:
                 if (_forever?.IsChecked == true)
                 {
-                    if (!AllowsIndefinite(definition))
+                    if (!AllowsIndefinite(_snapshot.Family, definition))
                     {
                         errorText = SecpolStrings.Get("UnsupportedEditor");
                         return false;
@@ -1048,7 +1050,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
         if (_forever is not null)
         {
-            _forever.IsEnabled = enabled && _outcome.Entry is { } entry && AllowsIndefinite(entry.Definition);
+            _forever.IsEnabled = enabled && _outcome.Entry is { } entry && AllowsIndefinite(_snapshot.Family, entry.Definition);
         }
 
         if (_enumValue is not null)
@@ -1076,13 +1078,9 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private static bool CanRemoveOverride(SecurityPolicyEntryReadOutcome outcome) =>
         outcome.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured;
 
-    private static bool AllowsIndefinite(SecurityPolicyEntryDefinition definition) =>
-        definition.Constraint switch
-        {
-            SecurityPolicyUnconstrainedValue => true,
-            SecurityPolicyDurationConstraint { Maximum: null } => true,
-            _ => false,
-        };
+    private static bool AllowsIndefinite(SecurityPolicyFamily family, SecurityPolicyEntryDefinition definition) =>
+        definition.Constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyDurationConstraint { Maximum: null } ||
+        AccountPolicyProvider.AllowsIndefiniteDuration(family, definition.Id);
 
     private static bool WithinIntegerConstraint(long value, SecurityPolicyValueConstraint constraint, out string errorText)
     {

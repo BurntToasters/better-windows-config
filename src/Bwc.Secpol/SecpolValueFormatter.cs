@@ -49,7 +49,7 @@ internal static class SecpolValueFormatter
             SecurityPolicyIntegerValue integer when IsSecurityOptions(family, entryId) => SecurityOptionsInteger(entryId!, integer.Value),
             SecurityPolicyIntegerValue integer => integer.Value.ToString(CultureInfo.CurrentCulture),
             SecurityPolicyDurationValue duration => duration.Value.ToString("g", CultureInfo.CurrentCulture),
-            SecurityPolicyIndefiniteDurationValue => SecpolStrings.Get("Forever"),
+            SecurityPolicyIndefiniteDurationValue => IndefiniteDurationLabel(family, entryId),
             SecurityPolicyStringValue text => text.Value,
             SecurityPolicyEnumValue choice when IsSecurityOptions(family, entryId) => SecurityOptionsChoice(entryId!, choice.ValueId),
             SecurityPolicyEnumValue choice when family == SecurityPolicyFamily.SoftwareRestriction && entryId is not null =>
@@ -80,6 +80,11 @@ internal static class SecpolValueFormatter
     private static bool IsSecurityOptions(SecurityPolicyFamily? family, string? entryId) =>
         family == SecurityPolicyFamily.SecurityOptions && !string.IsNullOrWhiteSpace(entryId) &&
         SecurityOptionsPolicyProvider.IsPolicyEntry(entryId);
+
+    private static string IndefiniteDurationLabel(SecurityPolicyFamily? family, string? entryId) =>
+        family == SecurityPolicyFamily.AccountLockout && string.Equals(entryId, "lockout.duration", StringComparison.Ordinal)
+            ? SecpolStrings.Get("LockoutIndefiniteDuration")
+            : SecpolStrings.Get("Forever");
 
     private static string SecurityOptionsChoice(string entryId, string valueId)
     {

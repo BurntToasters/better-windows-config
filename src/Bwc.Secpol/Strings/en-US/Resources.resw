@@ -157,6 +157,7 @@
   <data name="True" xml:space="preserve"><value>True</value></data>
   <data name="False" xml:space="preserve"><value>False</value></data>
   <data name="Forever" xml:space="preserve"><value>Forever</value></data>
+  <data name="LockoutIndefiniteDuration" xml:space="preserve"><value>Until an administrator unlocks the account</value></data>
   <data name="Allow" xml:space="preserve"><value>Allow</value></data>
   <data name="Block" xml:space="preserve"><value>Block</value></data>
   <data name="Inbound" xml:space="preserve"><value>Inbound</value></data>

@@ -170,6 +170,16 @@ save, UAC flow, `gpupdate`, or local policy refresh during this work.
   `NetUserModalsGet` reports seconds. Convert at the mapping boundary, preserve sub-day and
   sub-minute observations, and reject edits that are not an exact number of the template's native
   unit.
+- A bounded duration constraint is treated as proof that indefinite is unsupported. For
+  `password.maximum-age` and `lockout.duration`, an explicit template zero is a valid indefinite
+  value even though the finite constraint has a maximum. The editor must keep the indefinite
+  choice available and allow switching between zero and finite values. Zero remains a finite
+  duration for every other account setting, including `password.minimum-age` and
+  `lockout.reset-counter-after`.
+- A malformed template duration is converted without a guarded native-unit bound. Large days such
+  as `uint.MaxValue` for `MaximumPasswordAge` must fail only that entry as unreadable, with its
+  typed decode error, while readable sibling entries remain intact. Never map a non-zero template
+  sentinel to indefinite.
 - An infinite age or administrator-held lockout is coerced to zero or a huge finite duration.
   Use the explicit indefinite-duration value for maximum password age and zero lockout duration;
   preserve configured override presence independently. Render the meaning using the entry ID

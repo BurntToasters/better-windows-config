@@ -438,7 +438,7 @@ public sealed class SecpolElevatedReadOnlyTests
         seconds == uint.MaxValue ? "Forever" : FormatDuration(seconds);
 
     private static string FormatLockoutDuration(uint seconds) =>
-        seconds is 0 or uint.MaxValue ? "Forever" : FormatDuration(seconds);
+        seconds is 0 or uint.MaxValue ? "Until an administrator unlocks the account" : FormatDuration(seconds);
 
     private static string FormatDuration(uint seconds) => TimeSpan.FromSeconds(seconds).ToString("g", CultureInfo.CurrentCulture);
 

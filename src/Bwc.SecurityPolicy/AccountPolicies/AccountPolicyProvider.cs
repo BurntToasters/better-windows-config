@@ -148,6 +148,14 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
     /// <inheritdoc />
     public SecurityPolicyFamily Family { get; }
 
+    /// <summary>Gets whether the exact account setting supports an explicit indefinite duration.</summary>
+    public static bool AllowsIndefiniteDuration(SecurityPolicyFamily family, string entryId) => family switch
+    {
+        SecurityPolicyFamily.AccountPassword => string.Equals(entryId, "password.maximum-age", StringComparison.Ordinal),
+        SecurityPolicyFamily.AccountLockout => string.Equals(entryId, "lockout.duration", StringComparison.Ordinal),
+        _ => false,
+    };
+
     /// <summary>Gets the captured classic Control Panel caption for an account-policy entry.</summary>
     public static string GetDisplayName(string entryId) => entryId switch
     {
@@ -491,26 +499,48 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
                 value = new SecurityPolicyIntegerValue((long)raw);
                 return true;
             case AccountSettingKind.DurationDays:
-                if (setting.Id == "password.maximum-age" && raw == 0)
+                if (raw == 0 && AllowsIndefiniteDuration(setting.Family, setting.Id))
                 {
                     value = new SecurityPolicyIndefiniteDurationValue();
                     return true;
                 }
 
-                value = new SecurityPolicyDurationValue(TimeSpan.FromDays(raw));
+                if (!TryCreateDuration(raw, TimeSpan.TicksPerDay, out TimeSpan days))
+                {
+                    return false;
+                }
+
+                value = new SecurityPolicyDurationValue(days);
                 return true;
             case AccountSettingKind.DurationMinutes:
-                if (setting.Id == "lockout.duration" && raw == 0)
+                if (raw == 0 && AllowsIndefiniteDuration(setting.Family, setting.Id))
                 {
                     value = new SecurityPolicyIndefiniteDurationValue();
                     return true;
                 }
 
-                value = new SecurityPolicyDurationValue(TimeSpan.FromMinutes(raw));
+                if (!TryCreateDuration(raw, TimeSpan.TicksPerMinute, out TimeSpan minutes))
+                {
+                    return false;
+                }
+
+                value = new SecurityPolicyDurationValue(minutes);
                 return true;
             default:
                 return false;
         }
+    }
+
+    private static bool TryCreateDuration(ulong units, long ticksPerUnit, out TimeSpan duration)
+    {
+        duration = default;
+        if (units > (ulong)(TimeSpan.MaxValue.Ticks / ticksPerUnit))
+        {
+            return false;
+        }
+
+        duration = TimeSpan.FromTicks((long)units * ticksPerUnit);
+        return true;
     }
 
     private static SecurityPolicyValue? GetEffectiveValue(
@@ -887,7 +917,7 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
 
         if (value is SecurityPolicyIndefiniteDurationValue)
         {
-            if (setting.Id is not ("password.maximum-age" or "lockout.duration"))
+            if (!AllowsIndefiniteDuration(setting.Family, setting.Id))
             {
                 error = new SecurityPolicyValidationError(SecurityPolicyValidationErrorCode.ConstraintViolation, setting.Id);
                 return false;
