@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using System.Windows.Forms;
@@ -11,6 +12,24 @@ namespace Bwc.Oracle.Capture.Secpol;
 // Offline E2E fixture only: it creates a standard-integrity WinForms window with a native TreeView, three-column ListView,
 // unsupported-cell ListBox, delayed value-only repaint, and a deeply nested custom content leaf.
 // The inventory under test receives explicit fixture handles and never enumerates or controls secpol.msc.
+//
+// Target-loss and skip fixture failure cases considered before implementation:
+// - A target that dies mid-inventory must be proven by an independent process: the fixture window runs in a child of this executable, so
+//   the inventory reads a foreign process whose exit code the parent also knows, and a kill at the before-frame-command hook is a real loss.
+// - A child that outlives its parent, runs elevated, or shows anything but the synthetic fixture window would leave stray windows or give
+//   different integrity than the live console; the host refuses elevation, exits when its parent disappears or after a bounded time, and
+//   takes no GUI lock because its parent holds it.
+// - A loss recorded with a wrong exit code, no operation, or a stable-path failure after the loss would mislead; the parent compares the
+//   recorded exit code with its own process handle and requires exactly one failure, the target-lost entry, and no restoration attempt.
+// - A fully blocked UI thread makes every UI Automation read of a managed window block until the process exits, so it cannot show a failed
+//   read next to a live process; the unresponsive child withholds only its WM_NULL answer and empties its tree, so the next read fails with
+//   the incident's own symptom (a stable path without its sibling) while the process stays alive.
+// - The crashed-but-alive console case needs not-responding in bounded time with the process still running; the parent must see that and
+//   must stop the child itself afterwards.
+// - The parent must stop the child it started on every path, by its own process handle, even when a check or the inventory throws.
+// - A child that never becomes ready, or whose output is lost, must fail the case with a reason and must not hang the run.
+// - A skipped family must appear in the artifact with the reason "skipped by operator", keep its values unknown, and leave the run partial;
+//   an implied family must be listed as implied and a family that was not skipped must still be captured.
 internal static class SecpolInventoryFixture
 {
     private const string FixtureName = "winforms-mixed-deep-grid-cell-refresh-v3";
@@ -221,6 +240,16 @@ internal static class SecpolInventoryFixture
 
         internal FixtureHandles ReadHandles() => new(Handle, view.Handle, tree.Handle, list.Handle);
 
+        internal Action? ProbeStall;
+
+        internal void EmptyTree() => tree.Nodes.Clear();
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0) ProbeStall?.Invoke();
+            base.WndProc(ref m);
+        }
+
         internal void SelectStableLeafForMismatch()
         {
             if (InvokeRequired)
@@ -277,6 +306,195 @@ internal static class SecpolInventoryFixture
             finally
             {
                 list.EndUpdate();
+            }
+        }
+    }
+
+    private const int HostMaxSeconds = 120;
+    private static readonly TimeSpan HostReadyTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LossExitWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan LossTimeBound = TimeSpan.FromSeconds(90);
+
+    // Hidden child mode of this executable: shows only the synthetic fixture window for a parent that inventories it from another process.
+    internal static int RunHost(int parentPid, int maxSeconds)
+    {
+        if (SessionGuards.IsElevated())
+        {
+            Console.Error.WriteLine("secpol fixture host: refused; it must run in a standard-integrity shell");
+            return 2;
+        }
+
+        Process parent;
+        try
+        {
+            parent = Process.GetProcessById(parentPid);
+        }
+        catch (ArgumentException)
+        {
+            Console.Error.WriteLine("secpol fixture host: refused; the parent process is not running");
+            return 3;
+        }
+
+        using (parent)
+        {
+            using var parentGone = new ManualResetEventSlim();
+            FixtureForm? form = null;
+            var uiThread = new Thread(() =>
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                var fixtureForm = new FixtureForm();
+                form = fixtureForm;
+                fixtureForm.Shown += (_, _) =>
+                {
+                    fixtureForm.ActivateTreeForUia();
+                    FixtureHandles handles = fixtureForm.ReadHandles();
+                    Console.Out.WriteLine($"READY {handles.Window} {handles.View} {handles.Tree} {handles.List}");
+                };
+                Application.Run(fixtureForm);
+            })
+            {
+                Name = "Bwc Secpol fixture host UI",
+            };
+            uiThread.SetApartmentState(ApartmentState.STA);
+            uiThread.Start();
+
+            new Thread(() =>
+            {
+                bool parentExited = parent.WaitForExit(TimeSpan.FromSeconds(maxSeconds));
+                parentGone.Set();
+                Environment.Exit(parentExited ? 4 : 5);
+            })
+            {
+                IsBackground = true,
+                Name = "Bwc Secpol fixture host lifetime",
+            }.Start();
+
+            new Thread(() =>
+            {
+                string? line;
+                while ((line = Console.In.ReadLine()) is not null)
+                {
+                    if (form is not { } target) continue;
+                    if (line == "hang")
+                    {
+                        target.BeginInvoke(new Action(() =>
+                        {
+                            target.EmptyTree();
+                            target.ProbeStall = () =>
+                            {
+                                long end = Environment.TickCount64 + 20_000;
+                                while (!parentGone.IsSet && Environment.TickCount64 < end) NativeSleep(100);
+                            };
+                            Console.Out.WriteLine("HANGING");
+                        }));
+                    }
+                    else if (line == "close")
+                    {
+                        target.BeginInvoke(new Action(target.Close));
+                    }
+                }
+                Environment.Exit(4);
+            })
+            {
+                IsBackground = true,
+                Name = "Bwc Secpol fixture host commands",
+            }.Start();
+
+            uiThread.Join();
+            return 0;
+        }
+    }
+
+    // A managed wait on an STA thread keeps pumping messages; only a native sleep stops the thread from answering a probe.
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "Sleep")]
+    private static extern void NativeSleep(uint milliseconds);
+
+    private sealed class HostChild : IDisposable
+    {
+        private HostChild(Process process, FixtureHandles handles)
+        {
+            Process = process;
+            Handles = handles;
+        }
+
+        internal Process Process { get; }
+
+        internal FixtureHandles Handles { get; }
+
+        internal bool HangAcknowledged { get; private set; }
+
+        internal bool ExitedAfterStop { get; private set; }
+
+        internal static HostChild Start(int maxSeconds)
+        {
+            string path = Environment.ProcessPath ?? throw new InvalidOperationException("the capture executable path is unavailable");
+            var info = new ProcessStartInfo(path)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+            };
+            if (string.Equals(Path.GetFileNameWithoutExtension(path), "dotnet", StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(Environment.GetCommandLineArgs()[0]);
+            foreach (string argument in new[]
+            {
+                "secpol", "fixture-host", "--parent", Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--max-seconds", maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            })
+                info.ArgumentList.Add(argument);
+
+            Process process = Process.Start(info) ?? throw new InvalidOperationException("the fixture host process did not start");
+            try
+            {
+                string? ready = ReadLine(process, HostReadyTimeout);
+                string[] parts = ready?.Split(' ') ?? [];
+                if (parts.Length != 5 || parts[0] != "READY" || !parts.Skip(1).All(part => long.TryParse(part, out _)))
+                    throw new InvalidOperationException($"the fixture host did not report its window within {HostReadyTimeout.TotalSeconds:0} seconds (got '{ready ?? "nothing"}')");
+                long[] values = parts.Skip(1).Select(long.Parse).ToArray();
+                return new HostChild(process, new FixtureHandles(new IntPtr(values[0]), new IntPtr(values[1]), new IntPtr(values[2]), new IntPtr(values[3])));
+            }
+            catch
+            {
+                StopProcess(process);
+                process.Dispose();
+                throw;
+            }
+        }
+
+        internal static string? ReadLine(Process process, TimeSpan timeout)
+        {
+            Task<string?> read = Task.Run(() => process.StandardOutput.ReadLine());
+            return read.Wait(timeout) ? read.Result : null;
+        }
+
+        internal void Kill() => StopProcess(Process);
+
+        internal void Hang()
+        {
+            Process.StandardInput.WriteLine("hang");
+            Process.StandardInput.Flush();
+            HangAcknowledged = ReadLine(Process, TimeSpan.FromSeconds(10)) == "HANGING";
+        }
+
+        public void Dispose()
+        {
+            StopProcess(Process);
+            ExitedAfterStop = Process.HasExited;
+            Process.Dispose();
+        }
+
+        private static void StopProcess(Process process)
+        {
+            try
+            {
+                if (!process.HasExited) process.Kill();
+                process.WaitForExit(10000);
+            }
+            catch (InvalidOperationException)
+            {
+                // The process already exited and was released.
             }
         }
     }
@@ -591,11 +809,33 @@ internal static class SecpolInventoryFixture
                 inventory["truncated"]?.GetValue<bool>() == false
                     && inventory["failures"] is JsonArray { Count: 0 },
                 "the fixture inventory recorded a failure or truncation");
+            JsonObject? mainConsoleBuild = inventory["consoleBuild"] as JsonObject;
+            JsonObject? mainOracleBuild = inventory["oracleBuild"] as JsonObject;
+            Check("inventory artifact records console and oracle build identity and no target loss",
+                mainConsoleBuild is not null
+                    && SecpolBuildIdentity.ConsoleFiles.All(file => mainConsoleBuild[file]?["status"]?.GetValue<string>() is "present" or "missing")
+                    && mainConsoleBuild[SecpolBuildIdentity.ConsoleImageName]?["sha256"]?.GetValue<string>() is { Length: 64 }
+                    && mainConsoleBuild[SecpolBuildIdentity.ConsoleImageName]?["fileVersion"]?.GetValue<string>() is { Length: > 0 } imageVersion
+                    && int.TryParse(imageVersion.Split('.')[0], out int imageMajor)
+                    && imageMajor == SecpolBuildIdentity.RealWindowsVersion().Major
+                    && SecpolBuildIdentity.ConsoleFiles.All(file => mainConsoleBuild[file]?["status"]?.GetValue<string>() != "present"
+                        || mainConsoleBuild[file]?["fileVersion"]?.GetValue<string>() is { Length: > 0 })
+                    && mainConsoleBuild[SecpolBuildIdentity.ConsoleImageName]?["sizeBytes"]?.GetValue<long>() is > 0
+                    && mainOracleBuild?["sha256"]?.GetValue<string>() is { Length: 64 }
+                    && mainOracleBuild["writeTimeUtc"]?.GetValue<string>() is { Length: > 0 }
+                    && inventory["targetLoss"] is null
+                    && inventory["skippedFamilies"] is JsonArray { Count: 0 }
+                    && inventory["result"]?.GetValue<string>() == "captured; completeness not asserted",
+                "the inventory artifact lacks a build identity, carries a loss or skip, or did not report captured");
+
+            JsonObject skipFixtures = RunSkipFixtures(viewElement, treeElement, fixtureWindow, handles.List, Check);
 
             bool closePosted = Win32.PostMessageW(handles.Window, Wm.CLOSE, IntPtr.Zero, IntPtr.Zero);
             windowClosed = closePosted && exited.Wait(TimeSpan.FromSeconds(5));
             Check("fixture window closes after UI restoration", windowClosed,
                 closePosted ? "fixture UI thread did not exit after WM_CLOSE" : "WM_CLOSE could not be posted to the fixture window");
+
+            JsonObject targetLossFixtures = RunTargetLossFixtures(Check);
 
             JsonObject report = new()
             {
@@ -607,6 +847,8 @@ internal static class SecpolInventoryFixture
                 ["checks"] = checks,
                 ["inventory"] = inventory,
                 ["commandSelectionMismatchFixture"] = mismatchInventory,
+                ["skipFixtures"] = skipFixtures,
+                ["targetLossFixtures"] = targetLossFixtures,
                 ["liveMmcInspected"] = false,
                 ["secpolMscOpened"] = false,
                 ["localSecurityPolicyChanged"] = false,
@@ -630,6 +872,177 @@ internal static class SecpolInventoryFixture
             }
             exited.Wait(TimeSpan.FromSeconds(5));
         }
+    }
+
+    private static JsonObject? FirstList(JsonObject inventory, string automationId) =>
+        (inventory["nodes"] as JsonArray)?.OfType<JsonObject>()
+            .FirstOrDefault(node => node["pathLabel"]?.GetValue<string>() == "Security Settings")
+            ?["resultLists"]?["lists"]?.AsArray().OfType<JsonObject>()
+            .FirstOrDefault(entry => entry["control"]?["automationId"]?.GetValue<string>() == automationId);
+
+    private static JsonObject RunSkipFixtures(
+        AutomationElement viewElement,
+        AutomationElement treeElement,
+        WinInfo fixtureWindow,
+        IntPtr listHandle,
+        Action<string, bool, string> check)
+    {
+        // The previous run's restoration selects the root again and the fixture repaints its list 600 ms later.
+        void WaitForRootList()
+        {
+            DateTime listWait = DateTime.UtcNow.AddSeconds(5);
+            while (!Win32.IsWindowVisible(listHandle) && DateTime.UtcNow < listWait) Thread.Sleep(50);
+        }
+
+        WaitForRootList();
+
+        SecpolReadSkip.TryParse("cell-values", out SecpolReadSkip cellSkip, out _);
+        JsonObject cells = SecpolInventory.ExecuteFixtureE2e(viewElement, treeElement, fixtureWindow, FixtureName + "-skip-cell-values", skip: cellSkip);
+        JsonArray cellFamilies = cells["skippedFamilies"] as JsonArray ?? new JsonArray();
+        JsonObject? cellList = FirstList(cells, "FixtureResults");
+        JsonArray cellRows = cellList?["rows"]?.AsArray() ?? new JsonArray();
+        check("a skipped cell-values family is listed as skipped, stays unknown, and the run is not complete",
+            cellFamilies.Count == 1
+                && cellFamilies[0]?["family"]?.GetValue<string>() == "cell-values"
+                && cellFamilies[0]?["reason"]?.GetValue<string>() == "skipped by operator"
+                && cellFamilies[0]?["implied"]?.GetValue<bool>() == false
+                && cells["result"]?.GetValue<string>() == "partial"
+                && cells["cellValuesCaptured"]?.GetValue<int>() == 0
+                && cellList?["headerCount"]?.GetValue<int>() == 3
+                && cellList["cellValueCaptureStatus"]?.GetValue<string>() == "unknown"
+                && cellList["cellValueCaptureMode"]?.GetValue<string>() == "skipped by operator"
+                && cellList["completeness"]?.GetValue<string>() == "incomplete-skipped-by-operator"
+                && cellRows.Count == FixtureRowCount
+                && cellRows.All(row => row?["cellValuesStatus"]?.GetValue<string>() == "unknown"
+                    && row["cellValuesReason"]?.GetValue<string>() == "skipped by operator" && row["values"] is null)
+                && cells["restoration"]?["restored"]?.GetValue<bool>() == true
+                && cells["failures"] is JsonArray { Count: 0 }
+                && cells["targetLoss"] is null,
+            $"result={cells["result"]?.GetValue<string>()}; skipped={cellFamilies.Count}; rows={cellRows.Count}; captured={cells["cellValuesCaptured"]}");
+
+        SecpolReadSkip.TryParse("list-headers-rows,control-text,frame-commands", out SecpolReadSkip listSkip, out _);
+        WaitForRootList();
+        JsonObject lists = SecpolInventory.ExecuteFixtureE2e(viewElement, treeElement, fixtureWindow, FixtureName + "-skip-list-headers-rows", skip: listSkip);
+        JsonArray listFamilies = lists["skippedFamilies"] as JsonArray ?? new JsonArray();
+        JsonObject? skippedList = FirstList(lists, "FixtureResults");
+        JsonObject? skippedRoot = (lists["nodes"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault(node => node["pathLabel"]?.GetValue<string>() == "Security Settings");
+        JsonArray skippedControls = skippedRoot?["resultLists"]?["visibleControls"]?.AsArray() ?? new JsonArray();
+        check("skipping list-headers-rows implies cell-values and native-list-count, and skipped control text and frame commands stay unknown",
+            listFamilies.Count == 5
+                && listFamilies.Count(family => family?["implied"]?.GetValue<bool>() == true) == 2
+                && listFamilies.Any(family => family?["family"]?.GetValue<string>() == "native-list-count" && family["impliedBy"]?.GetValue<string>() == "list-headers-rows")
+                && lists["result"]?.GetValue<string>() == "partial"
+                && skippedList?["headers"] is null && skippedList?["rows"] is null && skippedList?["headerCount"] is null
+                && skippedList?["nativeRowCountObservation"]?["status"]?.GetValue<string>() == "skipped"
+                && skippedList?["completeness"]?.GetValue<string>() == "incomplete-skipped-by-operator"
+                && skippedList?["skippedFamilies"]?.AsArray().Count == 3
+                && skippedControls.Count > 0
+                && skippedControls.All(control => control?["textStatus"]?.GetValue<string>() == "unknown"
+                    && control["textReason"]?.GetValue<string>() == "skipped by operator")
+                && skippedRoot?["frameCommands"]?["skipped"]?.GetValue<bool>() == true
+                && skippedRoot["frameCommands"]?["status"]?.GetValue<string>() == "unknown"
+                && lists["frameCommandObservations"]?.GetValue<int>() == 0
+                && lists["frameCommandStateCompleteness"]?.GetValue<string>() == "incomplete"
+                && lists["failures"] is JsonArray { Count: 0 },
+            $"result={lists["result"]?.GetValue<string>()}; skipped={listFamilies.Count}; list headers={skippedList?["headers"]?.ToJsonString() ?? "null"}");
+
+        return new JsonObject
+        {
+            ["skippedCellValues"] = cells,
+            ["skippedListHeadersRowsControlTextFrameCommands"] = lists,
+        };
+    }
+
+    private static JsonObject RunTargetLossFixtures(Action<string, bool, string> check)
+    {
+        var section = new JsonObject();
+        foreach (string kind in new[] { "killed", "unresponsive", "killed-before-start" })
+        {
+            bool kill = kind != "unresponsive";
+            bool beforeStart = kind == "killed-before-start";
+            HostChild child = HostChild.Start(HostMaxSeconds);
+            JsonObject? inventory = null;
+            bool aliveAtEnd = false;
+            bool hangAcknowledged = false;
+            uint? truthExitCode = null;
+            TimeSpan elapsed = TimeSpan.Zero;
+            try
+            {
+                FixtureHandles handles = child.Handles;
+                AutomationElement view = AutomationElement.FromHandle(handles.View);
+                AutomationElement tree = AutomationElement.FromHandle(handles.Tree);
+                Win32.GetWindowRect(handles.Window, out NativeRect bounds);
+                var window = new WinInfo(handles.Window, ProbeWindows.ClassOf(handles.Window), ProbeWindows.TitleOf(handles.Window),
+                    Win32.IsWindowVisible(handles.Window), IntPtr.Zero, bounds);
+                if (beforeStart) child.Kill();
+                var clock = Stopwatch.StartNew();
+                inventory = SecpolInventory.ExecuteFixtureE2e(view, tree, window, FixtureName + "-target-" + kind,
+                    beforeStart ? null : kill ? child.Kill : child.Hang, child.Process, exitWait: LossExitWait);
+                elapsed = clock.Elapsed;
+                aliveAtEnd = !child.Process.HasExited;
+                hangAcknowledged = child.HangAcknowledged;
+                if (child.Process.HasExited) truthExitCode = (uint)child.Process.ExitCode;
+            }
+            finally
+            {
+                child.Dispose();
+            }
+
+            JsonObject? loss = inventory["targetLoss"] as JsonObject;
+            JsonArray failures = inventory["failures"] as JsonArray ?? new JsonArray();
+            JsonObject? operation = loss?["operationInProgress"] as JsonObject;
+            JsonArray recent = loss?["recentOperations"] as JsonArray ?? new JsonArray();
+            JsonObject? restoration = inventory["restoration"] as JsonObject;
+            JsonObject? console = inventory["consoleBuild"] as JsonObject;
+            JsonObject? oracle = inventory["oracleBuild"] as JsonObject;
+            bool buildsRecorded = console is not null
+                && SecpolBuildIdentity.ConsoleFiles.All(file => console[file]?["status"]?.GetValue<string>() is "present" or "missing")
+                && console[SecpolBuildIdentity.ConsoleImageName]?["sha256"]?.GetValue<string>() is { Length: 64 }
+                && oracle?["sha256"]?.GetValue<string>() is { Length: 64 }
+                && oracle["writeTimeUtc"]?.GetValue<string>() is { Length: > 0 }
+                && oracle["version"]?.GetValue<string>() is { Length: > 0 };
+            string status = kill ? "exited" : "not-responding";
+            string exitCodeText = kill ? "the exit code the parent read from its own handle" : "no exit code while the process runs";
+            bool exitCodeOk = kill
+                ? truthExitCode is { } code && loss?["exitCode"]?.GetValue<string>() == "0x" + code.ToString("X8")
+                : loss?["exitCode"] is null && !string.IsNullOrWhiteSpace(loss?["exitCodeUnknownReason"]?.GetValue<string>());
+            string? dump = loss?["crashDump"]?.GetValue<string>();
+            check($"a target that {(beforeStart ? "is killed before the traversal starts" : kill ? "is killed" : "stops answering")} is a target-lost result with status {status}",
+                inventory["result"]?.GetValue<string>()?.StartsWith("target-lost", StringComparison.Ordinal) == true
+                    && loss?["status"]?.GetValue<string>() == status
+                    && exitCodeOk
+                    && (kill || (aliveAtEnd && hangAcknowledged))
+                    && elapsed < LossTimeBound
+                    && (dump is null || dump.StartsWith("%LOCALAPPDATA%\\CrashDumps\\", StringComparison.Ordinal)),
+                $"result={inventory["result"]?.GetValue<string>()}; status={loss?["status"]?.GetValue<string>()}; exit={loss?["exitCode"]?.GetValue<string>() ?? "none"} expected {exitCodeText}; alive at end={aliveAtEnd}; hang acknowledged={hangAcknowledged}; elapsed={elapsed.TotalSeconds:0.0}s");
+            check($"the {kind} target's artifact names the read in progress, its family, its node, and the recent reads",
+                operation?["label"]?.GetValue<string>() is { Length: > 0 }
+                    && loss?["family"]?.GetValue<string>() == (beforeStart ? "tree" : "frame-commands")
+                    && operation["family"]?.GetValue<string>() == (beforeStart ? "tree" : "frame-commands")
+                    && loss["node"]?.GetValue<string>() == (beforeStart ? "(fixture original selection)" : "Security Settings")
+                    && operation["node"]?.GetValue<string>() == (beforeStart ? "(fixture original selection)" : "Security Settings")
+                    && recent.Count is >= 0 and <= SecpolOperationLog.RingSize
+                    && (beforeStart || recent.Count >= 1)
+                    && recent.All(entry => entry?["label"]?.GetValue<string>() is { Length: > 0 } && entry["family"]?.GetValue<string>() is { Length: > 0 })
+                    && loss["triggeringError"]?["type"]?.GetValue<string>() is { Length: > 0 },
+                $"operation={operation?["label"]?.GetValue<string>()}; family={loss?["family"]?.GetValue<string>()}; node={loss?["node"]?.GetValue<string>()}; recent={recent.Count}");
+            check($"the {kind} target stops the traversal, records restoration as impossible, and adds no path failure after the loss",
+                restoration?["impossible"]?.GetValue<bool>() == true
+                    && restoration["restored"]?.GetValue<bool>() == false
+                    && restoration["attempted"]?.GetValue<bool>() == false
+                    && restoration["failures"] is JsonArray { Count: 0 }
+                    && inventory["nodesVisited"]?.GetValue<int>() == (beforeStart ? 0 : 1)
+                    && failures.Count == 1
+                    && failures[0]?["stage"]?.GetValue<string>() == "target-lost"
+                    && failures.All(failure => failure?["stage"]?.GetValue<string>() == "target-lost"),
+                $"failures={failures.ToJsonString()}; restoration={restoration?.ToJsonString()}; nodes visited={inventory["nodesVisited"]}");
+            check($"the {kind} target's artifact records the console and oracle build identities before the loss", buildsRecorded,
+                "consoleBuild or oracleBuild is missing a file version, size, hash, or write time");
+            check($"the parent stops the {kind} child it started by its own process handle", child.ExitedAfterStop,
+                "the child process was still running after the parent stopped it");
+            section[kind] = inventory;
+        }
+        return section;
     }
 
     // The fixture's WinForms provider exposes row-child coordinates, so the positional proof is exercised with the bounds measured

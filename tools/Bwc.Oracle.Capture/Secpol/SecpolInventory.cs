@@ -47,6 +47,15 @@
 // - If the first column's header has no bounds, nothing anchors the positional mapping; refuse the whole row.
 // - An offscreen row accepted through other proven rows can read only the columns whose header has bounds; the clipped columns stay unknown.
 // - Probing coordinate patterns on every cell of a large list wastes cross-process calls when the provider has none; decide per list from its first rows, and map rows without coordinates only by the positional proof.
+// - The console can crash mid-read and stay alive with visible windows while Windows collects it, so Process.HasExited stays false; a failed read classifies the target (responding, not-responding, exited) before it is reported.
+// - A lost target must end the traversal at once: no later read, no restoration attempt, and no stable-path failure invented after the loss; restoration is recorded as impossible because the target was lost.
+// - A target that answers again is not lost, and a deadline overrun while it answers keeps today's partial result; only a target that exited or stays unresponsive is a loss, and its result starts with target-lost.
+// - The loss artifact must say which read family and exact call was in progress, the recent calls, the exit code (or why it is unknown), and a crash dump name in %LOCALAPPDATA% form; it is written for a loss before the traversal starts and in final verification too.
+// - Console and oracle builds must be recorded before the first read, so a break after a Windows or oracle change can be compared with an older artifact; the fixture artifact carries both.
+// - A swallowed provider failure (a COM error turned into an unknown cell value) can hide a dead target; it is reported to the guard so the target is checked once, without extra work on a healthy run.
+// - A read-family skip must name every skipped family (and those it implies), keep their values unknown with the reason "skipped by operator", and never report captured or return 0; the tree and the view walk cannot be skipped.
+// - Control text cut by ProbeUia.Trim at 400 characters without textTruncated would be a wrong value presented as whole; control text is taken raw and cut only at the flagged MaxVisibleTextCharacters bound.
+// - An unelevated reader of an elevated console cannot hold the process handle; the exit code is then unknown with the reason and the run continues on the window probe.
 
 using System.Diagnostics;
 using System.Security.Cryptography;
@@ -121,6 +130,16 @@ internal static class SecpolInventory
         bool LeafRealized,
         string? Failure);
 
+    internal sealed record RunOptions(
+        SecpolTargetGuard? Guard,
+        JsonObject? ConsoleBuild,
+        JsonObject? OracleBuild,
+        JsonObject? LiveEvidence,
+        SecpolReadSkip Skip)
+    {
+        internal static readonly RunOptions Default = new(null, null, null, null, SecpolReadSkip.None);
+    }
+
     private sealed record SelectionObservation(bool Verified, string? Detail);
 
     private sealed record SelectionSetObservation(bool Verified, string Description);
@@ -185,6 +204,8 @@ internal static class SecpolInventory
         private readonly JsonArray nodes = [];
         private readonly JsonArray failures = [];
         private readonly List<PathPart> originalSelectionPath;
+        private readonly RunOptions options;
+        private bool restoreStarted;
         private bool truncated;
         private bool stopped;
         private int visited;
@@ -205,8 +226,9 @@ internal static class SecpolInventory
 
         internal InventoryRun(Process process, WinInfo window, AutomationElement resultPaneRoot, AutomationElement tree,
             List<PathPart> originalSelectionPath, DateTime deadline, string? fixtureName = null,
-            Action? beforeFrameCommandCapture = null)
+            Action? beforeFrameCommandCapture = null, RunOptions? options = null)
         {
+            this.options = options ?? RunOptions.Default;
             this.process = process;
             this.window = window;
             this.resultPaneRoot = resultPaneRoot;
@@ -224,12 +246,14 @@ internal static class SecpolInventory
             JsonObject restoration = new() { ["attempted"] = false, ["restored"] = false };
             try
             {
+                SecpolOperationLog.SetNode("(console tree roots)");
                 List<AutomationElement> roots = RunSynchronously(
                     () => ReadChildren(tree, "console tree root", deadline),
                     deadline,
                     "Secpol console tree roots");
                 if (roots.Count == 0)
                 {
+                    ThrowIfLost(new InvalidOperationException("The Secpol console tree exposed no root TreeItems."));
                     AddFailure("tree-root", "no-root-tree-items", "The Secpol console tree exposed no root TreeItems.");
                 }
                 else
@@ -240,40 +264,49 @@ internal static class SecpolInventory
                     }
                 }
             }
+            catch (SecpolTargetLostException)
+            {
+                stopped = true;
+            }
             catch (Exception error)
             {
                 AddFailure("inventory", error.GetType().Name, error.Message);
             }
             finally
             {
-                try
+                if (options.Guard?.Loss is { } earlyLoss)
                 {
-                    restoration = RestoreView();
+                    restoration = RestorationImpossible(earlyLoss);
                 }
-                catch (Exception error)
+                else
                 {
-                    AddFailure("restore", error.GetType().Name, error.Message);
-                    restoration = new JsonObject
+                    try
                     {
-                        ["attempted"] = true,
-                        ["restored"] = false,
-                        ["selectionRestored"] = false,
-                        ["failures"] = new JsonArray(Failure("restore", error, null)),
-                    };
+                        restoration = RestoreView();
+                    }
+                    catch (SecpolTargetLostException)
+                    {
+                        restoration = RestorationImpossible(options.Guard!.Loss!);
+                    }
+                    catch (Exception error)
+                    {
+                        AddFailure("restore", error.GetType().Name, error.Message);
+                        restoration = new JsonObject
+                        {
+                            ["attempted"] = true,
+                            ["restored"] = false,
+                            ["selectionRestored"] = false,
+                            ["failures"] = new JsonArray(Failure("restore", error, null)),
+                        };
+                    }
                 }
             }
 
+            SecpolTargetLoss? loss = options.Guard?.Loss;
+            if (loss is not null) AddFailure("target-lost", "target-lost", $"The console process {loss.Phrase} during {loss.During}; the traversal stopped and no later read was made.");
+
             JsonObject mmcEvidence = fixtureName is null
-                ? new JsonObject
-                {
-                    ["pid"] = process.Id,
-                    ["startUtcTicks"] = process.StartTime.ToUniversalTime().Ticks,
-                    ["imagePath"] = process.MainModule?.FileName,
-                    ["window"] = SecpolCapture.CaptureWindow(window),
-                    ["processControl"] = "tree UIA patterns only",
-                    ["treeDiscovery"] = "direct-child UIA class/type path: MDIClient/Pane > MMCChildFrm/Window > MMCViewWindow/Pane > SysTreeView32/Tree",
-                    ["resultPaneDiscovery"] = "bounded visible UIA control-tree walk from the verified MMCViewWindow; tree descendants are skipped and each visible list is observed separately",
-                }
+                ? options.LiveEvidence ?? LiveMmcEvidence(process, window)
                 : new JsonObject
                 {
                     ["fixtureName"] = fixtureName,
@@ -293,6 +326,8 @@ internal static class SecpolInventory
                     ["os"] = Report.OsInfo(),
                     ["elevated"] = SessionGuards.IsElevated(),
                 },
+                ["consoleBuild"] = options.ConsoleBuild,
+                ["oracleBuild"] = options.OracleBuild,
                 ["mmc"] = mmcEvidence,
                 ["originalSelectionPath"] = new JsonArray(originalSelectionPath.Select(part => (JsonNode?)JsonValue.Create(part.Name)).ToArray()),
                 ["originalSelectionStableIdentity"] = StableIdentity(originalSelectionPath),
@@ -342,35 +377,24 @@ internal static class SecpolInventory
                 ["nodes"] = nodes,
                 ["truncated"] = truncated,
                 ["completeness"] = "not-asserted",
+                ["skippedFamilies"] = options.Skip.ToJson(),
+                ["targetLoss"] = loss?.ToJson(),
                 ["failures"] = failures,
                 ["restoration"] = restoration,
-                ["safety"] = new JsonObject
-                {
-                    ["processStarted"] = false,
-                    ["processClosed"] = false,
-                    ["policyControlsInvoked"] = false,
-                    ["buttonsOrMenusInvoked"] = false,
-                    ["keyboardInputSent"] = false,
-                    ["editingActionsInvoked"] = false,
-                    ["viewTextReadOnly"] = true,
-                    ["cellValueCaptureReadOnly"] = true,
-                    ["passwordValuesRead"] = false,
-                    ["treePatternsUsed"] = new JsonArray("ExpandCollapsePattern.Expand", "ExpandCollapsePattern.Collapse", "SelectionItemPattern.Select"),
-                    ["uiaCallsSynchronous"] = true,
-                    ["hardNativeCallTimeouts"] = false,
-                    ["stalledNativeCall"] = "may require terminating inventory; if terminated, finally cannot restore the MMC view",
-                    ["securityStateChanged"] = false,
-                },
+                ["safety"] = SafetyJson(),
             };
             if (fixtureName is not null) result["fixture"] = fixtureName;
-            result["result"] = truncated || failures.Count > 0 || restoration["restored"]?.GetValue<bool>() != true
-                ? "partial"
-                : "captured; completeness not asserted";
+            result["result"] = loss is not null
+                ? $"target-lost; the console process {loss.Phrase}; evidence is partial and restoration was impossible"
+                : truncated || failures.Count > 0 || restoration["restored"]?.GetValue<bool>() != true || options.Skip.Any
+                    ? "partial"
+                    : "captured; completeness not asserted";
             return result;
         }
 
         private JsonObject CaptureFrameCommands(IReadOnlyList<PathPart> expectedPath)
         {
+            using IDisposable familyScope = SecpolOperationLog.Family(SecpolReadFamily.FrameCommands);
             bool selectedBefore = RunSynchronously(
                 () => IsOnlySelectionAtPath(tree, expectedPath, deadline),
                 deadline,
@@ -388,6 +412,7 @@ internal static class SecpolInventory
             {
                 if (fixtureName is null)
                 {
+                    SecpolOperationLog.Begin(SecpolReadFamily.FrameCommands, "target identity verification before command observation");
                     RunSynchronously(() =>
                     {
                         SecpolCapture.VerifyTargetForInventory(process, window, () => CheckDeadline(deadline, "Secpol command target identity"));
@@ -395,12 +420,13 @@ internal static class SecpolInventory
                     }, deadline, "Secpol command target identity verification");
                 }
 
+                SecpolOperationLog.Begin(SecpolReadFamily.FrameCommands, "passive frame command observation (HMENU and toolbars)");
                 observed = RunSynchronously(
                     () => SecpolFrameCommandState.Capture(window.Hwnd, process.Id, deadline),
                     deadline,
                     "Secpol passive frame command observation");
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 captureError = error;
             }
@@ -427,13 +453,14 @@ internal static class SecpolInventory
             {
                 try
                 {
+                    SecpolOperationLog.Begin(SecpolReadFamily.FrameCommands, "target identity re-verification after command observation");
                     RunSynchronously(() =>
                     {
                         SecpolCapture.VerifyTargetForInventory(process, window, () => CheckDeadline(deadline, "Secpol command target identity"));
                         return true;
                     }, deadline, "Secpol command target identity re-verification");
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     return SecpolFrameCommandState.ObservationFailure(expectedPath, actualPath,
                         "The verified target identity changed during command observation: " + error.GetType().Name,
@@ -479,8 +506,11 @@ internal static class SecpolInventory
             }
 
             visited++;
+            SecpolOperationLog.SetNode(parentPath.Count == 0 ? "(console tree roots)" : string.Join(" > ", parentPath.Select(part => part.Name)));
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "TreeItem Name read", null, siblingIndex);
             string name = RunSynchronously(() => ProbeUia.Clean(ProbeUia.NameOf(element)), deadline, "Secpol tree item name");
             var path = new List<PathPart>(parentPath) { new(name, siblingIndex) };
+            SecpolOperationLog.SetNode(string.Join(" > ", path.Select(part => part.Name)));
             string identity = StableIdentity(path);
             if (!identities.Add(identity))
             {
@@ -494,7 +524,7 @@ internal static class SecpolInventory
             {
                 initialExpansion = RunSynchronously(() => ReadExpansionAtPath(tree, path, deadline), deadline, "Secpol tree item expansion state");
             }
-            catch
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 expansionReadFailed = true;
             }
@@ -504,7 +534,7 @@ internal static class SecpolInventory
             {
                 initiallySelected = RunSynchronously(() => IsSelectedAtPath(tree, path, deadline), deadline, "Secpol tree item selection state");
             }
-            catch
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 // This is observational metadata; the exact original selection is restored separately.
             }
@@ -559,7 +589,7 @@ internal static class SecpolInventory
                 node["selectionStatus"] = selected ? "selected-and-verified" : "selection-pattern-unavailable-or-not-selected";
                 node["selectionVerification"] = selectionDetail;
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 node["selectionStatus"] = "selection-failed";
                 NodeFailure(node, "select", error.GetType().Name + ": " + error.Message);
@@ -647,14 +677,24 @@ internal static class SecpolInventory
                     nativeListCountMismatches += sample.NativeListCountMismatches;
                     nativeListCountsUnverified += sample.NativeListCountsUnverified;
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     node["listStatus"] = "view-capture-failed";
                     NodeFailure(node, "visible-view", error.GetType().Name + ": " + error.Message);
                 }
             }
 
-            if (selected)
+            if (selected && options.Skip.Contains(SecpolReadFamily.FrameCommands))
+            {
+                node["frameCommands"] = new JsonObject
+                {
+                    ["status"] = "unknown",
+                    ["skipped"] = true,
+                    ["reason"] = SecpolReadSkip.Reason,
+                    ["completeness"] = "incomplete",
+                };
+            }
+            else if (selected)
             {
                 try
                 {
@@ -684,7 +724,7 @@ internal static class SecpolInventory
                             frameCommandObservationsTruncated++;
                     }
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     node["frameCommands"] = SecpolFrameCommandState.ObservationFailure(path, null,
                         "Command state observation failed before attribution: " + error.GetType().Name,
@@ -729,7 +769,7 @@ internal static class SecpolInventory
                         if (children.Count == 0) NodeFailure(node, "expand", "The node is Expanded but exposes no direct child TreeItems.");
                     }
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     node["expansionObservation"] = new JsonObject
                     {
@@ -747,7 +787,7 @@ internal static class SecpolInventory
                 {
                     children = WaitForChildren(tree, state.Path);
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     NodeFailure(node, "children", error.GetType().Name + ": " + error.Message);
                 }
@@ -764,7 +804,7 @@ internal static class SecpolInventory
                 {
                     children = RunSynchronously(() => ReadChildrenAtPath(tree, state.Path, "partially expanded Secpol tree item", deadline), deadline, "Secpol tree children");
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     NodeFailure(node, "children", error.GetType().Name + ": " + error.Message);
                 }
@@ -775,7 +815,7 @@ internal static class SecpolInventory
                 {
                     children = RunSynchronously(() => ReadChildrenAtPath(tree, state.Path, "Secpol tree item", deadline), deadline, "Secpol tree children");
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     NodeFailure(node, "children", error.GetType().Name + ": " + error.Message);
                 }
@@ -952,6 +992,7 @@ internal static class SecpolInventory
 
                 (AutomationElement element, int depth, int parentIndex) = pending.Dequeue();
                 inspected++;
+                SecpolOperationLog.Begin(SecpolReadFamily.ViewWalk, "cached element read", null, inspected);
                 CheckDeadline(operationDeadline, "Secpol visible-control cached read");
                 AutomationElement cached = element.GetUpdatedCache(cache);
                 CheckDeadline(operationDeadline, "Secpol visible-control cached read");
@@ -966,7 +1007,8 @@ internal static class SecpolInventory
                 }
 
                 int controlIndex = visibleControls.Count;
-                JsonObject descriptor = DescribeVisibleControl(element, cached, depth, parentIndex, operationDeadline);
+                JsonObject descriptor = DescribeVisibleControl(element, cached, depth, parentIndex, operationDeadline,
+                    readText: !options.Skip.Contains(SecpolReadFamily.ControlText));
                 visibleControls.Add(descriptor);
                 if (descriptor["meaningfulContent"]?.GetValue<bool>() == true) visibleContentControls++;
                 if (descriptor["textTruncated"]?.GetValue<bool>() == true)
@@ -1004,26 +1046,43 @@ internal static class SecpolInventory
 
                     int headerLimit = Math.Min(MaxHeadersPerList, Math.Max(0, availableHeaders - capturedHeaders));
                     int rowLimit = Math.Min(MaxRowsPerList, Math.Max(0, availableRows - capturedRows));
-                    PaneItems items = FindPaneItems(element, operationDeadline, headerLimit, rowLimit);
-                    NativeListViewObservation nativeList = SecpolNativeListView.Observe(
-                        element, items.RowCount, process.Id, window.Hwnd);
+                    bool skipRows = options.Skip.Contains(SecpolReadFamily.ListHeadersRows);
+                    bool skipNative = options.Skip.Contains(SecpolReadFamily.NativeListCount);
+                    bool skipCells = options.Skip.Contains(SecpolReadFamily.CellValues);
+                    PaneItems items = skipRows
+                        ? new PaneItems(new JsonArray(), 0, new JsonArray(), 0, false, [], [])
+                        : FindPaneItems(element, operationDeadline, headerLimit, rowLimit);
+                    if (!skipNative)
+                        SecpolOperationLog.Begin(SecpolReadFamily.NativeListCount, "native list view count (UIA identity read, window checks, LVM_GETITEMCOUNT)", null, listIndex);
+                    NativeListViewObservation nativeList = skipNative
+                        ? new NativeListViewObservation(false, false, null, items.RowCount, null, new JsonObject
+                        {
+                            ["status"] = "skipped",
+                            ["reason"] = SecpolReadSkip.Reason,
+                            ["namesSynthesized"] = false,
+                        })
+                        : SecpolNativeListView.Observe(element, items.RowCount, process.Id, window.Hwnd);
                     int cellValueLimit = Math.Min(MaxCellValuesPerList, Math.Max(0, availableCellValues - observedCellValues));
-                    CellValueCapture cellCapture = CaptureListCellValues(element, items, cellValueLimit, operationDeadline);
+                    CellValueCapture cellCapture = skipCells
+                        ? SkippedCellValues(items)
+                        : CaptureListCellValues(element, items, cellValueLimit, operationDeadline);
                     CheckDeadline(operationDeadline, "Secpol result-list description");
                     string kind = type == ControlType.List ? "list" : type == ControlType.DataGrid ? "dataGrid" : "table";
-                    lists.Add(new JsonObject
+                    var listJson = new JsonObject
                     {
                         ["kind"] = kind,
                         ["paneIndex"] = listIndex,
                         ["control"] = DescribeCachedListElement(cached),
-                        ["headerCount"] = items.HeaderCount,
-                        ["headers"] = items.Headers,
-                        ["headerCaptureMode"] = "cached UIA header element properties",
-                        ["rowCount"] = items.RowCount,
+                        ["headerCount"] = skipRows ? null : items.HeaderCount,
+                        ["headers"] = skipRows ? null : items.Headers,
+                        ["headerCaptureMode"] = skipRows ? SecpolReadSkip.Reason : "cached UIA header element properties",
+                        ["rowCount"] = skipRows ? null : items.RowCount,
                         ["nativeRowCountObservation"] = nativeList.Evidence,
                         ["rowCountMismatch"] = nativeList.CountMismatch,
-                        ["completeness"] = SecpolNativeListView.Completeness(nativeList, items.Truncated, cellCapture.Truncated),
-                        ["rows"] = items.Rows,
+                        ["completeness"] = skipRows || skipNative || skipCells
+                            ? "incomplete-skipped-by-operator"
+                            : SecpolNativeListView.Completeness(nativeList, items.Truncated, cellCapture.Truncated),
+                        ["rows"] = skipRows ? null : items.Rows,
                         ["rowCaptureMode"] = "cached UIA row element properties with bounded per-column values; recursive row/cell descendants are not traversed",
                         ["cellValueCaptureStatus"] = cellCapture.Status,
                         ["cellValueCaptureMode"] = cellCapture.Method,
@@ -1033,7 +1092,17 @@ internal static class SecpolInventory
                         ["cellValuesTruncated"] = cellCapture.Truncated,
                         ["itemSearchLimit"] = MaxPaneObservationElements,
                         ["truncated"] = SecpolNativeListView.RequiresIncompleteObservation(nativeList, items.Truncated || cellCapture.Truncated),
-                    });
+                    };
+                    if (skipRows || skipNative || skipCells)
+                    {
+                        var listSkips = new JsonArray();
+                        if (skipRows) listSkips.Add(SecpolReadFamilies.Name(SecpolReadFamily.ListHeadersRows));
+                        if (skipCells) listSkips.Add(SecpolReadFamilies.Name(SecpolReadFamily.CellValues));
+                        if (skipNative) listSkips.Add(SecpolReadFamilies.Name(SecpolReadFamily.NativeListCount));
+                        listJson["skippedFamilies"] = listSkips;
+                        listJson["skipReason"] = SecpolReadSkip.Reason;
+                    }
+                    lists.Add(listJson);
                     capturedHeaders += items.Headers.Count;
                     capturedRows += items.Rows.Count;
                     capturedCellValues += cellCapture.Captured;
@@ -1055,6 +1124,7 @@ internal static class SecpolInventory
 
                 if (depth >= MaxVisibleViewDepth)
                 {
+                    SecpolOperationLog.Begin(SecpolReadFamily.ViewWalk, "depth boundary child query", null, inspected);
                     List<AutomationElement> depthChildren = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
                     CheckDeadline(operationDeadline, "Secpol visible-control depth boundary");
                     if (depthChildren.Count > 0)
@@ -1065,6 +1135,7 @@ internal static class SecpolInventory
                     continue;
                 }
 
+                SecpolOperationLog.Begin(SecpolReadFamily.ViewWalk, "child enumeration", null, inspected);
                 List<AutomationElement> children = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
                 CheckDeadline(operationDeadline, "Secpol visible-control child enumeration");
                 int availableChildren = MaxVisibleViewElements - inspected - pending.Count;
@@ -1123,8 +1194,28 @@ internal static class SecpolInventory
                 nativeListCountMismatches, nativeListCountsUnverified, isTruncated);
         }
 
+        private JsonObject RestorationImpossible(SecpolTargetLoss loss)
+        {
+            foreach (NodeState state in states.Where(state => state.ExpansionActionAttempted))
+                SetExpansionRestoration(state, "not attempted: the target was lost");
+            return new JsonObject
+            {
+                ["attempted"] = restoreStarted,
+                ["restored"] = false,
+                ["impossible"] = true,
+                ["impossibleReason"] = $"target-lost: the console process {loss.Phrase}, so no view state could be read or restored",
+                ["expansionStatesCaptured"] = states.Count(state => state.InitialExpansion is not null),
+                ["expansionActionAttempts"] = states.Count(state => state.ExpansionActionAttempted),
+                ["expansionChangesCaptured"] = states.Count(state => state.ExpansionChanged),
+                ["expansionChangesRestored"] = 0,
+                ["selectionRestored"] = false,
+                ["failures"] = new JsonArray(),
+            };
+        }
+
         private JsonObject RestoreView()
         {
+            restoreStarted = true;
             var restoreFailures = new JsonArray();
             bool restored = true;
             int expansionChangesRestored = 0;
@@ -1158,7 +1249,7 @@ internal static class SecpolInventory
                     restoreFailures.Add(new JsonObject { ["stage"] = "restore-selection", ["reason"] = selectionObservation.Detail ?? "original selection could not be reselected and verified" });
                 }
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 restored = false;
                 restoreFailures.Add(Failure("restore-selection", error, null));
@@ -1268,7 +1359,7 @@ internal static class SecpolInventory
                         return false;
                     }
                 }
-                catch (Exception error)
+                catch (Exception error) when (error is not SecpolTargetLostException)
                 {
                     actionFailure = error;
                 }
@@ -1300,7 +1391,7 @@ internal static class SecpolInventory
                 }
                 return true;
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not SecpolTargetLostException)
             {
                 SetExpansionRestoration(state, "failed: " + error.GetType().Name + ": " + error.Message);
                 restoreFailures.Add(Failure("restore-expansion", error, state.Identity));
@@ -1311,14 +1402,17 @@ internal static class SecpolInventory
         private bool SetExpansionAtPath(AutomationElement root, IReadOnlyList<PathPart> path, ExpandCollapseState desired, DateTime operationDeadline)
         {
             AutomationElement element = ReacquireNodeByPath(root, path, operationDeadline);
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern lookup for restoration");
             CheckDeadline(operationDeadline, "Secpol expansion pattern lookup");
             if (!element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? patternObject)) return false;
             CheckDeadline(operationDeadline, "Secpol expansion pattern lookup");
             var pattern = (ExpandCollapsePattern)patternObject;
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern.Current read for restoration");
             ExpandCollapseState current = pattern.Current.ExpandCollapseState;
             CheckDeadline(operationDeadline, "Secpol expansion state read");
             if (current != desired)
             {
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern.Collapse for restoration");
                 if (desired == ExpandCollapseState.Expanded) pattern.Expand();
                 else if (desired == ExpandCollapseState.Collapsed) pattern.Collapse();
                 else return false;
@@ -1371,6 +1465,7 @@ internal static class SecpolInventory
                     $"expected the captured Collapsed state before expansion, but reacquired {before?.ToString() ?? "unsupported"}");
             }
 
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern lookup before Expand");
             CheckDeadline(operationDeadline, "Secpol expansion pattern lookup");
             if (!element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? patternObject))
             {
@@ -1386,6 +1481,7 @@ internal static class SecpolInventory
             Exception? actionFailure = null;
             try
             {
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern.Expand");
                 ((ExpandCollapsePattern)patternObject).Expand();
             }
             catch (Exception error) when (error is InvalidOperationException or ElementNotAvailableException or System.Runtime.InteropServices.COMException)
@@ -1450,9 +1546,11 @@ internal static class SecpolInventory
 
         private static ExpandCollapseState? ReadExpansion(AutomationElement element, DateTime operationDeadline)
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern lookup");
             CheckDeadline(operationDeadline, "Secpol expansion pattern lookup");
             if (!element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? pattern)) return null;
             CheckDeadline(operationDeadline, "Secpol expansion pattern lookup");
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ExpandCollapsePattern.Current read");
             ExpandCollapseState state = ((ExpandCollapsePattern)pattern).Current.ExpandCollapseState;
             CheckDeadline(operationDeadline, "Secpol expansion state read");
             return state;
@@ -1460,9 +1558,11 @@ internal static class SecpolInventory
 
         private static bool IsSelected(AutomationElement element, DateTime operationDeadline)
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern lookup");
             CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
             if (!element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? pattern)) return false;
             CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern.Current.IsSelected read");
             bool selected = ((SelectionItemPattern)pattern).Current.IsSelected;
             CheckDeadline(operationDeadline, "Secpol selection state read");
             return selected;
@@ -1474,14 +1574,17 @@ internal static class SecpolInventory
             AutomationElement element,
             DateTime operationDeadline)
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern lookup for selection");
             CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
             if (!element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? patternObject))
                 return new(false, "SelectionItemPattern is unavailable on the target TreeItem.");
             CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
             var pattern = (SelectionItemPattern)patternObject;
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern.Current.IsSelected read before Select");
             if (!pattern.Current.IsSelected)
             {
                 CheckDeadline(operationDeadline, "Secpol selection state read");
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern.Select");
                 pattern.Select();
                 CheckDeadline(operationDeadline, "Secpol tree selection action");
             }
@@ -1507,10 +1610,12 @@ internal static class SecpolInventory
                 return new(false, $"The tree selection provider reports {selected.Count} selected TreeItems ({observed}); the target must be the unique selection.");
             }
 
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionPattern lookup for selection mode");
             CheckDeadline(operationDeadline, "Secpol selection mode lookup");
             if (!tree.TryGetCurrentPattern(SelectionPattern.Pattern, out object? selectionObject))
                 return new(false, "The tree reports no selected TreeItems and exposes no SelectionPattern to establish single-select mode.");
             CheckDeadline(operationDeadline, "Secpol selection mode lookup");
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionPattern.Current.CanSelectMultiple read");
             bool allowsMultiple = ((SelectionPattern)selectionObject).Current.CanSelectMultiple;
             CheckDeadline(operationDeadline, "Secpol selection mode read");
             return allowsMultiple
@@ -1523,6 +1628,11 @@ internal static class SecpolInventory
             List<AutomationElement> selected = ReadSelectedItems(tree, operationDeadline);
             return selected.Count == 1 && selected[0].Equals(expected);
         }
+
+        private T RunSynchronously<T>(Func<T> operation, DateTime operationDeadline, string label) =>
+            options.Guard is { } guard
+                ? guard.Run(() => SecpolInventory.RunSynchronously(operation, operationDeadline, label))
+                : SecpolInventory.RunSynchronously(operation, operationDeadline, label);
 
         private void StopAtBound(string reason, string detail)
         {
@@ -1539,21 +1649,122 @@ internal static class SecpolInventory
             failures.Add(failure);
         }
 
+        // A dead target can answer a read with an empty result instead of an error, so every anomaly is followed by one health check.
+        private void ThrowIfLost(Exception evidence)
+        {
+            if (options.Guard?.Assess(evidence) is { } lost) throw new SecpolTargetLostException(lost, evidence);
+        }
+
         private void NodeFailure(JsonObject node, string stage, string detail)
         {
+            ThrowIfLost(new InvalidOperationException(detail));
             var failure = new JsonObject { ["stage"] = stage, ["detail"] = detail };
             (node["failures"] as JsonArray)?.Add(failure.DeepClone());
             AddFailure(stage, "node-observation-failed", detail, node["stableIdentity"]?.GetValue<string>());
         }
     }
 
-    internal static int Capture(RepoPaths repo)
+    private static JsonObject LiveMmcEvidence(Process process, WinInfo window) => new()
     {
+        ["pid"] = process.Id,
+        ["startUtcTicks"] = process.StartTime.ToUniversalTime().Ticks,
+        ["imagePath"] = process.MainModule?.FileName,
+        ["window"] = SecpolCapture.CaptureWindow(window),
+        ["processControl"] = "tree UIA patterns only",
+        ["treeDiscovery"] = "direct-child UIA class/type path: MDIClient/Pane > MMCChildFrm/Window > MMCViewWindow/Pane > SysTreeView32/Tree",
+        ["resultPaneDiscovery"] = "bounded visible UIA control-tree walk from the verified MMCViewWindow; tree descendants are skipped and each visible list is observed separately",
+    };
+
+    private static JsonObject SafetyJson() => new()
+    {
+        ["processStarted"] = false,
+        ["processClosed"] = false,
+        ["policyControlsInvoked"] = false,
+        ["buttonsOrMenusInvoked"] = false,
+        ["keyboardInputSent"] = false,
+        ["editingActionsInvoked"] = false,
+        ["viewTextReadOnly"] = true,
+        ["cellValueCaptureReadOnly"] = true,
+        ["passwordValuesRead"] = false,
+        ["treePatternsUsed"] = new JsonArray("ExpandCollapsePattern.Expand", "ExpandCollapsePattern.Collapse", "SelectionItemPattern.Select"),
+        ["uiaCallsSynchronous"] = true,
+        ["hardNativeCallTimeouts"] = false,
+        ["stalledNativeCall"] = "may require terminating inventory; if terminated, finally cannot restore the MMC view",
+        ["healthProbe"] = "one bounded WM_NULL with SMTO_ABORTIFHUNG, sent only after a failed read; no other message is sent",
+        ["securityStateChanged"] = false,
+    };
+
+    private static JsonObject LossOnlyResult(RunOptions options, SecpolTargetLoss loss, string? fixtureName, JsonObject? mmcEvidence) => new()
+    {
+        ["schemaVersion"] = 1,
+        ["tool"] = fixtureName is null ? "secpol-tree-inventory" : "secpol-inventory-fixture-e2e",
+        ["capturedUtc"] = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["environment"] = new JsonObject
+        {
+            ["os"] = Report.OsInfo(),
+            ["elevated"] = SessionGuards.IsElevated(),
+        },
+        ["consoleBuild"] = options.ConsoleBuild,
+        ["oracleBuild"] = options.OracleBuild,
+        ["mmc"] = mmcEvidence,
+        ["nodesVisited"] = 0,
+        ["nodes"] = new JsonArray(),
+        ["truncated"] = false,
+        ["completeness"] = "not-asserted",
+        ["skippedFamilies"] = options.Skip.ToJson(),
+        ["targetLoss"] = loss.ToJson(),
+        ["failures"] = new JsonArray(LossFailure(loss)),
+        ["restoration"] = new JsonObject
+        {
+            ["attempted"] = false,
+            ["restored"] = false,
+            ["impossible"] = true,
+            ["impossibleReason"] = $"target-lost: the console process {loss.Phrase} before the traversal started, so no view state had been changed",
+            ["selectionRestored"] = false,
+            ["failures"] = new JsonArray(),
+        },
+        ["safety"] = SafetyJson(),
+        ["result"] = LossResult(loss),
+    };
+
+    private static JsonObject LossFailure(SecpolTargetLoss loss) => new()
+    {
+        ["stage"] = "target-lost",
+        ["reason"] = "target-lost",
+        ["detail"] = $"The console process {loss.Phrase} during {loss.During}; the traversal stopped and no later read was made.",
+    };
+
+    private static string LossResult(SecpolTargetLoss loss) =>
+        $"target-lost; the console process {loss.Phrase}; evidence is partial and restoration was impossible";
+
+    private static string WriteInventoryArtifact(RepoPaths repo, JsonObject result)
+    {
+        string outputRoot = Path.Combine(repo.Root, "artifacts", "oracle", "secpol", "inventory");
+        string captureId = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture)
+            + "-" + Guid.NewGuid().ToString("N")[..8];
+        string output = Path.Combine(outputRoot, captureId + ".json");
+        Directory.CreateDirectory(outputRoot);
+        string temp = output + ".tmp";
+        string json = result.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(temp, SecpolRedactor.RedactJson(json.Replace("\r\n", "\n", StringComparison.Ordinal)) + "\n");
+        File.Move(temp, output, overwrite: false);
+        return output;
+    }
+
+    internal static int Capture(RepoPaths repo, SecpolReadSkip? skip = null)
+    {
+        skip ??= SecpolReadSkip.None;
+        JsonObject consoleBuild = SecpolBuildIdentity.ConsoleBuild();
+        JsonObject oracleBuild = SecpolBuildIdentity.OracleBuild();
+        var log = new SecpolOperationLog();
+        using IDisposable logScope = log.Install();
         DateTime deadline = DateTime.UtcNow + TotalDeadline;
         Action checkDeadline = () => CheckDeadline(deadline, "Secpol inventory");
         string mscPath = Path.Combine(Environment.SystemDirectory, "secpol.msc");
         if (!File.Exists(mscPath)) throw new FileNotFoundException("Local Security Policy is not installed on this Windows image; no process was inspected", mscPath);
 
+        SecpolOperationLog.SetNode("(console discovery)");
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "console window discovery and identity check");
         List<SecpolCapture.Candidate> candidates = SecpolCapture.FindOpenSecpolWindowsForInventory(checkDeadline);
         if (candidates.Count != 1)
         {
@@ -1562,58 +1773,107 @@ internal static class SecpolInventory
         }
 
         SecpolCapture.Candidate candidate = candidates[0];
+        using var health = new SecpolTargetHealth(candidate.Process.Id, candidate.Window.Hwnd, "mmc.exe");
         try
         {
-            SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window, checkDeadline);
-            AutomationElement mainWindow = RunSynchronously(() => AutomationElement.FromHandle(candidate.Window.Hwnd), deadline, "Secpol main window attachment");
-            ConsoleView consoleView = RunSynchronously(
-                () => FindConsoleView(mainWindow, deadline),
-                deadline,
-                "Secpol console embedded view lookup");
-            AutomationElement tree = consoleView.Tree;
-
-            List<AutomationElement> selected = RunSynchronously(
-                () => ReadSelectedItems(tree, deadline),
-                deadline,
-                "original Secpol tree selection lookup");
-            if (selected.Count != 1)
-                throw new InvalidOperationException($"refused: expected one verifiable original tree selection, found {selected.Count}; no tree navigation was performed");
-            bool hasSelectionItemPattern = RunSynchronously(
-                () => HasSelectionItemPattern(selected[0], deadline),
-                deadline,
-                "original Secpol selection pattern check");
-            if (!hasSelectionItemPattern)
-                throw new InvalidOperationException("refused: the original tree selection has no SelectionItemPattern for reliable restoration; no tree navigation was performed");
-
-            List<PathPart> originalPath = RunSynchronously(
-                () => ReadPathParts(tree, selected[0], deadline),
-                deadline,
-                "original Secpol selection path");
-            var run = new InventoryRun(candidate.Process, candidate.Window, consoleView.EmbeddedView, tree, originalPath, deadline);
-            JsonObject result = run.Execute();
+            var guard = new SecpolTargetGuard(health, log);
+            var options = new RunOptions(guard, consoleBuild, oracleBuild, LiveMmcEvidence(candidate.Process, candidate.Window), skip);
+            JsonObject result;
             try
             {
-                SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window, checkDeadline);
+                SecpolOperationLog.SetNode("(console attachment)");
+                guard.Run(() =>
+                {
+                    SecpolOperationLog.Begin(SecpolReadFamily.Tree, "target identity verification");
+                    SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window, checkDeadline);
+                    return true;
+                });
+                AutomationElement mainWindow = guard.Run(() =>
+                {
+                    SecpolOperationLog.Begin(SecpolReadFamily.Tree, "AutomationElement.FromHandle of the main window");
+                    return RunSynchronously(() => AutomationElement.FromHandle(candidate.Window.Hwnd), deadline, "Secpol main window attachment");
+                });
+                ConsoleView consoleView = guard.Run(() => RunSynchronously(
+                    () => FindConsoleView(mainWindow, deadline),
+                    deadline,
+                    "Secpol console embedded view lookup"));
+                AutomationElement tree = consoleView.Tree;
+
+                SecpolOperationLog.SetNode("(original selection)");
+                List<AutomationElement> selected = guard.Run(() =>
+                {
+                    List<AutomationElement> found = RunSynchronously(
+                        () => ReadSelectedItems(tree, deadline),
+                        deadline,
+                        "original Secpol tree selection lookup");
+                    if (found.Count != 1)
+                        throw new InvalidOperationException($"refused: expected one verifiable original tree selection, found {found.Count}; no tree navigation was performed");
+                    return found;
+                });
+                guard.Run(() =>
+                {
+                    bool hasSelectionItemPattern = RunSynchronously(
+                        () => HasSelectionItemPattern(selected[0], deadline),
+                        deadline,
+                        "original Secpol selection pattern check");
+                    if (!hasSelectionItemPattern)
+                        throw new InvalidOperationException("refused: the original tree selection has no SelectionItemPattern for reliable restoration; no tree navigation was performed");
+                    return true;
+                });
+
+                List<PathPart> originalPath = guard.Run(() => RunSynchronously(
+                    () => ReadPathParts(tree, selected[0], deadline),
+                    deadline,
+                    "original Secpol selection path"));
+                var run = new InventoryRun(candidate.Process, candidate.Window, consoleView.EmbeddedView, tree, originalPath, deadline,
+                    options: options);
+                result = run.Execute();
+                if (guard.Loss is null)
+                {
+                    try
+                    {
+                        SecpolOperationLog.SetNode("(final verification)");
+                        guard.Run(() =>
+                        {
+                            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "final target identity verification");
+                            SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window, checkDeadline);
+                            return true;
+                        });
+                    }
+                    catch (SecpolTargetLostException lost)
+                    {
+                        (result["failures"] as JsonArray)?.Add(LossFailure(lost.Loss));
+                        result["targetLoss"] = lost.Loss.ToJson();
+                        result["result"] = LossResult(lost.Loss);
+                    }
+                    catch (Exception error)
+                    {
+                        (result["failures"] as JsonArray)?.Add(Failure("final-target-verification", error, null));
+                        result["result"] = "partial";
+                    }
+                }
             }
-            catch (Exception error)
+            catch (SecpolTargetLostException lost)
             {
-                (result["failures"] as JsonArray)?.Add(Failure("final-target-verification", error, null));
-                result["result"] = "partial";
+                result = LossOnlyResult(options, lost.Loss, null, options.LiveEvidence);
             }
 
-            string outputRoot = Path.Combine(repo.Root, "artifacts", "oracle", "secpol", "inventory");
-            string captureId = DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture)
-                + "-" + Guid.NewGuid().ToString("N")[..8];
-            string output = Path.Combine(outputRoot, captureId + ".json");
-            Directory.CreateDirectory(outputRoot);
-            string temp = output + ".tmp";
-            string json = result.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(temp, SecpolRedactor.RedactJson(json.Replace("\r\n", "\n", StringComparison.Ordinal)) + "\n");
-            File.Move(temp, output, overwrite: false);
+            string output = WriteInventoryArtifact(repo, result);
+            if (guard.Loss is { } loss)
+            {
+                string exitText = loss.Status == "exited" ? $" (exit code {loss.ExitCodeHex})" : string.Empty;
+                Console.WriteLine($"secpol inventory: target-lost; the console process {loss.Phrase}{exitText} during {loss.During}; wrote {output}");
+                return 1;
+            }
+
             bool restored = result["restoration"]?["restored"]?.GetValue<bool>() == true;
             bool completeTraversal = result["truncated"]?.GetValue<bool>() == false && result["failures"] is JsonArray { Count: 0 };
-            Console.WriteLine($"secpol inventory: {(restored && completeTraversal ? "captured" : "partial")}; completeness not asserted; wrote {output}");
-            return restored && completeTraversal ? 0 : 1;
+            bool complete = restored && completeTraversal && !skip.Any;
+            string skipText = skip.Any
+                ? "skipped by operator: " + string.Join(", ", skip.Requested.Concat(skip.Implied).Select(SecpolReadFamilies.Name)) + "; "
+                : string.Empty;
+            Console.WriteLine($"secpol inventory: {(complete ? "captured" : "partial")}; {skipText}completeness not asserted; wrote {output}");
+            return complete ? 0 : 1;
         }
         finally
         {
@@ -1626,24 +1886,62 @@ internal static class SecpolInventory
         AutomationElement tree,
         WinInfo fixtureWindow,
         string fixtureName,
-        Action? beforeFrameCommandCapture = null)
+        Action? beforeFrameCommandCapture = null,
+        Process? targetProcess = null,
+        SecpolReadSkip? skip = null,
+        TimeSpan? exitWait = null)
     {
+        JsonObject consoleBuild = SecpolBuildIdentity.ConsoleBuild();
+        JsonObject oracleBuild = SecpolBuildIdentity.OracleBuild();
+        var log = new SecpolOperationLog();
+        using IDisposable logScope = log.Install();
         DateTime deadline = DateTime.UtcNow + TotalDeadline;
-        using Process process = Process.GetCurrentProcess();
-        List<AutomationElement> selected = RunSynchronously(
-            () => ReadSelectedItems(tree, deadline),
-            deadline,
-            "fixture original tree selection lookup");
-        if (selected.Count != 1) throw new InvalidOperationException($"fixture expected one selected TreeItem, found {selected.Count}");
-        if (!RunSynchronously(() => HasSelectionItemPattern(selected[0], deadline), deadline, "fixture selection pattern check"))
-            throw new InvalidOperationException("fixture original selection does not expose SelectionItemPattern");
-        List<PathPart> originalPath = RunSynchronously(
-            () => ReadPathParts(tree, selected[0], deadline),
-            deadline,
-            "fixture original selection path");
-        var run = new InventoryRun(process, fixtureWindow, resultPaneRoot, tree, originalPath, deadline, fixtureName,
-            beforeFrameCommandCapture);
-        return run.Execute();
+        Process process = targetProcess ?? Process.GetCurrentProcess();
+        try
+        {
+            using var health = new SecpolTargetHealth(
+                process.Id, fixtureWindow.Hwnd, Path.GetFileName(Environment.ProcessPath) ?? "Bwc.Oracle.Capture.exe", exitWait);
+            var guard = new SecpolTargetGuard(health, log);
+            var options = new RunOptions(guard, consoleBuild, oracleBuild, null, skip ?? SecpolReadSkip.None);
+            try
+            {
+                SecpolOperationLog.SetNode("(fixture original selection)");
+                List<AutomationElement> selected = guard.Run(() =>
+                {
+                    List<AutomationElement> found = RunSynchronously(
+                        () => ReadSelectedItems(tree, deadline),
+                        deadline,
+                        "fixture original tree selection lookup");
+                    if (found.Count != 1) throw new InvalidOperationException($"fixture expected one selected TreeItem, found {found.Count}");
+                    return found;
+                });
+                guard.Run(() =>
+                {
+                    if (!RunSynchronously(() => HasSelectionItemPattern(selected[0], deadline), deadline, "fixture selection pattern check"))
+                        throw new InvalidOperationException("fixture original selection does not expose SelectionItemPattern");
+                    return true;
+                });
+                List<PathPart> originalPath = guard.Run(() => RunSynchronously(
+                    () => ReadPathParts(tree, selected[0], deadline),
+                    deadline,
+                    "fixture original selection path"));
+                var run = new InventoryRun(process, fixtureWindow, resultPaneRoot, tree, originalPath, deadline, fixtureName,
+                    beforeFrameCommandCapture, options);
+                return run.Execute();
+            }
+            catch (SecpolTargetLostException lost)
+            {
+                return LossOnlyResult(options, lost.Loss, fixtureName, new JsonObject
+                {
+                    ["fixtureName"] = fixtureName,
+                    ["window"] = SecpolCapture.CaptureWindow(fixtureWindow),
+                });
+            }
+        }
+        finally
+        {
+            if (targetProcess is null) process.Dispose();
+        }
     }
 
     internal static JsonObject ObserveSettledViewForProperties(
@@ -1661,6 +1959,7 @@ internal static class SecpolInventory
 
     private static bool HasSelectionItemPattern(AutomationElement element, DateTime operationDeadline)
     {
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionItemPattern lookup of the original selection");
         CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
         bool available = element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _);
         CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
@@ -1671,21 +1970,26 @@ internal static class SecpolInventory
     {
         try
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionPattern lookup");
             CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
             if (tree.TryGetCurrentPattern(SelectionPattern.Pattern, out object? selectionObject))
             {
                 CheckDeadline(operationDeadline, "Secpol selection pattern lookup");
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "SelectionPattern.GetSelection");
                 AutomationElement[] selected = ((SelectionPattern)selectionObject).Current.GetSelection();
                 CheckDeadline(operationDeadline, "Secpol selected-item list read");
                 var result = new List<AutomationElement>();
                 foreach (AutomationElement element in selected)
                 {
                     CheckDeadline(operationDeadline, "Secpol selected-item identity read");
+                    SecpolOperationLog.Begin(SecpolReadFamily.Tree, "selected TreeItem ControlType read");
                     bool isTreeItem = element.Current.ControlType == ControlType.TreeItem;
                     CheckDeadline(operationDeadline, "Secpol selected-item identity read");
                     if (!isTreeItem) continue;
+                    SecpolOperationLog.Begin(SecpolReadFamily.Tree, "selected TreeItem SelectionItemPattern lookup");
                     if (!element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? itemPattern)) continue;
                     CheckDeadline(operationDeadline, "Secpol selected-item pattern read");
+                    SecpolOperationLog.Begin(SecpolReadFamily.Tree, "selected TreeItem IsSelected read");
                     bool isSelected = ((SelectionItemPattern)itemPattern).Current.IsSelected;
                     CheckDeadline(operationDeadline, "Secpol selected-item state read");
                     if (isSelected) result.Add(element);
@@ -1695,7 +1999,8 @@ internal static class SecpolInventory
         }
         catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
-            // The property-condition fallback is read-only and uses the same selected-item invariant.
+            // The property-condition fallback is read-only and uses the same selected-item invariant; the failure is reported so a dead target is still found.
+            SecpolOperationLog.ReportSwallowed(error);
         }
 
         var fallback = new List<AutomationElement>();
@@ -1715,9 +2020,11 @@ internal static class SecpolInventory
             (AutomationElement candidate, int depth) = pending.Dequeue();
             inspected++;
             CheckDeadline(operationDeadline, "Secpol selected-item fallback state read");
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "selected-item fallback SelectionItemPattern lookup", null, inspected);
             if (candidate.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? pattern))
             {
                 CheckDeadline(operationDeadline, "Secpol selected-item fallback pattern read");
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "selected-item fallback IsSelected read", null, inspected);
                 bool selected = ((SelectionItemPattern)pattern).Current.IsSelected;
                 CheckDeadline(operationDeadline, "Secpol selected-item fallback state read");
                 if (selected) fallback.Add(candidate);
@@ -1748,12 +2055,15 @@ internal static class SecpolInventory
         AutomationElement? current = selected;
         for (int depth = 0; depth < MaxDepth && current is not null && !current.Equals(tree); depth++)
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "path TreeItem ControlType read", null, depth);
             CheckDeadline(operationDeadline, "Secpol selected path read");
             if (current.Current.ControlType != ControlType.TreeItem) break;
             CheckDeadline(operationDeadline, "Secpol selected path read");
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "path TreeItem Name read", null, depth);
             string name = ProbeUia.Clean(current.Current.Name);
             CheckDeadline(operationDeadline, "Secpol selected path read");
             AutomationElement child = current;
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "TreeWalker.GetParent", null, depth);
             AutomationElement? parent = TreeWalker.ControlViewWalker.GetParent(current);
             CheckDeadline(operationDeadline, "Secpol selected path parent read");
             if (parent is null) throw new InvalidOperationException("the original selection path ended before the UIA console tree");
@@ -1770,12 +2080,15 @@ internal static class SecpolInventory
     internal static AutomationElement ReacquireNodeByPath(AutomationElement tree, IReadOnlyList<PathPart> path, DateTime operationDeadline)
     {
         AutomationElement current = tree;
+        int level = 0;
         foreach (PathPart part in path)
         {
-            List<AutomationElement> children = ReadDirectTreeChildren(current, "Secpol stable path reacquisition", operationDeadline);
+            level++;
+            List<AutomationElement> children = ReadDirectTreeChildren(current, "Secpol stable path reacquisition", operationDeadline, level);
             if (part.SiblingIndex < 0 || part.SiblingIndex >= children.Count)
                 throw new InvalidOperationException($"Secpol stable path no longer has sibling index {part.SiblingIndex} at '{part.Name}'");
             current = children[part.SiblingIndex];
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "TreeItem Name read for path verification level", null, level);
             CheckDeadline(operationDeadline, "Secpol stable path name verification");
             string currentName = ProbeUia.Clean(ProbeUia.NameOf(current));
             CheckDeadline(operationDeadline, "Secpol stable path name verification");
@@ -1785,8 +2098,9 @@ internal static class SecpolInventory
         return current;
     }
 
-    private static List<AutomationElement> ReadDirectTreeChildren(AutomationElement parent, string label, DateTime operationDeadline)
+    private static List<AutomationElement> ReadDirectTreeChildren(AutomationElement parent, string label, DateTime operationDeadline, int level = -1)
     {
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "TreeItem child query", label, level);
         CheckDeadline(operationDeadline, label + " child lookup");
         List<AutomationElement> children = ProbeUia.OfType(parent, ControlType.TreeItem, TreeScope.Children);
         CheckDeadline(operationDeadline, label + " child lookup");
@@ -1827,12 +2141,14 @@ internal static class SecpolInventory
         ControlType expectedType,
         DateTime deadline)
     {
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "child query by class", expectedClass);
         CheckDeadline(deadline, $"Secpol {expectedClass} child lookup");
         List<AutomationElement> candidates = ProbeUia.OfClass(parent, expectedClass, TreeScope.Children);
         CheckDeadline(deadline, $"Secpol {expectedClass} child lookup");
         if (candidates.Count != 1)
             throw new InvalidOperationException($"refused: expected exactly one direct UIA child with class {expectedClass}, found {candidates.Count}; no tree navigation was performed");
 
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "ControlType read", expectedClass);
         CheckDeadline(deadline, $"Secpol {expectedClass} control type read");
         ControlType actualType = candidates[0].Current.ControlType;
         CheckDeadline(deadline, $"Secpol {expectedClass} control type read");
@@ -1939,7 +2255,8 @@ internal static class SecpolInventory
         AutomationElement cachedElement,
         int depth,
         int parentIndex,
-        DateTime operationDeadline)
+        DateTime operationDeadline,
+        bool readText)
     {
         AutomationElement.AutomationElementInformation info = cachedElement.Cached;
         JsonObject result = DescribeCachedListElement(cachedElement);
@@ -1961,50 +2278,61 @@ internal static class SecpolInventory
         bool contentTruncated = false;
         var readFailures = new JsonArray();
 
-        bool shouldReadValue = info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document;
+        bool shouldReadValue = readText && (info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document);
         if (shouldReadValue)
         {
             try
             {
+                SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "ValuePattern lookup");
                 CheckDeadline(operationDeadline, "Secpol visible-control value pattern lookup");
                 if (element.TryGetCurrentPattern(ValuePattern.Pattern, out object? valueObject))
                 {
                     CheckDeadline(operationDeadline, "Secpol visible-control value pattern read");
+                    SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "ValuePattern.Current.Value read");
                     string observed = ((ValuePattern)valueObject).Current.Value;
                     CheckDeadline(operationDeadline, "Secpol visible-control value read");
-                    contentTruncated |= observed.Length > MaxVisibleTextCharacters;
-                    value = ProbeUia.Trim(observed.Length > MaxVisibleTextCharacters ? observed[..MaxVisibleTextCharacters] : observed);
+                    value = ClipCellText(observed, out bool valueCut);
+                    contentTruncated |= valueCut;
                 }
             }
             catch (Exception error) when (error is InvalidOperationException or ElementNotAvailableException or System.Runtime.InteropServices.COMException)
             {
+                SecpolOperationLog.ReportSwallowed(error);
                 readFailures.Add(error.GetType().Name + ": " + error.Message);
             }
         }
 
-        bool shouldReadText = info.ControlType == ControlType.Document
+        bool shouldReadText = readText && (info.ControlType == ControlType.Document
             || (string.IsNullOrWhiteSpace(info.Name)
-                && (info.ControlType == ControlType.Text || info.ControlType == ControlType.Custom || info.ControlType == ControlType.Pane));
+                && (info.ControlType == ControlType.Text || info.ControlType == ControlType.Custom || info.ControlType == ControlType.Pane)));
         if (shouldReadText)
         {
             try
             {
+                SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "TextPattern lookup");
                 CheckDeadline(operationDeadline, "Secpol visible-control text pattern lookup");
                 if (element.TryGetCurrentPattern(TextPattern.Pattern, out object? textObject))
                 {
                     CheckDeadline(operationDeadline, "Secpol visible-control text pattern read");
+                    SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "TextPattern.DocumentRange.GetText");
                     string observed = ((TextPattern)textObject).DocumentRange.GetText(MaxVisibleTextCharacters + 1);
                     CheckDeadline(operationDeadline, "Secpol visible-control text read");
-                    contentTruncated |= observed.Length > MaxVisibleTextCharacters;
-                    text = ProbeUia.Trim(observed.Length > MaxVisibleTextCharacters ? observed[..MaxVisibleTextCharacters] : observed);
+                    text = ClipCellText(observed, out bool textCut);
+                    contentTruncated |= textCut;
                 }
             }
             catch (Exception error) when (error is InvalidOperationException or ElementNotAvailableException or System.Runtime.InteropServices.COMException)
             {
+                SecpolOperationLog.ReportSwallowed(error);
                 readFailures.Add(error.GetType().Name + ": " + error.Message);
             }
         }
 
+        if (!readText)
+        {
+            result["textStatus"] = "unknown";
+            result["textReason"] = SecpolReadSkip.Reason;
+        }
         if (value is not null) result["value"] = value;
         if (text is not null) result["text"] = text;
         result["meaningfulContent"] = !string.IsNullOrWhiteSpace(info.Name)
@@ -2196,6 +2524,7 @@ internal static class SecpolInventory
             row["cellValuesTruncated"] = rowTruncated || values.Count < Math.Max(1, headerNames.Length);
         }
 
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "GridPattern lookup");
         bool hasGrid = listControl.TryGetCurrentPattern(GridPattern.Pattern, out object? gridObject);
         int columnCount = items.HeaderCount;
         string? refusal = null;
@@ -2204,8 +2533,10 @@ internal static class SecpolInventory
         {
             CheckDeadline(deadline, "Secpol list GridPattern read");
             var grid = (GridPattern)gridObject!;
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "GridPattern.Current.RowCount read");
             int gridRows = grid.Current.RowCount;
             CheckDeadline(deadline, "Secpol list grid row count read");
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "GridPattern.Current.ColumnCount read");
             int gridColumns = grid.Current.ColumnCount;
             CheckDeadline(deadline, "Secpol list grid column count read");
             columnCount = gridColumns;
@@ -2255,7 +2586,7 @@ internal static class SecpolInventory
         for (int rowIndex = 0; rowIndex < plannedRows; rowIndex++)
         {
             string rowName = items.Rows[rowIndex]?["name"]?.GetValue<string>() ?? string.Empty;
-            List<AutomationElement> children = ReadRowChildren(rowCache, items.RowElements[rowIndex], deadline);
+            List<AutomationElement> children = ReadRowChildren(rowCache, items.RowElements[rowIndex], deadline, rowIndex);
             if (children.Count > MaxHeadersPerList)
             {
                 truncated = true;
@@ -2421,6 +2752,16 @@ internal static class SecpolInventory
             DescribeCellValueMethod(hasGrid, usedCoordinates, usedBounds, usedOffscreen, usedClipped));
     }
 
+    private static CellValueCapture SkippedCellValues(PaneItems items)
+    {
+        foreach (JsonObject row in items.Rows.OfType<JsonObject>())
+        {
+            row["cellValuesStatus"] = "unknown";
+            row["cellValuesReason"] = SecpolReadSkip.Reason;
+        }
+        return new(0, 0, 0, false, "unknown", SecpolReadSkip.Reason);
+    }
+
     private static string CellValueStatus(int captured, int unknown) =>
         captured == 0 ? unknown == 0 ? "unsupported" : "unknown" : unknown == 0 ? "captured" : "partially-unknown";
 
@@ -2499,8 +2840,9 @@ internal static class SecpolInventory
     internal static bool OffscreenRowsMayUsePositionalMapping(int boundsProvenRows, int boundsMismatchedRows) =>
         boundsProvenRows > 0 && boundsMismatchedRows == 0;
 
-    private static List<AutomationElement> ReadRowChildren(CacheRequest cache, AutomationElement rowElement, DateTime deadline)
+    private static List<AutomationElement> ReadRowChildren(CacheRequest cache, AutomationElement rowElement, DateTime deadline, int rowIndex)
     {
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "row child query row", null, rowIndex);
         CheckDeadline(deadline, "Secpol row child lookup");
         List<AutomationElement> children;
         using (cache.Activate())
@@ -2529,6 +2871,7 @@ internal static class SecpolInventory
             failure = $"observed {items.HeaderCount} UIA headers but expected {expectedColumnCount} columns";
             return false;
         }
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "TablePattern lookup");
         CheckDeadline(deadline, "Secpol TablePattern header lookup");
         if (!listControl.TryGetCurrentPattern(TablePattern.Pattern, out object? tableObject))
         {
@@ -2536,6 +2879,7 @@ internal static class SecpolInventory
             return false;
         }
         CheckDeadline(deadline, "Secpol TablePattern header lookup");
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "TablePattern.GetColumnHeaders");
         AutomationElement[] tableHeaders = ((TablePattern)tableObject).Current.GetColumnHeaders();
         CheckDeadline(deadline, "Secpol TablePattern header read");
         if (tableHeaders.Length != expectedColumnCount)
@@ -2546,6 +2890,7 @@ internal static class SecpolInventory
         for (int column = 0; column < expectedColumnCount; column++)
         {
             string observedHeader = items.Headers[column]?["name"]?.GetValue<string>() ?? string.Empty;
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "TablePattern header Name read column", null, column);
             string tableHeader = ProbeUia.Clean(ProbeUia.NameOf(tableHeaders[column]));
             CheckDeadline(deadline, "Secpol TablePattern header identity read");
             if (string.IsNullOrWhiteSpace(observedHeader)
@@ -2560,10 +2905,12 @@ internal static class SecpolInventory
 
     private static CellCoordinates? TryReadCellCoordinates(AutomationElement element, DateTime deadline)
     {
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell GridItemPattern lookup");
         CheckDeadline(deadline, "Secpol cell coordinate pattern lookup");
         if (element.TryGetCurrentPattern(GridItemPattern.Pattern, out object? gridItemObject))
         {
             CheckDeadline(deadline, "Secpol GridItemPattern read");
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "GridItemPattern.Current read");
             GridItemPattern.GridItemPatternInformation current = ((GridItemPattern)gridItemObject).Current;
             int row = current.Row;
             int column = current.Column;
@@ -2571,10 +2918,12 @@ internal static class SecpolInventory
             CheckDeadline(deadline, "Secpol GridItemPattern coordinates read");
             return new CellCoordinates(row, column, grid);
         }
+        SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell TableItemPattern lookup");
         CheckDeadline(deadline, "Secpol TableItemPattern lookup");
         if (element.TryGetCurrentPattern(TableItemPattern.Pattern, out object? tableItemObject))
         {
             CheckDeadline(deadline, "Secpol TableItemPattern read");
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "TableItemPattern.Current read");
             TableItemPattern.TableItemPatternInformation current = ((TableItemPattern)tableItemObject).Current;
             int row = current.Row;
             int column = current.Column;
@@ -2609,10 +2958,12 @@ internal static class SecpolInventory
 
         try
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell ValuePattern lookup");
             CheckDeadline(deadline, "Secpol cell ValuePattern lookup");
             if (cachedElement.TryGetCurrentPattern(ValuePattern.Pattern, out object? valueObject))
             {
                 CheckDeadline(deadline, "Secpol cell ValuePattern read");
+                SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell ValuePattern.Current.Value read");
                 string observed = ((ValuePattern)valueObject).Current.Value;
                 CheckDeadline(deadline, "Secpol cell ValuePattern value read");
                 string value = ClipCellText(observed, out bool isTruncated);
@@ -2625,6 +2976,7 @@ internal static class SecpolInventory
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
+            SecpolOperationLog.ReportSwallowed(error);
             return new(null, null, "ValuePattern read failed: " + error.GetType().Name + ": " + error.Message, false, false);
         }
 
@@ -2632,10 +2984,12 @@ internal static class SecpolInventory
 
         try
         {
+            SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell TextPattern lookup");
             CheckDeadline(deadline, "Secpol cell TextPattern lookup");
             if (cachedElement.TryGetCurrentPattern(TextPattern.Pattern, out object? textObject))
             {
                 CheckDeadline(deadline, "Secpol cell TextPattern read");
+                SecpolOperationLog.Begin(SecpolReadFamily.CellValues, "cell TextPattern.DocumentRange.GetText");
                 string observed = ((TextPattern)textObject).DocumentRange.GetText(MaxVisibleTextCharacters + 1);
                 CheckDeadline(deadline, "Secpol cell TextPattern value read");
                 string value = ClipCellText(observed, out bool isTruncated);
@@ -2648,6 +3002,7 @@ internal static class SecpolInventory
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
+            SecpolOperationLog.ReportSwallowed(error);
             return new(null, null, "TextPattern read failed: " + error.GetType().Name + ": " + error.Message, false, false);
         }
         return new(null, null, "cell exposes no non-password ValuePattern, Name, or TextPattern value", false, false);
@@ -2664,6 +3019,7 @@ internal static class SecpolInventory
         var headerElements = new List<AutomationElement>();
         var rowElements = new List<AutomationElement>();
         var pending = new Queue<(AutomationElement Element, int Depth)>();
+        SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "list direct child query");
         List<AutomationElement> roots = ProbeUia.Find(pane, TreeScope.Children, Condition.TrueCondition);
         CheckDeadline(deadline, "Secpol result-list direct child lookup");
         bool truncated = roots.Count > MaxPaneObservationElements;
@@ -2683,6 +3039,7 @@ internal static class SecpolInventory
             }
             (AutomationElement element, int depth) = pending.Dequeue();
             inspected++;
+            SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "cached item read", null, inspected);
             CheckDeadline(deadline, "Secpol result-list cached item read");
             AutomationElement cached = element.GetUpdatedCache(cache);
             CheckDeadline(deadline, "Secpol result-list cached item read");
@@ -2711,12 +3068,14 @@ internal static class SecpolInventory
             }
             if (depth >= MaxPaneObservationDepth)
             {
+                SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "depth boundary child query", null, inspected);
                 List<AutomationElement> depthChildren = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
                 CheckDeadline(deadline, "Secpol result-list depth-boundary lookup");
                 if (depthChildren.Count > 0) truncated = true;
                 continue;
             }
 
+            SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "nested child query", null, inspected);
             List<AutomationElement> children = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
             CheckDeadline(deadline, "Secpol result-list nested child lookup");
             int available = MaxPaneObservationElements - inspected - pending.Count;
@@ -2740,6 +3099,7 @@ internal static class SecpolInventory
 
     internal static void CheckDeadline(DateTime deadline, string label)
     {
+        SecpolOperationLog.Step(label);
         if (DateTime.UtcNow >= deadline)
         {
             throw new TimeoutException($"{label}: inventory deadline elapsed between synchronous UIA calls; the native call was not interrupted.");

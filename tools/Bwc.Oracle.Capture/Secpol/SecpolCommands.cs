@@ -1,3 +1,11 @@
+// Command parsing failure cases considered before implementation:
+// - --skip belongs to inventory only; capture, properties and every other subcommand must refuse it, and a second --skip or a --skip=value form must not be guessed.
+// - An empty list, an empty name (a doubled or trailing comma), an unknown or differently cased name, and a repeated name are usage errors with exit status 2.
+// - The tree and the view walk cannot be skipped; naming them is refused with a message that says why, never silently ignored.
+// - Skipping list-headers-rows makes cell values and native counts meaningless; they are skipped with it and listed as implied, never read.
+// - The hidden fixture host runs only the exact documented-nowhere form with a positive parent pid and a bounded lifetime, is absent from Usage, and takes no GUI lock because its parent holds it.
+// - Command parsing must never reach the desktop: selftest only parses and reads no console state.
+
 using System.Text.Json.Nodes;
 using System.Text.Json;
 
@@ -10,8 +18,11 @@ internal static class SecpolCommands
         "  --help | -h | help   show this help\n" +
         "  selftest             check the command boundary without inspecting the desktop or security state\n" +
         "  capture              observe current UIA tree and lists in an already-open local Security Policy MMC; no navigation or control\n" +
-        "  inventory            temporarily expand/select only tree nodes, capture each path's result list, then restore tree view state\n" +
+        "  inventory [--skip <family>[,<family>...]]  temporarily expand/select only tree nodes, capture each path's result list, then restore tree view state\n" +
         "                       UIA time bounds are checked between synchronous calls; a stalled native call may need process termination, leaving restoration unverified\n" +
+        "                       if the console exits or stops responding the run stops, writes a target-lost artifact with the read in progress, and exits 1\n" +
+        "                       --skip leaves a read family unread and records it as skipped by operator (such a run is never complete): list-headers-rows (implies cell-values and native-list-count), cell-values, native-list-count, control-text, frame-commands\n" +
+        "                       the tree and view-walk families cannot be skipped\n" +
         "  properties <family> <exact-row-caption>  open only the selected row's exact Properties sheet and dismiss it with Cancel\n" +
         "                       family: password | lockout | basic-audit | advanced-audit | global-object-access | public-key-auto-enrollment | security-options | user-rights\n" +
         "  properties-batch [--allow-elevated-reader]  bounded fixed-family row inventory; observes Properties sheets, Cancels each, restores initial UI state\n" +
@@ -34,14 +45,16 @@ internal static class SecpolCommands
         PropertiesBatch,
         PropertiesBatchElevatedReader,
         FixtureE2e,
+        FixtureHost,
     }
 
     internal static int Run(RepoPaths repo, string[] args)
     {
         string[] rest = args.SkipWhile(argument => !string.Equals(argument, "secpol", StringComparison.Ordinal)).Skip(1).ToArray();
         string subcommand = rest.FirstOrDefault() ?? string.Empty;
-        if (!TryParse(rest, out Command command))
+        if (!TryParse(rest, out Command command, out SecpolReadSkip skip, out string? parseError))
         {
+            if (parseError is not null) Console.Error.WriteLine("secpol: " + parseError);
             Console.Error.WriteLine(Usage);
             return 2;
         }
@@ -53,11 +66,13 @@ internal static class SecpolCommands
                 Command.Help => PrintHelp(),
                 Command.SelfTest => SecpolSelfTest.Run(repo),
                 Command.Capture => GuiLock.Run(() => SecpolCapture.CaptureReadOnly(repo)),
-                Command.Inventory => GuiLock.Run(() => SecpolInventory.Capture(repo)),
+                Command.Inventory => GuiLock.Run(() => SecpolInventory.Capture(repo, skip)),
                 Command.Properties => GuiLock.Run(() => SecpolProperties.CaptureReadOnly(repo, rest[1], rest[2])),
                 Command.PropertiesBatch => GuiLock.Run(() => SecpolProperties.CaptureBatchReadOnly(repo, allowElevatedReader: false)),
                 Command.PropertiesBatchElevatedReader => GuiLock.Run(() => SecpolProperties.CaptureBatchReadOnly(repo, allowElevatedReader: true)),
                 Command.FixtureE2e => GuiLock.Run(() => RunFixtures(repo)),
+                Command.FixtureHost => SecpolInventoryFixture.RunHost(int.Parse(rest[2], System.Globalization.CultureInfo.InvariantCulture),
+                    int.Parse(rest[4], System.Globalization.CultureInfo.InvariantCulture)),
                 _ => 2,
             };
         }
@@ -81,8 +96,39 @@ internal static class SecpolCommands
         return inventory == 0 && properties == 0 ? 0 : 1;
     }
 
+    internal static bool TryParse(IReadOnlyList<string> args, out Command command, out SecpolReadSkip skip, out string? error)
+    {
+        skip = SecpolReadSkip.None;
+        error = null;
+        if (args.Count > 1 && args[0] == "inventory")
+        {
+            command = default;
+            if (args.Count == 3 && args[1] == "--skip")
+            {
+                if (!SecpolReadSkip.TryParse(args[2], out skip, out string skipError))
+                {
+                    error = skipError;
+                    return false;
+                }
+                command = Command.Inventory;
+                return true;
+            }
+            error = args[1] == "--skip"
+                ? "--skip takes exactly one comma-separated list of read families"
+                : $"inventory accepts only --skip <family>[,<family>...], not '{args[1]}'";
+            return false;
+        }
+        return TryParse(args, out command);
+    }
+
     internal static bool TryParse(IReadOnlyList<string> args, out Command command)
     {
+        if (args.Count == 5 && args[0] == "fixture-host" && args[1] == "--parent" && int.TryParse(args[2], out int parent) && parent > 0
+            && args[3] == "--max-seconds" && int.TryParse(args[4], out int seconds) && seconds is >= 1 and <= 300)
+        {
+            command = Command.FixtureHost;
+            return true;
+        }
         if (args.Count == 1 && args[0] is "--help" or "-h" or "help")
         {
             command = Command.Help;
@@ -151,6 +197,48 @@ internal static class SecpolSelfTest
         Check("mutating recovery command is not accepted", !SecpolCommands.TryParse(["restore"], out _));
         Check("capture must be the exact read-only subcommand", SecpolCommands.TryParse(["capture"], out _));
         Check("tree inventory is a separate explicit command", SecpolCommands.TryParse(["inventory"], out _));
+        bool Skips(string[] args, out SecpolReadSkip parsed, out string? parseError) =>
+            SecpolCommands.TryParse(args, out SecpolCommands.Command parsedCommand, out parsed, out parseError)
+            && parsedCommand == SecpolCommands.Command.Inventory;
+        Check("inventory --skip accepts one skippable family", Skips(["inventory", "--skip", "cell-values"], out SecpolReadSkip oneSkip, out _)
+            && oneSkip.Requested.SequenceEqual([SecpolReadFamily.CellValues]) && oneSkip.Implied.Count == 0);
+        Check("inventory --skip accepts several families in any order", Skips(["inventory", "--skip", "frame-commands,control-text,native-list-count"], out SecpolReadSkip manySkip, out _)
+            && manySkip.Requested.Count == 3 && manySkip.Contains(SecpolReadFamily.FrameCommands) && manySkip.Contains(SecpolReadFamily.ControlText));
+        Check("skipping list-headers-rows implies cell-values and native-list-count", Skips(["inventory", "--skip", "list-headers-rows"], out SecpolReadSkip impliedSkip, out _)
+            && impliedSkip.Requested.Count == 1 && impliedSkip.Implied.Count == 2
+            && impliedSkip.Contains(SecpolReadFamily.CellValues) && impliedSkip.Contains(SecpolReadFamily.NativeListCount));
+        Check("an explicit dependent family is not listed twice as implied", Skips(["inventory", "--skip", "list-headers-rows,cell-values"], out SecpolReadSkip dependentSkip, out _)
+            && dependentSkip.Requested.Count == 2 && dependentSkip.Implied.SequenceEqual([SecpolReadFamily.NativeListCount]));
+        Check("tree cannot be skipped and the refusal says so", !Skips(["inventory", "--skip", "tree"], out _, out string? treeError)
+            && treeError?.Contains("cannot skip 'tree'", StringComparison.Ordinal) == true);
+        Check("view-walk cannot be skipped", !Skips(["inventory", "--skip", "cell-values,view-walk"], out _, out string? walkError)
+            && walkError?.Contains("cannot skip 'view-walk'", StringComparison.Ordinal) == true);
+        Check("an unknown family is refused", !Skips(["inventory", "--skip", "rows"], out _, out string? unknownError)
+            && unknownError?.Contains("unknown family 'rows'", StringComparison.Ordinal) == true);
+        Check("family names are case sensitive", !Skips(["inventory", "--skip", "Cell-Values"], out _, out _));
+        Check("an empty family list is refused", !Skips(["inventory", "--skip", ""], out _, out _));
+        Check("an empty family name is refused", !Skips(["inventory", "--skip", "cell-values,"], out _, out _)
+            && !Skips(["inventory", "--skip", ",cell-values"], out _, out _) && !Skips(["inventory", "--skip", "cell-values,,control-text"], out _, out _));
+        Check("a repeated family is refused", !Skips(["inventory", "--skip", "control-text,control-text"], out _, out string? repeatError)
+            && repeatError?.Contains("more than once", StringComparison.Ordinal) == true);
+        Check("--skip without a list or with a second --skip is refused", !Skips(["inventory", "--skip"], out _, out _)
+            && !Skips(["inventory", "--skip", "cell-values", "--skip", "control-text"], out _, out _)
+            && !Skips(["inventory", "--skip=cell-values"], out _, out _));
+        Check("--skip is refused for every other subcommand", !SecpolCommands.TryParse(["capture", "--skip", "cell-values"], out _, out _, out _)
+            && !SecpolCommands.TryParse(["properties-batch", "--skip", "cell-values"], out _, out _, out _)
+            && !SecpolCommands.TryParse(["fixture-e2e", "--skip", "cell-values"], out _, out _, out _)
+            && !SecpolCommands.TryParse(["selftest", "--skip", "cell-values"], out _, out _, out _));
+        Check("plain inventory skips nothing", SecpolCommands.TryParse(["inventory"], out SecpolCommands.Command plainCommand, out SecpolReadSkip plainSkip, out _)
+            && plainCommand == SecpolCommands.Command.Inventory && !plainSkip.Any);
+        Check("the fixture host accepts only its exact bounded form and is absent from Usage",
+            SecpolCommands.TryParse(["fixture-host", "--parent", "1234", "--max-seconds", "60"], out SecpolCommands.Command hostCommand)
+            && hostCommand == SecpolCommands.Command.FixtureHost
+            && !SecpolCommands.TryParse(["fixture-host"], out _)
+            && !SecpolCommands.TryParse(["fixture-host", "--parent", "0", "--max-seconds", "60"], out _)
+            && !SecpolCommands.TryParse(["fixture-host", "--parent", "1234", "--max-seconds", "0"], out _)
+            && !SecpolCommands.TryParse(["fixture-host", "--parent", "1234", "--max-seconds", "301"], out _)
+            && !SecpolCommands.TryParse(["fixture-host", "--parent", "x", "--max-seconds", "60"], out _)
+            && !SecpolCommands.Usage.Contains("fixture-host", StringComparison.Ordinal));
         Check("Properties accepts one supported family and exact row", SecpolCommands.TryParse(["properties", "password", "Minimum password length"], out SecpolCommands.Command propertiesCommand)
             && propertiesCommand == SecpolCommands.Command.Properties);
         Check("Properties rejects unsupported families", !SecpolCommands.TryParse(["properties", "arbitrary", "Anything"], out _));
