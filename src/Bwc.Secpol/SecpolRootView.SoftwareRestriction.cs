@@ -154,6 +154,7 @@ public sealed partial class SecpolRootView
         }
 
         UpdateSoftwareRestrictionCommandState();
+        bool reloadPage = false;
         try
         {
             Action<SecurityPolicyFamilySnapshot> update = refreshed => ApplySoftwareRestrictionSnapshot(pageNode, softwareProvider, refreshed);
@@ -167,6 +168,7 @@ public sealed partial class SecpolRootView
                 var sheet = new SecurityPolicyPropertiesSheet(softwareProvider, snapshot, outcome, update,
                     allowRemoveOverride: outcome.Entry.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured);
                 _ = await sheet.ShowAsync(owner);
+                reloadPage = sheet.ReadbackLocked;
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -178,6 +180,11 @@ public sealed partial class SecpolRootView
         {
             _ = _modalSlot.Release();
             UpdateSoftwareRestrictionCommandState();
+        }
+
+        if (reloadPage && !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, softwareProvider))
+        {
+            await DisplayNodeAsync(pageNode);
         }
     }
 

@@ -103,7 +103,9 @@ per-run outcome artifact.
   or serialize model values to a provider-specific format.
 - **D3. A typed input is invalid or outside its limits.** Parse and validate against the captured
   definition before calling the provider. Keep the dialog open, show a localized error, and make
-  no Apply call after a local validation failure.
+  no Apply call after a local validation failure. Duration input accepts only plain non-negative
+  whole seconds; reject grouping, decimal or fractional notation, signs, overflow, and values
+  outside the captured range.
 - **D4. Cancel or close applies an edit.** Only an explicit Apply or OK routes a
   `SecurityPolicyChangeSet` to `ISecurityPolicyProvider.ApplyAsync`. Cancel and title-bar close
   discard staged input and make no provider call.
@@ -116,10 +118,19 @@ per-run outcome artifact.
   Do not retry the old change set automatically.
 - **D7. A refused, denied, cancelled or partial apply looks successful.** Show status and typed
   validation or error codes. After any result that reports a write, read back through the provider
-  before presenting the new state.
+  before presenting the new state. If readback fails, keep the committed change unverified, mark
+  the configured and effective values unknown, and do not present stale values as current. A
+  returned snapshot verifies the edit only when it has the requested family and target, exactly
+  one matching entry, that entry's definition and identity match, and its configured source status
+  is readable for the intended set or removal. Effective or aggregate status cannot substitute
+  for the configured source, and account-policy scalar values must match the intended value.
 - **D8. The dialog closes before validation or readback completes.** Keep its controls disabled
   while Apply is in flight. Leave it open on validation, stale or provider errors. Close only on
-  an accepted OK or Cancel path.
+  an accepted OK or Cancel path. After a write whose readback fails, lock editing, removal and
+  Apply for that sheet until Cancel, and keep them disabled even after the frame restores its
+  normal control state. When a locked sheet is dismissed, do not reuse the parent's stale
+  snapshot: if the same node and provider are still current, reload that page through
+  `DisplayNodeAsync` so the next view reflects an independent read.
 - **D9. E2E fixture editing reaches real policy state.** The file-backed provider exists only
   under `BWC_E2E`; it requires an explicit fixture path inside the run's data root and refuses
   missing, malformed or out-of-root fixtures. The shipping provider factory ignores the E2E
@@ -136,7 +147,10 @@ per-run outcome artifact.
   unchanged. Never place configured or effective secret values in the journal.
 - **D13. A committed fixture change is reported as not written when readback fails.** Once the
   atomic fixture replacement succeeds, any following readback failure returns `Wrote=true` with
-  `PartialFailure`. Keep the failure visible and let the UI avoid claiming verified success.
+  `PartialFailure`. Keep the failure visible, preserve its native diagnostic code, and let the UI
+  avoid claiming verified success. The open sheet marks configured and effective unknown and
+  locks its editor, override removal and Apply until Cancel. Dismissing the locked sheet reloads
+  the current page from the live provider rather than reusing the pre-write parent snapshot.
 
 ## E. E2E acceptance boundaries
 
@@ -261,8 +275,10 @@ Additional E2E cases:
 - **F25. A no-write partial failure claims the sheet displayed readback values.** When Apply
   reports `PartialFailure` and `Wrote=false`, keep the draft and Apply retry available, show the
   provider's native error code, and accurately say that the displayed values were not refreshed.
-  A normal Account Policy page E2E holds an external sharing lock, checks exact template bytes
-  and the retained draft, releases the lock, then retries and verifies a fresh persisted value.
+  This no-write path must not take the post-write readback lockout: Cancel, the draft and a retry
+  remain available. A normal Account Policy page E2E holds an external sharing lock, checks exact
+  template bytes and the retained draft, releases the lock, then retries and verifies a fresh
+  persisted value.
 - **E26. A known SAM effective Boolean becomes an implicit first definition.** The password
   complexity and reversible-encryption rows can have a readable effective Boolean while their
   local GPO override is absent. Keep the effective value visible, but leave the first-definition

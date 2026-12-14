@@ -21,6 +21,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
     internal const string FailReadbackAfterWriteEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE";
     internal const string FailApplyAccessDeniedEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_FAIL_APPLY_ACCESS_DENIED";
     internal const string PartialUncertainResultEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_PARTIAL_UNCERTAIN";
+    internal const string OmitChangedEntryAfterWriteEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_OMIT_CHANGED_ENTRY_AFTER_WRITE";
     private const int SchemaVersion = 1;
     private const int MaximumFixtureBytes = 64 * 1024;
     private const int MaximumOperationJournalEntries = 128;
@@ -33,6 +34,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
     private readonly bool _injectReadbackFailure;
     private readonly bool _injectApplyAccessDenied;
     private readonly bool _injectPartialUncertainResult;
+    private readonly bool _omitChangedEntryAfterWrite;
     private bool _readbackFailedAfterWrite;
 
     public SecurityPolicyFamily Family { get; }
@@ -52,6 +54,10 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             StringComparison.Ordinal);
         _injectPartialUncertainResult = string.Equals(
             Environment.GetEnvironmentVariable(PartialUncertainResultEnvironmentVariable),
+            "1",
+            StringComparison.Ordinal);
+        _omitChangedEntryAfterWrite = string.Equals(
+            Environment.GetEnvironmentVariable(OmitChangedEntryAfterWriteEnvironmentVariable),
             "1",
             StringComparison.Ordinal);
     }
@@ -258,6 +264,16 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
 
             FixtureDocument persisted = ReadDocument();
             SecurityPolicyFamilySnapshot snapshot = ToSnapshot(persisted, DateTimeOffset.UtcNow);
+            if (_omitChangedEntryAfterWrite)
+            {
+                snapshot = snapshot with
+                {
+                    Entries = snapshot.Entries
+                        .Where(item => !entryIds.Contains(item.EntryId, StringComparer.Ordinal))
+                        .ToImmutableArray(),
+                };
+            }
+
             return new SecurityPolicyApplyResult(
                 Family,
                 changes.Target,

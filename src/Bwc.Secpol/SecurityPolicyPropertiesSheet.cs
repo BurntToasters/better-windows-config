@@ -37,6 +37,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private SecurityPolicyFamilySnapshot _snapshot;
     private SecurityPolicyEntryReadOutcome _outcome;
     private bool _editable;
+    private bool _readbackLocked;
     private bool _updatingControls;
     private bool _valueEditorDirty;
     private string _initialSacl = "S:";
@@ -100,12 +101,22 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         ApplySnapshotToControls(snapshot, outcome);
     }
 
-    protected override void OnApplyCompleted() => UpdateEditorEnabledState();
+    internal bool ReadbackLocked => _readbackLocked;
+
+    protected override void OnApplyCompleted()
+    {
+        if (_readbackLocked)
+        {
+            SetPageDirty(0, false);
+        }
+
+        UpdateEditorEnabledState();
+    }
 
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
         bool removingOverride = _removeOverride?.IsChecked == true;
-        if (pageIndex != 0 || (removingOverride
+        if (pageIndex != 0 || _readbackLocked || (removingOverride
                 ? !_allowRemoveOverride || !CanRemoveOverride(_outcome)
                 : !_editable))
         {
@@ -168,14 +179,20 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                 catch (Exception error) when (error is not OutOfMemoryException)
                 {
                     Log.Warn($"Security Policy readback failed with {error.GetType().Name}.");
-                    SetPageDirty(pageIndex, false);
-                    SetStatus(SecpolStrings.Get(result.Wrote
-                        ? "ApplyReadbackFailedAfterWrite"
-                        : "ApplyReadbackFailedWithoutWrite"));
+                    string? code = (error as SecurityPolicyException)?.NativeErrorCode?.Code
+                        ?? result.Error?.NativeErrorCode?.Code;
+                    LockOrDiscardAfterUnverifiedReadback(pageIndex, result, code);
                     return false;
                 }
 
-                ApplySnapshotToControls(refreshed, FindOutcome(refreshed, _outcome.EntryId));
+                if (refreshed is null || !TryVerifyConfiguredTarget(refreshed, changes, change, out SecurityPolicyEntryReadOutcome verifiedOutcome))
+                {
+                    Log.Warn("Security Policy readback did not confirm the edited configured target.");
+                    LockOrDiscardAfterUnverifiedReadback(pageIndex, result);
+                    return false;
+                }
+
+                ApplySnapshotToControls(refreshed, verifiedOutcome);
                 _snapshotUpdated(refreshed);
             }
 
@@ -537,7 +554,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
     private void OnEditSaclClicked(object sender, RoutedEventArgs args)
     {
-        if (!_editable || _removeOverride?.IsChecked == true)
+        if (!_editable || _readbackLocked || _removeOverride?.IsChecked == true)
         {
             return;
         }
@@ -567,7 +584,15 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
     }
 
-    private void OnUndoSaclClicked(object sender, RoutedEventArgs args) => SetStagedSacl(_initialSacl);
+    private void OnUndoSaclClicked(object sender, RoutedEventArgs args)
+    {
+        if (_readbackLocked)
+        {
+            return;
+        }
+
+        SetStagedSacl(_initialSacl);
+    }
 
     private void SetStagedSacl(string value)
     {
@@ -713,6 +738,50 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
     }
 
+    private void LockOrDiscardAfterUnverifiedReadback(
+        int pageIndex,
+        SecurityPolicyApplyResult result,
+        string? code = null)
+    {
+        string message = SecpolStrings.Get(result.Wrote
+            ? "ApplyReadbackFailedAfterWrite"
+            : "ApplyReadbackFailedWithoutWrite");
+        if (result.Wrote)
+        {
+            LockAfterFailedReadback();
+        }
+        else
+        {
+            SetPageDirty(pageIndex, false);
+        }
+
+        SetStatus(ApplyErrorText(message, code ?? result.Error?.NativeErrorCode?.Code));
+    }
+
+    private void LockAfterFailedReadback()
+    {
+        _readbackLocked = true;
+        _editable = false;
+        _valueEditorDirty = false;
+        _updatingControls = true;
+        try
+        {
+            if (_removeOverride is not null)
+            {
+                _removeOverride.IsChecked = false;
+            }
+        }
+        finally
+        {
+            _updatingControls = false;
+        }
+
+        _configuredValue.Text = SecpolStrings.Get("Unknown");
+        _effectiveValue.Text = SecpolStrings.Get("Unknown");
+        SetPageDirty(0, false);
+        UpdateEditorEnabledState();
+    }
+
     private bool TryBuildValue(out SecurityPolicyValue? value, out string errorText)
     {
         value = null;
@@ -776,26 +845,15 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                 }
 
                 if (_durationSeconds is null ||
-                    !decimal.TryParse(_durationSeconds.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out decimal seconds) ||
+                    !long.TryParse(_durationSeconds.Text, NumberStyles.None, CultureInfo.CurrentCulture, out long seconds) ||
                     seconds < 0 ||
-                    seconds != decimal.Truncate(seconds) ||
-                    seconds > TimeSpan.MaxValue.Ticks / (decimal)TimeSpan.TicksPerSecond)
+                    seconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
                 {
                     errorText = SecpolStrings.Get("ValueMustBeDuration");
                     return false;
                 }
 
-                TimeSpan duration;
-                try
-                {
-                    duration = TimeSpan.FromSeconds((double)seconds);
-                }
-                catch (OverflowException)
-                {
-                    errorText = SecpolStrings.Get("ValueMustBeDuration");
-                    return false;
-                }
-
+                TimeSpan duration = TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond);
                 if (!WithinDurationConstraint(duration, definition.Constraint, out string durationRangeError))
                 {
                     errorText = durationRangeError;
@@ -963,7 +1021,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
     private void UpdateEditorEnabledState()
     {
-        bool enabled = _editable && _removeOverride?.IsChecked != true;
+        bool enabled = _editable && !_readbackLocked && _removeOverride?.IsChecked != true;
         bool firstDefinitionBoolean = IsFirstDefinitionAccountValue(_outcome, _snapshot.Family);
         if (_integerValue is not null)
         {
@@ -978,7 +1036,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
         if (_removeOverride is not null)
         {
-            bool canRemove = _allowRemoveOverride && CanRemoveOverride(_outcome);
+            bool canRemove = !_readbackLocked && _allowRemoveOverride && CanRemoveOverride(_outcome);
             _removeOverride.IsEnabled = canRemove;
             _removeOverride.IsTabStop = canRemove;
         }
@@ -1094,6 +1152,74 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
         snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
         ?? new SecurityPolicyEntryReadOutcome(entryId, SecurityPolicyEntryReadStatus.Unknown);
+
+    private static bool TryVerifyConfiguredTarget(
+        SecurityPolicyFamilySnapshot snapshot,
+        SecurityPolicyChangeSet changes,
+        SecurityPolicyEntryChange change,
+        out SecurityPolicyEntryReadOutcome outcome)
+    {
+        outcome = null!;
+        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target || snapshot.Entries.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        SecurityPolicyEntryReadOutcome? match = null;
+        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
+        {
+            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return false;
+            }
+
+            match = candidate;
+        }
+
+        SecurityPolicyEntrySnapshot? entry = match?.Entry;
+        if (entry?.Definition is null || !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (change is SecurityPolicyRemoveValueChange)
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
+                entry.Configured.Value is not null)
+            {
+                return false;
+            }
+        }
+        else if (change is SecurityPolicySetValueChange setValue)
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
+                entry.Configured.Value is null ||
+                entry.Configured.Value.GetType() != setValue.Value.GetType())
+            {
+                return false;
+            }
+
+            bool accountScalar = changes.Family is SecurityPolicyFamily.AccountPassword or SecurityPolicyFamily.AccountLockout &&
+                setValue.Value is SecurityPolicyBooleanValue or SecurityPolicyIntegerValue or
+                    SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue;
+            if (accountScalar && !object.Equals(entry.Configured.Value, setValue.Value))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+
+        outcome = match!;
+        return true;
+    }
 
     private static SecurityPolicyFamilySnapshot? FindRefreshedSnapshot(SecurityPolicyApplyResult result) =>
         result.RefreshedSnapshots.IsDefaultOrEmpty
