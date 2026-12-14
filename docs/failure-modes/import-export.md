@@ -494,3 +494,42 @@ unelevated run.
 
 String 212 (insufficient memory) is a declared difference (MSG-108), not driven.
 
+## 21. E2E teardown while a modal dialog is still open
+
+`AppSession.Dispose` posts a close to the main window and waits 10 s before it kills the process. An
+open modal progress or result window blocks that close, so a test that ends while its modal is up
+spends the 10 s in the forced teardown. Both archived d31c2ac full gates show that wait in the three
+export tests below. The dark import test stops before its result message is dismissed, which is the
+same race. The wait is not a product failure; it is a test that stopped before its modal closed.
+
+### 21.1 Export test ends when the destination file appears
+
+Failure mode: the test waits for the destination file and then ends. `ImportExportCommands.ExportAsync`
+awaits `Task.WhenAll(exportTask, Task.Delay(ProgressMinimum))` with `ProgressMinimum` at 700 ms, and only
+then completes and closes the export progress dialog. `ExportToFile` moves the temporary file over the
+destination, so the destination exists before the minimum expires and before the dialog closes. The
+file check passes, teardown posts a close, the modal dialog holds it, and the session kills the process
+after 10 s. Tests: `ExportDialogs_BranchPathEditExportsTheTypedKey`,
+`ExportDialogs_SelectedBranchPreservesTrailingSpaceInSelectedKey`, and
+`FileDialogs_ExportDefaultExtensionIsREG`.
+
+Guard: after the file is confirmed and before teardown, wait for
+`ExportRangeTests.WaitForExportIdle`: no owned progress window (`ImportExportWindows.FindProgress`) and
+the main window enabled. Require the main window live at the same point, and record the wait as its own
+check. E2E: `branch.typed.idle` and `branch.exact-name.idle` in
+`tests/Bwc.E2E/ImportExport/ExportBranchPathTests.cs`, and `defext.idle` in
+`tests/Bwc.E2E/ImportExport/FileDialogStringTests.cs`.
+
+### 21.2 Dark import test ends when the progress window closes
+
+Failure mode: the test stops when the DLG-019 progress window is gone. The host then shows the modal
+result message (string 228) owned by the main window. Teardown posts a close, the message holds it, and
+the session kills the process after 10 s. A failed import result is modal too. Test:
+`ImportProgress_DarkPaletteCaptionAndFace`.
+
+Guard: after the progress window closes, wait for the owned result message with the expected success
+text (`ImportExportWindows.WaitForResult`), dismiss it with Enter
+(`AppServicesSupport.DismissMessage`), and wait for the main window enabled. Record the message, the
+dismissal, and the enabled owner as three distinct checks. E2E: `importprogress.dark.result`,
+`importprogress.dark.dismissed`, and `importprogress.dark.main-enabled`.
+

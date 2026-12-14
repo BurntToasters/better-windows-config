@@ -154,6 +154,7 @@ public sealed class ExportBranchPathTests
             using var session = StartApp(config, sandbox, "export-branch-typed");
             using var driver = new EditingDriver(session);
             using var dialogs = new SystemFileDialogDriver(session);
+            using var automation = new UIA3Automation();
 
             NavigateToRunRoot(session, config, sandbox, "branch.typed");
             IntPtr dialog = OpenFileCommand(driver, dialogs, MenuFileExport, "branch.typed");
@@ -193,6 +194,15 @@ public sealed class ExportBranchPathTests
                 exportedChild && notRootTree,
                 $"file has the typed key={exportedChild}, file has no tree-selection value={notRootTree}, bytes={text.Length}.");
 
+            // The file is moved before the export progress dialog's 700 ms minimum ends, so the test waits
+            // for that dialog to close instead of letting teardown race its modal loop.
+            bool mainLive = Win32.IsWindow(session.MainHwnd);
+            bool idle = ExportRangeTests.WaitForExportIdle(session, automation, TimeSpan.FromSeconds(15));
+            E2EResults.Record(
+                "branch.typed.idle",
+                mainLive && idle,
+                $"main window live={mainLive}, no export progress and main enabled={idle}, file exists={File.Exists(exportFile)}.");
+
             FailIfNeeded(checkStart);
         }
         finally
@@ -226,6 +236,7 @@ public sealed class ExportBranchPathTests
             using var session = StartApp(config, sandbox, "export-branch-exact-name");
             using var driver = new EditingDriver(session);
             using var dialogs = new SystemFileDialogDriver(session);
+            using var automation = new UIA3Automation();
 
             bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
             if (navigated)
@@ -283,6 +294,15 @@ public sealed class ExportBranchPathTests
                 "branch.exact-name.export",
                 closed && fileExists && exactHeader && spacedMarker && siblingAbsent,
                 $"closed={closed}, file exists={fileExists}, exact header={exactHeader}, selected marker={spacedMarker}, sibling marker absent={siblingAbsent}, bytes={text.Length}.");
+
+            // The file is moved before the export progress dialog's 700 ms minimum ends, so the test waits
+            // for that dialog to close instead of letting teardown race its modal loop.
+            bool mainLive = Win32.IsWindow(session.MainHwnd);
+            bool idle = ExportRangeTests.WaitForExportIdle(session, automation, TimeSpan.FromSeconds(15));
+            E2EResults.Record(
+                "branch.exact-name.idle",
+                mainLive && idle,
+                $"main window live={mainLive}, no export progress and main enabled={idle}, file exists={fileExists}.");
 
             FailIfNeeded(checkStart);
         }
