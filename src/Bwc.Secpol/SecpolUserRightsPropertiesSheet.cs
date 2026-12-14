@@ -38,6 +38,7 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
     private bool _removeOverrideStaged;
     private bool _unsupportedNamePrincipal;
     private bool _updatingControls;
+    private bool _readbackLocked;
 
     public SecpolUserRightsPropertiesSheet(
         ISecurityPolicyProvider provider,
@@ -70,8 +71,25 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         LoadOutcome(snapshot, outcome);
     }
 
+    internal bool ReadbackLocked => _readbackLocked;
+
+    protected override void OnApplyCompleted()
+    {
+        if (_readbackLocked)
+        {
+            SetPageDirty(PageIndex, false);
+        }
+
+        UpdateCommandState();
+    }
+
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
+        if (_readbackLocked)
+        {
+            return false;
+        }
+
         if (pageIndex != PageIndex || !_allowEditing || _unsupportedNamePrincipal)
         {
             SetStatus(_unsupportedNamePrincipal ? SecpolStrings.Get("UserRightsStatusNameUnsupported") : SecpolStrings.Get("UserRightsStatusReadOnly"));
@@ -125,47 +143,52 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
             return false;
         }
 
-        if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
+        string? readbackCode = null;
+        if (result.Wrote || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
         {
-            if (result.Wrote)
+            SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result);
+            if (refreshed is null)
             {
-                SecurityPolicyFamilySnapshot? latest = result.RefreshedSnapshots.IsDefaultOrEmpty
-                    ? null
-                    : result.RefreshedSnapshots[^1];
-                latest ??= await TryReadLatestAsync(cancellation.Token);
-                if (latest is not null)
-                {
-                    _snapshot = latest;
-                    _snapshotUpdated(latest);
-                }
+                (refreshed, readbackCode) = await TryReadLatestAsync(cancellation.Token);
             }
 
-            SetStatus(SecpolStrings.Format("UserRightsStatusApplyFailedFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-            SetPageDirty(PageIndex, result.Wrote ? false : true);
-            return false;
+            SecurityPolicyEntryReadOutcome verifiedOutcome = null!;
+            string? verificationCode = null;
+            if (refreshed is null || !TryVerifyConfiguredTarget(
+                    refreshed,
+                    changes,
+                    change,
+                    out verifiedOutcome,
+                    out verificationCode))
+            {
+                Log.Warn("User Rights readback did not confirm the edited configured target.");
+                LockOrDiscardAfterUnverifiedReadback(
+                    pageIndex,
+                    result,
+                    readbackCode ?? verificationCode ?? result.Error?.NativeErrorCode?.Code);
+                return false;
+            }
+
+            _snapshot = refreshed;
+            _snapshotUpdated(refreshed);
+            LoadOutcome(refreshed, verifiedOutcome);
         }
 
-        SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
-            ? null
-            : result.RefreshedSnapshots[^1];
-        refreshed ??= await TryReadLatestAsync(cancellation.Token);
-        if (refreshed is null)
+        if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
         {
-            SetStatus(SecpolStrings.Get("UserRightsStatusReadbackFailed"));
-            return false;
+            SetPageDirty(PageIndex, false);
+            SetStatus(SecpolStrings.Get("UserRightsStatusApplied"));
+            return true;
         }
 
-        _snapshot = refreshed;
-        _snapshotUpdated(refreshed);
-        LoadOutcome(refreshed, FindOutcome(refreshed, _outcome.EntryId));
-        SetPageDirty(PageIndex, false);
-        SetStatus(SecpolStrings.Get("UserRightsStatusApplied"));
-        return true;
+        SetStatus(SecpolStrings.Format("UserRightsStatusApplyFailedFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
+        SetPageDirty(PageIndex, result.Wrote ? false : true);
+        return false;
     }
 
     private void OnAddClicked(object sender, RoutedEventArgs args)
     {
-        if (!_allowEditing || _unsupportedNamePrincipal)
+        if (_readbackLocked || !_allowEditing || _unsupportedNamePrincipal)
         {
             return;
         }
@@ -248,7 +271,7 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 
     private void OnRemoveClicked(object sender, RoutedEventArgs args)
     {
-        if (!_allowEditing || _unsupportedNamePrincipal)
+        if (_readbackLocked || !_allowEditing || _unsupportedNamePrincipal)
         {
             return;
         }
@@ -292,6 +315,11 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 
     private void OnUndoClicked(object sender, RoutedEventArgs args)
     {
+        if (_readbackLocked)
+        {
+            return;
+        }
+
         _stagedPrincipals = [.. _originalPrincipals];
         _removeOverrideStaged = false;
         PopulatePrincipals();
@@ -301,7 +329,7 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 
     private void OnRemoveOverrideClicked(object sender, RoutedEventArgs args)
     {
-        if (!_allowEditing || !_originalOverridePresent || _unsupportedNamePrincipal)
+        if (_readbackLocked || !_allowEditing || !_originalOverridePresent || _unsupportedNamePrincipal)
         {
             return;
         }
@@ -385,16 +413,17 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
             return;
         }
 
-        bool canEdit = _allowEditing && !_unsupportedNamePrincipal;
+        bool canEdit = !_readbackLocked && _allowEditing && !_unsupportedNamePrincipal;
         _add.IsEnabled = canEdit;
         _remove.IsEnabled = canEdit && _principals.SelectedItems.Count > 0;
-        _undo.IsEnabled = _allowEditing && (IsPageDirty(PageIndex) || _removeOverrideStaged);
+        _undo.IsEnabled = !_readbackLocked && _allowEditing && (IsPageDirty(PageIndex) || _removeOverrideStaged);
         _removeOverride.IsEnabled = canEdit && _originalOverridePresent && !_removeOverrideStaged;
+        _principals.IsEnabled = !_readbackLocked;
     }
 
     private async Task ReloadLatestAsync(CancellationToken cancellationToken)
     {
-        SecurityPolicyFamilySnapshot? latest = await TryReadLatestAsync(cancellationToken);
+        var (latest, _) = await TryReadLatestAsync(cancellationToken);
         if (latest is null)
         {
             return;
@@ -405,18 +434,25 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         LoadOutcome(latest, FindOutcome(latest, _outcome.EntryId));
     }
 
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync(CancellationToken cancellationToken)
+    private async Task<(SecurityPolicyFamilySnapshot? Snapshot, string? ErrorCode)> TryReadLatestAsync(
+        CancellationToken cancellationToken)
     {
         try
         {
-            return await _provider.ReadAsync(
+            SecurityPolicyFamilySnapshot snapshot = await _provider.ReadAsync(
                 new SecurityPolicyReadRequest(SecurityPolicyFamily.UserRights, SecurityPolicyTarget.LocalMachine),
                 cancellationToken);
+            return (snapshot, null);
+        }
+        catch (OperationCanceledException)
+        {
+            Log.Warn("User Rights readback was cancelled.");
+            return (null, null);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"User Rights readback failed with {error.GetType().Name}.");
-            return null;
+            return (null, (error as SecurityPolicyException)?.NativeErrorCode?.Code);
         }
     }
 
@@ -426,9 +462,180 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         AutomationProperties.SetName(_status, text);
     }
 
+    private void LockOrDiscardAfterUnverifiedReadback(
+        int pageIndex,
+        SecurityPolicyApplyResult result,
+        string? code = null)
+    {
+        if (result.Wrote)
+        {
+            LockAfterFailedReadback();
+            SetStatus(ApplyErrorText(
+                SecpolStrings.Get("UserRightsStatusReadbackFailed"),
+                code ?? result.Error?.NativeErrorCode?.Code));
+            return;
+        }
+
+        SetPageDirty(pageIndex, false);
+        SetStatus(ApplyErrorText(
+            SecpolStrings.Format("UserRightsStatusApplyFailedFormat", result.Status.ToString()),
+            code ?? result.Error?.NativeErrorCode?.Code));
+    }
+
+    private void LockAfterFailedReadback()
+    {
+        _readbackLocked = true;
+        _removeOverrideStaged = false;
+        _stagedPrincipals = [];
+        PopulatePrincipals();
+        _updatingControls = true;
+        try
+        {
+            _configuredValue.Text = SecpolStrings.Get("Unknown");
+            _effectiveValue.Text = SecpolStrings.Get("Unknown");
+        }
+        finally
+        {
+            _updatingControls = false;
+        }
+
+        SetPageDirty(PageIndex, false);
+        UpdateCommandState();
+    }
+
+    private static string ApplyErrorText(string message, string? code) =>
+        string.IsNullOrWhiteSpace(code)
+            ? message
+            : SecpolStrings.Format("ApplyErrorCodeFormat", message, code);
+
     private static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
         snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
         ?? throw new InvalidDataException($"The refreshed User Rights snapshot omitted '{entryId}'.");
+
+    private static SecurityPolicyFamilySnapshot? FindRefreshedSnapshot(SecurityPolicyApplyResult result) =>
+        result.RefreshedSnapshots.IsDefaultOrEmpty
+            ? null
+            : result.RefreshedSnapshots.FirstOrDefault(snapshot =>
+                snapshot.Family == result.Family && snapshot.Target == result.Target);
+
+    private static bool TryVerifyConfiguredTarget(
+        SecurityPolicyFamilySnapshot snapshot,
+        SecurityPolicyChangeSet changes,
+        SecurityPolicyEntryChange change,
+        out SecurityPolicyEntryReadOutcome outcome,
+        out string? failureCode)
+    {
+        outcome = null!;
+        failureCode = null;
+        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target || snapshot.Entries.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        SecurityPolicyEntryReadOutcome? match = null;
+        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
+        {
+            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return false;
+            }
+
+            match = candidate;
+        }
+
+        if (match is null)
+        {
+            return false;
+        }
+
+        string? matchCode = match.Error?.NativeErrorCode?.Code;
+        SecurityPolicyEntrySnapshot? entry = match.Entry;
+        if (entry is null ||
+            !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal) ||
+            entry.Definition.ValueKind != SecurityPolicyValueKind.PrincipalList)
+        {
+            failureCode = matchCode;
+            return false;
+        }
+
+        if (change is SecurityPolicyRemoveValueChange)
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
+                entry.Configured.Value is not null)
+            {
+                failureCode = matchCode;
+                return false;
+            }
+        }
+        else if (change is SecurityPolicySetValueChange { Value: SecurityPolicyPrincipalListValue expected })
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
+                entry.Configured.Value is not SecurityPolicyPrincipalListValue actual ||
+                !PrincipalListsMatchByCanonicalSid(expected, actual))
+            {
+                failureCode = matchCode;
+                return false;
+            }
+        }
+        else
+        {
+            failureCode = matchCode;
+            return false;
+        }
+
+        outcome = match;
+        return true;
+    }
+
+    private static bool PrincipalListsMatchByCanonicalSid(
+        SecurityPolicyPrincipalListValue expected,
+        SecurityPolicyPrincipalListValue actual)
+    {
+        if (expected.Principals.Length != actual.Principals.Length)
+        {
+            return false;
+        }
+
+        return TryCanonicalSidSet(expected.Principals, out HashSet<string> expectedSids) &&
+            TryCanonicalSidSet(actual.Principals, out HashSet<string> actualSids) &&
+            expectedSids.SetEquals(actualSids);
+    }
+
+    private static bool TryCanonicalSidSet(
+        ImmutableArray<SecurityPolicyPrincipal> principals,
+        out HashSet<string> sids)
+    {
+        sids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SecurityPolicyPrincipal principal in principals)
+        {
+            if (string.IsNullOrWhiteSpace(principal.Sid) || !string.IsNullOrWhiteSpace(principal.UnresolvedName))
+            {
+                return false;
+            }
+
+            string canonical;
+            try
+            {
+                canonical = new SecurityIdentifier(principal.Sid).Value;
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+
+            if (!sids.Add(canonical))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static bool SidEquals(string left, string right)
     {

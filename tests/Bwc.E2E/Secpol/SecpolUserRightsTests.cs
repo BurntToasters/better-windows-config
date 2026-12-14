@@ -255,6 +255,183 @@ public sealed class SecpolUserRightsTests
         AssertNoFailuresSince(checkStart, "User Rights picker cancellation flow failed.");
     }
 
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolUserRights_PostWriteReadbackFailureLocksSheetUntilCancel() =>
+        RunUserRightsLockoutScenario(
+            "readback-lockout",
+            "BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE",
+            "FixtureReadbackFailed",
+            "secpol.user-rights.readback-lockout");
+
+    private static void RunUserRightsLockoutScenario(
+        string dataRootSuffix,
+        string environmentVariable,
+        string expectedStatus,
+        string checkPrefix)
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        string dataRoot = config.DataRootFor("secpol-user-rights-" + dataRootSuffix);
+        string fixturePath = CreateFixture(dataRoot);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [environmentVariable] = "1",
+        };
+        string hashAfterApply = string.Empty;
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = run.OpenUserRightsAssignment()
+                && run.SelectPolicyRow("Access this computer from the network")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolUserRightsStatus", WaitTimeout);
+            bool staged = editorOpened
+                && run.SelectUserRightsPrincipal(SidA)
+                && run.ClickDialogButton("SecpolUserRightsRemove")
+                && run.WaitForDialogItemGone("SecpolUserRightsPrincipal_" + SidA.Replace('-', '_'), WaitTimeout);
+            bool readbackFailed = staged
+                && run.ClickDialogButton("SecpolUserRightsApply")
+                && run.WaitForUserRightsDialogStatus(expectedStatus, WaitTimeout);
+            bool settled = readbackFailed && ControlTestSupport.WaitUntil(() => UserRightsEditorLocked(run), WaitTimeout);
+            string status = run.UserRightsDialogStatus;
+            bool unverified = !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase)
+                && status.Contains(expectedStatus, StringComparison.OrdinalIgnoreCase);
+            bool unknownValues = string.Equals(run.DialogValue("SecpolUserRightsConfiguredValue"), "Unknown", StringComparison.Ordinal)
+                && string.Equals(run.DialogValue("SecpolUserRightsEffectiveValue"), "Unknown", StringComparison.Ordinal);
+            bool rowsCleared = run.DialogListItems("SecpolUserRightsPrincipals").Count == 0;
+            long revision = SecpolPolicyFixture.Revision(fixturePath);
+            bool durable = revision == 2
+                && UserRightsFixture.ReadSids(fixturePath, RightId, "configured").SequenceEqual([SidB])
+                && UserRightsFixture.ReadSids(fixturePath, RightId, "effective").SequenceEqual([SidA, SidB])
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 1;
+            E2EResults.Record(
+                checkPrefix,
+                editorOpened && staged && readbackFailed && settled && unverified && unknownValues && rowsCleared && durable,
+                $"Opened={editorOpened}; staged={staged}; status='{status}'; verified success shown={status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase)}; configured='{run.DialogValue("SecpolUserRightsConfiguredValue")}', effective='{run.DialogValue("SecpolUserRightsEffectiveValue")}'; rows={run.DialogListItems("SecpolUserRightsPrincipals").Count}; revision={revision}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+            hashAfterApply = Hash(fixturePath);
+            bool cancelled = run.DialogControlVisible("SecpolUserRightsCancel")
+                && run.DialogButtonEnabled("SecpolUserRightsCancel")
+                && run.ClickDialogButton("SecpolUserRightsCancel")
+                && run.WaitForDialogGone("SecpolUserRightsStatus", WaitTimeout);
+            E2EResults.Record(
+                checkPrefix + ".cancel-closes",
+                cancelled,
+                $"Cancel closed the locked sheet without another write: {cancelled}.");
+            bool sameProcessRefresh = cancelled && ControlTestSupport.WaitUntil(
+                () =>
+                {
+                    string configured = run.CellValue("Access this computer from the network", 1);
+                    string effective = run.CellValue("Access this computer from the network", 2);
+                    return string.Equals(configured, "Shared label", StringComparison.Ordinal)
+                        && effective.Contains(SidA, StringComparison.Ordinal)
+                        && effective.Contains(SidB, StringComparison.Ordinal);
+                },
+                WaitTimeout);
+            E2EResults.Record(
+                checkPrefix + ".same-process-refresh",
+                sameProcessRefresh,
+                $"After Cancel, the same process showed configured='{run.CellValue("Access this computer from the network", 1)}', effective='{run.CellValue("Access this computer from the network", 2)}' from a fresh page read.");
+        }
+
+        bool noSecondWrite = string.Equals(hashAfterApply, Hash(fixturePath), StringComparison.Ordinal)
+            && SecpolPolicyFixture.Revision(fixturePath) == 2
+            && SecpolPolicyFixture.OperationCount(fixturePath) == 1;
+        E2EResults.Record(
+            checkPrefix + ".no-second-write",
+            noSecondWrite,
+            $"Fixture bytes after Cancel match the post-apply bytes={string.Equals(hashAfterApply, Hash(fixturePath), StringComparison.Ordinal)}; revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+        AssertNoFailuresSince(checkStart, $"{checkPrefix} lockout failed.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolUserRights_CompleteResultWithMissingChangedEntryDoesNotVerify() =>
+        RunUserRightsLockoutScenario(
+            "unverified-changed-entry",
+            "BWC_E2E_SECPOL_FIXTURE_OMIT_CHANGED_ENTRY_AFTER_WRITE",
+            "could not verify",
+            "secpol.user-rights.complete-missing-entry");
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolUserRights_NoWriteAccessDeniedKeepsDraftAndApplyRetry()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        string dataRoot = config.DataRootFor("secpol-user-rights-no-write-denial");
+        string fixturePath = CreateFixture(dataRoot);
+        string before = Hash(fixturePath);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["BWC_E2E_SECPOL_FIXTURE_FAIL_APPLY_ACCESS_DENIED"] = "1",
+        };
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = run.OpenUserRightsAssignment()
+                && run.SelectPolicyRow("Access this computer from the network")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolUserRightsStatus", WaitTimeout);
+            bool staged = editorOpened
+                && run.SelectUserRightsPrincipal(SidA)
+                && run.ClickDialogButton("SecpolUserRightsRemove")
+                && run.WaitForDialogItemGone("SecpolUserRightsPrincipal_" + SidA.Replace('-', '_'), WaitTimeout);
+            bool denied = staged
+                && run.ClickDialogButton("SecpolUserRightsApply")
+                && run.WaitForUserRightsDialogStatus("AccessDenied", WaitTimeout);
+            bool editableAfterDenial = denied && ControlTestSupport.WaitUntil(
+                () => run.DialogControlVisible("SecpolUserRightsApply")
+                    && run.DialogButtonEnabled("SecpolUserRightsApply")
+                    && run.DialogControlVisible("SecpolUserRightsAdd")
+                    && run.DialogControlEnabled("SecpolUserRightsAdd")
+                    && run.DialogControlEnabled("SecpolUserRightsUndo")
+                    && run.DialogButtonEnabled("SecpolUserRightsCancel")
+                    && run.DialogControlVisible("SecpolUserRightsPrincipals")
+                    && run.DialogControlEnabled("SecpolUserRightsPrincipals"),
+                WaitTimeout);
+            string status = run.UserRightsDialogStatus;
+            IReadOnlyList<string> draftRows = run.DialogListItems("SecpolUserRightsPrincipals");
+            bool draftRetained = draftRows.Count == 1
+                && string.Equals(draftRows[0], "Shared label", StringComparison.Ordinal)
+                && !string.Equals(run.DialogValue("SecpolUserRightsConfiguredValue"), "Unknown", StringComparison.Ordinal);
+            bool nativeCodePreserved = status.Contains("AccessDenied", StringComparison.Ordinal)
+                && !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            bool noWrite = string.Equals(before, Hash(fixturePath), StringComparison.Ordinal)
+                && SecpolPolicyFixture.Revision(fixturePath) == 1
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 0;
+            E2EResults.Record(
+                "secpol.user-rights.no-write-denial-keeps-retry",
+                editorOpened && staged && denied && editableAfterDenial && draftRetained && nativeCodePreserved && noWrite,
+                $"Opened={editorOpened}; staged={staged}; status='{status}'; draft rows='{string.Join("|", draftRows)}'; Apply enabled={run.DialogButtonEnabled("SecpolUserRightsApply")}; Cancel enabled={run.DialogButtonEnabled("SecpolUserRightsCancel")}; fixture unchanged={string.Equals(before, Hash(fixturePath), StringComparison.Ordinal)}, revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+            _ = run.ClickDialogButton("SecpolUserRightsCancel");
+            _ = run.WaitForDialogGone("SecpolUserRightsStatus", WaitTimeout);
+        }
+
+        AssertNoFailuresSince(checkStart, "A no-write User Rights denial was locked out or lost its draft.");
+    }
+
+    private static bool UserRightsEditorLocked(SecpolRun run) =>
+        run.DialogControlVisible("SecpolUserRightsCancel")
+        && run.DialogButtonEnabled("SecpolUserRightsCancel")
+        && run.DialogControlVisible("SecpolUserRightsApply")
+        && !run.DialogButtonEnabled("SecpolUserRightsApply")
+        && run.DialogControlVisible("SecpolUserRightsAdd")
+        && !run.DialogControlEnabled("SecpolUserRightsAdd")
+        && run.DialogControlVisible("SecpolUserRightsRemove")
+        && !run.DialogControlEnabled("SecpolUserRightsRemove")
+        && run.DialogControlVisible("SecpolUserRightsUndo")
+        && !run.DialogControlEnabled("SecpolUserRightsUndo")
+        && run.DialogControlVisible("SecpolUserRightsRemoveOverride")
+        && !run.DialogControlEnabled("SecpolUserRightsRemoveOverride")
+        && run.DialogControlVisible("SecpolUserRightsPrincipals")
+        && !run.DialogControlEnabled("SecpolUserRightsPrincipals");
+
     private static string CreateFixture(string dataRoot) => UserRightsFixture.Create(dataRoot, RightId, [SidA, SidB]);
 
     private static string Hash(string path) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));

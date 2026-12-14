@@ -132,6 +132,42 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   name such as `Administrators` is refused with a modal "Name Not Found" until the user changes Object Types by hand.
   The live User Rights case types `Administrators` with no Object Types change, so it fails on this gap.
 
+- **F30. A committed write with unreadable or incomplete readback is presented as verified and
+  remains editable.** After an apply that reports a write, accept success only when the refreshed
+  snapshot matches the requested family and target, contains exactly one matching entry with the
+  same definition identity and principal-list value kind, and its configured source confirms the
+  intended set or removal. A
+  failed, missing or mismatched readback keeps the committed change unverified: preserve the
+  native diagnostic code, set configured and effective to unknown, clear the staged principal
+  rows, and disable Add, Remove, Undo, Remove local override, Apply and the principal list until
+  Cancel. Keep them disabled after the property frame restores its normal control state, and do
+  not resubmit the change.
+- **F31. Set, empty set and Remove local override are confused during verification.** Verify a
+  set change only from configured status `Configured` with the intended principal identities
+  compared by canonical SID; display names are labels, and an empty staged list verifies a
+  configured empty set. Verify Remove local override only from `NotConfigured` with no value.
+  Effective or aggregate status never substitutes for the configured source.
+- **F32. A no-write denial or stale revision takes the post-write lockout, or a verified partial
+  write leaves stale controls.** AccessDenied, ValidationRefused, Cancelled and PartialFailure
+  with `Wrote=false` keep the draft, native code, Apply retry and Cancel without locking.
+  StaleRevision reloads and displays the latest values. A partial result that did write and whose
+  refreshed snapshot verifies the configured target updates the controls from that snapshot
+  instead of leaving pre-write values. Dismissing a locked sheet reloads the current page through
+  `DisplayNodeAsync` only when the same node and provider are still current, and never issues
+  another write.
+
+### Post-write verification E2E acceptance
+
+- Apply a staged removal with `BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE=1`. Require the
+  native `FixtureReadbackFailed` code, no verified success, unknown configured and effective
+  values, cleared principal rows, disabled edit and Apply controls after frame completion,
+  enabled Cancel, exactly one persisted edit, and a freshly read same-process page after
+  dismissal.
+- Repeat with `BWC_E2E_SECPOL_FIXTURE_OMIT_CHANGED_ENTRY_AFTER_WRITE=1`; a complete result that
+  omits the changed entry must not verify and must take the same lockout.
+- Confirm a no-write access denial keeps the draft, native code and Apply retry available and
+  does not lock the sheet.
+
 ### Nested native picker E2E acceptance
 
 - Open User Rights Assignment from the ordinary Security Policy tree, select the existing

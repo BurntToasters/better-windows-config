@@ -24,6 +24,7 @@ public sealed partial class SecpolRootView
         }
 
         UpdatePropertiesCommandState();
+        bool reloadPage = false;
         try
         {
             var sheet = new SecpolUserRightsPropertiesSheet(
@@ -42,6 +43,7 @@ public sealed partial class SecpolRootView
                 },
                 CanEditUserRights(provider));
             _ = await sheet.ShowAsync(owner);
+            reloadPage = sheet.ReadbackLocked;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -55,6 +57,11 @@ public sealed partial class SecpolRootView
         {
             _ = _modalSlot.Release();
             UpdatePropertiesCommandState();
+        }
+
+        if (reloadPage && !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider))
+        {
+            await DisplayNodeAsync(pageNode);
         }
     }
 
