@@ -28,6 +28,10 @@ namespace Bwc.Oracle.Capture.Secpol;
 //   must stop the child itself afterwards.
 // - The parent must stop the child it started on every path, by its own process handle, even when a check or the inventory throws.
 // - A child that never becomes ready, or whose output is lost, must fail the case with a reason and must not hang the run.
+// - The target-loss host must not repaint its list after READY: child UI Automation is slower, so a timer that clears and re-creates
+//   rows during the settled-view read records a visible-view error before the injected kill or hang and adds a second failure. The
+//   host therefore shows already-populated stable root rows before READY, schedules no timer, and the mid-traversal cases require a
+//   settled nonempty root observation before the loss. The normal parent fixture keeps its delayed repaint and stale-cell assertions.
 // - A skipped family must appear in the artifact with the reason "skipped by operator", keep its values unknown, and leave the run partial;
 //   an implied family must be listed as implied and a family that was not skipped must still be captured.
 internal static class SecpolInventoryFixture
@@ -57,11 +61,14 @@ internal static class SecpolInventoryFixture
         private readonly Label selectedPathLabel;
         private readonly Label statusLabel;
         private readonly System.Windows.Forms.Timer refreshTimer;
+        private readonly bool stableRootRowsForHost;
         private TreeNode? pendingRefreshNode;
         private bool lazyChildrenRealized;
 
-        internal FixtureForm()
+        internal FixtureForm(bool stableRootRowsForHost = false)
         {
+            this.stableRootRowsForHost = stableRootRowsForHost;
+
             Text = "BWC Secpol Inventory Fixture";
             StartPosition = FormStartPosition.Manual;
             Location = new System.Drawing.Point(24, 24);
@@ -221,14 +228,15 @@ internal static class SecpolInventoryFixture
             tree.AfterSelect += (_, eventArgs) =>
             {
                 if (eventArgs.Node is null) return;
-                pendingRefreshNode = eventArgs.Node;
                 selectedPathLabel.Text = $"Selected path: {eventArgs.Node.FullPath}";
                 statusLabel.Text = $"Synthetic view for {eventArgs.Node.Text}";
                 SetFrameCommandStates(eventArgs.Node.Parent is null);
+                if (stableRootRowsForHost) return;
+                pendingRefreshNode = eventArgs.Node;
                 refreshTimer.Stop();
                 refreshTimer.Start();
             };
-            RefreshRows(root);
+            if (!stableRootRowsForHost) RefreshRows(root);
             SetFrameCommandStates(rootSelected: true);
 
             split.Panel1.Controls.Add(tree);
@@ -281,6 +289,13 @@ internal static class SecpolInventoryFixture
         {
             Activate();
             tree.Focus();
+        }
+
+        internal void PopulateHostRootRows()
+        {
+            if (!stableRootRowsForHost)
+                throw new InvalidOperationException("host root rows were requested on a form that owns a repaint timer");
+            RefreshRows(tree.Nodes[0]);
         }
 
         private void RefreshRows(TreeNode selected)
@@ -343,10 +358,11 @@ internal static class SecpolInventoryFixture
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                var fixtureForm = new FixtureForm();
+                var fixtureForm = new FixtureForm(stableRootRowsForHost: true);
                 form = fixtureForm;
                 fixtureForm.Shown += (_, _) =>
                 {
+                    fixtureForm.PopulateHostRootRows();
                     fixtureForm.ActivateTreeForUia();
                     FixtureHandles handles = fixtureForm.ReadHandles();
                     Console.Out.WriteLine($"READY {handles.Window} {handles.View} {handles.Tree} {handles.List}");
@@ -1036,6 +1052,24 @@ internal static class SecpolInventoryFixture
                     && failures[0]?["stage"]?.GetValue<string>() == "target-lost"
                     && failures.All(failure => failure?["stage"]?.GetValue<string>() == "target-lost"),
                 $"failures={failures.ToJsonString()}; restoration={restoration?.ToJsonString()}; nodes visited={inventory["nodesVisited"]}");
+            JsonObject? rootNode = (inventory["nodes"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(node => node["pathLabel"]?.GetValue<string>() == "Security Settings");
+            JsonObject? rootList = (rootNode?["resultLists"]?["lists"] as JsonArray)?.OfType<JsonObject>()
+                .FirstOrDefault(entry => entry["control"]?["automationId"]?.GetValue<string>() == "FixtureResults");
+            JsonArray rootRows = rootList?["rows"] as JsonArray ?? new JsonArray();
+            bool rootRowsSettled = rootNode?["resultLists"]?["status"]?.GetValue<string>() == "captured"
+                && rootNode?["resultLists"]?["contentSettlement"]?["status"]?.GetValue<string>() == "settled"
+                && rootList?["rowCount"]?.GetValue<int>() == FixtureRowCount
+                && rootRows.Count == FixtureRowCount
+                && rootRows[0]?["name"]?.GetValue<string>() == "Fixture row 001"
+                && rootRows[FixtureRowCount - 1]?["name"]?.GetValue<string>() == $"Fixture row {FixtureRowCount:D3}"
+                && rootList?["cellValueCaptureStatus"]?.GetValue<string>() == "captured"
+                && rootList?["truncated"]?.GetValue<bool>() == false;
+            if (!beforeStart)
+            {
+                check($"the {kind} target's artifact proves settled nonempty root rows before the mid-traversal loss", rootRowsSettled,
+                    $"root list={rootNode?["resultLists"]?["status"]?.GetValue<string>() ?? "missing"}; settlement={rootNode?["resultLists"]?["contentSettlement"]?["status"]?.GetValue<string>() ?? "missing"}; rows={rootRows.Count}; rowCount={rootList?["rowCount"]?.ToJsonString() ?? "missing"}; cell values={rootList?["cellValueCaptureStatus"]?.GetValue<string>() ?? "missing"}");
+            }
             check($"the {kind} target's artifact records the console and oracle build identities before the loss", buildsRecorded,
                 "consoleBuild or oracleBuild is missing a file version, size, hash, or write time");
             check($"the parent stops the {kind} child it started by its own process handle", child.ExitedAfterStop,
