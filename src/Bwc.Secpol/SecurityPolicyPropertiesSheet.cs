@@ -172,7 +172,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             {
                 try
                 {
-                    refreshed = FindRefreshedSnapshot(result) ?? await _provider.ReadAsync(
+                    refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result) ?? await _provider.ReadAsync(
                         new SecurityPolicyReadRequest(_snapshot.Family, _snapshot.Target),
                         cancellation.Token);
                 }
@@ -1158,71 +1158,26 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         out SecurityPolicyEntryReadOutcome outcome)
     {
         outcome = null!;
-        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target || snapshot.Entries.IsDefaultOrEmpty)
+        if (!SecpolConfiguredReadback.TryFindConfiguredEntry(
+                snapshot, changes, change, out SecurityPolicyEntryReadOutcome? match))
         {
             return false;
         }
 
-        SecurityPolicyEntryReadOutcome? match = null;
-        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
+        if (change is SecurityPolicySetValueChange setValue)
         {
-            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (match is not null)
-            {
-                return false;
-            }
-
-            match = candidate;
-        }
-
-        SecurityPolicyEntrySnapshot? entry = match?.Entry;
-        if (entry?.Definition is null || !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (change is SecurityPolicyRemoveValueChange)
-        {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
-                entry.Configured.Value is not null)
-            {
-                return false;
-            }
-        }
-        else if (change is SecurityPolicySetValueChange setValue)
-        {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
-                entry.Configured.Value is null ||
-                entry.Configured.Value.GetType() != setValue.Value.GetType())
-            {
-                return false;
-            }
-
             bool accountScalar = changes.Family is SecurityPolicyFamily.AccountPassword or SecurityPolicyFamily.AccountLockout &&
                 setValue.Value is SecurityPolicyBooleanValue or SecurityPolicyIntegerValue or
                     SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue;
-            if (accountScalar && !object.Equals(entry.Configured.Value, setValue.Value))
+            if (accountScalar && !object.Equals(match!.Entry!.Configured.Value, setValue.Value))
             {
                 return false;
             }
-        }
-        else
-        {
-            return false;
         }
 
         outcome = match!;
         return true;
     }
-
-    private static SecurityPolicyFamilySnapshot? FindRefreshedSnapshot(SecurityPolicyApplyResult result) =>
-        result.RefreshedSnapshots.IsDefaultOrEmpty
-            ? null
-            : result.RefreshedSnapshots.FirstOrDefault(snapshot => snapshot.Family == result.Family && snapshot.Target == result.Target);
 
     private string ApplyResultText(SecurityPolicyApplyResult result)
     {

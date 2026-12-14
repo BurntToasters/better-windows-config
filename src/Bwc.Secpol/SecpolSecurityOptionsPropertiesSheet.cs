@@ -235,7 +235,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
 
         if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
         {
-            SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result);
+            SecurityPolicyFamilySnapshot? latest = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
             if (latest is null)
             {
                 (latest, _) = await TryReadLatestAsync(cancellation.Token);
@@ -260,7 +260,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             return false;
         }
 
-        SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result);
+        SecurityPolicyFamilySnapshot? refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
         string? readbackCode = null;
         if (refreshed is null)
         {
@@ -1085,66 +1085,35 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         out string? configuredCode)
     {
         outcome = null!;
-        configuredCode = null;
-        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target ||
-            snapshot.Entries.IsDefaultOrEmpty)
-        {
-            return false;
-        }
-
-        SecurityPolicyEntryReadOutcome? match = null;
-        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
-        {
-            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (match is not null)
-            {
-                return false;
-            }
-
-            match = candidate;
-        }
-
+        bool matched = SecpolConfiguredReadback.TryFindConfiguredEntry(
+            snapshot, changes, change, out SecurityPolicyEntryReadOutcome? match);
         if (match?.Entry?.Configured.Status is
             SecurityPolicyConfiguredValueStatus.Denied or SecurityPolicyConfiguredValueStatus.Unknown)
         {
             configuredCode = match.Error?.NativeErrorCode?.Code;
         }
-
-        SecurityPolicyEntrySnapshot? entry = match?.Entry;
-        if (entry?.Definition is null ||
-            !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal) ||
-            !DefinitionMatches(entry.Definition))
-        {
-            return false;
-        }
-
-        if (change is SecurityPolicyRemoveValueChange)
-        {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
-                entry.Configured.Value is not null)
-            {
-                return false;
-            }
-        }
-        else if (change is SecurityPolicySetValueChange setValue)
-        {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
-                entry.Configured.Value is null ||
-                !ValuesEqual(setValue.Value, entry.Configured.Value))
-            {
-                return false;
-            }
-        }
         else
         {
+            configuredCode = null;
+        }
+
+        if (!matched)
+        {
             return false;
         }
 
-        outcome = match!;
+        SecurityPolicyEntrySnapshot entry = match!.Entry!;
+        if (!DefinitionMatches(entry.Definition))
+        {
+            return false;
+        }
+
+        if (change is SecurityPolicySetValueChange setValue && !ValuesEqual(setValue.Value, entry.Configured.Value))
+        {
+            return false;
+        }
+
+        outcome = match;
         return true;
     }
 
@@ -1256,11 +1225,6 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
     private static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
         snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
         ?? new SecurityPolicyEntryReadOutcome(entryId, SecurityPolicyEntryReadStatus.Unknown);
-
-    private static SecurityPolicyFamilySnapshot? FindRefreshedSnapshot(SecurityPolicyApplyResult result) =>
-        result.RefreshedSnapshots.IsDefaultOrEmpty
-            ? null
-            : result.RefreshedSnapshots.FirstOrDefault(snapshot => snapshot.Family == result.Family && snapshot.Target == result.Target);
 
     private static string ErrorText(SecurityPolicyException error) =>
         error.NativeErrorCode is null

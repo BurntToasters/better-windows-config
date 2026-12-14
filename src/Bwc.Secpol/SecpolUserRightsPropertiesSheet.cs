@@ -146,7 +146,7 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         string? readbackCode = null;
         if (result.Wrote || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
         {
-            SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result);
+            SecurityPolicyFamilySnapshot? refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
             if (refreshed is null)
             {
                 (refreshed, readbackCode) = await TryReadLatestAsync(cancellation.Token);
@@ -512,12 +512,6 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
         ?? throw new InvalidDataException($"The refreshed User Rights snapshot omitted '{entryId}'.");
 
-    private static SecurityPolicyFamilySnapshot? FindRefreshedSnapshot(SecurityPolicyApplyResult result) =>
-        result.RefreshedSnapshots.IsDefaultOrEmpty
-            ? null
-            : result.RefreshedSnapshots.FirstOrDefault(snapshot =>
-                snapshot.Family == result.Family && snapshot.Target == result.Target);
-
     private static bool TryVerifyConfiguredTarget(
         SecurityPolicyFamilySnapshot snapshot,
         SecurityPolicyChangeSet changes,
@@ -527,68 +521,38 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
     {
         outcome = null!;
         failureCode = null;
-        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target || snapshot.Entries.IsDefaultOrEmpty)
+        if (!SecpolConfiguredReadback.TryFindConfiguredEntry(
+                snapshot, changes, change, out SecurityPolicyEntryReadOutcome? match))
         {
+            failureCode = match?.Error?.NativeErrorCode?.Code;
             return false;
         }
 
-        SecurityPolicyEntryReadOutcome? match = null;
-        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
-        {
-            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (match is not null)
-            {
-                return false;
-            }
-
-            match = candidate;
-        }
-
-        if (match is null)
-        {
-            return false;
-        }
-
-        string? matchCode = match.Error?.NativeErrorCode?.Code;
-        SecurityPolicyEntrySnapshot? entry = match.Entry;
-        if (entry is null ||
-            !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal) ||
-            entry.Definition.ValueKind != SecurityPolicyValueKind.PrincipalList)
+        SecurityPolicyEntryReadOutcome matched = match!;
+        string? matchCode = matched.Error?.NativeErrorCode?.Code;
+        SecurityPolicyEntrySnapshot entry = matched.Entry!;
+        if (entry.Definition.ValueKind != SecurityPolicyValueKind.PrincipalList)
         {
             failureCode = matchCode;
             return false;
         }
 
-        if (change is SecurityPolicyRemoveValueChange)
+        if (change is SecurityPolicySetValueChange { Value: SecurityPolicyPrincipalListValue expected })
         {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
-                entry.Configured.Value is not null)
-            {
-                failureCode = matchCode;
-                return false;
-            }
-        }
-        else if (change is SecurityPolicySetValueChange { Value: SecurityPolicyPrincipalListValue expected })
-        {
-            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
-                entry.Configured.Value is not SecurityPolicyPrincipalListValue actual ||
+            if (entry.Configured.Value is not SecurityPolicyPrincipalListValue actual ||
                 !PrincipalListsMatchByCanonicalSid(expected, actual))
             {
                 failureCode = matchCode;
                 return false;
             }
         }
-        else
+        else if (change is not SecurityPolicyRemoveValueChange)
         {
             failureCode = matchCode;
             return false;
         }
 
-        outcome = match;
+        outcome = matched;
         return true;
     }
 
