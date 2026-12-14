@@ -189,10 +189,16 @@ public sealed class ThemeTests
         // Ctrl+F opens the Find dialog. An empty search text makes Enter show the Find message box, which is a
         // classic message box with its own caption.
         using var automation = new UIA3Automation();
-        _ = ControlTestSupport.EnsureForeground(session);
+        bool mainForeground = ControlTestSupport.EnsureForeground(session);
+        Record(caseId, "regedit.main.foreground", mainForeground, "The main window has the foreground before Ctrl+F.");
+        if (!mainForeground)
+        {
+            return;
+        }
+
         session.Find(ControlTestSupport.TreeControl)?.Focus();
         ControlTestSupport.SendKeys(session, "CONTROL+KEY_F");
-        IntPtr find = WaitForWindowWithId(automation, session,"FindText", TimeSpan.FromSeconds(15));
+        IntPtr find = WaitForWindowWithId(automation, session, "FindText", session.MainHwnd, TimeSpan.FromSeconds(15));
         Record(caseId, "regedit.find.open", find != IntPtr.Zero, "Ctrl+F opened the Find dialog.");
         if (find == IntPtr.Zero)
         {
@@ -201,23 +207,77 @@ public sealed class ThemeTests
 
         RecordCaption(config, caseId, "regedit.find", find, expectedCaption, samples, "regedit-find");
 
-        _ = ForegroundGuard.Ensure(find, "theme.caption.find.foreground", TimeSpan.FromSeconds(2));
+        bool findForeground = ForegroundGuard.Ensure(find, "theme.caption.find.foreground", TimeSpan.FromSeconds(2));
+        Record(caseId, "regedit.find.foreground", findForeground, "The Find dialog has the foreground before the empty search.");
+        if (!findForeground)
+        {
+            return;
+        }
+
         Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
         Keyboard.Type(VirtualKeyShort.DELETE);
         Keyboard.Type(VirtualKeyShort.RETURN);
 
-        IntPtr message = WaitForWindowWithId(automation, session,"DialogMessage", TimeSpan.FromSeconds(10));
-        Record(caseId, "regedit.message.open", message != IntPtr.Zero, "Enter with an empty search shows the Find message box.");
-        if (message != IntPtr.Zero)
+        IntPtr message = WaitForWindowWithId(automation, session, "DialogMessage", find, TimeSpan.FromSeconds(10));
+        bool messageOpened = message != IntPtr.Zero;
+        Record(caseId, "regedit.message.open", messageOpened, "Enter with an empty search shows the Find message box.");
+        if (!messageOpened)
         {
-            RecordCaption(config, caseId, "regedit.message", message, expectedCaption, samples, "regedit-message");
-            Keyboard.Type(VirtualKeyShort.RETURN);
-            _ = ControlTestSupport.WaitUntil(
-                () => FindWindowWithId(automation, session, "DialogMessage") == IntPtr.Zero,
-                TimeSpan.FromSeconds(10));
+            return;
+        }
+
+        RecordCaption(config, caseId, "regedit.message", message, expectedCaption, samples, "regedit-message");
+
+        bool messageForeground = ForegroundGuard.Ensure(message, "theme.caption.message.foreground", TimeSpan.FromSeconds(2));
+        Record(caseId, "regedit.message.foreground", messageForeground, "The Find message box has the foreground before Enter.");
+        if (!messageForeground)
+        {
+            return;
+        }
+
+        Keyboard.Type(VirtualKeyShort.RETURN);
+        bool messageClosed = ControlTestSupport.WaitUntil(
+            () => !Win32.IsWindow(message),
+            TimeSpan.FromSeconds(10));
+        Record(caseId, "regedit.message.closed", messageClosed, $"The original Find message window 0x{message.ToInt64():X} is gone.");
+        if (!messageClosed)
+        {
+            return;
+        }
+
+        // The message box returns focus to FindText asynchronously. Escape is sent only after the original owned
+        // Find window is live and a control inside it reports keyboard focus, so the key is not lost.
+        bool findRestored = ControlTestSupport.WaitUntil(
+            () => Win32.IsWindow(find) &&
+                Win32.HasOwner(find, session.MainHwnd) &&
+                Win32.IsVisible(find) &&
+                FindHasKeyboardFocus(automation, find),
+            TimeSpan.FromSeconds(10));
+        Record(caseId, "regedit.find.restored", findRestored, "The original owned Find dialog has keyboard focus before Escape.");
+        if (!findRestored)
+        {
+            return;
+        }
+
+        bool escapeForeground = ForegroundGuard.Ensure(find, "theme.caption.find.escape.foreground", TimeSpan.FromSeconds(2));
+        Record(caseId, "regedit.find.escapeForeground", escapeForeground, "The restored Find dialog has the foreground before Escape.");
+        if (!escapeForeground)
+        {
+            return;
         }
 
         Keyboard.Type(VirtualKeyShort.ESCAPE);
+
+        bool findClosed = ControlTestSupport.WaitUntil(
+            () => !Win32.IsWindow(find),
+            TimeSpan.FromSeconds(10));
+        Record(caseId, "regedit.find.closed", findClosed, $"The original Find window 0x{find.ToInt64():X} is gone after Escape.");
+
+        bool mainEnabled = Win32.IsWindow(session.MainHwnd) &&
+            ControlTestSupport.WaitUntil(
+                () => Win32.IsWindowEnabled(session.MainHwnd),
+                TimeSpan.FromSeconds(10));
+        Record(caseId, "regedit.main.enabled", mainEnabled, "The live main window is enabled after Find closes.");
     }
 
     private static void CheckGpeditCaption(
@@ -299,32 +359,44 @@ public sealed class ThemeTests
     }
 
     /// <summary>
-    /// The handle of the owned window (not the main window) that holds a control with this automation id, waiting up to
-    /// <paramref name="timeout"/>. UIA can report an owned dialog's content under the main window element, so each
-    /// top-level window of the process is asked for the control through its own handle.
+    /// The handle of the window that <paramref name="owner"/> directly owns and that holds a control with this
+    /// automation id, waiting up to <paramref name="timeout"/>. UIA reports an owned popup under its parent, so the
+    /// direct owner is required before the descendant lookup; otherwise the parent would be returned for the popup's
+    /// control.
     /// </summary>
-    private static IntPtr WaitForWindowWithId(UIA3Automation automation, AppSession session, string automationId, TimeSpan timeout)
+    private static IntPtr WaitForWindowWithId(
+        UIA3Automation automation,
+        AppSession session,
+        string automationId,
+        IntPtr owner,
+        TimeSpan timeout)
     {
         IntPtr found = IntPtr.Zero;
         _ = ControlTestSupport.WaitUntil(
             () =>
             {
-                found = FindWindowWithId(automation, session, automationId);
+                found = FindWindowWithId(automation, session, automationId, owner);
                 return found != IntPtr.Zero;
             },
             timeout);
         return found;
     }
 
-    /// <summary>One pass over the visible top-level windows of the session's process, except its main window.</summary>
-    private static IntPtr FindWindowWithId(UIA3Automation automation, AppSession session, string automationId)
+    /// <summary>
+    /// One pass over the visible top-level windows that <paramref name="owner"/> directly owns. The main window is
+    /// excluded even though the Find search names it as the owner.
+    /// </summary>
+    private static IntPtr FindWindowWithId(UIA3Automation automation, AppSession session, string automationId, IntPtr owner)
     {
         IntPtr found = IntPtr.Zero;
         _ = EnumWindows(
             (hwnd, lParam) =>
             {
                 _ = lParam;
-                if (Win32.ProcessIdOf(hwnd) != (uint)session.ProcessId || hwnd == session.MainHwnd || !Win32.IsVisible(hwnd))
+                if (Win32.ProcessIdOf(hwnd) != (uint)session.ProcessId ||
+                    hwnd == session.MainHwnd ||
+                    !Win32.IsVisible(hwnd) ||
+                    !Win32.HasOwner(hwnd, owner))
                 {
                     return true;
                 }
@@ -641,6 +713,26 @@ public sealed class ThemeTests
         }
         catch (Exception)
         {
+            return false;
+        }
+    }
+
+    /// <summary>True when the Find dialog's search box reports keyboard focus through its own window handle.</summary>
+    private static bool FindHasKeyboardFocus(UIA3Automation automation, IntPtr find)
+    {
+        if (!Win32.IsWindow(find))
+        {
+            return false;
+        }
+
+        try
+        {
+            AutomationElement? edit = automation.FromHandle(find).FindFirstDescendant(condition => condition.ByAutomationId("FindText"));
+            return HasKeyboardFocus(edit);
+        }
+        catch (Exception)
+        {
+            // The dialog closed while it was read.
             return false;
         }
     }
