@@ -253,6 +253,33 @@ internal static class SecpolPolicyFixture
         return path;
     }
 
+    public static string CreateSecurityOptionsBoolean(string dataRoot, string entryId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        Directory.CreateDirectory(dataRoot);
+        string path = Path.Combine(dataRoot, FixtureFileName);
+        var document = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["family"] = "SecurityOptions",
+            ["revision"] = 1,
+            ["entries"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["id"] = entryId,
+                    ["kind"] = "Boolean",
+                    ["constraint"] = Constraint("Unconstrained"),
+                    ["configured"] = ConfiguredBoolean(true),
+                    ["effective"] = EffectiveBoolean(true),
+                },
+            },
+        };
+        WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        return path;
+    }
+
     public static string CreateFirewall(
         string dataRoot,
         bool includeDirectionalRules = false,

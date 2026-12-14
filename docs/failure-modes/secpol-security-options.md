@@ -130,6 +130,21 @@ containing top-level Properties HWND from the marker before launching either nat
 then use only that saved HWND and bounded Win32 observations until the editor closes. A visible
 same-process dialog with a missing, ambiguous, or wrong owner is a failure, not “unavailable.”
 
+F46. A completed Security Options apply is reported as "Applied and verified" when the
+refreshed snapshot omits the edited row, repeats or swaps its definition, or holds a different
+configured value. Verify only the requested configured target: require the same family and
+Local Machine target, exactly one matching entry ID, the captured value kind and constraint,
+and equality with the requested set value through the editor's list canonicalization, or an
+absent configured value for a removal. Effective-only Unknown or Denied state does not fail
+verification, and an absent target is never filled from an effective value. A cancelled or
+throwing readback after a write is unverified, not success. If a write
+committed but the configured target is absent, ambiguous, or different, lock the sheet: show
+unknown configured and effective values, disable every editor and Apply even after the Apply
+completion callback, keep Cancel available, and show the readback failure with its native code
+when one exists. On dismissal reload the guarded current parent so the independently persisted
+change is visible and editable again. A failure before any write keeps the draft and the
+existing no-write, denial, and stale-revision behavior, and no path retries a write.
+
 ### Nested native editor acceptance
 
 - Keep the existing sandbox principal-picker and detached-DACL fixture cases unchanged.

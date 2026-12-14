@@ -58,6 +58,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
     private uint _unknownFlagBits;
     private bool _overridePresent;
     private bool _loading;
+    private bool _readbackLocked;
 
     public SecpolSecurityOptionsPropertiesSheet(
         ISecurityPolicyProvider provider,
@@ -170,9 +171,20 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         LoadOutcome(snapshot, outcome);
     }
 
+    internal bool ReadbackLocked => _readbackLocked;
+
+    protected override void OnApplyCompleted()
+    {
+        if (_readbackLocked)
+        {
+            SetPageDirty(PageIndex, false);
+            UpdateCommandState();
+        }
+    }
+
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
-        if (pageIndex != PageIndex || !_allowEditing)
+        if (pageIndex != PageIndex || !_allowEditing || _readbackLocked)
         {
             SetStatus(SecurityOptionsStrings.Get("StatusReadOnly"));
             return false;
@@ -223,7 +235,12 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
 
         if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
         {
-            SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
+            SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result);
+            if (latest is null)
+            {
+                (latest, _) = await TryReadLatestAsync(cancellation.Token);
+            }
+
             if (latest is not null)
             {
                 _snapshot = latest;
@@ -235,37 +252,46 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             return false;
         }
 
-        if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
+        bool verifyReadback = result.Wrote ||
+            result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+        if (!verifyReadback)
         {
-            if (result.Wrote)
-            {
-                SecurityPolicyFamilySnapshot? partial = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
-                if (partial is not null)
-                {
-                    _snapshot = partial;
-                    _snapshotUpdated(partial);
-                    LoadOutcome(partial, FindOutcome(partial, _outcome.EntryId));
-                }
-            }
-
             SetStatus(result.Error is not null ? ErrorText(result.Error) : SecurityOptionsStrings.Get("StatusApplyFailed"));
             return false;
         }
 
-        SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
+        SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result);
+        string? readbackCode = null;
         if (refreshed is null)
         {
-            SetPageDirty(pageIndex, false);
-            SetStatus(SecurityOptionsStrings.Get("StatusReadbackFailed"));
+            (refreshed, readbackCode) = await TryReadLatestAsync(cancellation.Token);
+        }
+
+        SecurityPolicyEntryReadOutcome verifiedOutcome = null!;
+        string? configuredCode = null;
+        if (refreshed is null ||
+            !TryVerifyConfiguredTarget(refreshed, changes, change, out verifiedOutcome, out configuredCode))
+        {
+            Log.Warn(result.Wrote
+                ? "Security Options readback did not confirm the committed configured target."
+                : "Security Options readback did not confirm the edited configured target.");
+            LockOrDiscardAfterUnverifiedReadback(result, readbackCode ?? configuredCode);
             return false;
         }
 
         _snapshot = refreshed;
         _snapshotUpdated(refreshed);
-        LoadOutcome(refreshed, FindOutcome(refreshed, _outcome.EntryId));
+        LoadOutcome(refreshed, verifiedOutcome);
         SetPageDirty(pageIndex, false);
-        SetStatus(SecurityOptionsStrings.Get("StatusApplied"));
-        return true;
+
+        if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
+        {
+            SetStatus(SecurityOptionsStrings.Get("StatusApplied"));
+            return true;
+        }
+
+        SetStatus(result.Error is not null ? ErrorText(result.Error) : SecurityOptionsStrings.Get("StatusApplyFailed"));
+        return false;
     }
 
     private static ClassicPropertySheetDefinition CreateDefinition(
@@ -919,7 +945,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             return;
         }
 
-        bool enabled = _allowEditing && _removeOverride.IsChecked != true;
+        bool enabled = _allowEditing && !_readbackLocked && _removeOverride.IsChecked != true;
         if (_booleanValue is not null)
         {
             _booleanValue.IsEnabled = enabled;
@@ -976,8 +1002,8 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             _editDacl.IsEnabled = enabled && _initialValue is SecurityPolicyStringValue { Value.Length: > 0 };
         }
 
-        _removeOverride.IsEnabled = _allowEditing && _overridePresent;
-        _undo.IsEnabled = IsPageDirty(PageIndex) || _removeOverride.IsChecked == true;
+        _removeOverride.IsEnabled = _allowEditing && !_readbackLocked && _overridePresent;
+        _undo.IsEnabled = !_readbackLocked && (IsPageDirty(PageIndex) || _removeOverride.IsChecked == true);
     }
 
     private string FormatEffective(SecurityPolicyEffectiveValue effective)
@@ -1051,6 +1077,136 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         };
     }
 
+    private bool TryVerifyConfiguredTarget(
+        SecurityPolicyFamilySnapshot snapshot,
+        SecurityPolicyChangeSet changes,
+        SecurityPolicyEntryChange change,
+        out SecurityPolicyEntryReadOutcome outcome,
+        out string? configuredCode)
+    {
+        outcome = null!;
+        configuredCode = null;
+        if (snapshot.Family != changes.Family || snapshot.Target != changes.Target ||
+            snapshot.Entries.IsDefaultOrEmpty)
+        {
+            return false;
+        }
+
+        SecurityPolicyEntryReadOutcome? match = null;
+        foreach (SecurityPolicyEntryReadOutcome candidate in snapshot.Entries)
+        {
+            if (!string.Equals(candidate.EntryId, change.EntryId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (match is not null)
+            {
+                return false;
+            }
+
+            match = candidate;
+        }
+
+        if (match?.Entry?.Configured.Status is
+            SecurityPolicyConfiguredValueStatus.Denied or SecurityPolicyConfiguredValueStatus.Unknown)
+        {
+            configuredCode = match.Error?.NativeErrorCode?.Code;
+        }
+
+        SecurityPolicyEntrySnapshot? entry = match?.Entry;
+        if (entry?.Definition is null ||
+            !string.Equals(entry.Definition.Id, change.EntryId, StringComparison.Ordinal) ||
+            !DefinitionMatches(entry.Definition))
+        {
+            return false;
+        }
+
+        if (change is SecurityPolicyRemoveValueChange)
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
+                entry.Configured.Value is not null)
+            {
+                return false;
+            }
+        }
+        else if (change is SecurityPolicySetValueChange setValue)
+        {
+            if (entry.Configured.Status != SecurityPolicyConfiguredValueStatus.Configured ||
+                entry.Configured.Value is null ||
+                !ValuesEqual(setValue.Value, entry.Configured.Value))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
+
+        outcome = match!;
+        return true;
+    }
+
+    private bool DefinitionMatches(SecurityPolicyEntryDefinition definition)
+    {
+        SecurityPolicyEntryDefinition? expected = _outcome.Entry?.Definition;
+        if (expected is null)
+        {
+            return false;
+        }
+
+        if (definition.Constraint is SecurityPolicyEnumConstraint actual &&
+            expected.Constraint is SecurityPolicyEnumConstraint source)
+        {
+            return string.Equals(definition.Id, expected.Id, StringComparison.Ordinal) &&
+                definition.ValueKind == expected.ValueKind &&
+                actual.AllowedValueIds.SequenceEqual(source.AllowedValueIds, StringComparer.Ordinal);
+        }
+
+        return Equals(definition, expected);
+    }
+
+    private void LockOrDiscardAfterUnverifiedReadback(SecurityPolicyApplyResult result, string? code)
+    {
+        if (result.Wrote)
+        {
+            LockAfterUnverifiedWrite();
+        }
+        else
+        {
+            SetPageDirty(PageIndex, false);
+        }
+
+        string message = SecurityOptionsStrings.Get(result.Wrote ? "StatusReadbackFailed" : "StatusApplyFailed");
+        SetStatus(ApplyErrorText(message, code ?? result.Error?.NativeErrorCode?.Code));
+    }
+
+    private void LockAfterUnverifiedWrite()
+    {
+        _readbackLocked = true;
+        bool wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            _removeOverride.IsChecked = false;
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+
+        _configuredValue.Text = SecpolStrings.Get("Unknown");
+        _effectiveValue.Text = SecpolStrings.Get("Unknown");
+        SetPageDirty(PageIndex, false);
+        UpdateCommandState();
+    }
+
+    private static string ApplyErrorText(string message, string? code) =>
+        string.IsNullOrWhiteSpace(code)
+            ? message
+            : SecpolStrings.Format("ApplyErrorCodeFormat", message, code);
+
     private static bool PrincipalListsEqual(
         ImmutableArray<SecurityPolicyPrincipal> left,
         ImmutableArray<SecurityPolicyPrincipal> right) =>
@@ -1080,18 +1236,20 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
 #endif
     }
 
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync(CancellationToken cancellationToken)
+    private async Task<(SecurityPolicyFamilySnapshot? Snapshot, string? ErrorCode)> TryReadLatestAsync(
+        CancellationToken cancellationToken)
     {
         try
         {
-            return await _provider.ReadAsync(
+            SecurityPolicyFamilySnapshot snapshot = await _provider.ReadAsync(
                 new SecurityPolicyReadRequest(SecurityPolicyFamily.SecurityOptions, SecurityPolicyTarget.LocalMachine),
                 cancellationToken);
+            return (snapshot, null);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"Security Options readback failed with {error.GetType().Name}.");
-            return null;
+            return (null, (error as SecurityPolicyException)?.NativeErrorCode?.Code);
         }
     }
 

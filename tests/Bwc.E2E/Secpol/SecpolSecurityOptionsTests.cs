@@ -561,6 +561,119 @@ public sealed class SecpolSecurityOptionsTests
         AssertNoFailuresSince(checkStart, "The fixture-free E2E Security Options provider accepted a write.");
     }
 
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_UnverifiedConfiguredReadbackLocksCommittedSheet()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        const string caption = "Audit: Audit the use of Backup and Restore privilege";
+        string entryId = SecpolSecurityOptionsFixture.FullPrivilegeAuditingKey.EntryId;
+        string dataRoot = config.DataRootFor("secpol-security-options-unverified-readback");
+        string fixturePath = SecpolPolicyFixture.CreateSecurityOptionsBoolean(dataRoot, entryId);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.SandboxEnvironmentVariable] = string.Empty,
+            [SecpolSecurityOptionsFixture.EffectiveFixtureEnvironmentVariable] = string.Empty,
+            ["BWC_E2E_SECPOL_FIXTURE_OMIT_CHANGED_ENTRY_AFTER_WRITE"] = "1",
+        };
+        string hashAfterApply = string.Empty;
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption);
+            bool fixtureLoaded = editorOpened
+                && SecpolPolicyFixture.Revision(fixturePath) == 1
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 0;
+            bool initialValue = fixtureLoaded
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "True"
+                && run.DialogToggleValue("SecpolPropertyBooleanValue")
+                && run.DialogControlEnabled("SecpolPropertyBooleanValue");
+            bool staged = initialValue && run.SetDialogToggle("SecpolPropertyBooleanValue", false);
+            bool applyReturned = staged
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("could not be read back", DialogTimeout);
+            bool settled = applyReturned && ControlTestSupport.WaitUntil(
+                () => run.DialogButtonEnabled("SecpolPropertiesCancel")
+                    && run.DialogControlVisible("SecpolPropertyBooleanValue")
+                    && !run.DialogControlEnabled("SecpolPropertyBooleanValue")
+                    && run.DialogControlVisible("SecpolPropertyRemoveOverride")
+                    && !run.DialogControlEnabled("SecpolPropertyRemoveOverride")
+                    && run.DialogControlVisible("SecpolPropertiesApply")
+                    && !run.DialogButtonEnabled("SecpolPropertiesApply"),
+                DialogTimeout);
+            string status = run.DialogStatus;
+            bool notVerified = !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            bool unknownValues = run.DialogValue("SecpolPropertyConfiguredValue") == "Unknown"
+                && run.DialogValue("SecpolPropertyEffectiveValue") == "Unknown";
+            bool committed = SecpolPolicyFixture.Revision(fixturePath) == 2
+                && !SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean")
+                && !SecpolPolicyFixture.Boolean(fixturePath, entryId, "effective", "boolean")
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 1
+                && SecpolPolicyFixture.OperationEntryIds(fixturePath, 0).SequenceEqual([entryId], StringComparer.Ordinal)
+                && SecpolPolicyFixture.OperationStatus(fixturePath, 0) == "Completed";
+            E2EResults.Record(
+                "secpol.security-options.unverified-readback-locks-committed-sheet",
+                editorOpened && initialValue && staged && applyReturned && settled && notVerified && unknownValues && committed,
+                $"Editor opened={editorOpened}; fixture loaded without write={fixtureLoaded}; initial value={initialValue}; staged={staged}; status='{status}'; verified success shown={!notVerified}; configured/effective='{run.DialogValue("SecpolPropertyConfiguredValue")}'/'{run.DialogValue("SecpolPropertyEffectiveValue")}'; Apply/Cancel enabled={run.DialogButtonEnabled("SecpolPropertiesApply")}/{run.DialogButtonEnabled("SecpolPropertiesCancel")}; independently persisted revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}, entry='{entryId}', configured={SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean")}.");
+            hashAfterApply = SecpolPolicyFixture.Hash(fixturePath);
+            bool cancelled = run.DialogButtonEnabled("SecpolPropertiesCancel")
+                && run.ClickDialogButton("SecpolPropertiesCancel")
+                && run.WaitForDialogGone("SecpolPropertyStatus", DialogTimeout);
+            bool refreshed = cancelled && ControlTestSupport.WaitUntil(
+                () => run.ListCellValue(caption, 1) == "False"
+                    && run.ListCellValue(caption, 2) == "False",
+                DialogTimeout);
+            E2EResults.Record(
+                "secpol.security-options.unverified-readback.same-process-refresh",
+                refreshed,
+                $"Cancel closed the locked sheet={cancelled}; same-process configured/effective='{run.ListCellValue(caption, 1)}'/'{run.ListCellValue(caption, 2)}'.");
+            bool reopened = refreshed
+                && run.SelectPolicyRow(caption)
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyBooleanValue", DialogTimeout);
+            bool recovered = reopened
+                && run.DialogControlVisible("SecpolPropertyBooleanValue")
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "False"
+                && !run.DialogToggleValue("SecpolPropertyBooleanValue")
+                && run.DialogControlEnabled("SecpolPropertyBooleanValue")
+                && run.DialogControlVisible("SecpolPropertiesApply")
+                && !run.DialogButtonEnabled("SecpolPropertiesApply");
+            E2EResults.Record(
+                "secpol.security-options.unverified-readback.same-process-recovery",
+                recovered,
+                $"Reopened={reopened}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; toggle={run.DialogToggleValue("SecpolPropertyBooleanValue")}; editor enabled={run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}.");
+            if (reopened)
+            {
+                _ = run.ClickDialogButton("SecpolPropertiesCancel");
+                _ = run.WaitForDialogGone("SecpolPropertyStatus", DialogTimeout);
+            }
+        }
+
+        bool noSecondWrite = string.Equals(hashAfterApply, SecpolPolicyFixture.Hash(fixturePath), StringComparison.Ordinal)
+            && SecpolPolicyFixture.Revision(fixturePath) == 2
+            && SecpolPolicyFixture.OperationCount(fixturePath) == 1;
+        E2EResults.Record(
+            "secpol.security-options.unverified-readback.no-second-write",
+            noSecondWrite,
+            $"Post-apply and post-recovery bytes match={string.Equals(hashAfterApply, SecpolPolicyFixture.Hash(fixturePath), StringComparison.Ordinal)}; revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+        AssertNoFailuresSince(checkStart, "An unverifiable Security Options readback was reported as verified or retried a write.");
+    }
+
+    private static bool OpenSecurityOptionsBooleanEditor(SecpolRun run, string caption)
+    {
+        return run.SelectTreeItem("Local Policies")
+            && run.WaitForRows(["Audit Policy", "User Rights Assignment", "Security Options"], DialogTimeout)
+            && run.ActivateListRow("Security Options")
+            && run.WaitForPageTitle("Security Options", DialogTimeout)
+            && run.WaitForRowsContaining(caption, DialogTimeout)
+            && run.SelectPolicyRow(caption)
+            && run.ClickProperties()
+            && run.WaitForDialog("SecpolPropertyBooleanValue", DialogTimeout);
+    }
+
     private static void AssertNoFailuresSince(int start, string message)
     {
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(start);
