@@ -452,6 +452,12 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.readback-failure-partial-result",
                 pageReady && dialogReady && staged && readbackFailure && durablePartial,
                 $"Readback message='{run.DialogStatus}'; configured='{SecpolPolicyFixture.ValueStatus(fixturePath, "firewall.profile.domain.enabled", "configured", "status")}', effective={SecpolPolicyFixture.Boolean(fixturePath, "firewall.profile.domain.enabled", "effective", "boolean")}; journal entries=[{string.Join(" | ", SecpolPolicyFixture.OperationEntryIds(fixturePath, 0))}].");
+            CancelDialog(
+                run,
+                "SecpolPropertiesCancel",
+                "secpol.firewall.readback-failure-dialog-dismissed",
+                fixturePath,
+                "readback failure Apply");
         }
 
         AssertNoFailuresSince(checkStart, "Security Policy post-write readback failure was reported incorrectly.");
@@ -772,7 +778,12 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.port-wizard-invalid-range-refused",
                 inboundReady && wizardOpened && portTypeSelected && portStep && invalidRefused,
                 $"Inbound={inboundReady}; wizard={wizardOpened}; port page={portStep}; invalid Next clicked={invalidNextClicked}; still on port page={stillOnPortStep}; invalid status='{run.FirewallDialogStatus}'; fixture unchanged={SecpolPolicyFixture.Hash(fixturePath) == beforeWizard}.");
-            _ = run.ClickDialogButton("SecpolFirewallWizardCancel");
+            CancelDialog(
+                run,
+                "SecpolFirewallWizardCancel",
+                "secpol.firewall.port-wizard-invalid-dialog-dismissed",
+                fixturePath,
+                "invalid port page");
         }
 
         bool noCancelWrite = SecpolPolicyFixture.Hash(fixturePath) == beforeWizard
@@ -826,6 +837,11 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.port-wizard-create-linked-filter-readback",
                 inboundReady && wizardOpened && typeSelected && portPage && enteredPort && actionPage && profilePage && namePage && readback,
                 $"Created={created}; name='{createdRuleId}'; action={SecpolPolicyFixture.EnumValue(createPath, actionEntry, "configured")}; protocol={SecpolPolicyFixture.StringValue(createPath, protocolEntry, "configured")}; ports=[{string.Join(" | ", SecpolPolicyFixture.StringListValue(createPath, portEntry, "configured"))}]; profiles=[{string.Join(" | ", SecpolPolicyFixture.StringListValue(createPath, profileEntry, "configured"))}].");
+            WaitForWizardAutoClose(
+                run,
+                "secpol.firewall.port-wizard-create-dialog-dismissed",
+                createPath,
+                "created port rule");
         }
 
         AssertNoFailuresSince(checkStart, "Firewall port-rule wizard did not preserve staging and creation semantics.");
@@ -874,6 +890,11 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.program-wizard-linked-filter-readback",
                 pageReady && wizardOpened && programStep && detailsEntered && actionStep && profileStep && named && exactProgramReadback,
                 $"Program page={pageReady}; wizard={wizardOpened}; type step={programStep}; details={detailsEntered}; created={created}; native ID='{nativeId}'.");
+            WaitForWizardAutoClose(
+                run,
+                "secpol.firewall.program-wizard-create-dialog-dismissed",
+                programPath,
+                "created program rule");
         }
 
         string customRoot = config.DataRootFor("secpol-firewall-custom-wizard");
@@ -919,9 +940,46 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.custom-wizard-linked-filter-readback",
                 pageReady && wizardOpened && customStep && detailsEntered && actionStep && profileStep && named && exactCustomReadback,
                 $"Outbound page={pageReady}; wizard={wizardOpened}; type/protocol step={customStep}; details={detailsEntered}; action step={actionStep}; profile step={profileStep}; name/Finish step={named}; created={created}; native ID='{nativeId}'.");
+            WaitForWizardAutoClose(
+                run,
+                "secpol.firewall.custom-wizard-create-dialog-dismissed",
+                customPath,
+                "created custom rule");
         }
 
         AssertNoFailuresSince(checkStart, "Firewall Program/Custom wizards did not preserve their typed filters.");
+    }
+
+    private static void CancelDialog(
+        SecpolRun run,
+        string cancelId,
+        string checkId,
+        string fixturePath,
+        string after)
+    {
+        string beforeCancel = SecpolPolicyFixture.Hash(fixturePath);
+        bool clicked = run.ClickDialogButton(cancelId);
+        bool dismissed = run.WaitForDialogGone(cancelId, WaitTimeout);
+        bool unchanged = SecpolPolicyFixture.Hash(fixturePath) == beforeCancel;
+        E2EResults.Record(
+            checkId,
+            clicked && dismissed && unchanged,
+            $"{after}: cancel clicked={clicked}, dismissed={dismissed}, fixture unchanged={unchanged}.");
+    }
+
+    private static void WaitForWizardAutoClose(
+        SecpolRun run,
+        string checkId,
+        string fixturePath,
+        string after)
+    {
+        string beforeClose = SecpolPolicyFixture.Hash(fixturePath);
+        bool closed = run.WaitForDialogGone("SecpolFirewallWizardCancel", WaitTimeout);
+        bool unchanged = SecpolPolicyFixture.Hash(fixturePath) == beforeClose;
+        E2EResults.Record(
+            checkId,
+            closed && unchanged,
+            $"{after}: wizard auto-closed={closed}, fixture unchanged={unchanged}.");
     }
 
     private static void AssertNoFailuresSince(int start, string message)

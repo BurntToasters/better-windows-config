@@ -785,6 +785,37 @@ original data root, and streams the retained file. It checks that the product lo
 is the only retained file, has the startup line, and contains neither the decoy nor the settings
 sentinel. All of its checks pass in a normal run and it records no failed check on purpose.
 
+## 53. Secpol modal dialogs left open at session close
+
+Both 0.4.0 full x64 gates on `8a6b7a3` show 9 `BwcSecpol.exe` sessions that needed a kill after the
+10 second `AppSession.Close` wait. Targeted run `20261214T094301Z-048e9855` reproduced 3 kills:
+session ids 2 and 3 in `SecpolAdvancedAudit_SaveReopenAndClearOneOverride` after
+Apply, and id 8 in `SecpolFirewall_ReadbackFailureReportsCommittedPartialWrite`. The other six are the
+same pattern in `SecpolGlobalObjectAccess_UsesDetachedPickerAndCommitsOnlySelectedSddl` (3),
+`SecpolFirewall_PortRuleWizardCreatesOnFinishAndCancelDoesNotWrite` (1), and
+`SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters` (2).
+
+The tests finished while a known modal dialog was still open. `AppSession.Close` sends a close to the
+main window, which the modal owner has disabled, so the wait expires and the session is killed. The
+applied cases had committed their writes. The Firewall readback test injects a post-write readback
+failure, so its readback did not succeed; the committed partial write was visible. The first Global
+Object Access session only inspected the detached picker. The test, not the product, left the modal
+open.
+
+Properties sheets and the invalid-port wizard page are dismissed explicitly with Cancel. A successful
+Finish is different: `FirewallRuleWizard.cs` lines 280-282 set the created status, wait 750 ms and call
+`Accept`, so the test waits for the common wizard marker to disappear and sends no Cancel.
+
+| Failure | Guard |
+| --- | --- |
+| A properties sheet or invalid wizard page is left open, so session close kills the process | After the original checks, the test clicks the dialog's Cancel and waits for the same marker to disappear with `WaitForDialogGone`. The check passes only when the click succeeded, the marker is gone and the fixture hash is unchanged. |
+| A successful Finish leaves the wizard in its post-status busy window when the session closes | No Cancel is sent. The test waits for the common `SecpolFirewallWizardCancel` marker to disappear and checks that the fixture hash is unchanged. |
+| A dismissal check passes without a real close, or Cancel changes fixture bytes | Explicit Cancel requires clicked, dismissed and unchanged. The auto-close path requires the common marker gone and the hash unchanged. |
+| A retry, fixed sleep or general teardown change hides the open dialog | Explicit Cancel makes one click and one WaitForDialogGone. Auto-close makes one WaitForDialogGone. No retry or sleep is added, and `AppSession` teardown is not changed. |
+
+The original check ids, pass expressions and timeouts are unchanged. Each dismissal adds its own
+check id and failure detail.
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run

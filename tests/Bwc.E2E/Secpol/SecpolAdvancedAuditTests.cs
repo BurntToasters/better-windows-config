@@ -132,6 +132,11 @@ public sealed class SecpolAdvancedAuditTests
                 "secpol.advanced-audit.one-override-saved-without-effective-write",
                 oneRowSaved,
                 $"Apply/readback succeeded={opened}; selected='{SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, selected.EntryId)}'; effective='{SecpolPolicyFixture.EffectiveDescriptor(fixturePath, selected.EntryId)}'; other override rows preserved={unrelatedBefore.SequenceEqual(captured.Where(row => row.EntryId != selected.EntryId).Select(row => SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, row.EntryId)), StringComparer.Ordinal)}.");
+            DismissPropertiesDialog(
+                run,
+                "secpol.advanced-audit.apply-dialog-dismissed",
+                fixturePath,
+                "one-override Apply");
         }
 
         using (SecpolRun reopened = SecpolRun.Open(fixturePath, dataRoot))
@@ -153,6 +158,11 @@ public sealed class SecpolAdvancedAuditTests
                 "secpol.advanced-audit-reopen-and-clear-override-only",
                 clearPreservedEffective,
                 $"Reopen showed explicit none, clear succeeded={reopenedCorrectly}; selected='{SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, selected.EntryId)}'; effective='{SecpolPolicyFixture.EffectiveDescriptor(fixturePath, selected.EntryId)}'.");
+            DismissPropertiesDialog(
+                reopened,
+                "secpol.advanced-audit.clear-dialog-dismissed",
+                fixturePath,
+                "clear override Apply");
         }
 
         AssertNoFailuresSince(checkStart, "Advanced Audit save, reopen or clear changed an unrelated source.");
@@ -336,6 +346,11 @@ public sealed class SecpolAdvancedAuditTests
                 "secpol.global-object-access.native-picker-is-detached-and-cancellable",
                 pickerCancelled,
                 $"Detached ACLUI opened={basicPickerOpened}; outer Properties sheet remains open={run.HasProcessWindowTitle("File System Properties")}; fixture unchanged={SecpolPolicyFixture.Hash(fixturePath) == initialHash}.");
+            DismissPropertiesDialog(
+                run,
+                "secpol.global-object-access.picker-dialog-dismissed",
+                fixturePath,
+                "detached picker cleanup");
         }
 
         using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot))
@@ -477,6 +492,11 @@ public sealed class SecpolAdvancedAuditTests
                 "secpol.global-object-access.undo-and-provider-only-commit",
                 onlySelectedChanged,
                 $"Picker stage={firstStage}; Undo={undoRestores}; restage={restaged}; Apply/readback={applied}; selected SDDL='{SecpolPolicyFixture.StringValue(fixturePath, selectedId, "configured")}', effective unchanged={SecpolPolicyFixture.StringValue(fixturePath, selectedId, "effective") == initialEffective}.");
+            DismissPropertiesDialog(
+                run,
+                "secpol.global-object-access.apply-dialog-dismissed",
+                fixturePath,
+                "provider commit Apply");
         }
 
         using (SecpolRun reopened = SecpolRun.Open(fixturePath, dataRoot))
@@ -498,6 +518,11 @@ public sealed class SecpolAdvancedAuditTests
                 "secpol.global-object-access-reopen-and-clear-keeps-effective-sacl",
                 onlyFileOverrideCleared,
                 $"Reopen and clear={reopenedAndCleared}; File configured='{SecpolPolicyFixture.ValueStatus(fixturePath, selectedId, "configured", "status")}', effective unchanged={SecpolPolicyFixture.StringValue(fixturePath, selectedId, "effective") == initialEffective}.");
+            DismissPropertiesDialog(
+                reopened,
+                "secpol.global-object-access.clear-dialog-dismissed",
+                fixturePath,
+                "clear override Apply");
         }
 
         AssertNoFailuresSince(checkStart, "Global Object Access editing changed state outside the selected fixture override.");
@@ -607,6 +632,22 @@ public sealed class SecpolAdvancedAuditTests
     }
 
     private static string GroupId(string group) => group.Replace('/', '-').Replace(' ', '-').ToLowerInvariant();
+
+    private static void DismissPropertiesDialog(
+        SecpolRun run,
+        string checkId,
+        string fixturePath,
+        string after)
+    {
+        string beforeCancel = SecpolPolicyFixture.Hash(fixturePath);
+        bool clicked = run.ClickDialogButton("SecpolPropertiesCancel");
+        bool dismissed = run.WaitForDialogGone("SecpolPropertiesCancel", WaitTimeout);
+        bool unchanged = SecpolPolicyFixture.Hash(fixturePath) == beforeCancel;
+        E2EResults.Record(
+            checkId,
+            clicked && dismissed && unchanged,
+            $"Properties dialog after {after}: cancel clicked={clicked}, dismissed={dismissed}, fixture unchanged={unchanged}.");
+    }
 
     private static void AssertNoFailuresSince(int start, string message)
     {
