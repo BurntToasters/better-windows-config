@@ -29,15 +29,10 @@ candidate notes when one is done, then remove its line here.
   exited by itself about 15 s after start, with no crash event or dump. It passed 10 of 10 isolated
   reruns and the two later gates. Add diagnostics (exit code and a kept product log on unexpected
   exit) so a recurrence can be explained. Evidence: `artifacts/e2e/0.4.0-rc/gate-1-fail-1/`.
-- The classic MMC comparison (oracle) for Local Security Policy, from an Administrator PowerShell with
-  Local Security Policy open, in two separate commands:
-  `node scripts/oracle.js --tool secpol --only inventory --skip-build`
-  `node scripts/oracle.js --tool secpol --only properties-batch --allow-elevated-reader --skip-build`
-  On 2026-12-13 the classic console crashed on this VM at the first inventory read, twice:
-  `mmc.exe` fail-fast 0xc0000409, sub-code 0xa, Application Error events at 07:51:31Z and
-  07:55:04Z. `mmc.exe` was replaced by the December 9 updates (KB5137282, KB5135565); the
-  December 3 runs, before those updates, did not crash it. Partial artifacts:
-  `artifacts/oracle/secpol/inventory/20261213T075132Z-928dd586.json` and `20261213T075505Z-cf683c18.json`.
-  The properties batch refused both times because the console was not the foreground window.
-  Run again after a Windows fix, or on a machine without these updates.
+- The classic Security Policy comparison: 18 unknown cells, incomplete frame and menu evidence
+  including three truncated toolbar searches, a missing `Explain` tab on 234 BWC counterparts,
+  and unverified classic editor behavior, pickers and precedence. The read-only inventory and
+  properties batch passed on 2026-12-14, and the earlier `c4d582e` crash attribution to the
+  December 9 updates is withdrawn. Details:
+  [0.4.0 audit](docs/audits/0.4.0.md#2026-12-14-classic-comparison).
 - The Local Security Policy icon at Start menu and taskbar sizes. The tool uses the shared `bwc.ico` until a dedicated icon is approved. Record the approved icon with the release candidate.
