@@ -1,4 +1,20 @@
+// - The result list is read only from the direct children of the view root: a search that walks into sibling panes reports truncation or counts the table of hosted web content as a second list, so hosted content is never searched, and zero or several visible direct lists are refused before any row action.
+// Properties sheet failure cases considered before implementation:
+// - The classic console frame has no UI Automation MenuBar and no HMENU (Action is a toolbar button), so no menu route may be tried.
+// - The row's default action (InvokePattern, the same as a double click) opens the sheet with or without the console in the foreground; a row without it is refused and no other route is tried.
+// - The sheet is a top-level #32770 of the target process owned by a hidden MMCDataWindow created on another thread, not by the frame; any other class, owner, title, process or visibility is never touched.
+// - More than one new dialog, or a dialog that already existed, leaves the target ambiguous: nothing is dismissed.
+// - The row must be the one exact, uniquely selected row of an allowed family at the allowed tree path; the whole list is read once to prove it and once to prove restoration, and the checks between are element-level.
+// - A fresh console has no selected list row; that is a valid start, and restoration then means no list row is selected once the tree selection is restored.
+// - A console that is not the foreground window has no focus to snapshot; focus is neither moved nor reported as restored, only as not applicable.
+// - A console that exits or stops answering ends the observation at once: no later read, no restoration attempt and no misleading failure, and the artifact names the read and the row.
+// - Only Cancel is ever invoked; OK, Apply, edits, keyboard and mouse input are never used.
+// - A visible direct List/DataGrid/Table not owned by the target is never inspected; exactly one visible direct list owned by the target is required before rows are enumerated, even when only one of several lists has a matching selected row.
+// - The Services console command line is read as Windows arguments: exactly one console argument must be services.msc or the absolute System32 path to it; another console path, a directory, an extra path argument, malformed quotes or an unreadable command line is refused.
+// - The Services route check never starts, closes or elevates a console; an elevated, unreadable, ambiguous or non-Services console is refused before any read.
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Windows.Automation;
 using Bwc.Oracle.Capture.Gpedit.Driver;
@@ -15,6 +31,7 @@ internal static partial class SecpolProperties
     private const int MaxDialogElements = 180;
     private const int MaxDialogDepth = 10;
     private const int MaxFamilyRows = 400;
+    internal const string RowRoute = "InvokePattern.Invoke on the exact, uniquely selected row (its default action, the same as a double click)";
 
     internal sealed record Target(
         Process Process,
@@ -23,13 +40,30 @@ internal static partial class SecpolProperties
         AutomationElement Tree,
         AutomationElement ViewRoot,
         bool IsFixture,
-        Func<string?> VerifyIdentity);
+        Func<string?> VerifyIdentity)
+    {
+        internal SecpolTargetGuard? Guard { get; init; }
+        internal JsonObject? ConsoleBuild { get; init; }
+        internal JsonObject? OracleBuild { get; init; }
+    }
+
+    internal sealed record SheetScope(string Id, Func<string, string, bool> IsValidRequest, Func<string, IReadOnlyList<string>, bool> MatchesPath);
 
     private sealed record FocusSnapshot(AutomationElement Element, int ProcessId, int NativeWindowHandle, string ControlType, string AutomationId);
     private sealed record TreeSnapshot(string StableIdentity, string PathLabel, List<string> ExpansionStates);
     private sealed record RowTarget(AutomationElement List, AutomationElement Row, string ListClass, int RowIndex, int HeaderCount, int RowCount, NativeListViewObservation NativeCount);
+    private sealed record RowExpectation(int RowIndex, string ListClass);
     private sealed record MinimalRows(int HeaderCount, int RowCount, List<AutomationElement> Rows, List<AutomationElement> SelectedRows, bool Truncated);
     private sealed record DialogSnapshot(JsonObject Evidence, List<AutomationElement> CancelButtons, bool Truncated, bool TabSelectionComplete);
+    private sealed record SheetIdentity(
+        bool Verified,
+        string Class,
+        string Title,
+        string OwnerClass,
+        IntPtr Owner,
+        string OwnerRelation,
+        bool TitleStartsWithRowCaption,
+        string Reason);
     private sealed class PropertiesRefusal : Exception
     {
         internal PropertiesRefusal(string stage, string detail) : base(detail)
@@ -41,6 +75,8 @@ internal static partial class SecpolProperties
         internal string Stage { get; }
         internal string Detail { get; }
     }
+
+    internal static readonly SheetScope PolicyScope = new("secpol-policy", IsValidRequest, MatchesFamilyPath);
 
     internal static bool IsSupportedFamily(string family) => family is
         "password" or "lockout" or "basic-audit" or "advanced-audit" or "global-object-access" or "public-key-auto-enrollment" or "security-options" or "user-rights";
@@ -55,7 +91,12 @@ internal static partial class SecpolProperties
 
     internal static int CaptureReadOnly(RepoPaths repo, string family, string rowCaption)
     {
-        JsonObject result = NewResult(family, rowCaption, fixture: false);
+        JsonObject consoleBuild = SecpolBuildIdentity.ConsoleBuild();
+        JsonObject oracleBuild = SecpolBuildIdentity.OracleBuild();
+        var log = new SecpolOperationLog();
+        using IDisposable logScope = log.Install();
+        JsonObject result = NewResult(family, rowCaption, fixture: false, consoleBuild, oracleBuild);
+        SecpolTargetLoss? loss = null;
         bool captured = false;
         if (!IsValidRequest(family, rowCaption))
         {
@@ -70,6 +111,8 @@ internal static partial class SecpolProperties
             DateTime deadline = DateTime.UtcNow + OperationLimit;
             try
             {
+                SecpolOperationLog.SetNode("(console discovery)");
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "console window discovery and identity check");
                 List<SecpolCapture.Candidate> candidates = SecpolCapture.FindOpenSecpolWindowsForInventory(
                     () => SecpolInventory.CheckDeadline(deadline, "Secpol Properties target discovery"));
                 if (candidates.Count != 1)
@@ -82,31 +125,26 @@ internal static partial class SecpolProperties
                     SecpolCapture.Candidate candidate = candidates[0];
                     try
                     {
-                        SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window,
-                            () => SecpolInventory.CheckDeadline(deadline, "Secpol Properties target identity"));
-                        AutomationElement main = AutomationElement.FromHandle(candidate.Window.Hwnd);
-                        SecpolInventory.ConsoleView console = SecpolInventory.FindConsoleView(main, deadline);
-                        var target = new Target(candidate.Process, candidate.Window, main, console.Tree, console.EmbeddedView, false, () =>
+                        using var health = new SecpolTargetHealth(candidate.Process.Id, candidate.Window.Hwnd, SecpolBuildIdentity.ConsoleImageName);
+                        var guard = new SecpolTargetGuard(health, log);
+                        try
                         {
-                            try
+                            Target target = OpenLiveTarget(candidate, guard, deadline, SecpolCapture.VerifyTargetForInventory,
+                                "Secpol Properties", consoleBuild, oracleBuild);
+                            result = CaptureWithTarget(target, family, rowCaption, deadline);
+                            captured = result["result"]?.GetValue<string>() == "captured";
+                            if (guard.Loss is null && target.VerifyIdentity() is string identityFailure)
                             {
-                                SecpolCapture.VerifyTargetForInventory(candidate.Process, candidate.Window,
-                                    () => SecpolInventory.CheckDeadline(deadline, "Secpol Properties identity recheck"));
-                                return null;
+                                AddFailure(result, "final-target-verification", "target-changed", identityFailure);
+                                result["result"] = "partial";
+                                captured = false;
                             }
-                            catch (Exception error)
-                            {
-                                return error.GetType().Name + ": " + error.Message;
-                            }
-                        });
-                        result = CaptureWithTarget(target, family, rowCaption, deadline);
-                        captured = result["result"]?.GetValue<string>() == "captured";
-                        if (target.VerifyIdentity() is string identityFailure)
-                        {
-                            AddFailure(result, "final-target-verification", "target-changed", identityFailure);
-                            result["result"] = "partial";
-                            captured = false;
                         }
+                        catch (SecpolTargetLostException lost)
+                        {
+                            ApplyLoss(result, lost.Loss);
+                        }
+                        loss = guard.Loss;
                     }
                     finally
                     {
@@ -121,16 +159,83 @@ internal static partial class SecpolProperties
         }
 
         WriteArtifact(repo.Root, "properties", result);
-        Console.WriteLine($"secpol properties: {(captured ? "captured" : "partial")}; wrote {result["artifact"]?.GetValue<string>()}");
+        string artifact = result["artifact"]?.GetValue<string>() ?? string.Empty;
+        Console.WriteLine(loss is not null
+            ? LossLine("properties", loss, artifact)
+            : $"secpol properties: {(captured ? "captured" : "partial")}; wrote {artifact}");
         return captured ? 0 : 1;
     }
 
-    internal static JsonObject CaptureFixture(Target target, string family, string rowCaption) =>
-        CaptureWithTarget(target, family, rowCaption, DateTime.UtcNow + OperationLimit);
+    internal static JsonObject CaptureFixture(Target target, string family, string rowCaption, SheetScope? scope = null) =>
+        CaptureWithTarget(target, family, rowCaption, DateTime.UtcNow + OperationLimit, scope);
 
-    private static JsonObject CaptureWithTarget(Target target, string family, string rowCaption, DateTime deadline)
+    // Attaches under the guard, so a console lost while attaching is reported as a loss and not as a refusal.
+    private static Target OpenLiveTarget(
+        SecpolCapture.Candidate candidate,
+        SecpolTargetGuard guard,
+        DateTime deadline,
+        Action<Process, WinInfo, Action?> verify,
+        string label,
+        JsonObject consoleBuild,
+        JsonObject oracleBuild)
     {
-        JsonObject result = NewResult(family, rowCaption, target.IsFixture);
+        SecpolOperationLog.SetNode("(console attachment)");
+        guard.Run(() =>
+        {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "target identity verification");
+            verify(candidate.Process, candidate.Window, () => SecpolInventory.CheckDeadline(deadline, label + " target identity"));
+            return true;
+        });
+        AutomationElement main = guard.Run(() =>
+        {
+            SecpolOperationLog.Begin(SecpolReadFamily.Tree, "AutomationElement.FromHandle of the main window");
+            return AutomationElement.FromHandle(candidate.Window.Hwnd);
+        });
+        SecpolInventory.ConsoleView console = guard.Run(() => SecpolInventory.FindConsoleView(main, deadline));
+        return new Target(candidate.Process, candidate.Window, main, console.Tree, console.EmbeddedView, false, () =>
+        {
+            try
+            {
+                verify(candidate.Process, candidate.Window, () => SecpolInventory.CheckDeadline(deadline, label + " identity recheck"));
+                return null;
+            }
+            catch (Exception error)
+            {
+                return error.GetType().Name + ": " + error.Message;
+            }
+        })
+        {
+            Guard = guard,
+            ConsoleBuild = consoleBuild,
+            OracleBuild = oracleBuild,
+        };
+    }
+
+    private static T Guarded<T>(Target target, Func<T> read) => target.Guard is null ? read() : target.Guard.Run(read);
+
+    private static void ApplyLoss(JsonObject result, SecpolTargetLoss loss)
+    {
+        AddFailure(result, "target-lost", "target-lost", $"The console process {loss.Phrase} during {loss.During}; the observation stopped and no later read was made.");
+        result["targetLoss"] = loss.ToJson();
+        result["result"] = "target-lost";
+    }
+
+    internal static string LossLine(string command, SecpolTargetLoss loss, string artifact)
+    {
+        string exitText = loss.Status == "exited" ? $" (exit code {loss.ExitCodeHex})" : string.Empty;
+        return $"secpol {command}: target-lost; the console process {loss.Phrase}{exitText} during {loss.During}; wrote {artifact}";
+    }
+
+    private static JsonObject CaptureWithTarget(
+        Target target,
+        string family,
+        string rowCaption,
+        DateTime deadline,
+        SheetScope? requestedScope = null,
+        RowExpectation? expectedRow = null)
+    {
+        SheetScope scope = requestedScope ?? PolicyScope;
+        JsonObject result = NewResult(family, rowCaption, target.IsFixture, target.ConsoleBuild, target.OracleBuild);
         JsonArray operations = [];
         JsonArray failures = [];
         result["operations"] = operations;
@@ -152,25 +257,35 @@ internal static partial class SecpolProperties
         FocusSnapshot? originalFocus = null;
         TreeSnapshot? originalTree = null;
         RowTarget? originalRow = null;
-        AutomationElement? actionMenu = null;
-        bool actionMenuExpandedByRun = false;
-        bool propertiesCommandInvoked = false;
+        SecpolTargetLoss? lossFound = null;
+        bool consoleForeground = false;
+        bool invokeAttempted = false;
         bool propertyDialogVerified = false;
         bool propertyDialogClosed = false;
         bool focusRestored = false;
         bool treeSelectionRestored = false;
         bool treeExpansionUnchanged = false;
         bool rowSelectionRestored = false;
-        bool actionMenuRestored = false;
         bool noUnexpectedDialog = false;
         bool cancelButtonInvoked = false;
         WinInfo? newPropertiesDialog = null;
         HashSet<IntPtr> originalDialogHandles = [];
         JsonObject? dialogEvidence = null;
 
+        T Read<T>(Func<T> read) => Guarded(target, read);
+
+        // A failure of a console that is gone is the loss, never a stage failure of its own.
+        void Fail(string stage, Exception error)
+        {
+            if (error is SecpolTargetLostException lostError) lossFound ??= lostError.Loss;
+            else if (target.Guard?.Assess(error) is { } assessed) lossFound ??= assessed;
+            else RecordFailure(stage, "failed", error.GetType().Name + ": " + error.Message);
+        }
+
         try
         {
-            Require(IsValidRequest(family, rowCaption), "request-validation", "unsupported-family-or-invalid-row", "The family or exact row caption is invalid.");
+            Require(scope.IsValidRequest(family, rowCaption), "request-validation", "unsupported-family-or-invalid-row", "The family or exact row caption is invalid.");
+            SecpolOperationLog.SetNode($"{family} row '{rowCaption}'");
             VerifyTarget(target, deadline, "initial-target-verification");
             Pass("target-identity", "One system MMC instance/window (or explicitly tagged synthetic fixture) is bound to this observation.", new JsonObject
             {
@@ -181,9 +296,11 @@ internal static partial class SecpolProperties
                 ["windowOwnerPid"] = NativeOwnerPid(target.Window.Hwnd),
             });
 
-            if (target.Process.HasExited) throw Refuse("target-process", "target-exited", "The verified target process exited.");
-            if (DriverNative.GetForegroundWindow() != target.Window.Hwnd)
-                throw Refuse("foreground", "target-not-foreground", "Focus the already-open local Security Policy MMC before running the Properties observation.");
+            consoleForeground = DriverNative.GetForegroundWindow() == target.Window.Hwnd;
+            Pass("foreground-state", consoleForeground
+                ? "The console is the foreground window; its focus is snapshotted before and restored after the observation."
+                : "The console is not the foreground window; its focus is not snapshotted, moved or restored.",
+                new JsonObject { ["consoleForegroundAtStart"] = consoleForeground });
 
             List<WinInfo> initialDialogs = ProbeWindows.Dialogs(target.Process.Id, target.Window.Hwnd);
             List<WinInfo> initialMenus = ProbeWindows.PopupMenus(target.Process.Id);
@@ -194,27 +311,30 @@ internal static partial class SecpolProperties
             originalDialogHandles = initialDialogs.Select(dialog => dialog.Hwnd).ToHashSet();
             Pass("preexisting-dialog-check", "No preexisting MMC dialogs or popup menus were present.", new JsonObject { ["dialogCount"] = 0, ["popupMenuCount"] = 0 });
 
-            HashSet<IntPtr> childWindows = ProbeWindows.Children(target.Window.Hwnd)
-                .Where(child => child.Visible)
-                .Select(child => child.Hwnd)
-                .ToHashSet();
-            originalFocus = CaptureFocus(target, childWindows, deadline);
-            Pass("original-focus-snapshot", "Captured the focused target-owned control before any observation action.", new JsonObject
+            if (consoleForeground)
             {
-                ["processId"] = originalFocus.ProcessId,
-                ["nativeWindowHandle"] = "0x" + originalFocus.NativeWindowHandle.ToString("X"),
-                ["controlType"] = originalFocus.ControlType,
-                ["automationId"] = originalFocus.AutomationId,
-            });
+                HashSet<IntPtr> childWindows = ProbeWindows.Children(target.Window.Hwnd)
+                    .Where(child => child.Visible)
+                    .Select(child => child.Hwnd)
+                    .ToHashSet();
+                originalFocus = Read(() => CaptureFocus(target, childWindows, deadline));
+                Pass("original-focus-snapshot", "Captured the focused target-owned control before any observation action.", new JsonObject
+                {
+                    ["processId"] = originalFocus.ProcessId,
+                    ["nativeWindowHandle"] = "0x" + originalFocus.NativeWindowHandle.ToString("X"),
+                    ["controlType"] = originalFocus.ControlType,
+                    ["automationId"] = originalFocus.AutomationId,
+                });
+            }
 
-            List<AutomationElement> selectedTreeItems = SecpolInventory.ReadSelectedItems(target.Tree, deadline);
+            List<AutomationElement> selectedTreeItems = Read(() => SecpolInventory.ReadSelectedItems(target.Tree, deadline));
             if (selectedTreeItems.Count != 1)
                 throw Refuse("selected-tree-path", "tree-selection-not-unique", $"Expected one selected tree item, observed {selectedTreeItems.Count}; no tree navigation was performed.");
-            List<SecpolInventory.PathPart> path = SecpolInventory.ReadPathParts(target.Tree, selectedTreeItems[0], deadline);
-            if (!MatchesFamilyPath(family, path.Select(part => part.Name).ToArray()))
+            List<SecpolInventory.PathPart> path = Read(() => SecpolInventory.ReadPathParts(target.Tree, selectedTreeItems[0], deadline));
+            if (!scope.MatchesPath(family, path.Select(part => part.Name).ToArray()))
                 throw Refuse("family-scope", "selected-path-outside-family", $"The selected tree path does not match the approved '{family}' family path; no tree navigation was performed.");
             string stableIdentity = SecpolInventory.StableIdentity(path);
-            originalTree = CaptureTreeSnapshot(target.Tree, path, deadline);
+            originalTree = Read(() => CaptureTreeSnapshot(target.Tree, path, deadline));
             Pass("selected-family-path", "Unique selected tree path matched the fixed family scope.", new JsonObject
             {
                 ["family"] = family,
@@ -224,6 +344,9 @@ internal static partial class SecpolProperties
             });
 
             originalRow = FindSelectedRow(target, rowCaption, deadline);
+            if (expectedRow is not null
+                && (originalRow.RowIndex != expectedRow.RowIndex || !string.Equals(originalRow.ListClass, expectedRow.ListClass, StringComparison.Ordinal)))
+                throw Refuse("named-row-identity", "row-identity-changed-after-select", "The exact row did not remain the unique selected row at its observed list index.");
             Pass("named-row-identity", "One visible family-list row exactly matched the requested caption, and the row was already the unique selected row.", new JsonObject
             {
                 ["rowCaption"] = rowCaption,
@@ -234,38 +357,31 @@ internal static partial class SecpolProperties
                 ["nativeRowCountObservation"] = originalRow.NativeCount.Evidence.DeepClone(),
             });
 
-            actionMenu = FindActionMenu(target, deadline);
-            if (!actionMenu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? actionExpandObject))
-                throw Refuse("action-menu", "action-menu-expand-unavailable", "The Action menu does not expose an ExpandCollapsePattern; no other way to open Properties was attempted.");
-            var actionExpand = (ExpandCollapsePattern)actionExpandObject;
-            if (actionExpand.Current.ExpandCollapseState != ExpandCollapseState.Collapsed)
-                throw Refuse("action-menu", "action-menu-not-collapsed", "The Action menu was already open or its state could not be distinguished; no menu item was invoked.");
-            VerifySelectionBeforeAction(target, path, originalRow, rowCaption, deadline);
-            VerifyTarget(target, deadline, "before-action-menu-open");
-            actionExpand.Expand();
-            actionMenuExpandedByRun = true;
-            if (actionExpand.Current.ExpandCollapseState != ExpandCollapseState.Expanded)
-                throw Refuse("action-menu", "action-menu-expansion-unverified", "Expand returned, but the Action menu was not freshly observed expanded.");
-            Pass("action-menu-open", "Expanded only the verified MMC Action menu; no policy row or edit control was invoked.");
-
-            List<AutomationElement> propertiesItems = FindDirectMenuItems(actionMenu, deadline)
-                .Where(item => string.Equals(ProbeUia.Clean(ProbeUia.NameOf(item)), "Properties", StringComparison.Ordinal))
-                .ToList();
-            if (propertiesItems.Count != 1)
-                throw Refuse("properties-menu-item", "properties-item-ambiguous-or-missing", $"Expected one exact Action > Properties menu item, found {propertiesItems.Count}; no other command was invoked.");
-            AutomationElement propertiesItem = propertiesItems[0];
-            if (propertiesItem.Current.ProcessId != target.Process.Id || !propertiesItem.Current.IsEnabled)
-                throw Refuse("properties-menu-item", "properties-item-not-enabled-target-owned", "The exact Properties item was disabled or did not belong to the verified target process.");
-            if (!propertiesItem.TryGetCurrentPattern(InvokePattern.Pattern, out object? propertiesInvokeObject))
-                throw Refuse("properties-menu-item", "properties-item-invoke-unavailable", "The exact Properties menu item did not expose InvokePattern; no other command was attempted.");
-
-            VerifySelectionBeforeAction(target, path, originalRow, rowCaption, deadline);
-            VerifyTarget(target, deadline, "before-properties-command");
-            ((InvokePattern)propertiesInvokeObject).Invoke();
-            propertiesCommandInvoked = true;
-            Pass("named-properties-command", "Invoked only the unique enabled Action > Properties item for the already-selected exact row.", new JsonObject
+            RowTarget verifiedRow = originalRow;
+            InvokePattern invoke = Read(() =>
             {
-                ["menuItem"] = "Properties",
+                SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "row InvokePattern lookup");
+                AutomationElement.AutomationElementInformation rowInfo = verifiedRow.Row.Current;
+                if (rowInfo.ProcessId != target.Process.Id || !rowInfo.IsEnabled)
+                    throw Refuse("row-default-action", "row-not-enabled-target-owned", "The exact row was disabled or did not belong to the verified target process.");
+                if (!verifiedRow.Row.TryGetCurrentPattern(InvokePattern.Pattern, out object? invokeObject))
+                    throw Refuse("row-default-action", "row-invoke-unavailable", "The exact row does not expose InvokePattern (its default action); no other way to open Properties was attempted.");
+                return (InvokePattern)invokeObject;
+            });
+
+            VerifyPathStillSelected(target, path, deadline);
+            VerifyRowStillSelected(target, verifiedRow, rowCaption, deadline);
+            VerifyTarget(target, deadline, "before-row-default-action");
+            invokeAttempted = true;
+            SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "row default action Invoke");
+            Read(() =>
+            {
+                invoke.Invoke();
+                return true;
+            });
+            Pass("row-default-action-invoke", "Invoked only the InvokePattern (default action) of the exact, uniquely selected row.", new JsonObject
+            {
+                ["route"] = RowRoute,
                 ["family"] = family,
                 ["rowCaption"] = rowCaption,
             });
@@ -273,8 +389,10 @@ internal static partial class SecpolProperties
             newPropertiesDialog = WaitForNewPropertiesDialog(target, originalDialogHandles, rowCaption, deadline);
             propertyDialogVerified = true;
             VerifyTarget(target, deadline, "properties-dialog-identity-recheck");
-            VerifySelectionBeforeAction(target, path, originalRow, rowCaption, deadline);
-            DialogSnapshot snapshot = CapturePropertiesDialog(target, newPropertiesDialog, rowCaption, deadline);
+            VerifyPathStillSelected(target, path, deadline);
+            VerifyRowStillSelected(target, verifiedRow, rowCaption, deadline);
+            WinInfo sheet = newPropertiesDialog;
+            DialogSnapshot snapshot = Read(() => CapturePropertiesDialog(target, sheet, rowCaption, deadline));
             dialogEvidence = snapshot.Evidence;
             result["propertiesDialog"] = snapshot.Evidence;
             Pass("properties-dialog-capture", "Captured the newly opened target-owned Properties sheet; dynamic Edit, ComboBox, ListItem and password text values were not read.", new JsonObject
@@ -291,34 +409,41 @@ internal static partial class SecpolProperties
             if (snapshot.CancelButtons.Count != 1)
                 throw Refuse("properties-dialog-cancel", "cancel-button-not-unique", $"Expected one exact enabled Cancel button in the new Properties sheet, found {snapshot.CancelButtons.Count}; no OK or Apply control was invoked.");
         }
-        catch (PropertiesRefusal refusal)
-        {
-            RecordFailure(refusal.Stage, refusal.Message.Contains("unsupported", StringComparison.OrdinalIgnoreCase) ? "unsupported" : "refused", refusal.Detail);
-        }
         catch (Exception error)
         {
-            RecordFailure("observation", "failed", error.GetType().Name + ": " + error.Message);
+            if (error is SecpolTargetLostException lostError) lossFound = lostError.Loss;
+            else if (target.Guard?.Assess(error) is { } assessed) lossFound = assessed;
+            else if (error is PropertiesRefusal refusal)
+                RecordFailure(refusal.Stage, refusal.Message.Contains("unsupported", StringComparison.OrdinalIgnoreCase) ? "unsupported" : "refused", refusal.Detail);
+            else RecordFailure("observation", "failed", error.GetType().Name + ": " + error.Message);
         }
         finally
         {
-            if (newPropertiesDialog is null && propertiesCommandInvoked)
+            if (lossFound is null && newPropertiesDialog is null && invokeAttempted)
             {
-                List<WinInfo> openedSinceStart = ProbeWindows.Dialogs(target.Process.Id, target.Window.Hwnd)
-                    .Where(dialog => !originalDialogHandles.Contains(dialog.Hwnd))
-                    .ToList();
-                if (openedSinceStart.Count == 1 && IsVerifiedPropertiesDialog(target, openedSinceStart[0], rowCaption))
+                try
                 {
-                    newPropertiesDialog = openedSinceStart[0];
-                    propertyDialogVerified = true;
+                    List<WinInfo> openedSinceStart = ProbeWindows.Dialogs(target.Process.Id, target.Window.Hwnd)
+                        .Where(dialog => !originalDialogHandles.Contains(dialog.Hwnd))
+                        .ToList();
+                    if (openedSinceStart.Count == 1 && ClassifySheet(target, openedSinceStart[0], rowCaption).Verified)
+                    {
+                        newPropertiesDialog = openedSinceStart[0];
+                        propertyDialogVerified = true;
+                    }
+                }
+                catch (Exception error)
+                {
+                    Fail("properties-dialog-identity", error);
                 }
             }
 
-            if (newPropertiesDialog is not null && Win32Ext.IsWindow(newPropertiesDialog.Hwnd))
+            if (lossFound is null && newPropertiesDialog is not null && Win32Ext.IsWindow(newPropertiesDialog.Hwnd))
             {
                 try
                 {
                     VerifyTarget(target, deadline, "before-properties-cancel");
-                    CancelVerifiedPropertiesDialog(target, newPropertiesDialog, deadline);
+                    CancelVerifiedPropertiesDialog(target, newPropertiesDialog, rowCaption, deadline);
                     cancelButtonInvoked = true;
                     propertyDialogClosed = WaitClosed(newPropertiesDialog.Hwnd, deadline);
                     if (!propertyDialogClosed)
@@ -328,50 +453,26 @@ internal static partial class SecpolProperties
                 }
                 catch (Exception error)
                 {
-                    RecordFailure("properties-dialog-cancel", "failed", error.GetType().Name + ": " + error.Message);
+                    Fail("properties-dialog-cancel", error);
                 }
             }
-            else if (propertyDialogVerified)
+            else if (lossFound is null && propertyDialogVerified)
             {
                 propertyDialogClosed = true;
             }
 
-            if (actionMenu is not null)
-            {
-                try
-                {
-                    if (actionMenuExpandedByRun && Win32Ext.IsWindow(target.Window.Hwnd))
-                    {
-                        if (actionMenu.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object? restorePatternObject)
-                            && ((ExpandCollapsePattern)restorePatternObject).Current.ExpandCollapseState == ExpandCollapseState.Expanded)
-                        {
-                            ((ExpandCollapsePattern)restorePatternObject).Collapse();
-                        }
-                    }
-                    actionMenuRestored = ProbeWindows.PopupMenus(target.Process.Id).Count == 0;
-                    if (!actionMenuRestored) RecordFailure("action-menu-restore", "failed", "An MMC popup menu remained visible after the Properties action.");
-                }
-                catch (Exception error)
-                {
-                    RecordFailure("action-menu-restore", "failed", error.GetType().Name + ": " + error.Message);
-                }
-            }
-            else
-            {
-                actionMenuRestored = true;
-            }
-
-            if (originalTree is not null)
+            if (lossFound is null && originalTree is not null)
             {
                 try
                 {
                     VerifyTarget(target, deadline, "tree-state-restoration-check");
-                    List<AutomationElement> selected = SecpolInventory.ReadSelectedItems(target.Tree, deadline);
+                    List<AutomationElement> selected = Read(() => SecpolInventory.ReadSelectedItems(target.Tree, deadline));
+                    List<SecpolInventory.PathPart> restoredPath = selected.Count == 1
+                        ? Read(() => SecpolInventory.ReadPathParts(target.Tree, selected[0], deadline))
+                        : [];
                     treeSelectionRestored = selected.Count == 1
-                        && string.Equals(SecpolInventory.StableIdentity(SecpolInventory.ReadPathParts(target.Tree, selected[0], deadline)), originalTree.StableIdentity, StringComparison.Ordinal);
-                    treeExpansionUnchanged = ExpansionStates(target.Tree, selected.Count == 1
-                        ? SecpolInventory.ReadPathParts(target.Tree, selected[0], deadline)
-                        : [], deadline).SequenceEqual(originalTree.ExpansionStates, StringComparer.Ordinal);
+                        && string.Equals(SecpolInventory.StableIdentity(restoredPath), originalTree.StableIdentity, StringComparison.Ordinal);
+                    treeExpansionUnchanged = Read(() => ExpansionStates(target.Tree, restoredPath, deadline)).SequenceEqual(originalTree.ExpansionStates, StringComparer.Ordinal);
                     if (!treeSelectionRestored) RecordFailure("tree-selection-restoration", "failed", "The original selected tree path was not still uniquely selected.");
                     if (!treeExpansionUnchanged) RecordFailure("tree-expansion-restoration", "failed", "One or more original path expansion states changed or could not be verified.");
                     if (treeSelectionRestored && treeExpansionUnchanged)
@@ -379,16 +480,16 @@ internal static partial class SecpolProperties
                 }
                 catch (Exception error)
                 {
-                    RecordFailure("tree-state-restoration", "failed", error.GetType().Name + ": " + error.Message);
+                    Fail("tree-state-restoration", error);
                 }
             }
-            else
+            else if (lossFound is null)
             {
                 treeSelectionRestored = true;
                 treeExpansionUnchanged = true;
             }
 
-            if (originalRow is not null && propertyDialogClosed)
+            if (lossFound is null && originalRow is not null && propertyDialogClosed)
             {
                 try
                 {
@@ -401,58 +502,79 @@ internal static partial class SecpolProperties
                 }
                 catch (Exception error)
                 {
-                    RecordFailure("row-selection-restoration", "failed", error.GetType().Name + ": " + error.Message);
+                    Fail("row-selection-restoration", error);
                 }
             }
-            else rowSelectionRestored = originalRow is null;
+            else if (lossFound is null) rowSelectionRestored = originalRow is null;
 
-            if (originalFocus is not null && propertyDialogClosed && actionMenuRestored)
+            if (lossFound is null && consoleForeground)
+            {
+                if (originalFocus is not null && propertyDialogClosed)
+                {
+                    try
+                    {
+                        VerifyTarget(target, deadline, "focus-restoration-check");
+                        originalFocus.Element.SetFocus();
+                        focusRestored = FocusMatches(originalFocus);
+                        if (!focusRestored) RecordFailure("focus-restoration", "failed", "The original focused target control could not be restored and verified.");
+                        else Pass("focus-restoration", "Restored and verified the original focused target control.");
+                    }
+                    catch (Exception error)
+                    {
+                        Fail("focus-restoration", error);
+                    }
+                }
+                else if (!invokeAttempted)
+                {
+                    try
+                    {
+                        focusRestored = originalFocus is null || FocusMatches(originalFocus);
+                    }
+                    catch (Exception error)
+                    {
+                        Fail("focus-restoration", error);
+                    }
+                }
+                else focusRestored = originalFocus is null;
+            }
+
+            if (lossFound is null)
             {
                 try
                 {
-                    VerifyTarget(target, deadline, "focus-restoration-check");
-                    originalFocus.Element.SetFocus();
-                    focusRestored = FocusMatches(originalFocus);
-                    if (!focusRestored) RecordFailure("focus-restoration", "failed", "The original focused target control could not be restored and verified.");
-                    else Pass("focus-restoration", "Restored and verified the original focused target control.");
+                    noUnexpectedDialog = ProbeWindows.Dialogs(target.Process.Id, target.Window.Hwnd)
+                        .All(dialog => originalDialogHandles.Contains(dialog.Hwnd));
+                    if (!noUnexpectedDialog) RecordFailure("unexpected-dialog-check", "failed", "A newly opened dialog remains; the tool did not interact with an unverified dialog.");
                 }
                 catch (Exception error)
                 {
-                    RecordFailure("focus-restoration", "failed", error.GetType().Name + ": " + error.Message);
+                    Fail("unexpected-dialog-check", error);
                 }
             }
-            else focusRestored = originalFocus is null;
 
-            try
-            {
-                noUnexpectedDialog = ProbeWindows.Dialogs(target.Process.Id, target.Window.Hwnd)
-                    .All(dialog => originalDialogHandles.Contains(dialog.Hwnd));
-                if (!noUnexpectedDialog) RecordFailure("unexpected-dialog-check", "failed", "A newly opened dialog remains; the tool did not interact with an unverified dialog.");
-            }
-            catch (Exception error)
-            {
-                RecordFailure("unexpected-dialog-check", "failed", error.GetType().Name + ": " + error.Message);
-            }
-
+            bool lost = lossFound is not null;
+            bool focusOk = !consoleForeground || focusRestored;
             result["restoration"] = new JsonObject
             {
-                ["attempted"] = propertiesCommandInvoked,
+                ["attempted"] = invokeAttempted && !lost,
+                ["impossible"] = lost,
                 ["propertyDialogOpened"] = propertyDialogVerified,
-                ["propertyDialogClosedByCancel"] = propertyDialogClosed,
-                ["treeSelectionUnchanged"] = treeSelectionRestored,
-                ["treeExpansionUnchanged"] = treeExpansionUnchanged,
-                ["rowSelectionUnchanged"] = rowSelectionRestored,
-                ["actionMenuRestored"] = actionMenuRestored,
-                ["focusRestored"] = focusRestored,
-                ["noUnexpectedDialog"] = noUnexpectedDialog,
-                ["restored"] = propertyDialogVerified
-                    ? propertyDialogClosed && treeSelectionRestored && treeExpansionUnchanged && rowSelectionRestored && actionMenuRestored && focusRestored && noUnexpectedDialog
-                    : !propertiesCommandInvoked && treeSelectionRestored && treeExpansionUnchanged && rowSelectionRestored && actionMenuRestored && noUnexpectedDialog,
+                ["propertyDialogClosedByCancel"] = propertyDialogClosed && !lost,
+                ["treeSelectionUnchanged"] = treeSelectionRestored && !lost,
+                ["treeExpansionUnchanged"] = treeExpansionUnchanged && !lost,
+                ["rowSelectionUnchanged"] = rowSelectionRestored && !lost,
+                ["consoleForegroundAtStart"] = consoleForeground,
+                ["focusRestored"] = consoleForeground ? focusRestored && !lost : null,
+                ["focusRestoration"] = !consoleForeground ? "not-applicable-console-was-not-foreground" : focusRestored && !lost ? "restored" : "not-restored",
+                ["noUnexpectedDialog"] = noUnexpectedDialog && !lost,
+                ["restored"] = !lost && (propertyDialogVerified
+                    ? propertyDialogClosed && treeSelectionRestored && treeExpansionUnchanged && rowSelectionRestored && focusOk && noUnexpectedDialog
+                    : !invokeAttempted && treeSelectionRestored && treeExpansionUnchanged && rowSelectionRestored && focusOk && noUnexpectedDialog),
             };
 
             if (result["safety"] is JsonObject safety)
             {
-                safety["propertiesMenuItemInvoked"] = propertiesCommandInvoked;
+                safety["rowDefaultActionInvoked"] = invokeAttempted;
                 safety["cancelButtonInvoked"] = cancelButtonInvoked;
                 safety["propertyDialogOpened"] = propertyDialogVerified;
             }
@@ -460,31 +582,40 @@ internal static partial class SecpolProperties
 
         result["operations"] = operations;
         result["failures"] = failures;
+        if (lossFound is not null)
+        {
+            ApplyLoss(result, lossFound);
+            return result;
+        }
+
         bool restored = result["restoration"]?["restored"]?.GetValue<bool>() == true;
-        bool dialogComplete = dialogEvidence?[("truncated")]?.GetValue<bool>() != true
+        bool dialogComplete = dialogEvidence?["truncated"]?.GetValue<bool>() != true
             && dialogEvidence?["tabSelectionComplete"]?.GetValue<bool>() == true;
-        result["result"] = propertiesCommandInvoked && propertyDialogVerified && propertyDialogClosed && restored && dialogComplete && failures.Count == 0
+        result["result"] = invokeAttempted && propertyDialogVerified && propertyDialogClosed && restored && dialogComplete && failures.Count == 0
             ? "captured"
             : "partial";
         return result;
     }
 
-    private static JsonObject NewResult(string family, string rowCaption, bool fixture) => new()
+    private static JsonObject NewResult(string family, string rowCaption, bool fixture, JsonObject? consoleBuild, JsonObject? oracleBuild) => new()
     {
         ["schemaVersion"] = 1,
         ["tool"] = fixture ? "secpol-properties-fixture-e2e" : "secpol-properties-observation",
         ["capturedUtc"] = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-        ["fixture"] = fixture ? "synthetic WinForms MMC-like menu/list/dialog; not classic MMC evidence" : null,
+        ["fixture"] = fixture ? "synthetic WinForms MMC-like frame (toolbar Action item, native list rows, sheet on its own thread under a hidden MMCDataWindow); not classic MMC evidence" : null,
         ["environment"] = new JsonObject
         {
             ["os"] = Report.OsInfo(),
             ["elevated"] = SessionGuards.IsElevated(),
         },
+        ["consoleBuild"] = consoleBuild?.DeepClone(),
+        ["oracleBuild"] = oracleBuild?.DeepClone(),
         ["request"] = new JsonObject
         {
             ["family"] = family,
             ["rowCaption"] = rowCaption,
             ["rowCaptionIsExactMatchRequired"] = true,
+            ["route"] = RowRoute,
         },
         ["safety"] = new JsonObject
         {
@@ -493,7 +624,7 @@ internal static partial class SecpolProperties
             ["elevatedExecutionAllowed"] = false,
             ["preexistingDialogsInteractedWith"] = false,
             ["policyControlsInvoked"] = false,
-            ["propertiesMenuItemInvoked"] = false,
+            ["rowDefaultActionInvoked"] = false,
             ["cancelButtonInvoked"] = false,
             ["applyInvoked"] = false,
             ["okInvoked"] = false,
@@ -505,6 +636,7 @@ internal static partial class SecpolProperties
             ["securityStateChanged"] = false,
             ["uiaCallsSynchronous"] = true,
             ["nativeUiaCallsHaveHardTimeout"] = false,
+            ["healthProbe"] = "one bounded WM_NULL with SMTO_ABORTIFHUNG, sent only after a failed read; no other message is sent",
             ["stalledNativeCall"] = "may require terminating the oracle; state restoration is then unverified",
         },
         ["result"] = "partial",
@@ -535,11 +667,16 @@ internal static partial class SecpolProperties
 
     private static void VerifyTarget(Target target, DateTime deadline, string label)
     {
-        SecpolInventory.CheckDeadline(deadline, label);
-        if (target.Process.HasExited) throw Refuse(label, "target-exited", "The verified target process exited.");
-        string? failure = target.VerifyIdentity();
-        SecpolInventory.CheckDeadline(deadline, label);
-        if (failure is not null) throw Refuse(label, "target-identity-changed", failure);
+        SecpolOperationLog.Begin(SecpolReadFamily.Tree, "target identity verification", label);
+        Guarded(target, () =>
+        {
+            SecpolInventory.CheckDeadline(deadline, label);
+            if (target.Process.HasExited) throw Refuse(label, "target-exited", "The verified target process exited.");
+            string? failure = target.VerifyIdentity();
+            SecpolInventory.CheckDeadline(deadline, label);
+            if (failure is not null) throw Refuse(label, "target-identity-changed", failure);
+            return true;
+        });
     }
 
     private static FocusSnapshot CaptureFocus(Target target, HashSet<IntPtr> verifiedChildren, DateTime deadline)
@@ -649,46 +786,64 @@ internal static partial class SecpolProperties
             && categories.Contains(ProbeUia.Clean(path[^1]), StringComparer.OrdinalIgnoreCase);
     }
 
-    private static RowTarget FindSelectedRow(Target target, string rowCaption, DateTime deadline)
+    private static RowTarget FindSelectedRow(Target target, string rowCaption, DateTime deadline) =>
+        Guarded(target, () => FindSelectedRowUnguarded(target, rowCaption, deadline));
+
+    private static RowTarget FindSelectedRowUnguarded(Target target, string rowCaption, DateTime deadline)
     {
-        var (listElements, searchTruncated) = SecpolInventory.FindControls(
-            target.ViewRoot,
-            [ControlType.List, ControlType.DataGrid, ControlType.Table],
-            skipTreeContents: true,
-            deadline);
-        if (searchTruncated) throw Refuse("named-row-identity", "list-search-truncated", "The visible family list search was truncated; uniqueness cannot be established.");
+        SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "visible family list and row selection read");
+        AutomationElement? list = FindSingleVisibleViewRootList(target, deadline, out string listFailure);
+        if (list is null)
+            throw Refuse("named-row-identity", listFailure, "Expected exactly one visible direct-child List/DataGrid/Table owned by the target before any family row was read; no row action was attempted.");
 
-        var exactMatches = new List<RowTarget>();
-        foreach (AutomationElement list in listElements)
+        SecpolInventory.CheckDeadline(deadline, "Secpol Properties visible list inspection");
+        MinimalRows items = FindMinimalRows(list, deadline);
+        if (items.Truncated || items.Rows.Count != items.RowCount || items.RowCount > MaxFamilyRows)
+            throw Refuse("named-row-identity", "family-list-row-search-truncated", "The selected family list did not expose an untruncated row set; no row action was attempted.");
+
+        NativeListViewObservation native = SecpolNativeListView.Observe(list, items.RowCount, target.Process.Id, target.Window.Hwnd);
+        if (native.Applicable && (!native.CountVerified || native.CountMismatch == true))
+            throw Refuse("named-row-identity", "native-uia-row-count-unverified-or-mismatched", "The selected SysListView32 native count did not match its UIA rows; no Properties action was attempted.");
+
+        if (items.SelectedRows.Count > 1)
+            throw Refuse("named-row-identity", "row-selection-not-unique", $"The visible list reported {items.SelectedRows.Count} selected rows; no row action was attempted.");
+        if (items.SelectedRows.Count != 1)
+            throw Refuse("named-row-identity", "row-caption-ambiguous-or-missing", $"Expected one visible list row exactly named '{rowCaption}', found 0; no row action was attempted.");
+
+        AutomationElement selected = items.SelectedRows[0];
+        string name = ProbeUia.Clean(selected.Current.Name ?? string.Empty);
+        if (!string.Equals(name, ProbeUia.Clean(rowCaption), StringComparison.Ordinal))
+            throw Refuse("named-row-identity", "row-caption-ambiguous-or-missing", $"Expected one visible list row exactly named '{rowCaption}', found 0; no row action was attempted.");
+        int rowIndex = items.Rows.FindIndex(row => row.Equals(selected));
+        if (rowIndex < 0)
+            throw Refuse("named-row-identity", "selected-row-not-in-enumerated-set", "The selected row was absent from the complete bounded row set.");
+
+        return new RowTarget(list, selected, list.Current.ClassName, rowIndex, items.HeaderCount, items.RowCount, native);
+    }
+
+    // The one visible direct-child result list of the target, shared by the single-sheet and batch readers.
+    private static AutomationElement? FindSingleVisibleViewRootList(Target target, DateTime deadline, out string failure)
+    {
+        failure = string.Empty;
+        var (lists, truncated) = SecpolInventory.FindViewRootLists(target.ViewRoot, deadline);
+        if (truncated)
         {
-            SecpolInventory.CheckDeadline(deadline, "Secpol Properties visible list inspection");
-            if (list.Current.IsOffscreen) continue;
-            MinimalRows items = FindMinimalRows(list, deadline);
-            if (items.Truncated || items.Rows.Count != items.RowCount || items.RowCount > MaxFamilyRows)
-                throw Refuse("named-row-identity", "family-list-row-search-truncated", "The selected family list did not expose an untruncated row set; no row action was attempted.");
-
-            NativeListViewObservation native = SecpolNativeListView.Observe(list, items.RowCount, target.Process.Id, target.Window.Hwnd);
-            if (native.Applicable && (!native.CountVerified || native.CountMismatch == true))
-                throw Refuse("named-row-identity", "native-uia-row-count-unverified-or-mismatched", "The selected SysListView32 native count did not match its UIA rows; no Properties action was attempted.");
-
-            if (items.SelectedRows.Count > 1)
-                throw Refuse("named-row-identity", "row-selection-not-unique", $"The visible list reported {items.SelectedRows.Count} selected rows; no row action was attempted.");
-            if (items.SelectedRows.Count == 1)
-            {
-                AutomationElement selected = items.SelectedRows[0];
-                string name = ProbeUia.Clean(selected.Current.Name ?? string.Empty);
-                if (!string.Equals(name, ProbeUia.Clean(rowCaption), StringComparison.Ordinal)) continue;
-                int rowIndex = items.Rows.FindIndex(row => row.Equals(selected));
-                if (rowIndex < 0)
-                    throw Refuse("named-row-identity", "selected-row-not-in-enumerated-set", "The selected row was absent from the complete bounded row set.");
-                exactMatches.Add(new RowTarget(list, selected, list.Current.ClassName, rowIndex, items.HeaderCount, items.RowCount, native));
-            }
+            failure = "visible-list-search-truncated";
+            return null;
         }
-
-        if (exactMatches.Count != 1)
-            throw Refuse("named-row-identity", "row-caption-ambiguous-or-missing", $"Expected one visible list row exactly named '{rowCaption}', found {exactMatches.Count}; no row action was attempted.");
-
-        return exactMatches[0];
+        List<AutomationElement> visible = lists.Where(list => !list.Current.IsOffscreen).ToList();
+        if (visible.Count != 1)
+        {
+            failure = visible.Count == 0 ? "no-visible-policy-list" : "multiple-visible-policy-lists";
+            return null;
+        }
+        AutomationElement list = visible[0];
+        if (list.Current.ProcessId != target.Process.Id)
+        {
+            failure = "visible-list-not-owned-by-verified-target";
+            return null;
+        }
+        return list;
     }
 
     private static MinimalRows FindMinimalRows(AutomationElement list, DateTime deadline)
@@ -755,59 +910,31 @@ internal static partial class SecpolProperties
         return new MinimalRows(headerCount, rowCount, rows, selectedRows, truncated);
     }
 
-    private static void VerifySelectionBeforeAction(
-        Target target,
-        IReadOnlyList<SecpolInventory.PathPart> path,
-        RowTarget originalRow,
-        string rowCaption,
-        DateTime deadline)
+    private static void VerifyPathStillSelected(Target target, IReadOnlyList<SecpolInventory.PathPart> path, DateTime deadline)
     {
         VerifyTarget(target, deadline, "selection-verification");
-        List<AutomationElement> selected = SecpolInventory.ReadSelectedItems(target.Tree, deadline);
+        List<AutomationElement> selected = Guarded(target, () => SecpolInventory.ReadSelectedItems(target.Tree, deadline));
         if (selected.Count != 1
-            || !string.Equals(SecpolInventory.StableIdentity(SecpolInventory.ReadPathParts(target.Tree, selected[0], deadline)), SecpolInventory.StableIdentity(path), StringComparison.Ordinal))
+            || !string.Equals(SecpolInventory.StableIdentity(Guarded(target, () => SecpolInventory.ReadPathParts(target.Tree, selected[0], deadline))), SecpolInventory.StableIdentity(path), StringComparison.Ordinal))
             throw Refuse("selection-verification", "tree-selection-changed", "The unique selected family path changed; the Properties action was stopped.");
-        RowTarget freshRow = FindSelectedRow(target, rowCaption, deadline);
-        if (freshRow.RowIndex != originalRow.RowIndex || !freshRow.Row.Equals(originalRow.Row))
-            throw Refuse("selection-verification", "row-selection-changed", "The exact selected row changed before the Properties action.");
     }
 
-    private static AutomationElement FindActionMenu(Target target, DateTime deadline)
+    // The whole list was read once to prove the row unique; this element-level recheck is what runs between that proof and the action.
+    private static void VerifyRowStillSelected(Target target, RowTarget row, string rowCaption, DateTime deadline)
     {
-        SecpolInventory.CheckDeadline(deadline, "Secpol Action menu lookup");
-        List<AutomationElement> menuBars = ProbeUia.OfType(target.MainWindow, ControlType.MenuBar, TreeScope.Children);
-        if (menuBars.Count != 1)
-            throw Refuse("action-menu", "menu-bar-ambiguous-or-missing", $"Expected one direct MenuBar on the verified MMC window, found {menuBars.Count}.");
-        SecpolInventory.CheckDeadline(deadline, "Secpol Action menu lookup");
-        List<AutomationElement> menus = ProbeUia.OfType(menuBars[0], ControlType.MenuItem, TreeScope.Children)
-            .Where(item => string.Equals(ProbeUia.Clean(ProbeUia.NameOf(item)), "Action", StringComparison.OrdinalIgnoreCase))
-            .ToList();
-        if (menus.Count != 1)
-            throw Refuse("action-menu", "action-menu-ambiguous-or-missing", $"Expected one exact Action menu, found {menus.Count}; no other way to invoke Properties was attempted.");
-        if (menus[0].Current.ProcessId != target.Process.Id || !menus[0].Current.IsEnabled)
-            throw Refuse("action-menu", "action-menu-not-enabled-target-owned", "The Action menu was disabled or did not belong to the verified target process.");
-        return menus[0];
-    }
-
-    private static List<AutomationElement> FindDirectMenuItems(AutomationElement menu, DateTime deadline)
-    {
-        var result = new List<AutomationElement>();
-        var pending = new Queue<(AutomationElement Element, int Depth)>();
-        foreach (AutomationElement child in ProbeUia.Find(menu, TreeScope.Children, Condition.TrueCondition)) pending.Enqueue((child, 1));
-        int inspected = 0;
-        while (pending.Count > 0)
+        Guarded(target, () =>
         {
-            SecpolInventory.CheckDeadline(deadline, "Secpol Action menu item search");
-            if (inspected++ >= 48) throw Refuse("properties-menu-item", "action-menu-item-limit", "The expanded Action menu exceeded its 48-item bound.");
-            (AutomationElement current, int depth) = pending.Dequeue();
-            if (current.Current.ControlType == ControlType.MenuItem) result.Add(current);
-            else if (depth < 4)
-            {
-                foreach (AutomationElement child in ProbeUia.Find(current, TreeScope.Children, Condition.TrueCondition))
-                    pending.Enqueue((child, depth + 1));
-            }
-        }
-        return result;
+            SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "exact row selection state recheck");
+            SecpolInventory.CheckDeadline(deadline, "Secpol Properties row selection recheck");
+            if (!row.Row.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? selectionObject)
+                || !((SelectionItemPattern)selectionObject).Current.IsSelected)
+                throw Refuse("selection-verification", "row-selection-changed", "The exact selected row is no longer selected.");
+            string name = ProbeUia.Clean(row.Row.Current.Name ?? string.Empty);
+            SecpolInventory.CheckDeadline(deadline, "Secpol Properties row selection recheck");
+            if (!string.Equals(name, ProbeUia.Clean(rowCaption), StringComparison.Ordinal))
+                throw Refuse("selection-verification", "row-selection-changed", "The exact selected row no longer carries the requested caption.");
+            return true;
+        });
     }
 
     private static WinInfo WaitForNewPropertiesDialog(Target target, HashSet<IntPtr> initialDialogHandles, string rowCaption, DateTime deadline)
@@ -820,34 +947,55 @@ internal static partial class SecpolProperties
                 .Where(dialog => !initialDialogHandles.Contains(dialog.Hwnd))
                 .ToList();
             if (newlyOpened.Count > 1)
-                throw Refuse("properties-dialog-identity", "multiple-new-dialogs", $"Properties action opened {newlyOpened.Count} new dialogs; none were dismissed because the target is ambiguous.");
+                throw Refuse("properties-dialog-identity", "multiple-new-dialogs", $"The row's default action opened {newlyOpened.Count} new dialogs; none were dismissed because the target is ambiguous.");
             if (newlyOpened.Count == 1)
             {
-                if (!IsVerifiedPropertiesDialog(target, newlyOpened[0], rowCaption))
-                    throw Refuse("properties-dialog-identity", "new-dialog-not-verified-properties", "The single new dialog was not a visible target-owned Properties sheet for the selected row; it was not interacted with.");
+                SheetIdentity identity = ClassifySheet(target, newlyOpened[0], rowCaption);
+                if (!identity.Verified)
+                    throw Refuse("properties-dialog-identity", "new-dialog-not-verified-properties", $"The single new dialog was not a visible #32770 Properties sheet of the target owned by its frame or a hidden MMCDataWindow ({identity.Reason}); it was not interacted with.");
                 return newlyOpened[0];
             }
             Thread.Sleep(TimeSpan.FromMilliseconds(50));
         }
-        throw Refuse("properties-dialog-identity", "properties-dialog-not-observed", $"The verified row's Properties action did not produce one owned Properties dialog within {DialogOpenLimit.TotalSeconds:0} seconds.");
+        throw Refuse("properties-dialog-identity", "properties-dialog-not-observed", $"The verified row's default action did not produce one owned Properties dialog within {DialogOpenLimit.TotalSeconds:0} seconds.");
     }
 
-    private static bool IsVerifiedPropertiesDialog(Target target, WinInfo dialog, string rowCaption)
+    // The sheet is a top-level #32770 of the target process owned by its frame or by a hidden MMCDataWindow with no owner of its own.
+    private static SheetIdentity ClassifySheet(Target target, WinInfo dialog, string rowCaption)
     {
-        Win32.GetWindowThreadProcessId(dialog.Hwnd, out uint ownerProcessId);
-        return ownerProcessId == (uint)target.Process.Id
-            && dialog.Owner == target.Window.Hwnd
-            && dialog.Visible
-            && dialog.Rect.Width > 0
-            && dialog.Rect.Height > 0
-            && dialog.Title.Contains("Properties", StringComparison.OrdinalIgnoreCase)
-            && Win32Ext.IsWindow(dialog.Hwnd);
+        string dialogClass = ProbeWindows.ClassOf(dialog.Hwnd);
+        string title = ProbeWindows.TitleOf(dialog.Hwnd);
+        IntPtr owner = Win32Ext.GetWindow(dialog.Hwnd, Wm.GW_OWNER);
+        string ownerClass = owner == IntPtr.Zero ? string.Empty : ProbeWindows.ClassOf(owner);
+        bool startsWithRow = rowCaption.Length > 0 && title.StartsWith(rowCaption, StringComparison.Ordinal);
+
+        Win32.GetWindowThreadProcessId(dialog.Hwnd, out uint dialogPid);
+        Win32.GetWindowRect(dialog.Hwnd, out NativeRect rect);
+        string reason = string.Empty;
+        string relation = "none";
+        if (!Win32Ext.IsWindow(dialog.Hwnd)) reason = "the window is gone";
+        else if (dialogPid != (uint)target.Process.Id) reason = "it belongs to another process";
+        else if (!string.Equals(dialogClass, "#32770", StringComparison.Ordinal)) reason = $"its class is '{dialogClass}'";
+        else if (!Win32.IsWindowVisible(dialog.Hwnd) || rect.Width <= 0 || rect.Height <= 0) reason = "it is not visible or is empty";
+        else if (!title.Contains("Properties", StringComparison.OrdinalIgnoreCase)) reason = "its title does not contain Properties";
+        else if (owner == target.Window.Hwnd) relation = "main-frame";
+        else if (owner != IntPtr.Zero && string.Equals(ownerClass, "MMCDataWindow", StringComparison.Ordinal))
+        {
+            Win32.GetWindowThreadProcessId(owner, out uint ownerPid);
+            if (ownerPid != (uint)target.Process.Id) reason = "its MMCDataWindow owner belongs to another process";
+            else if (Win32Ext.GetWindow(owner, Wm.GW_OWNER) != IntPtr.Zero) reason = "its MMCDataWindow owner has an owner of its own";
+            else relation = "mmc-data-window";
+        }
+        else reason = owner == IntPtr.Zero ? "it has no owner" : $"its owner class is '{ownerClass}'";
+        return new SheetIdentity(reason.Length == 0, dialogClass, title, ownerClass, owner, relation, startsWithRow, reason);
     }
 
     private static DialogSnapshot CapturePropertiesDialog(Target target, WinInfo dialog, string rowCaption, DateTime deadline)
     {
-        if (!IsVerifiedPropertiesDialog(target, dialog, rowCaption))
-            throw Refuse("properties-dialog-identity", "dialog-identity-changed", "The owned Properties dialog changed before its control tree was read.");
+        SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "Properties sheet structure read");
+        SheetIdentity identity = ClassifySheet(target, dialog, rowCaption);
+        if (!identity.Verified)
+            throw Refuse("properties-dialog-identity", "dialog-identity-changed", $"The owned Properties dialog changed before its control tree was read ({identity.Reason}).");
         AutomationElement root = AutomationElement.FromHandle(dialog.Hwnd);
         if (root.Current.ProcessId != target.Process.Id)
             throw Refuse("properties-dialog-identity", "dialog-uia-process-mismatch", "The Properties dialog UIA root belongs to another process.");
@@ -976,10 +1124,13 @@ internal static partial class SecpolProperties
         {
             ["window"] = new JsonObject
             {
-                ["class"] = dialog.Class,
-                ["title"] = dialog.Title,
-                ["ownerHwnd"] = "0x" + dialog.Owner.ToString("X"),
-                ["visible"] = dialog.Visible,
+                ["class"] = identity.Class,
+                ["title"] = identity.Title,
+                ["titleStartsWithRowCaption"] = identity.TitleStartsWithRowCaption,
+                ["ownerHwnd"] = "0x" + identity.Owner.ToString("X"),
+                ["ownerClass"] = identity.OwnerClass,
+                ["ownerRelation"] = identity.OwnerRelation,
+                ["visible"] = true,
             },
             ["rowCaption"] = SecpolRedactor.RedactText(rowCaption),
             ["controlCount"] = controls.Count,
@@ -1145,20 +1296,30 @@ internal static partial class SecpolProperties
         return -1;
     }
 
-    private static void CancelVerifiedPropertiesDialog(Target target, WinInfo dialog, DateTime deadline)
+    private static void CancelVerifiedPropertiesDialog(Target target, WinInfo dialog, string rowCaption, DateTime deadline)
     {
-        if (!IsVerifiedPropertiesDialog(target, dialog, string.Empty))
+        if (!ClassifySheet(target, dialog, rowCaption).Verified)
             throw Refuse("properties-dialog-cancel", "cancel-target-not-verified", "Only a newly opened owned Properties sheet may receive Cancel.");
-        AutomationElement root = AutomationElement.FromHandle(dialog.Hwnd);
-        var cancelButtons = FindCancelButtons(root, deadline);
-        if (cancelButtons.Count != 1)
-            throw Refuse("properties-dialog-cancel", "cancel-button-not-unique", $"Expected one exact Cancel button in the verified Properties dialog, found {cancelButtons.Count}.");
-        AutomationElement cancel = cancelButtons[0];
-        if (cancel.Current.ProcessId != target.Process.Id || !cancel.Current.IsEnabled
-            || !cancel.TryGetCurrentPattern(InvokePattern.Pattern, out object? invokeObject))
-            throw Refuse("properties-dialog-cancel", "cancel-button-not-invokable", "The exact Cancel control was disabled, foreign, or lacked InvokePattern; no other dismissal route was attempted.");
+        SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "Properties sheet Cancel lookup");
+        InvokePattern cancelInvoke = Guarded(target, () =>
+        {
+            AutomationElement root = AutomationElement.FromHandle(dialog.Hwnd);
+            var cancelButtons = FindCancelButtons(root, deadline);
+            if (cancelButtons.Count != 1)
+                throw Refuse("properties-dialog-cancel", "cancel-button-not-unique", $"Expected one exact Cancel button in the verified Properties dialog, found {cancelButtons.Count}.");
+            AutomationElement cancel = cancelButtons[0];
+            if (cancel.Current.ProcessId != target.Process.Id || !cancel.Current.IsEnabled
+                || !cancel.TryGetCurrentPattern(InvokePattern.Pattern, out object? invokeObject))
+                throw Refuse("properties-dialog-cancel", "cancel-button-not-invokable", "The exact Cancel control was disabled, foreign, or lacked InvokePattern; no other dismissal route was attempted.");
+            return (InvokePattern)invokeObject;
+        });
         VerifyTarget(target, deadline, "before-properties-cancel");
-        ((InvokePattern)invokeObject).Invoke();
+        SecpolOperationLog.Begin(SecpolReadFamily.ControlText, "Properties sheet Cancel Invoke");
+        Guarded(target, () =>
+        {
+            cancelInvoke.Invoke();
+            return true;
+        });
     }
 
     private static List<AutomationElement> FindCancelButtons(AutomationElement dialog, DateTime deadline)
@@ -1209,6 +1370,636 @@ internal static partial class SecpolProperties
 
     private static PropertiesRefusal Refuse(string stage, string reason, string detail) =>
         new(stage, $"{reason}: {detail}");
+
+    internal const string MechanicsFamily = "mechanics-check";
+    private static readonly string ConsoleProcessName = Path.GetFileNameWithoutExtension(SecpolBuildIdentity.ConsoleImageName);
+    private static readonly TimeSpan RouteCheckLimit = TimeSpan.FromMinutes(3);
+    internal static readonly SheetScope MechanicsScope = new("classic-mmc-mechanics", IsValidMechanicsRequest, (_, path) => path.Count > 0);
+
+    internal static bool IsValidMechanicsRequest(string family, string rowCaption) =>
+        family == MechanicsFamily
+        && !string.IsNullOrWhiteSpace(rowCaption)
+        && rowCaption.Trim().Length <= 256
+        && rowCaption.IndexOfAny(['\r', '\n', '\0']) < 0;
+
+    internal static int CaptureRouteCheck(RepoPaths repo)
+    {
+        JsonObject consoleBuild = SecpolBuildIdentity.ConsoleBuild();
+        JsonObject oracleBuild = SecpolBuildIdentity.OracleBuild();
+        var log = new SecpolOperationLog();
+        using IDisposable logScope = log.Install();
+        JsonObject result = NewRouteCheckResult(fixture: false, consoleBuild, oracleBuild);
+        SecpolTargetLoss? loss = null;
+        bool captured = false;
+        if (SessionGuards.IsElevated())
+        {
+            AddFailure(result, "integrity", "elevated-run-refused", "The route check runs only from a standard-integrity shell against a standard-integrity console; nothing was started or elevated.");
+        }
+        else
+        {
+            DateTime deadline = DateTime.UtcNow + RouteCheckLimit;
+            try
+            {
+                SecpolOperationLog.SetNode("(Services console discovery)");
+                SecpolOperationLog.Begin(SecpolReadFamily.Tree, "Services console discovery and identity check");
+                var skipped = new JsonArray();
+                List<SecpolCapture.Candidate> candidates = FindStandardServicesConsoles(deadline, skipped);
+                result["discovery"] = new JsonObject { ["servicesConsolesFound"] = candidates.Count, ["otherMmcProcessesIgnored"] = skipped };
+                if (candidates.Count != 1)
+                {
+                    foreach (SecpolCapture.Candidate candidate in candidates) candidate.Process.Dispose();
+                    AddFailure(result, "target-discovery", "ambiguous-or-missing-services-console", $"Expected exactly one already-open standard-integrity classic Services console (system mmc.exe, window class MMCMainFrame, services.msc), found {candidates.Count}; no process was started, closed or elevated.");
+                }
+                else
+                {
+                    SecpolCapture.Candidate candidate = candidates[0];
+                    try
+                    {
+                        using var health = new SecpolTargetHealth(candidate.Process.Id, candidate.Window.Hwnd, SecpolBuildIdentity.ConsoleImageName);
+                        var guard = new SecpolTargetGuard(health, log);
+                        try
+                        {
+                            Target target = OpenLiveTarget(candidate, guard, deadline, VerifyServicesConsole, "Services route check", consoleBuild, oracleBuild);
+                            result["console"] = new JsonObject
+                            {
+                                ["pid"] = candidate.Process.Id,
+                                ["windowClass"] = candidate.Window.Class,
+                                ["windowTitle"] = candidate.Window.Title,
+                                ["integrity"] = ProcessIntegrity(candidate.Process.Id),
+                                ["imageIsSystemMmc"] = true,
+                                ["commandLineNamesServicesMsc"] = true,
+                                ["processControl"] = "none; the console was already open and is left open",
+                            };
+                            RouteCheckWithTarget(target, deadline, result);
+                            captured = result["result"]?.GetValue<string>() == "captured";
+                        }
+                        catch (SecpolTargetLostException lost)
+                        {
+                            ApplyLoss(result, lost.Loss);
+                        }
+                        loss = guard.Loss;
+                    }
+                    finally
+                    {
+                        candidate.Process.Dispose();
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                AddFailure(result, "route-check", error.GetType().Name, SecpolRedactor.RedactText(error.Message));
+            }
+        }
+
+        WriteArtifact(repo.Root, "route-check", result);
+        string artifact = result["artifact"]?.GetValue<string>() ?? string.Empty;
+        Console.WriteLine(loss is not null
+            ? LossLine("route-check", loss, artifact)
+            : $"secpol route-check: {(captured ? "captured" : "partial")}; wrote {artifact}");
+        return captured ? 0 : 1;
+    }
+
+    private static JsonObject NewRouteCheckResult(bool fixture, JsonObject? consoleBuild, JsonObject? oracleBuild) => new()
+    {
+        ["schemaVersion"] = 1,
+        ["tool"] = fixture ? "secpol-route-check-fixture-e2e" : "secpol-route-check",
+        ["capturedUtc"] = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+        ["evidenceKind"] = "classic MMC mechanics evidence (open a row's Properties sheet through its default action, read it, Cancel, restore); not policy evidence",
+        ["fixture"] = fixture ? "synthetic WinForms MMC-like frame; not classic MMC evidence" : null,
+        ["environment"] = new JsonObject
+        {
+            ["os"] = Report.OsInfo(),
+            ["elevated"] = SessionGuards.IsElevated(),
+        },
+        ["consoleBuild"] = consoleBuild?.DeepClone(),
+        ["oracleBuild"] = oracleBuild?.DeepClone(),
+        ["route"] = RowRoute,
+        ["safety"] = new JsonObject
+        {
+            ["processStarted"] = false,
+            ["processClosed"] = false,
+            ["elevatedExecutionAllowed"] = false,
+            ["serviceChanged"] = false,
+            ["okInvoked"] = false,
+            ["applyInvoked"] = false,
+            ["editingActionsInvoked"] = false,
+            ["keyboardOrMouseInputSent"] = false,
+            ["securityStateChanged"] = false,
+        },
+        ["checks"] = new JsonArray(),
+        ["failures"] = new JsonArray(),
+        ["result"] = "partial",
+    };
+
+    internal static JsonObject RouteCheckFixture(Target target)
+    {
+        JsonObject result = NewRouteCheckResult(fixture: true, target.ConsoleBuild, target.OracleBuild);
+        RouteCheckWithTarget(target, DateTime.UtcNow + RouteCheckLimit, result);
+        return result;
+    }
+
+    private static bool IsOriginalRowSelected(BatchListSnapshot snapshot, BatchRow original) =>
+        snapshot.SelectedRows.Count == 1
+        && snapshot.SelectedRows[0].Index == original.Index
+        && string.Equals(snapshot.SelectedRows[0].ListClass, original.ListClass, StringComparison.Ordinal)
+        && string.Equals(snapshot.SelectedRows[0].Caption, original.Caption, StringComparison.Ordinal);
+
+    // Runs the single-sheet observation for the first visible row and for the last row of the one visible result list.
+    internal static void RouteCheckWithTarget(Target target, DateTime deadline, JsonObject result)
+    {
+        var checks = (JsonArray)result["checks"]!;
+        SecpolTargetLoss? lost = null;
+        BatchRow? originalRow = null;
+        string? originalListClass = null;
+        string stablePath = string.Empty;
+        bool originalKnown = false;
+        bool selectionRestored = false;
+        bool deselectedByRestoration = false;
+        bool allCaptured = true;
+        int rowsPlanned = 0;
+
+        void Fail(string stage, Exception error)
+        {
+            if (error is SecpolTargetLostException lostError) lost ??= lostError.Loss;
+            else if (target.Guard?.Assess(error) is { } assessed) lost ??= assessed;
+            else AddFailure(result, stage, error is PropertiesRefusal refusal ? refusal.Stage : error.GetType().Name, error.Message);
+        }
+
+        try
+        {
+            VerifyTarget(target, deadline, "route-check-initial-target-verification");
+            SecpolOperationLog.SetNode("(route check original selection)");
+            List<AutomationElement> selectedTreeItems = Guarded(target, () => SecpolInventory.ReadSelectedItems(target.Tree, deadline));
+            if (selectedTreeItems.Count != 1)
+                throw Refuse("route-check-tree", "tree-selection-not-unique", $"Expected one selected tree item, observed {selectedTreeItems.Count}; no tree navigation was performed.");
+            List<SecpolInventory.PathPart> path = Guarded(target, () => SecpolInventory.ReadPathParts(target.Tree, selectedTreeItems[0], deadline));
+            stablePath = SecpolInventory.StableIdentity(path);
+            BatchListSnapshot? list = TryReadBatchRows(target, stablePath, deadline, out string listFailure);
+            if (list is null || list.Truncated || list.NativeCount.Applicable && (!list.NativeCount.CountVerified || list.NativeCount.CountMismatch == true))
+                throw Refuse("route-check-list", "visible-result-list-unavailable", $"The visible result list was not complete and verified: {listFailure}; native={list?.NativeCount.Evidence.ToJsonString() ?? "unavailable"}.");
+            if (list.SelectedRows.Count > 1)
+                throw Refuse("route-check-list", "row-selection-not-unique", $"The visible list reported {list.SelectedRows.Count} selected rows; no row action was attempted.");
+            originalRow = list.SelectedRows.Count == 1 ? list.SelectedRows[0] : null;
+            originalListClass = list.ListClass;
+            originalKnown = true;
+            result["initialState"] = new JsonObject
+            {
+                ["treePath"] = new JsonArray(path.Select(part => (JsonNode?)JsonValue.Create(part.Name)).ToArray()),
+                ["treeStableIdentity"] = stablePath,
+                ["listClass"] = list.ListClass,
+                ["uiaRowCount"] = list.RowCount,
+                ["nativeRowCountObservation"] = list.NativeCount.Evidence.DeepClone(),
+                ["rowSelection"] = originalRow is null ? "none" : "one",
+            };
+
+            List<BatchRow> named = list.Rows.Where(row => IsValidMechanicsRequest(MechanicsFamily, row.Caption)).ToList();
+            if (named.Count == 0)
+                throw Refuse("route-check-rows", "no-nonempty-rows", "The visible result list has no row with a nonempty caption.");
+            BatchRow? firstVisible = Guarded(target, () =>
+            {
+                SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "row IsOffscreen read");
+                return named.FirstOrDefault(row => !row.Element.Current.IsOffscreen);
+            });
+            if (firstVisible is null)
+                throw Refuse("route-check-rows", "no-visible-row", "No row of the visible result list is on screen.");
+            BatchRow lastRow = named[^1];
+            var picks = new List<(string Role, BatchRow Row)> { ("first-visible", firstVisible) };
+            if (lastRow.Index != firstVisible.Index) picks.Add(("last", lastRow));
+            rowsPlanned = picks.Count;
+
+            foreach ((string role, BatchRow row) in picks)
+            {
+                if (list.Rows.Count(other => string.Equals(other.Caption, row.Caption, StringComparison.Ordinal)) != 1)
+                {
+                    checks.Add(new JsonObject { ["role"] = role, ["rowCaption"] = row.Caption, ["rowIndex"] = row.Index, ["status"] = "unsupported", ["reason"] = "duplicate-row-caption-cannot-route-exact-row" });
+                    allCaptured = false;
+                    continue;
+                }
+                SecpolOperationLog.SetNode($"{MechanicsFamily} row '{row.Caption}'");
+                bool offscreen = Guarded(target, () =>
+                {
+                    SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "row IsOffscreen read");
+                    return row.Element.Current.IsOffscreen;
+                });
+                VerifyTarget(target, deadline, "route-check-before-row-selection");
+                Guarded(target, () =>
+                {
+                    SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, "row SelectionItemPattern Select");
+                    if (row.Element.Current.ProcessId != target.Process.Id
+                        || !row.Element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? selectionObject))
+                        throw Refuse("route-check-row-selection", "row-selection-pattern-unavailable-or-foreign", "The exact observed row was foreign or did not expose SelectionItemPattern.");
+                    ((SelectionItemPattern)selectionObject).Select();
+                    return true;
+                });
+                JsonObject sheet = CaptureWithTarget(target, MechanicsFamily, row.Caption, deadline, MechanicsScope, new RowExpectation(row.Index, row.ListClass));
+                sheet.Remove("consoleBuild");
+                sheet.Remove("oracleBuild");
+                checks.Add(new JsonObject
+                {
+                    ["role"] = role,
+                    ["rowCaption"] = row.Caption,
+                    ["rowIndex"] = row.Index,
+                    ["offscreenWhenSelected"] = offscreen,
+                    ["result"] = sheet["result"]?.GetValue<string>(),
+                    ["sheet"] = sheet,
+                });
+                if (sheet["targetLoss"] is not null)
+                {
+                    lost ??= target.Guard?.Loss;
+                    break;
+                }
+                if (sheet["result"]?.GetValue<string>() != "captured") allCaptured = false;
+                if (sheet["restoration"]?["restored"]?.GetValue<bool>() != true) break;
+            }
+        }
+        catch (Exception error)
+        {
+            Fail("route-check", error);
+        }
+        finally
+        {
+            lost ??= target.Guard?.Loss;
+            if (lost is null && originalKnown)
+            {
+                try
+                {
+                    SecpolOperationLog.SetNode("(route check restoration)");
+                    if (originalListClass is null)
+                        throw Refuse("route-check-restoration", "original-list-class-unavailable", "The original result list class was never observed, so restoration could not be verified.");
+                    BatchListSnapshot? after = TryReadCompleteRestorationRows(target, stablePath, originalListClass, deadline, out string afterFailure)
+                        ?? throw Refuse("route-check-restoration", "result-list-snapshot-unavailable-or-incomplete", afterFailure);
+                    BatchRow? original = originalRow;
+                    bool hadRow = original is not null;
+                    bool alreadyOriginal = !hadRow
+                        ? after.SelectedRows.Count == 0
+                        : IsOriginalRowSelected(after, original!);
+                    if (!alreadyOriginal)
+                    {
+                        BatchRow? restoreTarget;
+                        if (!hadRow)
+                        {
+                            restoreTarget = after.SelectedRows.FirstOrDefault();
+                        }
+                        else
+                        {
+                            BatchRow expected = original!;
+                            restoreTarget = after.Rows.FirstOrDefault(row => row.Index == expected.Index
+                                && string.Equals(row.ListClass, expected.ListClass, StringComparison.Ordinal)
+                                && string.Equals(row.Caption, expected.Caption, StringComparison.Ordinal));
+                        }
+                        if (restoreTarget is null)
+                            throw Refuse("route-check-restoration", "original-row-not-found", "The exact original row identity did not reappear in the restored visible result list.");
+                        bool deselected = false;
+                        Guarded(target, () =>
+                        {
+                            SecpolOperationLog.Begin(SecpolReadFamily.ListHeadersRows, hadRow ? "row SelectionItemPattern Select" : "row SelectionItemPattern.RemoveFromSelection");
+                            if (!restoreTarget.Element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object? pattern))
+                                throw Refuse("route-check-restoration", "row-selection-pattern-unavailable", "The row to be reselected or deselected did not expose SelectionItemPattern; no row action was invoked.");
+                            if (hadRow) ((SelectionItemPattern)pattern).Select();
+                            else
+                            {
+                                ((SelectionItemPattern)pattern).RemoveFromSelection();
+                                deselected = true;
+                            }
+                            return true;
+                        });
+                        if (!hadRow) deselectedByRestoration = deselected;
+                        after = TryReadCompleteRestorationRows(target, stablePath, originalListClass, deadline, out afterFailure)
+                            ?? throw Refuse("route-check-restoration", "result-list-snapshot-unavailable-or-incomplete", afterFailure);
+                    }
+                    selectionRestored = !hadRow
+                        ? after.SelectedRows.Count == 0
+                        : IsOriginalRowSelected(after, original!);
+                    if (!selectionRestored)
+                        AddFailure(result, "route-check-restoration", "row-selection-not-restored", "The original row selection identity (list class, index and exact caption) could not be restored and verified.");
+                }
+                catch (Exception error)
+                {
+                    Fail("route-check-restoration", error);
+                }
+            }
+        }
+
+        result["restoration"] = lost is not null
+            ? new JsonObject { ["attempted"] = false, ["restored"] = false, ["impossible"] = true, ["rowSelectionRestored"] = false }
+            : new JsonObject
+            {
+                ["attempted"] = originalKnown,
+                ["restored"] = selectionRestored,
+                ["rowSelectionAtStart"] = originalRow is null ? "none" : "one",
+                ["rowSelectionRestored"] = selectionRestored,
+                ["rowDeselectedByRestoration"] = deselectedByRestoration,
+            };
+        if (lost is not null)
+        {
+            ApplyLoss(result, lost);
+            return;
+        }
+
+        result["result"] = rowsPlanned > 0 && checks.Count == rowsPlanned && allCaptured && selectionRestored && result["failures"] is JsonArray { Count: 0 }
+            ? "captured"
+            : "partial";
+    }
+
+    private static List<SecpolCapture.Candidate> FindStandardServicesConsoles(DateTime deadline, JsonArray ignored)
+    {
+        var candidates = new List<SecpolCapture.Candidate>();
+        string expectedImage = Path.GetFullPath(Path.Combine(Environment.SystemDirectory, SecpolBuildIdentity.ConsoleImageName));
+        void Ignore(int pid, string reason) => ignored.Add(new JsonObject { ["pid"] = pid, ["reason"] = reason });
+        try
+        {
+            foreach (Process process in Process.GetProcessesByName(ConsoleProcessName))
+            {
+                bool retained = false;
+                try
+                {
+                    SecpolInventory.CheckDeadline(deadline, "Services console discovery");
+                    string image;
+                    try
+                    {
+                        image = process.MainModule?.FileName ?? string.Empty;
+                    }
+                    catch (Win32Exception error)
+                    {
+                        Ignore(process.Id, $"image path unreadable from this standard shell, so it is not a readable standard-integrity console (win32 error {error.NativeErrorCode})");
+                        continue;
+                    }
+                    if (!string.Equals(Path.GetFullPath(image), expectedImage, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Ignore(process.Id, "image is not the system mmc.exe");
+                        continue;
+                    }
+                    string integrity = ProcessIntegrity(process.Id);
+                    if (integrity != "medium")
+                    {
+                        Ignore(process.Id, $"console integrity is '{integrity}', not standard");
+                        continue;
+                    }
+                    if (!IsServicesConsoleCommandLine(ProcessCommandLine(process.Id)))
+                    {
+                        Ignore(process.Id, "command line did not have exactly one exact services.msc console argument");
+                        continue;
+                    }
+                    foreach (WinInfo window in ProbeWindows.TopLevel(process.Id)
+                                 .Where(item => item.Class == "MMCMainFrame" && item.Visible && item.Owner == IntPtr.Zero
+                                     && item.Rect.Width > 100 && item.Rect.Height > 100))
+                    {
+                        Win32.GetWindowThreadProcessId(window.Hwnd, out uint windowPid);
+                        if (windowPid != (uint)process.Id) continue;
+                        candidates.Add(new SecpolCapture.Candidate(process, window));
+                        retained = true;
+                    }
+                }
+                finally
+                {
+                    if (!retained) process.Dispose();
+                }
+            }
+        }
+        catch
+        {
+            foreach (SecpolCapture.Candidate candidate in candidates) candidate.Process.Dispose();
+            throw;
+        }
+        return candidates;
+    }
+
+    private static void VerifyServicesConsole(Process process, WinInfo window, Action? checkDeadline)
+    {
+        if (process.HasExited || !process.ProcessName.Equals(ConsoleProcessName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("refused: the observed MMC process exited or changed identity");
+        string expectedImage = Path.GetFullPath(Path.Combine(Environment.SystemDirectory, SecpolBuildIdentity.ConsoleImageName));
+        if (!string.Equals(Path.GetFullPath(process.MainModule?.FileName ?? string.Empty), expectedImage, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("refused: the observed process is not the system mmc.exe image");
+        Win32.GetWindowThreadProcessId(window.Hwnd, out uint windowPid);
+        if (windowPid != (uint)process.Id)
+            throw new InvalidOperationException($"refused: the candidate window belongs to pid {windowPid}, not its observed mmc.exe pid {process.Id}");
+        if (!Win32.IsWindowVisible(window.Hwnd)
+            || !string.Equals(ProbeWindows.ClassOf(window.Hwnd), "MMCMainFrame", StringComparison.Ordinal)
+            || Win32Ext.GetWindow(window.Hwnd, Wm.GW_OWNER) != IntPtr.Zero)
+            throw new InvalidOperationException("refused: the Services console window identity changed during observation");
+        checkDeadline?.Invoke();
+        if (!IsServicesConsoleCommandLine(ProcessCommandLine(process.Id)))
+            throw new InvalidOperationException("refused: the console command line did not have exactly one exact services.msc console argument");
+        if (ProcessIntegrity(process.Id) != "medium")
+            throw new InvalidOperationException("refused: the console is not standard integrity");
+    }
+
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const uint TokenQuery = 0x0008;
+    private const int TokenIntegrityLevel = 25;
+    private const int ProcessCommandLineInformation = 60;
+    private const int MaxServicesCommandLineLength = 32768;
+    private const int MaxServicesCommandArguments = 16;
+
+    private static string ProcessIntegrity(int processId)
+    {
+        IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
+        if (process == IntPtr.Zero) return $"unknown: OpenProcess failed with win32 error {Marshal.GetLastWin32Error()}";
+        try
+        {
+            if (!OpenProcessToken(process, TokenQuery, out IntPtr token))
+                return $"unknown: OpenProcessToken failed with win32 error {Marshal.GetLastWin32Error()}";
+            try
+            {
+                GetTokenInformation(token, TokenIntegrityLevel, IntPtr.Zero, 0, out int needed);
+                if (needed <= 0) return "unknown: the token integrity size was not reported";
+                IntPtr buffer = Marshal.AllocHGlobal(needed);
+                try
+                {
+                    if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, needed, out _))
+                        return $"unknown: GetTokenInformation failed with win32 error {Marshal.GetLastWin32Error()}";
+                    IntPtr sid = Marshal.ReadIntPtr(buffer);
+                    byte subAuthorities = Marshal.ReadByte(GetSidSubAuthorityCount(sid));
+                    uint rid = (uint)Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)(subAuthorities - 1)));
+                    return rid < 0x2000 ? "low" : rid < 0x3000 ? "medium" : rid < 0x4000 ? "high" : "system";
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            finally
+            {
+                CloseHandle(token);
+            }
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    // One exact console argument is required: services.msc or its absolute System32 path; other arguments must be switches.
+    internal static bool IsServicesConsoleCommandLine(string? commandLine) =>
+        TryMatchServicesConsoleCommandLine(commandLine, out _);
+
+    private static bool TryMatchServicesConsoleCommandLine(string? commandLine, out string failure)
+    {
+        failure = string.Empty;
+        if (string.IsNullOrWhiteSpace(commandLine) || commandLine.Length > MaxServicesCommandLineLength
+            || commandLine.IndexOfAny(['\r', '\n', '\0']) >= 0)
+        {
+            failure = "console-command-line-empty-or-unreadable";
+            return false;
+        }
+        if (!HasBalancedWindowsQuotes(commandLine))
+        {
+            failure = "console-command-line-quotes-malformed";
+            return false;
+        }
+        IntPtr argv = CommandLineToArgvW(commandLine, out int count);
+        if (argv == IntPtr.Zero || count < 2 || count > MaxServicesCommandArguments)
+        {
+            if (argv != IntPtr.Zero) LocalFree(argv);
+            failure = "console-command-line-arguments-unreadable-or-unbounded";
+            return false;
+        }
+        string[] arguments = new string[count];
+        try
+        {
+            for (int index = 0; index < count; index++)
+            {
+                IntPtr text = Marshal.ReadIntPtr(argv, index * IntPtr.Size);
+                arguments[index] = text == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUni(text) ?? string.Empty;
+            }
+        }
+        finally
+        {
+            LocalFree(argv);
+        }
+
+        var consoleArguments = new List<string>();
+        for (int index = 1; index < arguments.Length; index++)
+        {
+            string argument = arguments[index];
+            if (argument.Length == 0)
+            {
+                failure = "console-command-line-empty-argument";
+                return false;
+            }
+            if (LooksLikeConsolePathArgument(argument))
+            {
+                consoleArguments.Add(argument);
+                continue;
+            }
+            if (!IsAllowedServicesConsoleSwitch(argument))
+            {
+                failure = "console-command-line-unrelated-argument";
+                return false;
+            }
+        }
+        if (consoleArguments.Count != 1)
+        {
+            failure = consoleArguments.Count == 0
+                ? "console-command-line-has-no-services-msc-argument"
+                : "console-command-line-has-more-than-one-console-path";
+            return false;
+        }
+        if (!IsExactServicesConsolePath(consoleArguments[0]))
+        {
+            failure = "console-command-line-names-another-console";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool IsAllowedServicesConsoleSwitch(string argument) =>
+        argument.Equals("/s", StringComparison.OrdinalIgnoreCase)
+        || argument.Equals("/a", StringComparison.OrdinalIgnoreCase)
+        || argument.Equals("/64", StringComparison.OrdinalIgnoreCase)
+        || argument.Equals("/32", StringComparison.OrdinalIgnoreCase);
+
+    private static bool LooksLikeConsolePathArgument(string argument) =>
+        argument.EndsWith(".msc", StringComparison.OrdinalIgnoreCase)
+        || argument.Contains('\\', StringComparison.Ordinal)
+        || argument.Contains(':', StringComparison.Ordinal)
+        || argument.StartsWith(".", StringComparison.Ordinal);
+
+    private static bool IsExactServicesConsolePath(string argument)
+    {
+        if (string.Equals(argument, "services.msc", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!Path.IsPathFullyQualified(argument)) return false;
+        try
+        {
+            string expected = Path.GetFullPath(Path.Combine(Environment.SystemDirectory, "services.msc"));
+            return string.Equals(Path.GetFullPath(argument), expected, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasBalancedWindowsQuotes(string commandLine)
+    {
+        bool quoted = false;
+        for (int index = 0; index < commandLine.Length; index++)
+        {
+            if (commandLine[index] == '\\')
+            {
+                index++;
+                continue;
+            }
+            if (commandLine[index] == '"') quoted = !quoted;
+        }
+        return !quoted;
+    }
+
+    // The command line is language neutral, unlike the console title; it is read as a bare flag and never written to an artifact.
+    private static string? ProcessCommandLine(int processId)
+    {
+        IntPtr process = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
+        if (process == IntPtr.Zero) return null;
+        try
+        {
+            NtQueryInformationProcess(process, ProcessCommandLineInformation, IntPtr.Zero, 0, out int needed);
+            if (needed <= 0) return null;
+            IntPtr buffer = Marshal.AllocHGlobal(needed);
+            try
+            {
+                if (NtQueryInformationProcess(process, ProcessCommandLineInformation, buffer, needed, out _) != 0) return null;
+                int length = Marshal.ReadInt16(buffer);
+                IntPtr text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+                return length == 0 || text == IntPtr.Zero ? string.Empty : Marshal.PtrToStringUni(text, length / 2);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr process, uint desiredAccess, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr token, int informationClass, IntPtr information, int length, out int returnLength);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+
+    [DllImport("advapi32.dll")]
+    private static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int informationClass, IntPtr buffer, int length, out int returnLength);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int argumentCount);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
 
     private static int NativeOwnerPid(IntPtr hwnd)
     {

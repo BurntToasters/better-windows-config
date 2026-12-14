@@ -5,6 +5,11 @@
 // - Skipping list-headers-rows makes cell values and native counts meaningless; they are skipped with it and listed as implied, never read.
 // - The hidden fixture host runs only the exact documented-nowhere form with a positive parent pid and a bounded lifetime, is absent from Usage, and takes no GUI lock because its parent holds it.
 // - Command parsing must never reach the desktop: selftest only parses and reads no console state.
+// - route-check takes no argument: the Services console is found by its image, class and result list, never named, chosen or started from the command line.
+// - The Services console command line must contain exactly one exact services.msc console argument; notservices.msc, another path or directory, an extra path argument and malformed or unreadable text are refused without reading any live process.
+// - route-check must not add a family to the public properties and properties-batch commands; its mechanics family is not a supported family.
+// - The Properties fixture host is a second hidden form with the same exact bounded shape as the inventory host, absent from Usage.
+// - The Usage text must not describe a menu route: the console frame has no menu bar, and the sheet opens only through the row's default action.
 
 using System.Text.Json.Nodes;
 using System.Text.Json;
@@ -23,16 +28,21 @@ internal static class SecpolCommands
         "                       if the console exits or stops responding the run stops, writes a target-lost artifact with the read in progress, and exits 1\n" +
         "                       --skip leaves a read family unread and records it as skipped by operator (such a run is never complete): list-headers-rows (implies cell-values and native-list-count), cell-values, native-list-count, control-text, frame-commands\n" +
         "                       the tree and view-walk families cannot be skipped\n" +
-        "  properties <family> <exact-row-caption>  open only the selected row's exact Properties sheet and dismiss it with Cancel\n" +
+        "  properties <family> <exact-row-caption>  open the preselected row's exact Properties sheet through its default action (InvokePattern) and dismiss it with Cancel\n" +
         "                       family: password | lockout | basic-audit | advanced-audit | global-object-access | public-key-auto-enrollment | security-options | user-rights\n" +
-        "  properties-batch [--allow-elevated-reader]  bounded fixed-family row inventory; observes Properties sheets, Cancels each, restores initial UI state\n" +
+        "                       the console need not be the foreground window; its focus is then neither moved nor restored and the artifact says so\n" +
+        "  properties-batch [--allow-elevated-reader]  bounded fixed-family row inventory; opens each row's Properties sheet through its default action (InvokePattern), Cancels it, restores initial UI state\n" +
         "                       standard-integrity by default; the flag only reads an already-elevated console and never launches/elevates a process\n" +
-        "                       records skipped/unsupported rows and stops if restoration fails\n" +
+        "                       a start with no selected list row is valid; records the time of every row, skipped/unsupported rows, and stops if restoration fails\n" +
+        "                       if the console exits or stops responding the batch stops at once and writes a target-lost artifact naming the read and the row\n" +
+        "  route-check          check the classic MMC mechanics in one already-open standard-integrity Services console: open the Properties sheet of its first visible and last row\n" +
+        "                       through the row's default action, read it, Cancel it, restore the row selection; never starts, closes or elevates a console, never changes a service\n" +
         "  fixture-e2e          run offline inventory, native-list mismatch, Properties and batch safety fixtures; does not inspect secpol.msc\n" +
         "Capture output: artifacts/oracle/secpol/live/<capture-id>.json\n" +
         "Inventory output: artifacts/oracle/secpol/inventory/<capture-id>.json\n" +
         "Properties output: artifacts/oracle/secpol/properties/<capture-id>.json\n" +
         "Properties batch output: artifacts/oracle/secpol/properties-batch/<capture-id>.json\n" +
+        "Route check output: artifacts/oracle/secpol/route-check/<capture-id>.json (classic MMC mechanics evidence, not policy evidence)\n" +
         "Fixture outputs: artifacts/oracle/secpol/fixture-e2e/secpol-inventory-fixture.json, secpol-properties-fixture.json, secpol-properties-batch-fixture.json";
 
     internal enum Command
@@ -44,8 +54,10 @@ internal static class SecpolCommands
         Properties,
         PropertiesBatch,
         PropertiesBatchElevatedReader,
+        RouteCheck,
         FixtureE2e,
         FixtureHost,
+        PropertiesFixtureHost,
     }
 
     internal static int Run(RepoPaths repo, string[] args)
@@ -70,8 +82,11 @@ internal static class SecpolCommands
                 Command.Properties => GuiLock.Run(() => SecpolProperties.CaptureReadOnly(repo, rest[1], rest[2])),
                 Command.PropertiesBatch => GuiLock.Run(() => SecpolProperties.CaptureBatchReadOnly(repo, allowElevatedReader: false)),
                 Command.PropertiesBatchElevatedReader => GuiLock.Run(() => SecpolProperties.CaptureBatchReadOnly(repo, allowElevatedReader: true)),
+                Command.RouteCheck => GuiLock.Run(() => SecpolProperties.CaptureRouteCheck(repo)),
                 Command.FixtureE2e => GuiLock.Run(() => RunFixtures(repo)),
                 Command.FixtureHost => SecpolInventoryFixture.RunHost(int.Parse(rest[2], System.Globalization.CultureInfo.InvariantCulture),
+                    int.Parse(rest[4], System.Globalization.CultureInfo.InvariantCulture)),
+                Command.PropertiesFixtureHost => SecpolPropertiesFixture.RunHost(int.Parse(rest[2], System.Globalization.CultureInfo.InvariantCulture),
                     int.Parse(rest[4], System.Globalization.CultureInfo.InvariantCulture)),
                 _ => 2,
             };
@@ -129,6 +144,12 @@ internal static class SecpolCommands
             command = Command.FixtureHost;
             return true;
         }
+        if (args.Count == 5 && args[0] == "properties-fixture-host" && args[1] == "--parent" && int.TryParse(args[2], out int propertiesParent) && propertiesParent > 0
+            && args[3] == "--max-seconds" && int.TryParse(args[4], out int propertiesSeconds) && propertiesSeconds is >= 1 and <= 300)
+        {
+            command = Command.PropertiesFixtureHost;
+            return true;
+        }
         if (args.Count == 1 && args[0] is "--help" or "-h" or "help")
         {
             command = Command.Help;
@@ -162,6 +183,11 @@ internal static class SecpolCommands
         if (args.Count == 2 && args[0] == "properties-batch" && args[1] == "--allow-elevated-reader")
         {
             command = Command.PropertiesBatchElevatedReader;
+            return true;
+        }
+        if (args.Count == 1 && args[0] == "route-check")
+        {
+            command = Command.RouteCheck;
             return true;
         }
         if (args.Count == 3 && args[0] == "properties" && SecpolProperties.IsValidRequest(args[1], args[2]))
@@ -251,6 +277,46 @@ internal static class SecpolSelfTest
         Check("elevated reader opt-in is rejected for capture", !SecpolCommands.TryParse(["capture", "--allow-elevated-reader"], out _));
         Check("elevated reader opt-in rejects extra or mutating arguments", !SecpolCommands.TryParse(["properties-batch", "--allow-elevated-reader", "--apply"], out _));
         Check("Properties batch rejects arbitrary row or action arguments", !SecpolCommands.TryParse(["properties-batch", "--apply"], out _));
+        Check("route-check is one explicit argument-free command", SecpolCommands.TryParse(["route-check"], out SecpolCommands.Command routeCommand)
+            && routeCommand == SecpolCommands.Command.RouteCheck);
+        Check("route-check refuses every argument, option and casing variant", !SecpolCommands.TryParse(["route-check", "--apply"], out _)
+            && !SecpolCommands.TryParse(["route-check", "password"], out _)
+            && !SecpolCommands.TryParse(["route-check", "--allow-elevated-reader"], out _)
+            && !SecpolCommands.TryParse(["route-check", "--skip", "cell-values"], out _, out _, out _)
+            && !SecpolCommands.TryParse(["Route-Check"], out _)
+            && !SecpolCommands.TryParse(["route-check", "services.msc"], out _));
+        string servicesMmc = "\"" + Path.Combine(Environment.SystemDirectory, "mmc.exe") + "\"";
+        string servicesMsc = Path.Combine(Environment.SystemDirectory, "services.msc");
+        Check("Services console discovery accepts only one exact services.msc console argument",
+            SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} services.msc")
+                && SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"{servicesMsc}\" /s")
+                && SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} {servicesMsc}")
+                && SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} SERVICES.MSC")
+                && !SecpolProperties.IsServicesConsoleCommandLine(null)
+                && !SecpolProperties.IsServicesConsoleCommandLine(string.Empty)
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} notservices.msc")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"C:\\Temp\\notservices.msc\"")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} services.msc notservices.msc")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"C:\\Temp\\services.msc\"")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"C:\\Windows\\System32\\services.msc.bak\"")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"{Path.GetDirectoryName(servicesMsc)}\"")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} /title services.msc")
+                && !SecpolProperties.IsServicesConsoleCommandLine($"{servicesMmc} \"unterminated"));
+        Check("route-check does not widen the public Properties families", !SecpolCommands.TryParse(["properties", SecpolProperties.MechanicsFamily, "Anything"], out _)
+            && !SecpolCommands.TryParse(["properties", "services", "Anything"], out _)
+            && !SecpolProperties.IsSupportedFamily(SecpolProperties.MechanicsFamily)
+            && !SecpolProperties.IsValidRequest(SecpolProperties.MechanicsFamily, "Anything"));
+        Check("the Properties fixture host accepts only its exact bounded form and is absent from Usage",
+            SecpolCommands.TryParse(["properties-fixture-host", "--parent", "1234", "--max-seconds", "60"], out SecpolCommands.Command propertiesHostCommand)
+            && propertiesHostCommand == SecpolCommands.Command.PropertiesFixtureHost
+            && !SecpolCommands.TryParse(["properties-fixture-host"], out _)
+            && !SecpolCommands.TryParse(["properties-fixture-host", "--parent", "0", "--max-seconds", "60"], out _)
+            && !SecpolCommands.TryParse(["properties-fixture-host", "--parent", "1234", "--max-seconds", "301"], out _)
+            && !SecpolCommands.TryParse(["properties-fixture-host", "--parent", "x", "--max-seconds", "60"], out _)
+            && !SecpolCommands.Usage.Contains("properties-fixture-host", StringComparison.Ordinal));
+        Check("the Usage text names the row default action and no menu route", SecpolCommands.Usage.Contains("default action", StringComparison.Ordinal)
+            && !SecpolCommands.Usage.Contains("Action menu", StringComparison.Ordinal)
+            && !SecpolCommands.Usage.Contains("menu item", StringComparison.Ordinal));
 
         string machine = Environment.MachineName;
         string currentUser = Environment.UserName;

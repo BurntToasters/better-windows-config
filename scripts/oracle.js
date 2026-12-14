@@ -37,9 +37,13 @@
  *     sheet and closes only that new sheet through Cancel. Supply --family and --row; no setting is edited.
  *     The global-object-access family accepts only File system and Registry at its verified GOU tree path.
  *     The public-key-auto-enrollment family accepts only Certificate Services Client - Auto-Enrollment at Public Key Policies.
- *   properties-batch: explicit-only, bounded fixed-family row navigation; observes each row's Properties sheet, Cancels it,
- *     records skipped/unsupported entries, and restores initial tree/row/focus state. It requires an already-open MMC.
+ *   properties-batch: explicit-only, bounded fixed-family row navigation; opens each row's Properties sheet through the row's default
+ *     action, Cancels it, records skipped/unsupported entries and per-row time, and restores initial tree/row/focus state.
+ *     It requires an already-open MMC; the console need not be the foreground window and may start with no selected row.
  *     Use --allow-elevated-reader only from an already elevated shell for an elevated MMC; the script never requests elevation.
+ *   route-check: explicit-only mechanics check of one already-open standard-integrity classic Services console; opens the first visible
+ *     and the last row's Properties sheet through the row's default action, Cancels both and restores the row selection.
+ *     It never starts, closes or elevates a console and never changes a service. It is classic MMC mechanics evidence, not policy evidence.
  *   fixture: explicit-only offline E2E coverage for mixed views, native list-count mismatch, Properties scope, redaction, Cancel and batch restoration.
  *   The run record goes to artifacts/oracle/secpol/last-run.json; observation and explicit inventory evidence go to
  *     artifacts/oracle/secpol/live and artifacts/oracle/secpol/inventory. Inventory never runs in the default step list.
@@ -61,6 +65,7 @@
  *   npm run oracle -- --tool secpol --only properties --family public-key-auto-enrollment --row "Certificate Services Client - Auto-Enrollment"
  *   npm run oracle -- --tool secpol --only properties-batch (explicit; read-only GUI navigation)
  *   npm run oracle -- --tool secpol --only properties-batch --allow-elevated-reader (explicit; already elevated shell only)
+ *   npm run oracle -- --tool secpol --only route-check (explicit; already-open standard-integrity Services console only)
  *   npm run oracle -- --tool secpol --only fixture  (offline synthetic E2E only; no live MMC)
  *   npm run oracle -- --tool gpedit --list
  *
@@ -129,7 +134,7 @@ const TOOLS = {
   },
   secpol: {
     steps: ["resources", "selftest", "capture"],
-    optionalSteps: ["inventory", "properties", "properties-batch", "fixture"],
+    optionalSteps: ["inventory", "properties", "properties-batch", "route-check", "fixture"],
     runRecord: path.join(ROOT, "artifacts", "oracle", "secpol", "last-run.json"),
     resourcesOut: "artifacts/oracle/secpol/resources",
   },
@@ -233,6 +238,10 @@ function parseArgs(argv) {
   if (hasPropertyArgs && propertiesBatchOnly) throw new Error("--family and --row apply only to the selected-row properties command");
   if (options.allowElevatedReader && !propertiesBatchOnly)
     throw new Error("--allow-elevated-reader is accepted only with --tool secpol --only properties-batch");
+  const routeCheckOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "route-check";
+  if (options.tool === "secpol" && options.only?.includes("route-check") && !routeCheckOnly)
+    throw new Error("route-check must be the only selected step because it selects and restores rows in the one open Services console");
+  if (hasPropertyArgs && routeCheckOnly) throw new Error("--family and --row do not apply to route-check");
   const inventoryOnly = options.tool === "secpol" && options.only?.length === 1 && options.only[0] === "inventory";
   if (options.skip !== null && !inventoryOnly)
     throw new Error("--skip is accepted only with --tool secpol --only inventory");

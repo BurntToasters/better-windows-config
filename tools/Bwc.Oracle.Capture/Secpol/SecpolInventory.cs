@@ -2157,56 +2157,19 @@ internal static class SecpolInventory
         return candidates[0];
     }
 
-    internal static (List<AutomationElement> Matches, bool Truncated) FindControls(
-        AutomationElement root,
-        IReadOnlyCollection<ControlType> controlTypes,
-        bool skipTreeContents,
-        DateTime deadline)
+    // The result list is a direct child of the view root; panes beside it host web content whose own tables are not result lists.
+    internal static (List<AutomationElement> Matches, bool Truncated) FindViewRootLists(AutomationElement viewRoot, DateTime deadline)
     {
         var matches = new List<AutomationElement>();
-        var pending = new Queue<(AutomationElement Element, int Depth)>();
-        pending.Enqueue((root, 0));
-        int inspected = 0;
-        bool truncated = false;
-
-        while (pending.Count > 0)
+        CheckDeadline(deadline, "Secpol view root child lookup");
+        List<AutomationElement> children = ProbeUia.Find(viewRoot, TreeScope.Children, Condition.TrueCondition);
+        CheckDeadline(deadline, "Secpol view root child lookup");
+        bool truncated = children.Count > MaxVisibleControlSearchElements;
+        foreach (AutomationElement child in children.Take(MaxVisibleControlSearchElements))
         {
-            CheckDeadline(deadline, "Secpol bounded control search");
-            if (inspected >= MaxVisibleControlSearchElements)
-            {
-                truncated = true;
-                break;
-            }
-
-            (AutomationElement element, int depth) = pending.Dequeue();
-            inspected++;
-            CheckDeadline(deadline, "Secpol bounded control identity read");
-            ControlType type = element.Current.ControlType;
-            CheckDeadline(deadline, "Secpol bounded control identity read");
-            if (controlTypes.Contains(type))
-            {
-                matches.Add(element);
-                continue;
-            }
-            if (skipTreeContents && type == ControlType.Tree) continue;
-
-            if (depth >= MaxVisibleControlSearchDepth)
-            {
-                List<AutomationElement> depthChildren = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
-                CheckDeadline(deadline, "Secpol bounded control child lookup");
-                if (depthChildren.Count > 0) truncated = true;
-                continue;
-            }
-
-            List<AutomationElement> children = ProbeUia.Find(element, TreeScope.Children, Condition.TrueCondition);
-            CheckDeadline(deadline, "Secpol bounded control child lookup");
-            int available = MaxVisibleControlSearchElements - inspected - pending.Count;
-            if (children.Count > available)
-            {
-                truncated = true;
-                children = children.Take(Math.Max(0, available)).ToList();
-            }
-            foreach (AutomationElement child in children) pending.Enqueue((child, depth + 1));
+            CheckDeadline(deadline, "Secpol view root child control type read");
+            ControlType type = child.Current.ControlType;
+            if (type == ControlType.List || type == ControlType.DataGrid || type == ControlType.Table) matches.Add(child);
         }
         return (matches, truncated);
     }
