@@ -132,6 +132,7 @@
   <data name="Private" xml:space="preserve"><value>Private</value></data>
   <data name="Public" xml:space="preserve"><value>Public</value></data>
   <data name="FirewallWizardCaption" xml:space="preserve"><value>New Inbound Rule</value></data>
+  <data name="FirewallWizardOutboundCaption" xml:space="preserve"><value>New Outbound Rule</value></data>
   <data name="FirewallWizardIntro" xml:space="preserve"><value>Create a new Local Group Policy firewall rule. Values are staged until Finish.</value></data>
   <data name="FirewallWizardType" xml:space="preserve"><value>Rule type</value></data>
   <data name="FirewallWizardNext" xml:space="preserve"><value>Next</value></data>
@@ -144,6 +145,7 @@
   <data name="FirewallWizardProfilesInvalid" xml:space="preserve"><value>Select Any or one or more supported profiles.</value></data>
   <data name="FirewallWizardNameRequired" xml:space="preserve"><value>Enter a rule name.</value></data>
   <data name="FirewallWizardCreatedStatus" xml:space="preserve"><value>Created and verified.</value></data>
+  <data name="FirewallWizardPolicyChangedStatus" xml:space="preserve"><value>The policy changed while the wizard was open, so the rule was not created. Press Finish to try again.</value></data>
   <data name="PolicySetting" xml:space="preserve"><value>Policy setting</value></data>
   <data name="NotConfigured" xml:space="preserve"><value>Not configured</value></data>
   <data name="NoLocalGpoOverride" xml:space="preserve"><value>No local GPO override</value></data>

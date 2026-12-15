@@ -61,6 +61,7 @@ public sealed partial class HexEditor : UserControl
     private long _selectionStart;
     private int _selectionLength;
     private int _nibble;
+    private byte _halfByteOriginal;
     private bool _editAscii;
     private bool _insertMode;
     private bool _isReadOnly = true;
@@ -470,6 +471,7 @@ public sealed partial class HexEditor : UserControl
     {
         bool shift = IsDown(VirtualKey.Shift);
         bool control = IsDown(VirtualKey.Control);
+        bool alt = IsDown(VirtualKey.Menu);
 
         switch (e.Key)
         {
@@ -526,7 +528,7 @@ public sealed partial class HexEditor : UserControl
                 PasteFromClipboard();
                 e.Handled = true;
                 break;
-            case VirtualKey.Insert when !_isReadOnly:
+            case VirtualKey.Insert when !_isReadOnly && !shift && !control && !alt:
                 InsertMode = !InsertMode;
                 e.Handled = true;
                 break;
@@ -654,11 +656,12 @@ public sealed partial class HexEditor : UserControl
         }
     }
 
-    private void CopySelection()
+    /// <summary>Copies the selected bytes as hex text. Returns false when the clipboard refused the copy.</summary>
+    private bool CopySelection()
     {
         if (_selectionLength <= 0)
         {
-            return;
+            return false;
         }
 
         var builder = new StringBuilder(_selectionLength * 3);
@@ -674,6 +677,7 @@ public sealed partial class HexEditor : UserControl
         }
 
         _clipboardIssue = null;
+        bool copied = true;
         try
         {
             var package = new DataPackage();
@@ -684,9 +688,11 @@ public sealed partial class HexEditor : UserControl
         {
             // Another process can hold the clipboard open. The selection and viewer stay usable.
             _clipboardIssue = "unavailable";
+            copied = false;
         }
 
         UpdateHelpText();
+        return copied;
     }
 
     private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
@@ -805,6 +811,7 @@ public sealed partial class HexEditor : UserControl
 
         if (_nibble == 0)
         {
+            _halfByteOriginal = _bytes[offset];
             _bytes[offset] = (byte)(digit << 4);
             _nibble = 1;
             AfterEdit(offset, rowsChanged);
@@ -861,6 +868,15 @@ public sealed partial class HexEditor : UserControl
 
     private void DeleteSelectionOrCaret(bool backspace)
     {
+        // A byte with only its high digit typed: Backspace drops that digit and restores the byte it replaced.
+        if (backspace && _nibble == 1 && _selectionLength == 1)
+        {
+            _bytes[SelectionStart] = _halfByteOriginal;
+            _nibble = 0;
+            AfterEdit(SelectionStart, rowsChanged: false);
+            return;
+        }
+
         int start;
         int count;
 
@@ -900,12 +916,14 @@ public sealed partial class HexEditor : UserControl
             _caret = -1;
             SetSelection(0, 0);
         }
+        else if (start >= _length)
+        {
+            // The range ended at the end of the value, so the caret goes to the append position.
+            PlaceCaret(_length);
+        }
         else
         {
-            int next = Math.Clamp(start, 0, _length - 1);
-            _anchor = next;
-            _caret = next;
-            SetSelection(next, 1);
+            PlaceCaret(start);
         }
 
         AfterEdit(_length == 0 ? 0 : SelectionStart, rowsChanged: true);
@@ -922,6 +940,24 @@ public sealed partial class HexEditor : UserControl
 
         _bytes[index] = value;
         _length = oldLength + 1;
+        _rowCount = (_length + BytesPerRow - 1) / BytesPerRow;
+    }
+
+    /// <summary>
+    /// Inserts a block at one index with one resize and one shift. Inserting byte by byte copies the buffer per byte.
+    /// </summary>
+    private void InsertBytesAt(int index, byte[] values)
+    {
+        int oldLength = _length;
+        int newLength = oldLength + values.Length;
+        Array.Resize(ref _bytes, newLength);
+        if (index < oldLength)
+        {
+            Array.Copy(_bytes, index, _bytes, index + values.Length, oldLength - index);
+        }
+
+        Array.Copy(values, 0, _bytes, index, values.Length);
+        _length = newLength;
         _rowCount = (_length + BytesPerRow - 1) / BytesPerRow;
     }
 
@@ -1040,7 +1076,10 @@ public sealed partial class HexEditor : UserControl
         ApplyPaste(pasted);
     }
 
-    /// <summary>Accepts hex digits with optional spaces, tabs, line breaks, and commas.</summary>
+    /// <summary>
+    /// Accepts hex digits with optional spaces, tabs, line breaks, and commas. The digits must pair up: an odd count
+    /// is refused, so no digit is dropped and no byte is invented.
+    /// </summary>
     private static byte[] ParseHexText(string text)
     {
         var digits = new StringBuilder(text.Length);
@@ -1059,7 +1098,7 @@ public sealed partial class HexEditor : UserControl
             digits.Append(character);
         }
 
-        if (digits.Length < 2)
+        if (digits.Length < 2 || digits.Length % 2 != 0)
         {
             return Array.Empty<byte>();
         }
@@ -1092,11 +1131,7 @@ public sealed partial class HexEditor : UserControl
         bool rowsChanged = replacedSelection;
         if (_insertMode || _length == 0)
         {
-            for (var index = 0; index < pasted.Length; index++)
-            {
-                InsertByteAt(start + index, pasted[index]);
-            }
-
+            InsertBytesAt(start, pasted);
             rowsChanged = true;
         }
         else

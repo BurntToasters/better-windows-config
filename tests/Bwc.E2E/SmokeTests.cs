@@ -19,6 +19,7 @@ public sealed class SmokeTests
     public void Smoke_HubAndRegeditShowTheirMainWindows()
     {
         var config = GuiGate.Config;
+        int start = E2EResults.CheckCount;
         try
         {
             config.EnsureExecutablesExist();
@@ -33,7 +34,7 @@ public sealed class SmokeTests
         VerifyHub(config);
         VerifyRegedit(config);
 
-        var failures = E2EResults.FailedChecks();
+        var failures = E2EResults.FailedChecksSince(start);
         Assert.AreEqual(
             0,
             failures.Count,

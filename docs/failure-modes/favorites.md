@@ -42,8 +42,14 @@ classic regedit edit.
 Remove opens one dialog with a multi-select list. The selected names are removed one at a time.
 Deleting a name that disappeared between the read and the delete is treated as already removed, so
 a partial race does not leave the dialog stuck or stop the remaining names. Any real write failure
-is reported through the standard registry error dialog and the menu is refreshed from disk, which
-keeps the view honest even after a partial removal.
+does not stop the loop. The remaining names are still removed, the names that failed are listed in an error dialog,
+and the menu is refreshed from disk, which keeps the view honest even after a partial removal.
+
+### Multi-remove stops at the first failure
+
+Failure mode: `Remove` threw at the first real write failure, so the favorites after it were neither removed nor named to
+the user. Guard: `Remove` tries every selected name, logs each failed name with its Win32 error, reloads the list, and
+returns the names that failed. The controller lists those names in one error dialog. E2E: none yet.
 
 ## Paths and navigation
 

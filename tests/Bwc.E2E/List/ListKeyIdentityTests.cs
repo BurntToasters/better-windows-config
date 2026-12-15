@@ -163,6 +163,56 @@ public sealed class ListKeyIdentityTests
         FailIfNeeded("List key identity delete checks failed");
     }
 
+    /// <summary>
+    /// F5 keeps the selected row of key A and holds A's value load with the E2E delay. The user then navigates to key B
+    /// before that load ends. The restored row belongs to A, so no row may be selected in B's list.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("List")]
+    [TestCategory("Mutating")]
+    public void ListKeyIdentity_PendingRowsStayWithTheirKey()
+    {
+        _checkStart = E2EResults.CheckCount;
+        string delay = $@"HKEY_CURRENT_USER\Software\BWC-E2E\{GuiGate.Config.RunId}\{KeyA}|{DelayedLoadMilliseconds}";
+        RunSandbox(
+            seed: sandbox =>
+            {
+                sandbox.SetString(KeyA, ValueX, "a-data");
+                sandbox.SetString(KeyB, ValueX, "b-data");
+            },
+            environmentExtra: ("BWC_E2E_DELAY_VALUE_LOAD", delay),
+            checkId: "listkey.pending",
+            check: (session, sandbox, config) =>
+            {
+                bool navigatedA = ControlTestSupport.NavigateToSandboxKey(session, config, KeyA);
+                E2EGuards.RequireSandboxNavigation(session, sandbox, navigatedA, "listkey.pending.navigate-a");
+                bool listedA = ControlTestSupport.WaitUntil(() => FindRow(session, ValueX) is not null, TimeSpan.FromSeconds(15));
+                E2EGuards.RequireSandboxNavigation(session, sandbox, listedA, "listkey.pending.list-a");
+                ControlTestSupport.Select(FindRow(session, ValueX));
+                bool selectedA = ControlTestSupport.WaitUntil(
+                    () => ControlTestSupport.IsSelected(FindRow(session, ValueX)),
+                    TimeSpan.FromSeconds(5));
+
+                // The refresh commits key A again at once. Its value load is then held by the delay, and the
+                // restore of the selected row is pending for that load.
+                ControlTestSupport.SendKeys(session, "F5");
+                Thread.Sleep(TimeSpan.FromSeconds(1));
+
+                bool navigatedB = ControlTestSupport.NavigateToSandboxKey(session, config, KeyB);
+                E2EGuards.RequireSandboxNavigation(session, sandbox, navigatedB, "listkey.pending.navigate-b");
+                bool listedB = ControlTestSupport.WaitUntil(() => FindRow(session, ValueX) is not null, TimeSpan.FromSeconds(15));
+                Thread.Sleep(TimeSpan.FromSeconds(1));
+                int selectedInB = SelectedCount(session);
+
+                E2EResults.Record(
+                    "listkey.pending.no-rows-carried",
+                    selectedA && listedB && selectedInB == 0,
+                    $"A's X selected={selectedA}, B's X listed={listedB}, rows selected in B={selectedInB} (expected 0).");
+            });
+
+        FailIfNeeded("List key identity pending checks failed");
+    }
+
     [TestMethod]
     [TestCategory("List")]
     [TestCategory("Mutating")]

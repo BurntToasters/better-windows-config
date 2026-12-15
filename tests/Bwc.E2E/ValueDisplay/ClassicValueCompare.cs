@@ -37,7 +37,7 @@ internal static class ClassicValueCompare
         try
         {
             AppletState.WriteLastKey(displayPath);
-            using var session = new AppSession(config, ClassicRegeditCapture.RegeditPath);
+            using var session = new AppSession(config, ClassicRegeditCapture.RegeditPath, arguments: "-m");
             ValueRow[] rows = WaitForStableRows(() => ReadClassicRowsOnce(session), RowsTimeout);
             if (rows.Length == 0)
             {

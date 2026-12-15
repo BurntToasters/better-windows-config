@@ -24,6 +24,9 @@ internal static class ForegroundGuard
     /// <summary>Notes the first input site taken for the target (see <see cref="IsOwnInputSite"/>).</summary>
     internal const string InputSiteNoteId = "harness.input-site";
 
+    /// <summary>Re-assert attempts for one input target before the failure is recorded.</summary>
+    internal const int ReassertAttempts = 3;
+
     private const uint GwOwner = 4;
     private const uint GaRoot = 2;
     private const uint GaRootOwner = 3;
@@ -95,7 +98,13 @@ internal static class ForegroundGuard
             $"{checkId}: the foreground belonged to '{foreignName}' (pid {foregroundPid}), not the app (pid {targetPid}). " +
             $"Re-asserting target 0x{target.ToInt64():X}.");
 
-        bool activated = Win32.ForceForeground(target, timeout ?? TimeSpan.FromSeconds(3));
+        // Focus stealing rules are timing based, so the re-assert is tried again. Only the last failure is recorded.
+        bool activated = false;
+        for (int attempt = 1; attempt <= ReassertAttempts && !activated; attempt++)
+        {
+            activated = Win32.ForceForeground(target, timeout ?? TimeSpan.FromSeconds(3));
+        }
+
         if (!activated)
         {
             IntPtr now = Win32.GetForegroundWindow();
@@ -103,7 +112,7 @@ internal static class ForegroundGuard
             E2EResults.Record(
                 checkId,
                 false,
-                $"Target 0x{target.ToInt64():X} is not foreground after the re-assert. The foreground is now " +
+                $"Target 0x{target.ToInt64():X} is not foreground after {ReassertAttempts} re-assert attempts. The foreground is now " +
                 $"'{ProcessNameOf(nowPid)}' (pid {nowPid}).");
         }
 

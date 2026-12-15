@@ -828,7 +828,8 @@ internal sealed class ValueCommands
             return;
         }
 
-        await _context.RefreshWrittenValuesAsync(key, store, newName);
+        // A rename that focus loss committed leaves focus where the user sent it.
+        await _context.RefreshWrittenValuesAsync(key, store, newName, takeFocus: false);
     }
 
     /// <summary>

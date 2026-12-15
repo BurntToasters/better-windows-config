@@ -165,7 +165,8 @@ the divider, and checks that the width grew to fit the longest seeded name.
   `Header<Key>`, and `ListRenameBox` stay as they are.
 - A realized row reports a stale index after a sort or scroll. Row peers read the index from the
   element, which the repeater updates on recycle.
-- A UIA `GetItem` for an unrealized row throws. It returns null for rows that are not realized.
+- A UIA `GetItem` for an unrealized row or a missing column returns null, as the grid contract wants.
+  It returned the list itself until 0.4.1 (section 12).
 
 E2E: `UIA Grid row and column counts` reads the Grid and Table patterns from the list control.
 
@@ -192,6 +193,15 @@ Failure mode: the list rename box cancelled when it lost focus, so a user who ty
 clicked another row lost the typed text. The tree rename commits on focus loss, and classic regedit
 commits a value rename the same way, so the list now commits on lost focus. Escape still cancels, and
 Enter still commits. Test: `ListRenameFocus_ClickingAnotherRowCommitsTheRename`.
+
+### Focus loss does not take focus back
+
+Failure mode: a rename that committed because the box lost focus moved keyboard focus back to the list,
+so the focus the user had just chosen was taken again. A commit from focus loss now leaves focus where
+the user sent it, and Enter and Escape still move focus to the list. The host reloads the list after the
+write and selects the renamed row, so that selection must not take focus either. Test:
+`ListRenameFocus_ClickingAnotherRowCommitsTheRename` (checks `listrename.focusloss.focus`,
+`listrename.enter.focus`, and `listrename.escape.focus`).
 
 ## 8. Value row identity: the default row and a literal (Default) (0.1.2)
 
@@ -363,3 +373,19 @@ refreshes. The engine refuses a name with NUL on every name-based read (`ReadVal
 
 Tests: `tests/Bwc.Registry.Tests/RegistryValueNulNameTests.cs` (reader, writer, and rename guards), and
 `ListKeyIdentity_NulNamedValueIsRefused` in `tests/Bwc.E2E/List/ListKeyIdentityTests.cs`.
+
+## 12. Font face on realized rows and the grid item (0.4.1)
+
+### Font face change on realized rows
+
+Failure mode: a face change in View > Font changed the size of the rows already on screen but not
+their family, so the cells kept the old face until the list was rebuilt. `DetailsRowElement` compared
+only the size. The cells now compare the face name too and set the family with the size. Test: none.
+No E2E check reads the family of a cell; `FontPersistenceTests` checks the saved choice after a restart.
+
+### GetItem for a row with no container
+
+Failure mode: `DetailsListAutomationPeer.GetItem` returned the list itself for a row that is not
+realized or for a column out of range. The grid contract wants null when no item is found, so a client
+read the list as a cell. It returns null now. UI Automation is the only caller, and no C# code calls it.
+Test: none.

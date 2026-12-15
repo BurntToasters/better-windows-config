@@ -1318,14 +1318,15 @@ public sealed partial class DetailsList : UserControl
 
     private void OnRenameLostFocus(object sender, RoutedEventArgs e)
     {
-        // Classic regedit commits the typed name when focus leaves the box, as the tree rename does.
+        // Classic regedit commits the typed name when focus leaves the box, as the tree rename does. A commit from
+        // focus loss does not take focus back, so the control the user moved to keeps it.
         if (_renaming)
         {
-            CommitRename();
+            CommitRename(restoreFocus: false);
         }
     }
 
-    private void CommitRename()
+    private void CommitRename(bool restoreFocus = true)
     {
         if (!_renaming || _renameIndex < 0 || _renameIndex >= _rows.Count)
         {
@@ -1334,7 +1335,7 @@ public sealed partial class DetailsList : UserControl
 
         var row = _rows[_renameIndex];
         string newName = RenameBox.Text;
-        EndRenameCore();
+        EndRenameCore(restoreFocus);
         RenameRequested?.Invoke(this, new ListRenameRequestedEventArgs(row, newName));
     }
 
@@ -1343,7 +1344,7 @@ public sealed partial class DetailsList : UserControl
         EndRenameCore();
     }
 
-    private void EndRenameCore()
+    private void EndRenameCore(bool restoreFocus = true)
     {
         if (!_renaming)
         {
@@ -1353,7 +1354,10 @@ public sealed partial class DetailsList : UserControl
         _renaming = false;
         _renameIndex = -1;
         RenameBox.Visibility = Visibility.Collapsed;
-        _ = Focus(FocusState.Keyboard);
+        if (restoreFocus)
+        {
+            _ = Focus(FocusState.Keyboard);
+        }
     }
 
     private string CellText(DetailsRow row, int column)

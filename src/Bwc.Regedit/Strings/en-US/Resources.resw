@@ -248,6 +248,9 @@ Error code: {1} (0x{1:X8})
   <data name="DialogFavoriteRemote" xml:space="preserve">
     <value>A key on a connected computer cannot be added to favorites yet. Select a key on this computer.</value>
   </data>
+  <data name="DialogFavoriteRemoveFailed" xml:space="preserve">
+    <value>These favorites could not be removed:</value>
+  </data>
   <data name="DialogFavoriteNone" xml:space="preserve">
     <value>There are no favorites to remove.</value>
   </data>

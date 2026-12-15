@@ -1088,7 +1088,7 @@ public sealed class MenuTests
         }
 
         AppletState applet = AppletState.Capture();
-        var session = new AppSession(config, ClassicRegeditPath, SessionTimeout);
+        var session = new AppSession(config, ClassicRegeditPath, SessionTimeout, arguments: "-m");
         session.OnDispose("applet-state", () => applet.Restore());
         _ = ControlTestSupport.EnsureForeground(session);
         return session;

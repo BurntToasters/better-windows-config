@@ -305,6 +305,37 @@ read-only check must avoid.
   `ReadbackMismatch` with `observed=unverified` and the apply is PartialFailure. Existing E2E:
   `SecpolFirewall_EnableDisableAndDeleteTargetOneSelectedRule` covers a successful delete readback only; none
   forces a failed re-read.
+- **F89. Enter on a focused Cancel button advances or creates the rule.** The wizard's key hook took Enter on
+  every page as Next or Finish, so with Cancel focused the wizard moved on, and on the last page it could write.
+  Enter on a focused button presses that button, as `ClassicDialog` does for every dialog, and Enter in a field
+  still presses Next or Finish. Detection: Enter with Cancel focused closes the wizard and the fixture is
+  unchanged. Containment: only the wizard's Enter hook changes; the Cancel, Next and Finish commands are as before.
+  Existing E2E: none presses Enter on a focused button; the wizard tests use `ClickDialogButton`. Added:
+  `SecpolFirewall_WizardEnterOnCancelClosesWithoutWrite`. The wizard has no Back button, so no Back check exists.
+- **F90. A late firewall render writes into a page the user has left.** `ApplyFirewallRuleChangesAsync` wrote the
+  status and rendered the snapshot after its awaits without checking that the view, the current node and the
+  current provider were still those the command started with. The open-wizard failure path had the same gap.
+  Each await that precedes a UI write now returns, or skips the write, when the view is closed
+  or the page has changed. Detection: the guard is the same condition the modal slot already uses. Containment:
+  only the firewall command and open paths of `SecpolRootView.Firewall.cs` change. Existing E2E: none leaves a page while a command is pending.
+- **F91. A refused rule save wipes the properties draft.** A stale or failed apply reloaded the whole sheet from
+  the latest snapshot, so the values the user had typed were replaced by the configured values. The sheet now
+  keeps the draft, updates the snapshot and revision, and reloads only after a success or when the rule is gone.
+  Detection: a stale apply shows the message and the staged action is still Block. Containment: only the save
+  paths of `FirewallRulePropertiesSheet` change; a successful save still reloads. Existing E2E:
+  `SecpolFirewall_StaleRuleEditIsRefusedBeforeWrite` checks the status and that nothing was written, not the draft.
+  Added: `SecpolFirewall_RefusedRuleSaveKeepsDraftSelection`.
+- **F92. The wizard cannot create the rule after a stale revision.** The wizard kept the revision it read when it
+  opened, so every Finish after a policy change returned a stale result. After a stale result the wizard now reads
+  the current snapshot, keeps it for the next Finish, and says that the policy changed. Detection: the status
+  names the change and the second Finish creates the rule once. Containment: only the create path in the wizard
+  changes; a failed reread leaves the wizard open with the same message. Existing E2E: none forces a stale create.
+  Added: `SecpolFirewall_WizardStaleRevisionRereadsAndFinishSucceeds`, using `AdvanceFirewallRuleRevision`.
+- **F93. The outbound rule wizard is titled as an inbound rule.** The wizard caption was a single string, so an
+  outbound rule created from the Outbound Rules page showed "New Inbound Rule". The caption now follows the
+  direction the wizard was opened with. Detection: the window title is checked on both pages. Containment: only
+  the caption and its string change. Existing E2E: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`
+  creates an outbound rule but does not read the title. Added: `SecpolFirewall_WizardTitleFollowsRuleDirection`.
 
 ## Rule authoring acceptance cases written before implementation
 

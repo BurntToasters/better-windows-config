@@ -9,7 +9,7 @@ namespace Bwc.UI.List;
 /// UIA peer for the details list. The list is a Table: RowCount is the number of values, ColumnCount
 /// is the number of columns, and GetColumnHeaders returns the header items in column order. The Grid
 /// pattern is the same object, so a client that reads only Grid sees the same counts. Rows are not
-/// realized until they scroll into view, so GetItem returns the list itself for a distant row.
+/// realized until they scroll into view, so GetItem returns null for a distant row, as the grid contract wants.
 /// </summary>
 internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer, ITableProvider, IGridProvider
 {
@@ -29,14 +29,15 @@ internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer
 
     /// <summary>
     /// The cell at a grid position. A realized row gives its cell text (Name, Type, or Data for the column), so the
-    /// name cell carries the value name and the data cell carries the data. A row that is not realized gives the list.
+    /// name cell carries the value name and the data cell carries the data. A row that is not realized, or a column
+    /// that does not exist, gives null: no item was found.
     /// </summary>
     public IRawElementProviderSimple GetItem(int row, int column)
     {
         DetailsRowElement? element = _list.RealizedRow(row);
         if (element is null || column < 0 || column >= ColumnCount)
         {
-            return ProviderFromPeer(this);
+            return null!;
         }
 
         return ProviderFromPeer(new DetailsCellAutomationPeer(this, row, column, CellText(element.Row, column)));

@@ -11,7 +11,8 @@ namespace Bwc.E2E.List;
 
 /// <summary>
 /// Renames a value with F2, types a new name, then clicks another row. Classic regedit commits the
-/// rename on focus loss, so the typed name must be written to the registry.
+/// rename on focus loss, so the typed name must be written to the registry. A rename committed by focus
+/// loss leaves focus where the user sent it, and Enter and Escape on a rename return it to the list.
 /// </summary>
 [TestClass]
 public sealed class ListRenameFocusTests
@@ -19,6 +20,9 @@ public sealed class ListRenameFocusTests
     private const string RenameSource = "FocusRenameA";
     private const string RenameOther = "FocusRenameB";
     private const string RenameTarget = "FocusRenamed";
+    private const string FocusLostName = "FocusLost";
+    private const string EnterName = "FocusEnter";
+    private const string EscapeTyped = "Nope";
     private const string ListRenameBox = "ListRenameBox";
 
     private static int _checkStart;
@@ -123,6 +127,8 @@ public sealed class ListRenameFocusTests
                 selected && renameOpen && typed && clicked && committed,
                 $"selected={selected}, renameOpen={renameOpen}, typed={typed}, clicked={clicked}, " +
                 $"committed={committed}, stored='{stored ?? "(missing)"}', expected='{RenameTarget}'.");
+
+            CheckFocusAfterRename(session, driver, sandbox);
         }
         finally
         {
@@ -135,5 +141,84 @@ public sealed class ListRenameFocusTests
             0,
             failures.Count,
             $"List rename focus checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    /// <summary>
+    /// The address bar takes focus while a rename is open, so the focus loss commits the rename and the list must
+    /// not take focus back. Enter and Escape on the next renames must each return focus to the list.
+    /// </summary>
+    private static void CheckFocusAfterRename(AppSession session, EditingDriver driver, SandboxRegistry sandbox)
+    {
+        bool open = OpenRenameOn(session, driver, RenameOther);
+        bool typed = open && driver.TypeKeys(FocusLostName);
+        bool addressFocused = typed && ControlTestSupport.FocusAddressBar(session);
+        bool committed = addressFocused && ControlTestSupport.WaitUntil(
+            () => sandbox.ReadString(string.Empty, FocusLostName) == "b" &&
+                sandbox.ReadString(string.Empty, RenameOther) is null,
+            TimeSpan.FromSeconds(10));
+        bool listFocused = committed && driver.HasKeyboardFocus(ControlTestSupport.ListControl);
+        E2EResults.Record(
+            "listrename.focusloss.focus",
+            committed && !listFocused,
+            $"open={open}, typed={typed}, addressFocused={addressFocused}, committed={committed}, " +
+            $"listFocused={listFocused}.");
+
+        bool enterOpen = OpenRenameOn(session, driver, FocusLostName);
+        bool enterTyped = enterOpen && driver.TypeKeys(EnterName);
+        bool enterCommitted = enterTyped && driver.TypeKeys("Enter") && ControlTestSupport.WaitUntil(
+            () => sandbox.ReadString(string.Empty, EnterName) == "b" &&
+                sandbox.ReadString(string.Empty, FocusLostName) is null,
+            TimeSpan.FromSeconds(10));
+        bool enterFocus = enterCommitted && ControlTestSupport.WaitUntil(
+            () => driver.HasKeyboardFocus(ControlTestSupport.ListControl),
+            TimeSpan.FromSeconds(5));
+        E2EResults.Record(
+            "listrename.enter.focus",
+            enterFocus,
+            $"open={enterOpen}, typed={enterTyped}, committed={enterCommitted}, listFocused={enterFocus}.");
+
+        bool escapeOpen = enterFocus && OpenRenameOn(session, driver, EnterName);
+        bool escapeTyped = escapeOpen && driver.TypeKeys(EscapeTyped);
+        bool escapeCancelled = escapeTyped && driver.TypeKeys("Escape") && ControlTestSupport.WaitUntil(
+            () => sandbox.ReadString(string.Empty, EnterName) == "b" &&
+                sandbox.ReadString(string.Empty, EscapeTyped) is null,
+            TimeSpan.FromSeconds(5));
+        bool escapeFocus = escapeCancelled && ControlTestSupport.WaitUntil(
+            () => driver.HasKeyboardFocus(ControlTestSupport.ListControl),
+            TimeSpan.FromSeconds(5));
+        E2EResults.Record(
+            "listrename.escape.focus",
+            escapeFocus,
+            $"open={escapeOpen}, typed={escapeTyped}, cancelled={escapeCancelled}, listFocused={escapeFocus}.");
+    }
+
+    /// <summary>Selects the row, moves focus to it, and presses F2. True when the rename box opens.</summary>
+    private static bool OpenRenameOn(AppSession session, EditingDriver driver, string rowName)
+    {
+        AutomationElement? row = ControlTestSupport.FindRowByName(
+            session,
+            ControlTestSupport.ListControl,
+            ControlType.DataItem,
+            rowName);
+        try
+        {
+            row?.Focus();
+        }
+        catch (Exception)
+        {
+            // The selection wait below reports whether the row was reached.
+        }
+
+        ControlTestSupport.Select(row);
+        bool selected = ControlTestSupport.WaitUntil(
+            () => ControlTestSupport.IsSelected(ControlTestSupport.FindRowByName(
+                session,
+                ControlTestSupport.ListControl,
+                ControlType.DataItem,
+                rowName)),
+            TimeSpan.FromSeconds(5));
+        return selected && driver.TypeKeys("F2") && ControlTestSupport.WaitUntil(
+            () => session.Find(ListRenameBox) is not null,
+            TimeSpan.FromSeconds(5));
     }
 }

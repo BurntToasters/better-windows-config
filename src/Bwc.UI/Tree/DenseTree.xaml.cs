@@ -1246,17 +1246,18 @@ public sealed partial class DenseTree : UserControl
 
     /// <summary>
     /// Classic behavior: clicking elsewhere applies the rename. CommitRename clears the rename state
-    /// before it raises the event, so the focus change that closes the box is a no-op.
+    /// before it raises the event, so the focus change that closes the box is a no-op. A commit from
+    /// focus loss does not take focus back, so the control the user moved to keeps it.
     /// </summary>
     private void OnRenameLostFocus(object sender, RoutedEventArgs e)
     {
         if (_renaming)
         {
-            CommitRename();
+            CommitRename(restoreFocus: false);
         }
     }
 
-    private void CommitRename()
+    private void CommitRename(bool restoreFocus = true)
     {
         if (!_renaming || _renameNode is null)
         {
@@ -1265,7 +1266,7 @@ public sealed partial class DenseTree : UserControl
 
         var node = _renameNode;
         string newName = RenameBox.Text;
-        EndRenameCore();
+        EndRenameCore(restoreFocus);
         RenameRequested?.Invoke(this, new TreeRenameRequestedEventArgs(node, newName));
     }
 
@@ -1274,7 +1275,7 @@ public sealed partial class DenseTree : UserControl
         EndRenameCore();
     }
 
-    private void EndRenameCore()
+    private void EndRenameCore(bool restoreFocus = true)
     {
         if (!_renaming)
         {
@@ -1284,7 +1285,10 @@ public sealed partial class DenseTree : UserControl
         _renaming = false;
         _renameNode = null;
         RenameBox.Visibility = Visibility.Collapsed;
-        _ = Focus(FocusState.Keyboard);
+        if (restoreFocus)
+        {
+            _ = Focus(FocusState.Keyboard);
+        }
     }
 
     private void CancelAllPendingExpands()

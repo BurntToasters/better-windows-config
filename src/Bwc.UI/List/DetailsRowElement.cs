@@ -29,6 +29,7 @@ public sealed class DetailsRowElement : Panel
     private bool _focused;
     private double _rowHeight = -1;
     private double _fontSize = -1;
+    private string _faceName = string.Empty;
     private readonly Rectangle _focusRect;
     private readonly Image _icon;
     private readonly Rectangle _selectionBorder;
@@ -254,9 +255,11 @@ public sealed class DetailsRowElement : Panel
     {
         double height = DenseMetrics.ListRowHeight;
         double fontSize = DenseMetrics.FontSize;
-        bool fontChanged = fontSize != _fontSize;
+        string faceName = DenseMetrics.FaceName;
+        bool fontChanged = fontSize != _fontSize || faceName != _faceName;
         bool heightChanged = height != _rowHeight;
         _fontSize = fontSize;
+        _faceName = faceName;
         _rowHeight = height;
 
         if (heightChanged)

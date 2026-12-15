@@ -101,7 +101,7 @@ internal static class ClassicRegeditCapture
     private static void CaptureWindows(E2EConfig config, string initialPath, string expandedPath)
     {
         // The session closes classic regedit on dispose. Classic regedit writes its applet values on exit.
-        using var session = new AppSession(config, RegeditPath);
+        using var session = new AppSession(config, RegeditPath, arguments: "-m");
 
         if (!ControlTestSupport.WaitUntil(() => FindTreeItem(session, ComputerRow) is not null, ItemTimeout))
         {

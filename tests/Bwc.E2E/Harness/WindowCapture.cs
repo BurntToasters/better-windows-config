@@ -152,7 +152,7 @@ internal static class WindowCapture
             if (DateTime.UtcNow >= deadline)
             {
                 previous?.Dispose();
-                string text = UnsettledText(area, unpainted, black, identicalRun);
+                string text = UnsettledText(area, unpainted, black, identicalRun) + " " + SaveUnsettled(area, current);
                 E2EResults.Note(UnsettledNoteId, text);
                 t_unsettled = true;
                 current.Dispose();
@@ -288,6 +288,27 @@ internal static class WindowCapture
         bitmap.Save(
             Path.Combine(dir, $"{sequence:D4}-{area.Left}-{area.Top}-{area.Width}x{area.Height}.png"),
             ImageFormat.Png);
+    }
+
+    /// <summary>
+    /// Keeps the copy that did not settle, so a blank or half painted window can be told from a slow one. Returns a
+    /// sentence that names the file, or says why there is none. A failed save never changes the verdict.
+    /// </summary>
+    private static string SaveUnsettled(Rectangle area, Bitmap bitmap)
+    {
+        try
+        {
+            string dir = Path.Combine(GuiGate.Config.ArtifactsDir, "unsettled", GuiGate.Config.RunId);
+            Directory.CreateDirectory(dir);
+            int sequence = Interlocked.Increment(ref _dumpSequence);
+            string path = Path.Combine(dir, $"{sequence:D4}-{area.Left}-{area.Top}-{area.Width}x{area.Height}.png");
+            bitmap.Save(path, ImageFormat.Png);
+            return $"Copy: {path}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+        {
+            return $"The copy was not saved ({ex.GetType().Name}).";
+        }
     }
 
     /// <summary>

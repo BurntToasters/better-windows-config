@@ -370,6 +370,8 @@ PNG that was entirely black. The product was correct each time; the sample was e
   adds no topmost flag, watchdog, or extra activation.
 - Animated content, such as a classic menu fading in, uses the same rule. A popup is scanned only
   after its frames have been identical for the quiet period, so the separate fade wait in the menu tests is gone.
+- A capture that is not judged left no picture, so a blank window could not be told from a slow one.
+  The last copy is now saved under `artifacts/e2e/unsettled/<runId>/`, and the note names the file.
 - A pixel check that fails after an unsettled note is still a real check. Open the PNG from the
   same capture (`artifacts/e2e/visual` or `artifacts/e2e/screenshots`), which is taken through the
   same rule, to see what the product showed. Setting `BWC_E2E_DUMP_JUDGED=1` also writes the last
@@ -815,6 +817,61 @@ Finish is different: `FirewallRuleWizard.cs` lines 280-282 set the created statu
 
 The original check ids, pass expressions and timeouts are unchanged. Each dismissal adds its own
 check id and failure detail.
+
+## 54. An app that crashes on close still passes
+
+Before this section the harness never read the exit code of an app it closed, so a crash during close
+passed. The 0.4.0 audit recorded a Hub access violation with a passing count. `SessionExit` judges each
+ended `AppSession` (in `AppSession.Close` and `Dispose`) and `InstallEvidence.StopProcess` does the same
+for the processes it stops. The check id is `session.exit.<exe name without extension>`.
+
+| Failure | Guard |
+| --- | --- |
+| An app crashes during close with an access violation or another NTSTATUS error, and the test still passes | An exit code of `0xC0000000` or above, read as unsigned, records a failed `session.exit.<exe>` check with the code in hex. |
+| An app dies in the middle of a test (before the harness asks it to close), and the later close looks normal | A process that had already exited when the first close started records a failed check. Exit code 0 in that case is only a note, until the tests that end the app themselves call `ExpectExit()`. |
+| A test that ends the app on purpose (File > Exit, a second instance that hands over, a test kill) is judged as a crash | `AppSession.ExpectExit()` makes the end silent. The tests that need it are listed in the report of the piece that added the rule. A kill by the harness calls `ExpectExit()` itself, because `TerminateProcess` gives an arbitrary code. Known limit: an expected end does not judge the code, so a crash during an intended File > Exit is not seen by that test. |
+| A normal close is counted as a check and changes the pass count of every test | A close with exit code 0 records nothing. A nonzero code that is not a crash code during a close is a note. |
+| The decision is spread across two call sites and cannot be tested without a desktop app | `SessionExit.Judge` is one pure function from the exit code, the early-exit flag and the expected flag to silent, note or fail. `HarnessTests` checks it against a table of codes, including `0xBFFFFFFF`, `0xC0000000`, `0xC0000005` and `0xFFFFFFFF`. |
+| Evidence for a crash is lost when the run data is deleted, or writing it fails the test | Each ended session writes one JSON file (exe, pid, exit code in hex, seconds alive, expected, early exit, verdict, test name) to `artifacts/e2e/exits/<runId>/`. The folder is created on the first write. A failed session also copies the `*.txt` files in every `logs` folder of its data root beside it. A write error is the note `session.exit.evidence` and never fails a test. |
+
+## 55. Two runs disturb each other, or a ship run uses an e2e publish folder
+
+`GuiGate.AssemblyInit` took the machine baselines (GPO and SCM) and swept the old sandbox keys before
+`AcquireGate()`. A second run could change the policy or the sandbox while the first was reading them.
+
+| Failure | Guard |
+| --- | --- |
+| Two runs read or sweep the same machine state at once | The baselines and the sandbox sweep run after `AcquireGate()`. The sweep note lists the keys it removed and the keys it left (section 58). |
+| A run with `BWC_FLAVOR=ship` points at a publish folder of the e2e flavor, so ship tests run against the stand-in build | `GuiGate.ShipFolderProblem` reads the flavor the way `E2EGuards` does (`FlavorMetadata.E2EProblem` on the app assemblies and the `BwcUpdate.exe` marker). It runs before the gate is waited for, records `guard.flavor.ship` as failed, writes the artifact and fails the assembly with the publish folder and the marker it found. A ship folder records the same check as a pass. |
+
+## 56. A broken hex Copy is recorded as a known gap
+
+`ClipboardProbe.RecordCopy` recorded any mismatch as a known gap for UF7. The hex editor copy is measured
+on the BWC side only (no classic oracle exists for it), so a broken copy was never a failure.
+
+| Failure | Guard |
+| --- | --- |
+| A Ctrl+C in the hex editor copies the wrong bytes, and the run stays green | `RecordCopy` records a failed check by default. |
+| A known gap hides a product regression that has no classic oracle | A known gap is recorded only when the caller passes `measuredOnClassic: true`, which means the same copy was measured on the classic Registry Editor. No caller passes it for the hex editor. |
+| An unreadable clipboard is reported as a product difference | Unchanged: an unavailable clipboard is a failed check, because it is an environment problem. |
+
+## 57. Classic Registry Editor started next to another one
+
+`AppSession` could only start an app without arguments. A classic Registry Editor started while another
+one runs hands its work to the running instance and exits, so the test saw an early exit.
+
+| Failure | Guard |
+| --- | --- |
+| A classic `regedit.exe` started while another regedit runs attaches to it, and the test sees the wrong window | `AppSession` takes an optional `arguments` string, passed to the process unchanged. Callers that start classic regedit pass `-m` (multiple instances). The callers that need it are listed in the report of the piece that added the parameter. |
+| An argument list changes the environment of the other callers | The parameter is optional and defaults to no arguments, so every existing `new AppSession(config, exe)` call starts the same process as before. |
+
+## 58. Smoke, sweep and foreground judged on their own checks
+
+| Failure | Guard |
+| --- | --- |
+| `SmokeTests` fails because of a failed check from an earlier test in the same run, or passes while a later check failed | It judges `E2EResults.FailedChecksSince(start)`, the checks recorded by its own test, like the other tests. |
+| The sweep removes or skips keys silently, so a key that is stuck in use is never seen | `SandboxRegistry.SweepStale` returns a `SweepResult` with the count removed and each matching key left in place with its reason (unreadable timestamp, in use, or not opened). `SandboxRegistry.DescribeSweep` turns it into the note `sandbox.sweep`. Keys that do not match a run id are not reported, because they are not the sweep's candidates. |
+| A foreground that never comes back records one failed check per re-assert attempt, so one fault looks like several | `ForegroundGuard.Ensure` makes up to three re-assert attempts and records the failed `checkId` once, after the last attempt. A target that becomes foreground on a later attempt records nothing. |
 
 ## Verification artifact
 

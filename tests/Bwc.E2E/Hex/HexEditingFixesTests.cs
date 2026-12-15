@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
@@ -11,7 +12,9 @@ namespace Bwc.E2E.Hex;
 
 /// <summary>
 /// Drives the double-click hex editor with real keys: typing into an empty value, typing past the last
-/// byte, Backspace before the caret, and overwrite-mode paste. Each value is accepted and read back.
+/// byte, Backspace before the caret, and overwrite-mode paste. It also covers the delete of the last byte,
+/// Backspace on a half-typed byte, an odd digit paste, Insert with a modifier, and an insert-mode paste.
+/// Each value is accepted and read back.
 /// </summary>
 [TestClass]
 public sealed class HexEditingFixesTests
@@ -20,7 +23,16 @@ public sealed class HexEditingFixesTests
     private const string AppendName = "FixAppendBinary";
     private const string BackspaceName = "FixBackspaceBinary";
     private const string PasteName = "FixPasteBinary";
+    private const string DeleteName = "FixDeleteBinary";
+    private const string HalfByteName = "FixHalfByteBinary";
+    private const string OddPasteName = "FixOddPasteBinary";
+    private const string InsertKeyName = "FixInsertKeyBinary";
+    private const string InsertPasteName = "FixInsertPasteBinary";
     private const string PasteSource = "11 22 33 44";
+    private const string OddPasteSource = "ABC";
+    private const uint CfUnicodeText = 13;
+    private const uint GmemMoveable = 0x0002;
+    private static readonly TimeSpan OddPasteSettle = TimeSpan.FromSeconds(1);
 
     private static int _checkStart;
 
@@ -61,7 +73,42 @@ public sealed class HexEditingFixesTests
             new byte[] { 0x11, 0x22, 0x33, 0x44 },
             new byte[] { 0x11, 0x11, 0x22, 0x33, 0x44 },
             CopyAllThenPasteAtOffsetOne,
-            "Overwrite mode paste of 4 bytes at offset 1 overwrites in place, giving 5 bytes; insert gives 8."),
+            "Overwrite mode paste of 4 bytes at offset 1 overwrites in place, giving 5 bytes."),
+        new(
+            DeleteName,
+            "hexfix.delete",
+            new byte[] { 0x01, 0x02, 0x03 },
+            new byte[] { 0x01, 0x02, 0xAB },
+            DeleteLastThenTypeAtEnd,
+            "Ctrl+End then Delete removes the last byte, 0x03; AB then appends, it does not overwrite 0x02."),
+        new(
+            HalfByteName,
+            "hexfix.halfbyte",
+            new byte[] { 0x01, 0x02, 0x03 },
+            new byte[] { 0x01, 0x02, 0xBC },
+            BackspaceOnHalfTypedByte,
+            "Ctrl+End, A, Backspace drops the typed digit and restores 0x03; BC then fills that byte only."),
+        new(
+            OddPasteName,
+            "hexfix.oddpaste",
+            new byte[] { 0x01, 0x02, 0x03 },
+            new byte[] { 0x01, 0x02, 0x03 },
+            PasteOddDigitsIsRefused,
+            "Pasting the odd digit count ABC is refused, so the value stays 01 02 03."),
+        new(
+            InsertKeyName,
+            "hexfix.insertkey",
+            new byte[] { 0x01, 0x02, 0x03 },
+            new byte[] { 0xAB, 0x02, 0x03 },
+            InsertKeyWithModifiersKeepsOverwrite,
+            "Ctrl+Insert, Shift+Insert and Alt+Insert do not toggle the mode, so AB at offset 0 overwrites."),
+        new(
+            InsertPasteName,
+            "hexfix.insertpaste",
+            new byte[] { 0x11, 0x22, 0x33, 0x44 },
+            new byte[] { 0x11, 0x11, 0x22, 0x33, 0x44, 0x33, 0x44 },
+            InsertModeCopyAllThenPasteAtOffsetOne,
+            "Insert mode paste of 11 22 33 44 over the selected 0x22 at offset 1 inserts the block in one step."),
     };
 
     [ClassInitialize]
@@ -225,6 +272,59 @@ public sealed class HexEditingFixesTests
         return true;
     }
 
+    /// <summary>Deletes the last byte with Delete, then types AB. The append position must take the AB.</summary>
+    private static bool DeleteLastThenTypeAtEnd()
+    {
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.END);
+        Keyboard.Type(VirtualKeyShort.DELETE);
+        Keyboard.Type("AB");
+        return true;
+    }
+
+    /// <summary>Types the high digit of the last byte, presses Backspace, then types BC over the same byte.</summary>
+    private static bool BackspaceOnHalfTypedByte()
+    {
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.END);
+        Keyboard.Type("A");
+        Keyboard.Type(VirtualKeyShort.BACK);
+        Keyboard.Type("BC");
+        return true;
+    }
+
+    /// <summary>Puts the odd digit count ABC on the clipboard and pastes it. The paste must change nothing.</summary>
+    private static bool PasteOddDigitsIsRefused()
+    {
+        if (!SetClipboardText(OddPasteSource))
+        {
+            return false;
+        }
+
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_V);
+
+        // The paste reads the clipboard asynchronously, and a refused paste leaves no other change to wait for.
+        Thread.Sleep(OddPasteSettle);
+        return true;
+    }
+
+    /// <summary>Insert with Ctrl, Shift, or Alt must not toggle the mode, so AB at offset 0 overwrites.</summary>
+    private static bool InsertKeyWithModifiersKeepsOverwrite()
+    {
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.INSERT);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.SHIFT, VirtualKeyShort.INSERT);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.ALT, VirtualKeyShort.INSERT);
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        Keyboard.Type("AB");
+        return true;
+    }
+
+    /// <summary>Turns Insert mode on, then runs the copy and the paste at offset 1 of the 4 byte value.</summary>
+    private static bool InsertModeCopyAllThenPasteAtOffsetOne()
+    {
+        Keyboard.Type(VirtualKeyShort.INSERT);
+        return CopyAllThenPasteAtOffsetOne();
+    }
+
     private static void Seed(SandboxRegistry sandbox)
     {
         using var root = sandbox.CreateSubKey(string.Empty);
@@ -236,4 +336,70 @@ public sealed class HexEditingFixesTests
 
     private static string Hex(byte[] bytes) =>
         string.Join(" ", bytes.Select(value => value.ToString("X2", System.Globalization.CultureInfo.InvariantCulture)));
+
+    /// <summary>Writes Unicode text to the clipboard, which owns the memory after SetClipboardData succeeds.</summary>
+    private static bool SetClipboardText(string text)
+    {
+        byte[] bytes = System.Text.Encoding.Unicode.GetBytes(text + '\0');
+        IntPtr memory = GlobalAlloc(GmemMoveable, new UIntPtr((uint)bytes.Length));
+        if (memory == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        IntPtr pointer = GlobalLock(memory);
+        if (pointer == IntPtr.Zero)
+        {
+            _ = GlobalFree(memory);
+            return false;
+        }
+
+        Marshal.Copy(bytes, 0, pointer, bytes.Length);
+        _ = GlobalUnlock(memory);
+
+        if (!OpenClipboard(IntPtr.Zero))
+        {
+            _ = GlobalFree(memory);
+            return false;
+        }
+
+        try
+        {
+            if (EmptyClipboard() && SetClipboardData(CfUnicodeText, memory) != IntPtr.Zero)
+            {
+                return true;
+            }
+
+            _ = GlobalFree(memory);
+            return false;
+        }
+        finally
+        {
+            _ = CloseClipboard();
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool OpenClipboard(IntPtr newOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetClipboardData(uint format, IntPtr memory);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalLock(IntPtr memory);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalUnlock(IntPtr memory);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GlobalFree(IntPtr memory);
 }

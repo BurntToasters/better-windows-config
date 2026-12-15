@@ -102,7 +102,7 @@ internal sealed class KeyCommands
         }
 
         string createdDisplay = parent.DisplayOf(created);
-        await _context.RefreshTreeAsync(createdDisplay);
+        await _context.RefreshTreeAsync(createdDisplay, mutation: true);
         BeginTreeRenameSoon(createdDisplay);
     }
 
@@ -176,13 +176,13 @@ internal sealed class KeyCommands
         {
             // RegDeleteTree can remove some subkeys and then fail on the key. Rebuild the tree from the registry first,
             // with the failed key still selected, so no removed subkey stays on screen behind the error box.
-            await _context.RefreshTreeAsync(location.DisplayOf(path));
+            await _context.RefreshTreeAsync(location.DisplayOf(path), mutation: true);
             await _context.ShowRegistryErrorAsync(ex, RegistryAction.DeleteKey, RegeditContext.DefaultSubject(path));
             return;
         }
 
         string parentPath = path.Parent is null ? "Computer" : location.DisplayOf(path.Parent);
-        await _context.RefreshTreeAsync(parentPath);
+        await _context.RefreshTreeAsync(parentPath, mutation: true);
     }
 
     private async Task RenameKeyCoreAsync(KeyLocation location, string newName)
@@ -211,7 +211,7 @@ internal sealed class KeyCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(location.DisplayOf(target));
+        await _context.RefreshTreeAsync(location.DisplayOf(target), mutation: true);
     }
 
     /// <summary>
