@@ -38,3 +38,27 @@ candidate notes when one is done, then remove its line here.
   December 9 updates is withdrawn. Details:
   [0.4.0 audit](docs/audits/0.4.0.md#2026-12-14-classic-comparison).
 - The Local Security Policy icon at Start menu and taskbar sizes. The tool uses the shared `bwc.ico` until a dedicated icon is approved. Record the approved icon with the release candidate.
+
+## Added by the 0.4.1 audit
+
+Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "Not fixed in 0.4.1" list.
+
+- The black Hub window: if the first Hub start shows a title bar and a black body, record the time, the
+  foreground window, and whether a resize or a minimize and restore paints it.
+- An elevated run of `node scripts/elevated-runner/run.js` after the 0.4.1 runner changes. It also covers
+  the real service contract tests and the AppLocker and Group Policy interop cases.
+- The GUI remote registry tests with the RemoteRegistry service started (14 tests, see
+  `tests/Bwc.E2E/expected-skips.e2e.txt`).
+- One classic capture with the changed `tools/Bwc.Oracle.Capture`, on a desktop with another `mmc.exe` open.
+- Classic Registry Editor: a multi-line string and a hex continuation in a .reg file, short root names in
+  sections, and Find on "Straße". Classic Group Policy: the bytes of an edited list row and multiText order.
+- Registry permissions under a parent with a NULL DACL, and a delete that only the parent key allows.
+- The installer lock held by another process, a locked file at uninstall, and a move of each app between
+  two monitors with different DPI.
+- Services: the reboot recovery action without the shutdown privilege, a built-in account with no password,
+  a three-part path from the object picker, and Manual with delayed start.
+- Local Security Policy: AppLocker under PowerShell Constrained Language Mode and its 30 second limit, and
+  the form in which Windows returns firewall addresses.
+- `File.Replace` errors 1176 and 1177 in the policy file writer.
+- Decision: should a stable release need a GUI E2E result? Today `scripts/lib/release-policy.js` accepts a
+  quick gate without one.
