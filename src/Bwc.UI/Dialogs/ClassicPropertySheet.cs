@@ -61,7 +61,11 @@ public abstract class ClassicPropertySheet : ClassicDialog
             _dirtyPages.Remove(validatedIndex);
         }
 
-        _applyButton.IsEnabled = _dirtyPages.Count > 0;
+        // During an apply the apply owns the Apply button and refreshes it when it ends.
+        if (!_isApplying)
+        {
+            _applyButton.IsEnabled = _dirtyPages.Count > 0;
+        }
     }
 
     /// <summary>Commits one dirty page. Return false to keep the page dirty and leave the sheet open.</summary>
@@ -158,10 +162,13 @@ public abstract class ClassicPropertySheet : ClassicDialog
         _cancelButton.IsEnabled = false;
         _applyButton.IsEnabled = false;
         bool accepted = false;
+        int applyingPage = -1;
+        Exception? failure = null;
         try
         {
             foreach (int pageIndex in _dirtyPages.Order().ToArray())
             {
+                applyingPage = pageIndex;
                 if (!await OnApplyPageAsync(pageIndex))
                 {
                     return;
@@ -174,6 +181,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            failure = exception;
             Log.Warn($"A property sheet page apply failed ({exception.GetType().Name}).");
         }
         finally
@@ -186,10 +194,28 @@ public abstract class ClassicPropertySheet : ClassicDialog
             OnApplyCompleted();
         }
 
+        if (failure is not null)
+        {
+            // The sheet stays open. The page that failed is selected, so the message is about the page the user sees.
+            await ShowApplyFailureAsync(applyingPage, failure);
+            return;
+        }
+
         if (accepted)
         {
             Accept();
         }
+    }
+
+    private async Task ShowApplyFailureAsync(int pageIndex, Exception failure)
+    {
+        if (pageIndex >= 0)
+        {
+            ActivePageIndex = pageIndex;
+        }
+
+        ErrorDialog error = ErrorDialog.ForMessage(Title, failure.Message);
+        _ = await error.ShowAsync(DialogWindowHandle);
     }
 
     private int ValidatePageIndex(int pageIndex)

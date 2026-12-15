@@ -471,6 +471,17 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
         }
         else
         {
+            if (templateValue is SecurityTemplateForeverValue)
+            {
+                if (!AllowsIndefiniteDuration(setting.Family, setting.Id))
+                {
+                    return false;
+                }
+
+                value = new SecurityPolicyIndefiniteDurationValue();
+                return true;
+            }
+
             if (templateValue is not SecurityTemplateIntegerValue integerValue)
             {
                 return false;
@@ -923,7 +934,7 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
                 return false;
             }
 
-            templateValue = new SecurityTemplateIntegerValue(0);
+            templateValue = new SecurityTemplateForeverValue();
             return true;
         }
 

@@ -896,8 +896,18 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
         ? ProviderError("SecurityTemplateStore.Read", entryId, "TemplateUnavailable", "The local security template could not be read.")
         : new SecurityPolicyException(error.Family, error.Operation, entryId, error.NativeErrorCode, error.Message, error.InnerException);
 
-    private static SecurityPolicyException StoreError(string operation, string? entryId, Exception error) =>
-        error as SecurityPolicyException ?? ProviderError(operation, entryId, ErrorCode(error), "The local security template operation failed.", error);
+    private static SecurityPolicyException StoreError(string operation, string? entryId, Exception error) => error switch
+    {
+        SecurityPolicyException policyError => policyError,
+        GpoStoreException { Win32Error: not 0 } storeError => new SecurityPolicyException(
+            SecurityPolicyFamily.SecurityOptions,
+            operation,
+            entryId,
+            new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, storeError.Win32Error.ToString(CultureInfo.InvariantCulture)),
+            $"{operation} failed: {storeError.Message}",
+            storeError),
+        _ => ProviderError(operation, entryId, ErrorCode(error), "The local security template operation failed.", error),
+    };
 
     private static string ErrorCode(Exception error) => error switch
     {
@@ -910,6 +920,9 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
     {
         Win32Exception win32 => new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, win32.NativeErrorCode.ToString(CultureInfo.InvariantCulture)),
         UnauthorizedAccessException or SecurityException => new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, "5"),
+        GpoStoreException { Win32Error: not 0 } storeError => new SecurityPolicyNativeErrorCode(
+            SecurityPolicyNativeErrorKind.Win32,
+            storeError.Win32Error.ToString(CultureInfo.InvariantCulture)),
         _ => new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Provider, error.GetType().Name),
     };
 

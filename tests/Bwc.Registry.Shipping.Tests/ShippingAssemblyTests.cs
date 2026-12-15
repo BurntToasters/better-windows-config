@@ -50,4 +50,16 @@ public sealed class ShippingAssemblyTests
         Assert.IsFalse(shipping.RejectsSymbolicLinks, "Shipping writes follow symbolic links as regedit does.");
         Assert.IsTrue(shipping.AllowsLinkValues);
     }
+
+    [TestMethod]
+    public void ShippingAssemblyCarriesTheExactShipFlavor()
+    {
+        // Directory.Build.props stamps BwcFlavor into every assembly. A build with another flavor is not a ship build.
+        string? flavor = typeof(RegistryWriter).Assembly
+            .GetCustomAttributes<AssemblyMetadataAttribute>()
+            .SingleOrDefault(attribute => attribute.Key == "BwcFlavor")
+            ?.Value;
+
+        Assert.AreEqual("ship", flavor, "The shipping engine must be built with BwcFlavor set to ship.");
+    }
 }

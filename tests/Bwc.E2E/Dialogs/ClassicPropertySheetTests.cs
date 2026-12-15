@@ -154,6 +154,45 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("Dialogs")]
     [TestCategory("Accessibility")]
     [TestCategory("E2EOnly")]
+    public void ClassicPropertySheet_ApplyKeepsControlStateItSet()
+    {
+        int start = E2EResults.CheckCount;
+        using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet-apply-disables");
+        bool entered = host.Driver.SetText("PageOneEdit", "changed");
+        bool enabled = ControlTestSupport.WaitUntil(
+            () => host.FindElement("SheetApply")?.IsEnabled == true,
+            TimeSpan.FromSeconds(2));
+        bool invoked = host.Driver.Invoke("SheetApply");
+        bool applied = ControlTestSupport.WaitUntil(
+            () => host.FindElement("SheetApply")?.IsEnabled == false,
+            TimeSpan.FromSeconds(2));
+
+        // The apply disabled PageOneRadioB while the pages were held. That state must survive the release, and the
+        // radio button the apply did not touch must be enabled again.
+        bool radioBStaysDisabled = ControlTestSupport.WaitUntil(
+            () => host.FindElement("PageOneRadioB")?.IsEnabled == false,
+            TimeSpan.FromSeconds(2));
+        bool radioAEnabled = host.FindElement("PageOneRadioA")?.IsEnabled == true;
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-keeps-disabled",
+            entered && enabled && invoked && applied && radioBStaysDisabled && radioAEnabled,
+            $"page text entered={entered}, Apply enabled before={enabled}, Apply invoked={invoked}, " +
+                $"Apply cleared={applied}, PageOneRadioB still disabled={radioBStaysDisabled}, " +
+                $"PageOneRadioA enabled={radioAEnabled}.");
+
+        bool cancelled = host.Driver.Invoke("SheetCancel");
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-keeps-disabled.close",
+            cancelled && host.Driver.WaitForNoDialog(),
+            "Cancel invoked and closed the sheet.");
+
+        ClassicDialogHostTestSupport.Finish(start, "classic property sheet apply holds");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Accessibility")]
+    [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_RejectsDuplicateIdsAndFrameMnemonicCollisions()
     {
         int start = E2EResults.CheckCount;

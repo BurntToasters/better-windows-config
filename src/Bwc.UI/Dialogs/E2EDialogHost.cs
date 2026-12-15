@@ -101,6 +101,7 @@ internal static class E2EDialogHost
         "grid1" => new GridDialog(["Value"], []),
         "kinds" => new ControlKindsDialog(),
         "sheet" => new SheetDialog(CreateSheetDefinition()),
+        "sheet-apply-disables" => new SheetDialog(CreateSheetDefinition(), disablesOnApply: true),
         "sheet-duplicate-id" => new SheetDialog(CreateSheetDefinition(duplicatePageAutomationId: true)),
         "sheet-mnemonic-collision" => new SheetDialog(CreateSheetDefinition(frameMnemonicCollision: true)),
         _ => throw new ArgumentException("Unknown dialog host scenario '" + scenario + "'."),
@@ -575,10 +576,12 @@ internal static class E2EDialogHost
         private readonly List<int> _appliedPages = [];
         private int _cancelCount;
         private int _okCount;
+        private readonly bool _disablesOnApply;
 
-        internal SheetDialog(ClassicPropertySheetDefinition definition)
+        internal SheetDialog(ClassicPropertySheetDefinition definition, bool disablesOnApply = false)
             : base(definition)
         {
+            _disablesOnApply = disablesOnApply;
             RequireControl<TextBox>("PageOneEdit").TextChanged += (_, _) => SetPageDirty(0);
             RequireControl<TextBox>("PageTwoEdit").TextChanged += (_, _) => SetPageDirty(1);
             Closed += OnSheetClosed;
@@ -587,6 +590,12 @@ internal static class E2EDialogHost
         protected override bool OnApplyPage(int pageIndex)
         {
             _appliedPages.Add(pageIndex);
+            if (_disablesOnApply)
+            {
+                // The apply turns one radio button off, and the sheet must keep it off when the pages are released.
+                SetControlEnabled("PageOneRadioB", false);
+            }
+
             return true;
         }
 

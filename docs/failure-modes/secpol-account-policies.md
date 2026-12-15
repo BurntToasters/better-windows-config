@@ -171,19 +171,24 @@ save, UAC flow, `gpupdate`, or local policy refresh during this work.
   sub-minute observations, and reject edits that are not an exact number of the template's native
   unit.
 - A bounded duration constraint is treated as proof that indefinite is unsupported. For
-  `password.maximum-age` and `lockout.duration`, an explicit template zero is a valid indefinite
-  value even though the finite constraint has a maximum. The editor must keep the indefinite
-  choice available and allow switching between zero and finite values. Zero remains a finite
-  duration for every other account setting, including `password.minimum-age` and
-  `lockout.reset-counter-after`.
+  `password.maximum-age` and `lockout.duration`, the template value `-1` (the only valid "never")
+  is the indefinite value even though the finite constraint has a maximum. The editor must keep
+  the indefinite choice available and allow switching between `-1` and finite values. Zero
+  remains a finite duration for every other account setting, including `password.minimum-age`
+  and `lockout.reset-counter-after`.
+- A "never" value is written as `0`, which is not a valid security-template value for these keys,
+  or an existing `0` from 0.4.0 is rejected as malformed. On `password.maximum-age` and
+  `lockout.duration` only, read both `-1` and an existing `0` as indefinite so files written by
+  0.4.0 stay editable. A save that sets "never" writes `-1`, never `0`. The post-save readback
+  must show the indefinite value; a file that still holds `0` after a "never" save is a failed write.
 - A malformed template duration is converted without a guarded native-unit bound. Large days such
   as `uint.MaxValue` for `MaximumPasswordAge` must fail only that entry as unreadable, with its
-  typed decode error, while readable sibling entries remain intact. Never map a non-zero template
-  sentinel to indefinite.
+  typed decode error, while readable sibling entries remain intact. Never map any other template
+  value, such as `-2`, to indefinite.
 - An infinite age or administrator-held lockout is coerced to zero or a huge finite duration.
-  Use the explicit indefinite-duration value for maximum password age and zero lockout duration;
-  preserve configured override presence independently. Render the meaning using the entry ID
-  (`Forever` for password age, administrator unlock for lockout duration).
+  Write `-1` for an indefinite maximum password age or lockout duration, and never write `0` or a
+  huge finite duration. Preserve configured override presence independently. Render the meaning
+  using the entry ID (`Forever` for password age, administrator unlock for lockout duration).
 - Maximum password length is validated without the related relax-limits state. Accept values
   through 14 unless the local template has an explicit enabled relax-limits override; only then
   permit values through 128. If the override is absent, failed, or being removed, do not infer its

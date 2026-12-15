@@ -184,7 +184,8 @@ These are accepted race outcomes. The registry has no consistent snapshot across
 
 ## 10. Depth, huge trees, and cancellation
 
-There is no artificial depth limit. The walk uses an explicit stack, so a tree 512 keys deep
+The walk stops at `RegistryExportLimits.MaxSubtreeDepth` (512) levels below each root, as the export
+does. Section 19 explains why. The walk uses an explicit stack, so a tree 512 keys deep
 does not overflow the managed call stack. Each `RegistryPath.Append` copies the component list,
 so path construction is quadratic in depth. At the platform depth limit this is bounded and
 small compared with registry I/O.
@@ -345,3 +346,24 @@ oracle replay (`find-sequence.json`) must pass unchanged.
 | F3 with the selection equal to the last hit | Resumes after the hit (unchanged) |
 | F3 after a value hit when the user selected a different value in the same key | Starts from the selected value, not the hit |
 | Persisted last hit after restart | Compared with the selection the same way |
+
+## 19. Depth cap on the walk (R10)
+
+The export stops at `RegistryExportLimits.MaxSubtreeDepth` levels below its start key. The finder had
+no cap, so a link that points at its own ancestor made the walk descend without end. Intended
+behavior: each frame carries its depth below its search root, and a child whose depth would exceed
+512 is not pushed. The key at level 512 is still checked for a name and its values, and nothing below
+it is read. A key past the cap is reported the way the finder reports an unreadable key today: it is
+skipped silently, with no hit and no error, and the walk continues with its siblings.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| A link to an ancestor makes the walk descend forever | The walk stops at level 512 and returns the hits found above it |
+| The key at level 512 is treated as past the cap | It is checked for a name and its values, as the export reads it (unchanged) |
+| A key at level 513 is pushed and read | It is not pushed; no hit is reported for it, and no error is raised |
+| The cap is counted from the registry root, not from the search root | Counted from each configured root, so a deep custom root keeps its full depth |
+| The continuation after a cursor counts depth from the wrong level | Frames rebuilt by the continuation carry the depth of their own path below the root |
+
+Test: `FinderStopsAtTheDepthCapOnALinkLoop`, which builds a link to an ancestor with
+`RegistryLinkFixture.CreateLink`. The finder takes the cap as an internal parameter, so the test uses a cap of 4 and
+checks that the hit count stops there.

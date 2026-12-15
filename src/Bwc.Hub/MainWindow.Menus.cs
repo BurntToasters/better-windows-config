@@ -26,14 +26,15 @@ public sealed partial class MainWindow
         MenuBarItem file = TopLevel("MenuFile", "MenuCommand_File");
         file.Items.Add(FlyoutItem(HubStrings.Get("MenuFileLaunch"), "MenuItem_Launch", "Enter", LaunchSelected));
         file.Items.Add(Separator());
-        file.Items.Add(FlyoutItem(HubStrings.Get("MenuFileExit"), "MenuItem_Exit", "Alt+F4", Close));
+        file.Items.Add(FlyoutItem(HubStrings.Get("MenuFileExit"), "MenuItem_Exit", "Alt+F4", RequestClose));
 
         MenuBarItem tools = TopLevel("MenuTools", "MenuCommand_Tools");
+        var toolKeys = new HashSet<char>();
         foreach (ToolCatalog.Tool tool in HubTools.All)
         {
             ToolCatalog.Tool captured = tool;
             tools.Items.Add(FlyoutItem(
-                WithMnemonic(tool.DisplayName),
+                WithMnemonic(tool.DisplayName, toolKeys),
                 "MenuItem_Tool_" + tool.Id,
                 null,
                 () => Launch(captured)));
@@ -218,23 +219,46 @@ public sealed partial class MainWindow
         return null;
     }
 
-    /// <summary>Puts an ampersand before the first letter when a name has none, so every tool has a mnemonic.</summary>
-    private static string WithMnemonic(string label)
+    /// <summary>
+    /// Puts an ampersand before a letter of a name that has none, so every tool has a mnemonic. The letter is the
+    /// first word initial no earlier tool uses, then any letter no earlier tool uses. The chosen key is recorded.
+    /// </summary>
+    private static string WithMnemonic(string label, HashSet<char> usedKeys)
     {
         if (label.Contains('&', StringComparison.Ordinal))
         {
             return label;
         }
 
+        int index = FreeMnemonicIndex(label, usedKeys, wordInitialsOnly: true);
+        if (index < 0)
+        {
+            index = FreeMnemonicIndex(label, usedKeys, wordInitialsOnly: false);
+        }
+
+        if (index < 0)
+        {
+            return label;
+        }
+
+        _ = usedKeys.Add(char.ToUpperInvariant(label[index]));
+        return label.Insert(index, "&");
+    }
+
+    private static int FreeMnemonicIndex(string label, HashSet<char> usedKeys, bool wordInitialsOnly)
+    {
         for (int i = 0; i < label.Length; i++)
         {
-            if (char.IsLetterOrDigit(label[i]))
+            bool wordInitial = i == 0 || label[i - 1] == ' ';
+            if ((wordInitial || !wordInitialsOnly) &&
+                char.IsLetterOrDigit(label[i]) &&
+                !usedKeys.Contains(char.ToUpperInvariant(label[i])))
             {
-                return label.Insert(i, "&");
+                return i;
             }
         }
 
-        return label;
+        return -1;
     }
 
     /// <summary>Splits "E&amp;xit" into "Exit" and the access key "x". A doubled ampersand is a literal.</summary>

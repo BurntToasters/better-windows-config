@@ -413,7 +413,9 @@ public static class PolicyStateWriter
             plan.RemoveDeleteValues(key);
         }
 
-        var names = new HashSet<string>(desired.Select(d => d.Name), StringComparer.OrdinalIgnoreCase);
+        // Ordinal, so a removed name that differs only in case from a new name is removed. The removals run before the writes,
+        // so the old spelling is gone before the new one is written.
+        var names = new HashSet<string>(desired.Select(d => d.Name), StringComparer.Ordinal);
         foreach (var removed in value?.Removed ?? [])
         {
             var name = removed.Name ?? removed.Data;
@@ -423,9 +425,10 @@ public static class PolicyStateWriter
             }
         }
 
+        // In place: an edited row keeps its position, and the other rows keep their order (failure-modes policy-state.md 7.1).
         foreach (var (name, data) in desired)
         {
-            plan.Set(new Slot(key, name), type, data);
+            plan.Set(new Slot(key, name), type, data, inPlace: true);
         }
     }
 

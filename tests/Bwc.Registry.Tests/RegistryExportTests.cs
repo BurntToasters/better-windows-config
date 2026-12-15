@@ -136,6 +136,42 @@ public sealed class RegistryExportTests
     }
 
     [TestMethod]
+    public void TextExportSkipsAKeyWithANulNameAndExportsItsSiblings()
+    {
+        var source = new FakeExportSource { LastWriteTimeUtc = LastWrite };
+        RegistryPath root = RegPath(@"HKCU\Software\Bwc\Nul");
+        source.Add(root);
+        source.Add(root.Append("Before"));
+        source.AddSubKeyName(root, "Bad\0Name");
+        source.Add(root.Append("After"));
+        var writer = new StringWriter();
+        var progress = new RecordingProgress();
+
+        RegistryTextExporter.Export(source, root, writer, CancellationToken.None, progress);
+
+        string text = writer.ToString();
+        Assert.AreEqual(3, text.Split("Key Name:").Length - 1, "The root, Before and After are exported.");
+        Assert.IsTrue(text.Contains("\\Nul\\After\r\n", StringComparison.Ordinal));
+        ExportProgress completed = progress.Events.Single(item => item.Phase == ExportPhase.Completed);
+        Assert.AreEqual(1, completed.KeysSkipped, "The key whose name has a NUL is skipped, and only that key.");
+    }
+
+    [TestMethod]
+    public void TextExportShowsAnUnknownLastWriteTimeWithoutFailing()
+    {
+        var source = new FakeExportSource { LastWriteTimeUtc = DateTime.MinValue };
+        RegistryPath root = RegPath(@"HKCU\Software\Bwc\Unknown");
+        source.Add(root);
+        var writer = new StringWriter();
+
+        RegistryTextExporter.Export(source, root, writer, CancellationToken.None);
+
+        Assert.IsTrue(
+            writer.ToString().Contains("Last Write Time:   (unknown)\r\n", StringComparison.Ordinal),
+            "A last write time outside the DateTime range is shown as a label.");
+    }
+
+    [TestMethod]
     public void WholeRegistryExportCoversEveryClassicRootInOrder()
     {
         FakeExportSource source = new();
@@ -433,6 +469,9 @@ public sealed class RegistryExportTests
                 parent.SubKeys.Add(path.Components[^1]);
             }
         }
+
+        /// <summary>Lists a subkey name that has no key of its own, as a name with a NUL is listed.</summary>
+        public void AddSubKeyName(RegistryPath parent, string name) => _keys[parent].SubKeys.Add(name);
 
         public RegistryKeyInfo GetKeyInfo(RegistryPath path, CancellationToken cancellationToken = default)
         {

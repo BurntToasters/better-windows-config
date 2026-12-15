@@ -277,6 +277,29 @@ public class ClassicDialog : ModalDialogWindow
     }
 
     /// <summary>
+    /// Enables or disables one control by its automation id. While a property sheet applies, the request is kept and
+    /// applied when the pages are released, so the release does not undo it.
+    /// </summary>
+    protected void SetControlEnabled(string automationId, bool enabled)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(automationId);
+        if (_surface.TrySetEnabled(automationId, enabled))
+        {
+            return;
+        }
+
+        foreach (ClassicDialogPage page in _pages)
+        {
+            if (page.Surface.TrySetEnabled(automationId, enabled))
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException($"The dialog has no '{automationId}' control.");
+    }
+
+    /// <summary>
     /// Creates a control from a definition and registers it for tab order, mnemonics, and automation.
     /// In template mode the control is placed by the constructor. In flow mode the caller places it.
     /// </summary>
@@ -531,6 +554,12 @@ public class ClassicDialog : ModalDialogWindow
             return;
         }
 
+        // A repeat of Enter or Escape, or a key that was already down when the dialog opened, never acts. A new press does.
+        if (e.KeyStatus.WasKeyDown && (e.Key == VirtualKey.Enter || e.Key == VirtualKey.Escape))
+        {
+            return;
+        }
+
         // A control that handled the key owns it, except Enter on a focused button: a button marks Enter handled
         // without raising Click, so the dialog still answers it (the case below).
         if (e.Handled && e.Key != VirtualKey.Enter)
@@ -570,11 +599,18 @@ public class ClassicDialog : ModalDialogWindow
                 return;
         }
 
-        if (IsAltDown() && TryMnemonic(e.Key))
+        // AltGr is reported as Ctrl and Alt together, and a character typed with it is not an access key.
+        if (IsAltDown() && !IsControlDown() && TryMnemonic(e.Key))
         {
             e.Handled = true;
         }
     }
+
+    /// <summary>
+    /// A caption close (the title-bar box, Alt+F4, or the system menu) follows Escape. A Yes/No box with no Cancel refuses
+    /// it, as the Win32 message box does. Any other dialog closes as before.
+    /// </summary>
+    protected override bool IsCloseAllowed() => !EscapeIsRefused();
 
     private void OnRootKeyUp(object sender, KeyRoutedEventArgs e)
     {
@@ -883,11 +919,22 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         char letter = (char)('A' + ((int)key - (int)VirtualKey.A));
-        ClassicHostedControl? hosted;
-        if (ActivePageSurface?.TryGetMnemonic(letter, out hosted) != true &&
-            !_surface.TryGetMnemonic(letter, out hosted))
+        ClassicHostedControl? hosted = null;
+        ClassicDialogSurface? scope = ActivePageSurface;
+        if (scope is null || !scope.TryGetMnemonic(letter, out hosted))
         {
-            return false;
+            scope = _surface;
+            if (!scope.TryGetMnemonic(letter, out hosted))
+            {
+                return false;
+            }
+        }
+
+        // A collapsed or disabled control takes no access key. The key is consumed with no action, as for a disabled
+        // button, so it does not fall through to the owner's menu.
+        if (!scope.TakesPart(hosted!))
+        {
+            return true;
         }
 
         ActivateMnemonic(hosted!);
@@ -960,13 +1007,17 @@ public class ClassicDialog : ModalDialogWindow
 
     private void InvokeEscapeButton()
     {
-        ClassicHostedControl? cancel = ActivePageSurface?.Controls.FirstOrDefault(hosted =>
-            hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == 2)
-            ?? _surface.Controls.FirstOrDefault(hosted =>
-            hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == 2);
+        ClassicHostedControl? cancel = FindButton(2);
         if (cancel is not null)
         {
             OnCommand(cancel.Definition.Id, cancel.Definition.AutomationId);
+            return;
+        }
+
+        // A Yes/No or Abort/Retry/Ignore box has no cancel, and Escape does nothing there, as in the Win32 message box.
+        // It must not fall through to the default button, which is Yes.
+        if (EscapeIsRefused())
+        {
             return;
         }
 
@@ -987,6 +1038,26 @@ public class ClassicDialog : ModalDialogWindow
             Cancel();
         }
     }
+
+    /// <summary>The button with this Win32 id: the active page first, then the frame. Null when there is none.</summary>
+    private ClassicHostedControl? FindButton(int id) =>
+        ActivePageSurface?.Controls.FirstOrDefault(hosted => IsButtonWithId(hosted, id))
+        ?? _surface.Controls.FirstOrDefault(hosted => IsButtonWithId(hosted, id));
+
+    /// <summary>
+    /// True when Escape does nothing: the dialog has no cancel button, and it has a Yes, No, Abort, Retry, or Ignore button.
+    /// The caption close box refuses to close in the same case.
+    /// </summary>
+    private bool EscapeIsRefused() =>
+        FindButton(2) is null &&
+        (ActivePageSurface?.Controls.Any(IsDecisionButton) == true || _surface.Controls.Any(IsDecisionButton));
+
+    private static bool IsButtonWithId(ClassicHostedControl hosted, int id) =>
+        hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == id;
+
+    /// <summary>Abort (3), Retry (4), Ignore (5), Yes (6), and No (7): the answers a box without Cancel leaves open.</summary>
+    private static bool IsDecisionButton(ClassicHostedControl hosted) =>
+        hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id is >= 3 and <= 7;
 
     private bool FocusedIsMultilineEdit() =>
         FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox { AcceptsReturn: true };

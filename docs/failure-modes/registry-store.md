@@ -91,9 +91,10 @@ exists" message. The existing target value is not read, written, or deleted. Tes
 
 Registry value names compare case-insensitively. Renaming to the identical spelling returns
 without a native call. A case-only rename (`Old` to `OLD`) names the same value, so it is not an
-"already exists" case. It is done as delete then recreate: the old value is read, the old name is
-deleted, and the value is written under the new spelling. If the write fails, the store writes the
-old name back with the saved type and data, and rethrows the write error. Writing first would keep
+"already exists" case. It is done as delete then recreate: the old value is read, the write policy
+checks the new spelling (section 20), the old name is deleted, and the value is written under the new
+spelling. If the write fails, the store writes the old name back with the saved type and data, and
+rethrows the write error. Writing first would keep
 the stored casing, so the spelling would not change. Test: `RenameValuePreservesRawDataAndHandlesTheDefaultName`
 (case-only step).
 
@@ -235,3 +236,15 @@ every save. `EncodeMultiString(values, original)` keeps the odd trailing byte of
 after the encoded strings, so a value round-trips byte for byte when its strings are unchanged. The
 editor caller in `ValueCommands` must pass the original bytes to keep the byte on save. Test:
 `OddLengthMultiStringKeepsItsTrailingByteOnSave`.
+
+## 20. Case-only rename refused by policy before the delete
+
+Before this change a case-only rename deleted the old spelling first and then wrote the new one. A
+write that the policy refuses fails after the delete. The restore of the old spelling is refused by
+the same policy, so the value is lost. Example: a `REG_LINK` value under `SandboxWritePolicy`, which
+does not allow link values. Intended behavior: `RenameCaseOnly` runs the refusal checks the write
+would run for the new name and type (path authorization and the link-type refusal) before the
+delete. A refused rename throws the policy's `RegistryOperationException` with error 5 and the old
+value is still there with its data. A native failure after the delete still restores the old spelling
+as section 8 describes. Test: `CaseOnlyRenameRefusedByPolicyKeepsTheValue`, which seeds the link value
+with `RegistryLinkFixture.WriteValue`, because the writer refuses to write it.

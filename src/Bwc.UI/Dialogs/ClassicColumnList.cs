@@ -12,7 +12,7 @@ namespace Bwc.UI.Dialogs;
 /// The classic column list of the resource viewers: a header row of column titles over a single-select list. Each row
 /// is one line of cells with equal column widths. Double-click and Enter raise <see cref="RowActivated"/>.
 /// </summary>
-public sealed class ClassicColumnList : Grid
+public sealed class ClassicColumnList : Grid, IClassicFocusHost
 {
     private readonly ListView _list;
     private readonly Grid _header;
@@ -49,6 +49,9 @@ public sealed class ClassicColumnList : Grid
 
     /// <summary>The list control, for tests that select rows through UI Automation.</summary>
     public ListView List => _list;
+
+    /// <summary>The list takes keyboard focus for the column list, so Tab and the access keys of the dialog reach it.</summary>
+    FrameworkElement IClassicFocusHost.FocusTarget => _list;
 
     /// <summary>
     /// Sets the UI Automation id on the list. A Grid has no automation peer, so an id on this control never reaches

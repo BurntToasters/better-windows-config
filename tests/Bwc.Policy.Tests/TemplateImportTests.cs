@@ -80,6 +80,25 @@ public sealed class TemplateImportTests
     }
 
     [TestMethod]
+    public void Import_AStaleNearerCultureAdmlThatTheLoaderPicksIsRefused()
+    {
+        using var box = new TemplateStoreSandbox();
+        var source = box.AddTemplate(box.Folder("src"), "Imp", "T.Imp");
+        box.Writer().EnsureStore();
+        var stale = Path.Combine(box.StoreFolder, "de", "Imp.adml");
+        Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+        File.WriteAllText(stale, TemplateStoreSandbox.AdmlText("""<string id="P1">Old text</string>"""));
+        var staleBytes = File.ReadAllBytes(stale);
+
+        var result = box.Importer().Import(source, "de-DE");
+
+        AssertRefused(result, TemplateImportProblemCode.VerifyFailed);
+        CollectionAssert.AreEqual(staleBytes, File.ReadAllBytes(stale));
+        Assert.IsFalse(File.Exists(Path.Combine(box.StoreFolder, "en-US", "Imp.adml")), "The copy was not rolled back.");
+        Assert.IsFalse(File.Exists(Path.Combine(box.StoreFolder, "Imp.admx")), "The copy was not rolled back.");
+    }
+
+    [TestMethod]
     public void Check_PredictsTheAdmlOfTheLanguageChain_NotOnlyTheExactCulture()
     {
         using var box = new TemplateStoreSandbox();
@@ -299,10 +318,16 @@ public sealed class TemplateImportTests
         // The store's parent is missing: an existing parent made by this user is refused up front as an untrusted owner.
         var store = Path.Combine(box.Root, "outer", "store");
         var importer = new TemplateImport(new TemplateSources(box.SystemFolder, store, ProtectedAcl.Ship()));
+        var elevated = TemplateStoreSandbox.IsElevated();
         var result = importer.Import(source);
         if (result.Imported)
         {
-            Assert.Inconclusive("The test process can own a folder as Administrators (it is elevated).");
+            if (elevated)
+            {
+                Assert.Inconclusive("The test process is elevated, so the refusal path cannot be reached.");
+            }
+
+            Assert.Fail("A process that is not elevated imported into a store with the ship rules instead of refusing.");
         }
 
         var problem = result.Problems.Single();

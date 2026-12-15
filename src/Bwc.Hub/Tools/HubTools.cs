@@ -53,7 +53,12 @@ internal static class HubTools
             {
                 StorageFile iconFile = await StorageFile.GetFileFromPathAsync(iconPath);
                 using var stream = await iconFile.OpenReadAsync();
-                var iconBitmap = new BitmapImage { DecodePixelWidth = size, DecodePixelHeight = size };
+                var iconBitmap = new BitmapImage
+                {
+                    DecodePixelWidth = size,
+                    DecodePixelHeight = size,
+                    DecodePixelType = DecodePixelType.Logical,
+                };
                 await iconBitmap.SetSourceAsync(stream);
                 return iconBitmap;
             }
@@ -63,7 +68,12 @@ internal static class HubTools
                 ThumbnailMode.SingleItem,
                 (uint)size,
                 ThumbnailOptions.ResizeThumbnail);
-            var bitmap = new BitmapImage { DecodePixelWidth = size, DecodePixelHeight = size };
+            var bitmap = new BitmapImage
+            {
+                DecodePixelWidth = size,
+                DecodePixelHeight = size,
+                DecodePixelType = DecodePixelType.Logical,
+            };
             await bitmap.SetSourceAsync(thumbnail);
             return bitmap;
         }

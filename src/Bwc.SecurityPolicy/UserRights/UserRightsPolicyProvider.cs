@@ -376,7 +376,8 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             SecurityPolicySetValueChange set when RightsById.TryGetValue(set.EntryId, out RightSetting? setting) &&
                 set.Value is SecurityPolicyPrincipalListValue list => new SecurityTemplateSetValueChange(
                     setting.TemplateKey,
-                    new SecurityTemplatePrincipalListValue(list.Principals.Select(principal => SecurityTemplatePrincipal.Sid(principal.Sid)))),
+                    new SecurityTemplatePrincipalListValue(list.Principals.Select(principal =>
+                        SecurityTemplatePrincipal.Sid(new SecurityIdentifier(principal.Sid).Value)))),
             SecurityPolicyRemoveValueChange remove when RightsById.TryGetValue(remove.EntryId, out RightSetting? setting) =>
                 new SecurityTemplateRemoveValueChange(setting.TemplateKey),
             _ => throw new InvalidOperationException("Validated User Rights change could not be mapped to the security-template catalog."),

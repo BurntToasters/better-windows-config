@@ -152,18 +152,18 @@ public sealed class SecpolApplyReadbackTests
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && ControlTestSupport.WaitUntil(
-                    () => HasTemplateInteger(store, "MaximumPasswordAge", 0),
+                    () => HasTemplateForever(store, "MaximumPasswordAge"),
                     TimeSpan.FromSeconds(10));
             bool maximumZero = maximumZeroWritten
                 && ControlTestSupport.WaitUntil(
                     () => run.DialogValue("SecpolPropertyConfiguredValue") == "Forever",
                     TimeSpan.FromSeconds(5))
                 && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
-            bool maximumZeroPersisted = maximumZero && HasTemplateInteger(store, "MaximumPasswordAge", 0);
+            bool maximumZeroPersisted = maximumZero && HasTemplateForever(store, "MaximumPasswordAge");
             E2EResults.Record(
                 "secpol.account.zero-duration.maximum-age-toggle",
                 maximumInitial && maximumFinitePersisted && maximumZeroPersisted,
-                $"Initial indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; zero applied={maximumZero}, persisted={maximumZeroPersisted}.");
+                $"Initial indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; never applied={maximumZero}, persisted as -1={maximumZeroPersisted}.");
             bool maximumClosed = maximumZero
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesCancel", TimeSpan.FromSeconds(3))
                 && run.ClickDialogButton("SecpolPropertiesCancel")
@@ -219,26 +219,26 @@ public sealed class SecpolApplyReadbackTests
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && ControlTestSupport.WaitUntil(
-                    () => HasTemplateInteger(store, "LockoutDuration", 0),
+                    () => HasTemplateForever(store, "LockoutDuration"),
                     TimeSpan.FromSeconds(10));
             bool lockoutZero = lockoutZeroWritten
                 && ControlTestSupport.WaitUntil(
                     () => run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite,
                     TimeSpan.FromSeconds(5))
                 && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
-            bool lockoutZeroPersisted = lockoutZero && HasTemplateInteger(store, "LockoutDuration", 0);
+            bool lockoutZeroPersisted = lockoutZero && HasTemplateForever(store, "LockoutDuration");
             E2EResults.Record(
                 "secpol.account.zero-duration.lockout-toggle",
                 lockoutInitial && lockoutFinitePersisted && lockoutZeroPersisted,
-                $"Initial indefinite='{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; zero persisted={lockoutZeroPersisted}.");
+                $"Initial indefinite='{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; never persisted as -1={lockoutZeroPersisted}.");
             _ = run.ClickDialogButton("SecpolPropertiesCancel");
             _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
         }
 
         string templateText = ReadTemplateText(templatePath);
-        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "0")
+        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "-1")
             && HasExactInfAssignment(templateText, "MinimumPasswordAge", "998")
-            && HasExactInfAssignment(templateText, "LockoutDuration", "0")
+            && HasExactInfAssignment(templateText, "LockoutDuration", "-1")
             && HasExactInfAssignment(templateText, "MinimumPasswordLength", "8")
             && HasExactInfAssignment(templateText, "PasswordHistorySize", "12")
             && HasExactInfAssignment(templateText, "LockoutBadCount", "5")
@@ -246,8 +246,123 @@ public sealed class SecpolApplyReadbackTests
         E2EResults.Record(
             "secpol.account.zero-duration.persisted-native-units",
             unchangedSiblings,
-            "MaximumPasswordAge is exact days, MinimumPasswordAge remains finite days, LockoutDuration is exact minutes, and sibling settings are intact.");
+            "MaximumPasswordAge and LockoutDuration are -1 for never, MinimumPasswordAge remains finite days, and sibling settings are intact.");
         AssertNoFailuresSince(checkStart, "Account duration zero/finite transitions were incorrect.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAccount_ForeverSentinelReadsIndefiniteAndToggles()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-account-forever-sentinel");
+        string gpoRoot = Path.Combine(dataRoot, "sandbox-gpo");
+        string templatePath = GpoFileNames.SecurityTemplatePath(gpoRoot);
+        var sandbox = new SandboxGpoStorePolicy(gpoRoot, dataRoot, Path.Combine(dataRoot, "sandbox-backups"));
+        SeedForeverSentinelAccountTemplate(sandbox, templatePath);
+        var store = new SecurityTemplateStore(sandbox);
+        const string lockoutIndefinite = "Until an administrator unlocks the account";
+        const long oneDaySeconds = 24 * 60 * 60;
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
+        {
+            bool passwordPage = run.OpenPasswordPolicy()
+                && run.WaitForRowsContaining("Maximum password age", TimeSpan.FromSeconds(8));
+            bool maximumInitial = passwordPage
+                && HasTemplateForever(store, "MaximumPasswordAge")
+                && run.ListCellValue("Maximum password age", 1) == "Forever"
+                && run.SelectPolicyRow("Maximum password age")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "Forever"
+                && run.DialogToggleValue("SecpolPropertyForever")
+                && run.DialogControlEnabled("SecpolPropertyForever")
+                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+            bool maximumFinite = maximumInitial
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
+                && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", (999 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(999 * oneDaySeconds);
+            bool maximumFinitePersisted = maximumFinite && HasTemplateInteger(store, "MaximumPasswordAge", 999);
+            bool maximumNeverWritten = maximumFinite
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && ControlTestSupport.WaitUntil(
+                    () => HasTemplateForever(store, "MaximumPasswordAge"),
+                    TimeSpan.FromSeconds(10));
+            bool maximumNever = maximumNeverWritten
+                && ControlTestSupport.WaitUntil(
+                    () => run.DialogValue("SecpolPropertyConfiguredValue") == "Forever",
+                    TimeSpan.FromSeconds(5))
+                && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            E2EResults.Record(
+                "secpol.account.forever-sentinel.maximum-age-toggle",
+                maximumInitial && maximumFinitePersisted && maximumNever,
+                $"Seeded -1 read indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; never applied={maximumNever}, persisted as -1={HasTemplateForever(store, "MaximumPasswordAge")}.");
+            bool maximumClosed = maximumNever
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesCancel", TimeSpan.FromSeconds(3))
+                && run.ClickDialogButton("SecpolPropertiesCancel")
+                && run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
+
+            bool lockoutPage = maximumClosed
+                && run.OpenLockoutPolicy()
+                && run.WaitForRowsContaining("Account lockout duration", TimeSpan.FromSeconds(8));
+            bool lockoutInitial = lockoutPage
+                && HasTemplateForever(store, "LockoutDuration")
+                && run.ListCellValue("Account lockout duration", 1) == lockoutIndefinite
+                && run.SelectPolicyRow("Account lockout duration")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite
+                && run.DialogToggleValue("SecpolPropertyForever")
+                && run.DialogControlEnabled("SecpolPropertyForever")
+                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+            bool lockoutFinite = lockoutInitial
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
+                && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "1800")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(30 * 60);
+            bool lockoutFinitePersisted = lockoutFinite && HasTemplateInteger(store, "LockoutDuration", 30);
+            bool lockoutNeverWritten = lockoutFinite
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && ControlTestSupport.WaitUntil(
+                    () => HasTemplateForever(store, "LockoutDuration"),
+                    TimeSpan.FromSeconds(10));
+            bool lockoutNever = lockoutNeverWritten
+                && ControlTestSupport.WaitUntil(
+                    () => run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite,
+                    TimeSpan.FromSeconds(5))
+                && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            E2EResults.Record(
+                "secpol.account.forever-sentinel.lockout-toggle",
+                lockoutInitial && lockoutFinitePersisted && lockoutNever,
+                $"Seeded -1 read as '{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; never applied={lockoutNever}, persisted as -1={HasTemplateForever(store, "LockoutDuration")}.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+            _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
+        }
+
+        string templateText = ReadTemplateText(templatePath);
+        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "-1")
+            && HasExactInfAssignment(templateText, "LockoutDuration", "-1")
+            && HasExactInfAssignment(templateText, "MinimumPasswordAge", "0")
+            && HasExactInfAssignment(templateText, "MinimumPasswordLength", "8")
+            && HasExactInfAssignment(templateText, "PasswordHistorySize", "12")
+            && HasExactInfAssignment(templateText, "LockoutBadCount", "5")
+            && HasExactInfAssignment(templateText, "ResetLockoutCount", "10");
+        E2EResults.Record(
+            "secpol.account.forever-sentinel.persisted-native-units",
+            unchangedSiblings,
+            "MaximumPasswordAge and LockoutDuration end as -1 for never, and sibling settings are intact.");
+        AssertNoFailuresSince(checkStart, "Account forever-sentinel transitions were incorrect.");
     }
 
     [TestMethod]
@@ -1049,6 +1164,31 @@ public sealed class SecpolApplyReadbackTests
         WriteTemplate(sandbox, templatePath, text);
     }
 
+    private static void SeedForeverSentinelAccountTemplate(SandboxGpoStorePolicy sandbox, string templatePath)
+    {
+        string text = string.Join("\r\n",
+            "[Unicode]",
+            "Unicode=yes",
+            string.Empty,
+            "[Version]",
+            "signature=\"$CHICAGO$\"",
+            "Revision=1",
+            string.Empty,
+            "[System Access]",
+            "MinimumPasswordAge=0",
+            "MaximumPasswordAge=-1",
+            "MinimumPasswordLength=8",
+            "PasswordComplexity=1",
+            "PasswordHistorySize=12",
+            "LockoutBadCount=5",
+            "ResetLockoutCount=10",
+            "LockoutDuration=-1",
+            "AllowAdministratorLockout=0",
+            "ClearTextPassword=0",
+            string.Empty);
+        WriteTemplate(sandbox, templatePath, text);
+    }
+
     private static void SeedMalformedMaximumAgeTemplate(SandboxGpoStorePolicy sandbox, string templatePath)
     {
         string text = string.Join("\r\n",
@@ -1076,6 +1216,13 @@ public sealed class SecpolApplyReadbackTests
         SecurityTemplateEntry entry = store.Read().Get(SecurityTemplateSettingKey.SystemAccess(key));
         return entry.ReadStatus == SecurityTemplateReadStatus.Read && entry.OverridePresent &&
             entry.Value is SecurityTemplateIntegerValue integer && integer.Value == value;
+    }
+
+    private static bool HasTemplateForever(SecurityTemplateStore store, string key)
+    {
+        SecurityTemplateEntry entry = store.Read().Get(SecurityTemplateSettingKey.SystemAccess(key));
+        return entry.ReadStatus == SecurityTemplateReadStatus.Read && entry.OverridePresent &&
+            entry.Value is SecurityTemplateForeverValue;
     }
 
     private static string FormatDuration(long seconds) =>

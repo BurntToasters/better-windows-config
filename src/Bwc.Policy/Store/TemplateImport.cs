@@ -439,7 +439,9 @@ public sealed class TemplateImport
         var file = loaded.Set.FindFile(templateNamespace);
         var failure = loaded.Set.Failures.FirstOrDefault(f =>
             TemplateStoreChecks.IsSame(f.FilePath, admxPath) || TemplateStoreChecks.IsSame(f.FilePath, admlPath));
-        if (file is not null && failure is null && TemplateStoreChecks.IsSame(file.AdmxPath, admxPath))
+        // The loader picks the first ADML of the language chain, so a stale nearer-culture ADML can be the one it loads (C23).
+        if (file is not null && failure is null && TemplateStoreChecks.IsSame(file.AdmxPath, admxPath)
+            && TemplateStoreChecks.IsSame(file.AdmlPath, admlPath))
         {
             return null;
         }

@@ -28,3 +28,11 @@ leave their JSON reports and run evidence under `artifacts/e2e/`.
 | Apply is enabled while clean, stays enabled after apply, or skips a dirty page | Apply starts disabled, is enabled by dirty pages, invokes the apply hook for each dirty page, and returns to disabled after a successful apply |
 | OK, Cancel or Apply bypasses the property sheet's frame hooks or returns the wrong result | Frame commands use their Win32 ids, invoke the corresponding hooks once, and close only when the hook allows it |
 | Sheet keyboard handling changes existing standalone behavior | Standalone dialogs keep their current Enter, Escape, Tab, mnemonic and focus behavior, including Find dialogs |
+
+## 3. Apply holds and dirty state (X2, X8)
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| A control the apply disables or enables is put back to its state from before the apply, which undoes the apply | While the pages are held, `SetControlEnabled` records the apply's request and applies it on release. A state that changed while the controls were held (a control enabled since the hold) is kept. E2E: `sheet-apply-disables` keeps the radio disabled by the apply and restores the other radio |
+| `SetPageDirty` enables Apply while a page apply runs, so the user can start a second apply | `SetPageDirty` leaves Apply alone while `_isApplying` is set. The apply refreshes Apply from the dirty pages when it ends |
+| A page apply that throws is only logged, so the user sees no failure and the page stays dirty with no message | The sheet selects the failing page, shows an `ErrorDialog` with the exception message, and stays open. Its pages are enabled again before the message is shown |

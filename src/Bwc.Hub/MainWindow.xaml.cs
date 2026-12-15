@@ -8,6 +8,7 @@ using Bwc.Hub.Updates;
 using Bwc.UI;
 using Bwc.UI.Menu;
 using Bwc.UI.Theme;
+using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -478,9 +479,15 @@ public sealed partial class MainWindow : Window
         return dpi == 0 ? 1.0 : dpi / 96.0;
     }
 
+    private const uint WmClose = 0x0010;
+
 #pragma warning disable SYSLIB1054 // A single user32 call does not justify LibraryImport plumbing.
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
 #pragma warning restore SYSLIB1054
 
     /// <summary>
@@ -629,6 +636,30 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or COMException)
         {
             Log.Warn("Hub window bounds could not be restored: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Closes the window the way its close button does: a WM_CLOSE to the window, so AppWindow.Closing runs and saves
+    /// the window settings once. Window.Close skips that event, so a close through it would lose the saved bounds.
+    /// </summary>
+    private void RequestClose()
+    {
+        if (IsClosed)
+        {
+            return;
+        }
+
+        if (HubRoot.XamlRoot?.ContentIslandEnvironment is not { } environment)
+        {
+            Log.Warn("Hub close was requested before the window had a content island.");
+            return;
+        }
+
+        nint target = Win32Interop.GetWindowFromWindowId(environment.AppWindowId);
+        if (!PostMessageW(target, WmClose, 0, 0))
+        {
+            Log.Warn("Hub close request could not be posted to the window.");
         }
     }
 

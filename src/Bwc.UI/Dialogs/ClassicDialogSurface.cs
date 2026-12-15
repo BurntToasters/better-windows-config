@@ -20,7 +20,7 @@ internal sealed class ClassicDialogSurface : Canvas
     private readonly ClassicFontSpec _font;
     private readonly string _radioGroup;
     private readonly Action<int, string> _onCommand;
-    private Dictionary<Control, bool>? _enabledStates;
+    private Dictionary<Control, bool>? _held;
 
     internal ClassicDialogSurface(
         ResourceDictionary styles,
@@ -42,21 +42,25 @@ internal sealed class ClassicDialogSurface : Canvas
     /// <summary>Controls in their template order.</summary>
     internal IReadOnlyList<ClassicHostedControl> Controls => _controls;
 
+    /// <summary>
+    /// Holds the controls: each one is disabled, and its state is remembered as the state to restore. A request made
+    /// while the controls are held (<see cref="TrySetEnabled"/>) replaces the remembered state.
+    /// </summary>
     internal void SetControlsEnabled(bool enabled)
     {
         if (!enabled)
         {
-            if (_enabledStates is not null)
+            if (_held is not null)
             {
                 return;
             }
 
-            _enabledStates = new Dictionary<Control, bool>();
+            _held = new Dictionary<Control, bool>();
             foreach (ClassicHostedControl hosted in _controls)
             {
                 if (hosted.Element is Control control)
                 {
-                    _enabledStates.Add(control, control.IsEnabled);
+                    _held.Add(control, control.IsEnabled);
                     control.IsEnabled = false;
                 }
             }
@@ -64,17 +68,47 @@ internal sealed class ClassicDialogSurface : Canvas
             return;
         }
 
-        if (_enabledStates is null)
+        if (_held is null)
         {
             return;
         }
 
-        foreach ((Control control, bool wasEnabled) in _enabledStates)
+        foreach ((Control control, bool requested) in _held)
         {
-            control.IsEnabled = wasEnabled;
+            // A control that is enabled now was enabled while the surface was held. That change is kept, not overwritten.
+            if (!control.IsEnabled)
+            {
+                control.IsEnabled = requested;
+            }
         }
 
-        _enabledStates = null;
+        _held = null;
+    }
+
+    /// <summary>
+    /// Sets the enabled state of one control. While the surface is held, the request is remembered and applied when the
+    /// controls are released, so the restore does not undo it. Returns false when this surface has no such control.
+    /// </summary>
+    internal bool TrySetEnabled(string automationId, bool enabled)
+    {
+        if (!_byAutomationId.TryGetValue(automationId, out ClassicHostedControl? hosted))
+        {
+            return false;
+        }
+
+        if (hosted.Element is not Control control)
+        {
+            throw new InvalidOperationException($"The control '{automationId}' has no enabled state.");
+        }
+
+        if (_held is not null && _held.ContainsKey(control))
+        {
+            _held[control] = enabled;
+            return true;
+        }
+
+        control.IsEnabled = enabled;
+        return true;
     }
 
     internal bool ContainsAutomationId(string automationId) => _byAutomationId.ContainsKey(automationId);
@@ -132,9 +166,18 @@ internal sealed class ClassicDialogSurface : Canvas
     internal ClassicHostedControl? FindFocused(object? focused) =>
         _controls.FirstOrDefault(hosted => hosted.OwnsFocus(focused));
 
-    /// <summary>The enabled tab stops in template order.</summary>
+    /// <summary>The tab stops in template order: the controls that take part in the tab order.</summary>
     internal List<ClassicHostedControl> TabStops() =>
-        _controls.Where(hosted => hosted.Definition.TabStop && hosted.Element is not Control { IsEnabled: false }).ToList();
+        _controls.Where(hosted => hosted.Definition.TabStop && TakesPart(hosted)).ToList();
+
+    /// <summary>
+    /// True when the control takes part in the tab order and in access keys: the control and this surface are visible,
+    /// and the control is enabled. A collapsed control is skipped, so focus cannot stick on one the user cannot see.
+    /// </summary>
+    internal bool TakesPart(ClassicHostedControl hosted) =>
+        Visibility == Visibility.Visible &&
+        hosted.Element.Visibility == Visibility.Visible &&
+        hosted.Element is not Control { IsEnabled: false };
 
     /// <summary>Places controls at their template rectangles.</summary>
     internal void LayoutTemplate(ClassicDialogMetrics metrics)

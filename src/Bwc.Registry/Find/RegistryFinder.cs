@@ -10,10 +10,19 @@ namespace Bwc.Registry;
 public sealed class RegistryFinder
 {
     private readonly RegistryReader _reader;
+    private readonly int _maxDepth;
 
     public RegistryFinder(RegistryReader? reader = null)
+        : this(reader, RegistryExportLimits.MaxSubtreeDepth)
     {
+    }
+
+    /// <summary>The walk reads no key deeper than <paramref name="maxDepth"/> levels below its root.</summary>
+    internal RegistryFinder(RegistryReader? reader, int maxDepth)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxDepth);
         _reader = reader ?? new RegistryReader();
+        _maxDepth = maxDepth;
     }
 
     /// <summary>
@@ -28,7 +37,7 @@ public sealed class RegistryFinder
         ArgumentNullException.ThrowIfNull(query);
         cancellationToken.ThrowIfCancellationRequested();
 
-        return new Walk(query, after, _reader, cancellationToken).Execute();
+        return new Walk(query, after, _reader, cancellationToken, _maxDepth).Execute();
     }
 
     /// <summary>F3: repeats the last search after the current hit.</summary>
@@ -49,18 +58,21 @@ public sealed class RegistryFinder
         private readonly RegistryFindCursor? _cursor;
         private readonly RegistryReader _reader;
         private readonly CancellationToken _cancellationToken;
+        private readonly int _maxDepth;
         private bool _pastCursor;
 
         internal Walk(
             RegistryFindQuery query,
             RegistryFindCursor? cursor,
             RegistryReader reader,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            int maxDepth)
         {
             _query = query;
             _cursor = cursor;
             _reader = reader;
             _cancellationToken = cancellationToken;
+            _maxDepth = maxDepth;
         }
 
         internal RegistryFindHit? Execute()
@@ -99,7 +111,7 @@ public sealed class RegistryFinder
 
             for (int index = _query.Roots.Count - 1; index >= 0; index -= 1)
             {
-                stack.Push(new Frame(_query.Roots[index]));
+                stack.Push(new Frame(_query.Roots[index], depth: 0));
             }
 
             return stack;
@@ -192,7 +204,7 @@ public sealed class RegistryFinder
 
             for (int index = _query.Roots.Count - 1; index > rootIndex; index -= 1)
             {
-                stack.Push(new Frame(_query.Roots[index]));
+                stack.Push(new Frame(_query.Roots[index], depth: 0));
             }
 
             for (int level = continuationLevels.Count - 1; level >= 0; level -= 1)
@@ -201,13 +213,13 @@ public sealed class RegistryFinder
 
                 for (int index = laterSiblings.Count - 1; index >= 0; index -= 1)
                 {
-                    stack.Push(new Frame(laterSiblings[index]));
+                    stack.Push(new Frame(laterSiblings[index], DepthBelow(root, laterSiblings[index])));
                 }
             }
 
             if (cursorKeyExists)
             {
-                stack.Push(new Frame(cursor.KeyPath));
+                stack.Push(new Frame(cursor.KeyPath, DepthBelow(root, cursor.KeyPath)));
             }
 
             return true;
@@ -272,6 +284,13 @@ public sealed class RegistryFinder
 
                 Frame frame = stack.Peek();
 
+                // A key past the cap was reached through a continuation. It is skipped, as an unreadable key is.
+                if (frame.Depth > _maxDepth)
+                {
+                    stack.Pop();
+                    continue;
+                }
+
                 if (!frame.KeyProcessed)
                 {
                     frame.KeyProcessed = true;
@@ -292,7 +311,11 @@ public sealed class RegistryFinder
                 if (!frame.ChildrenEnumerated)
                 {
                     frame.ChildrenEnumerated = true;
-                    frame.ChildNames = EnumerateChildren(frame.Path);
+
+                    // A key at the cap is searched, but its children are one level past the cap and are not listed.
+                    frame.ChildNames = frame.Depth < _maxDepth
+                        ? EnumerateChildren(frame.Path)
+                        : Array.Empty<string>();
                 }
 
                 IReadOnlyList<string>? childNames = frame.ChildNames;
@@ -305,7 +328,7 @@ public sealed class RegistryFinder
                     RegistryPath? childPath = TryAppend(frame.Path, childName);
                     if (childPath is not null)
                     {
-                        stack.Push(new Frame(childPath));
+                        stack.Push(new Frame(childPath, frame.Depth + 1));
                     }
 
                     continue;
@@ -558,6 +581,9 @@ public sealed class RegistryFinder
             return -1;
         }
 
+        /// <summary>The number of levels <paramref name="path"/> lies below <paramref name="start"/>.</summary>
+        private static int DepthBelow(RegistryPath start, RegistryPath path) => path.Components.Count - start.Components.Count;
+
         private static RegistryPath? TryAppend(RegistryPath parent, string component)
         {
             try
@@ -575,12 +601,16 @@ public sealed class RegistryFinder
 
         private sealed class Frame
         {
-            internal Frame(RegistryPath path)
+            internal Frame(RegistryPath path, int depth)
             {
                 Path = path;
+                Depth = depth;
             }
 
             internal RegistryPath Path { get; }
+
+            /// <summary>The levels between the search root and this key. The root itself is level 0.</summary>
+            internal int Depth { get; }
 
             internal bool KeyProcessed { get; set; }
 

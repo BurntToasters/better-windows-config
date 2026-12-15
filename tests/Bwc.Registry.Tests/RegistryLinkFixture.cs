@@ -30,6 +30,80 @@ internal static partial class RegistryLinkFixture
     private const int ErrorFileNotFound = 2;
     private const int ErrorMoreData = 234;
     private const string LinkValueName = "SymbolicLinkValue";
+    private const uint KeyWriteTimeInformationClass = 0;
+    private const uint ObjectCaseInsensitive = 0x00000040;
+    private const int StatusObjectNameNotFound = unchecked((int)0xC0000034);
+
+    /// <summary>The KEY_WRITE_TIME_INFORMATION structure that KeyWriteTimeInformation takes.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyWriteTimeInfo
+    {
+        public long LastWriteTime;
+    }
+
+    /// <summary>UNICODE_STRING, whose length counts characters and so keeps an embedded NUL.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CountedUnicodeString
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public nint Buffer;
+    }
+
+    /// <summary>OBJECT_ATTRIBUTES, laid out for the native call.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ObjectAttributes
+    {
+        public uint Length;
+        public nint RootDirectory;
+        public nint ObjectName;
+        public uint Attributes;
+        public nint SecurityDescriptor;
+        public nint SecurityQualityOfService;
+    }
+
+    /// <summary>Owns the unmanaged copies of a counted name and its OBJECT_ATTRIBUTES for one native call.</summary>
+    private sealed class CountedName : IDisposable
+    {
+        private readonly nint _text;
+        private readonly nint _unicode;
+        private ObjectAttributes _attributes;
+
+        internal CountedName(string name)
+        {
+            int bytes = checked(name.Length * 2);
+            _text = Marshal.StringToHGlobalUni(name);
+            _unicode = Marshal.AllocHGlobal(Marshal.SizeOf<CountedUnicodeString>());
+            Marshal.StructureToPtr(
+                new CountedUnicodeString
+                {
+                    Length = checked((ushort)bytes),
+                    MaximumLength = checked((ushort)(bytes + 2)),
+                    Buffer = _text,
+                },
+                _unicode,
+                fDeleteOld: false);
+            _attributes = new ObjectAttributes
+            {
+                Length = (uint)Marshal.SizeOf<ObjectAttributes>(),
+                ObjectName = _unicode,
+                Attributes = ObjectCaseInsensitive,
+            };
+        }
+
+        /// <summary>The attributes with <paramref name="root"/> as the directory the name is relative to.</summary>
+        internal ref ObjectAttributes Attributes(nint root)
+        {
+            _attributes.RootDirectory = root;
+            return ref _attributes;
+        }
+
+        public void Dispose()
+        {
+            Marshal.FreeHGlobal(_unicode);
+            Marshal.FreeHGlobal(_text);
+        }
+    }
 
     [LibraryImport("advapi32.dll", EntryPoint = "RegOpenKeyExW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int RegOpenKeyEx(nint hKey, string lpSubKey, uint ulOptions, uint samDesired, out nint phkResult);
@@ -60,6 +134,22 @@ internal static partial class RegistryLinkFixture
 
     [LibraryImport("ntdll.dll", EntryPoint = "NtDeleteKey")]
     private static partial int NtDeleteKey(nint keyHandle);
+
+    [LibraryImport("ntdll.dll", EntryPoint = "NtCreateKey")]
+    private static partial int NtCreateKey(
+        out nint keyHandle,
+        uint desiredAccess,
+        ref ObjectAttributes objectAttributes,
+        uint titleIndex,
+        nint keyClass,
+        uint createOptions,
+        out uint disposition);
+
+    [LibraryImport("ntdll.dll", EntryPoint = "NtOpenKey")]
+    private static partial int NtOpenKey(out nint keyHandle, uint desiredAccess, ref ObjectAttributes objectAttributes);
+
+    [LibraryImport("ntdll.dll", EntryPoint = "NtSetInformationKey")]
+    private static partial int NtSetInformationKey(nint keyHandle, uint keyInformationClass, ref KeyWriteTimeInfo information, uint length);
 
     [LibraryImport("advapi32.dll", EntryPoint = "RegSetKeySecurity")]
     private static partial int RegSetKeySecurity(nint hKey, uint securityInformation, byte[] securityDescriptor);
@@ -311,6 +401,86 @@ internal static partial class RegistryLinkFixture
         finally
         {
             RegCloseKey(parent);
+        }
+    }
+
+    /// <summary>
+    /// Creates a normal key whose name holds an embedded NUL. RegCreateKeyEx stops at the NUL, so the name is passed
+    /// to NtCreateKey as a counted string. The key must lie under HKCU\Software\BWC-E2E\&lt;run-id&gt;, and the
+    /// caller removes it with <see cref="RemoveKeyWithCountedName"/> before the run tree is deleted.
+    /// </summary>
+    internal static void CreateKeyWithCountedName(string parentPath, string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        nint parent = OpenKey(parentPath, KeyAllAccess);
+        try
+        {
+            using CountedName counted = new(name);
+            int status = NtCreateKey(
+                out nint key,
+                KeyAllAccess | KeyWow64_64Key,
+                ref counted.Attributes(parent),
+                0,
+                nint.Zero,
+                RegOptionNonVolatile,
+                out _);
+            Check(status, "create key with counted name");
+            RegCloseKey(key);
+        }
+        finally
+        {
+            RegCloseKey(parent);
+        }
+    }
+
+    /// <summary>Removes a key made by <see cref="CreateKeyWithCountedName"/>. A missing key is not an error.</summary>
+    internal static void RemoveKeyWithCountedName(string parentPath, string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        nint parent = OpenKey(parentPath, KeyAllAccess);
+        try
+        {
+            using CountedName counted = new(name);
+            int status = NtOpenKey(out nint key, KeyAllAccess | KeyWow64_64Key, ref counted.Attributes(parent));
+            if (status == StatusObjectNameNotFound)
+            {
+                return;
+            }
+
+            Check(status, "open key with counted name");
+            try
+            {
+                Check(NtDeleteKey(key), "remove key with counted name");
+            }
+            finally
+            {
+                RegCloseKey(key);
+            }
+        }
+        finally
+        {
+            RegCloseKey(parent);
+        }
+    }
+
+    /// <summary>
+    /// Sets the last write time of <paramref name="keyPath"/>, relative to HKCU, to a raw 64-bit FILETIME count.
+    /// NtSetInformationKey with KeyWriteTimeInformation writes the time that RegQueryInfoKey later reports.
+    /// </summary>
+    internal static void SetLastWriteTime(string keyPath, long fileTime)
+    {
+        nint key = OpenKey(keyPath, KeyAllAccess);
+        try
+        {
+            var information = new KeyWriteTimeInfo { LastWriteTime = fileTime };
+            uint length = (uint)Marshal.SizeOf<KeyWriteTimeInfo>();
+            Check(
+                NtSetInformationKey(key, KeyWriteTimeInformationClass, ref information, length),
+                "set last write time of " + keyPath);
+        }
+        finally
+        {
+            RegCloseKey(key);
         }
     }
 

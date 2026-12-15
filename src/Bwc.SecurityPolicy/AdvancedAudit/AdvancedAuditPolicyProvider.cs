@@ -311,7 +311,7 @@ internal sealed class AdvancedAuditFamilyProviderCore
 
         if (status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp) && !storeResult.Wrote)
         {
-            return Result(changes, status, false, validation, storeError, storeResult.Snapshot is null ? current.Snapshot : null);
+            return Result(changes, status, false, validation, storeError, snapshot: null);
         }
 
         try
@@ -335,13 +335,13 @@ internal sealed class AdvancedAuditFamilyProviderCore
         {
             SecurityPolicyException error = ProviderError("ReadBackAdvancedAuditGpo", null, "ReadbackCancelled", "The GPO save completed but its independent readback was cancelled.");
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.Cancelled,
-                storeResult.Wrote, validation, CombineErrors(storeError, error), current.Snapshot);
+                storeResult.Wrote, validation, CombineErrors(storeError, error), snapshot: null);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             SecurityPolicyException typed = ToPolicyException("ReadBackAdvancedAuditGpo", null, error);
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : status,
-                storeResult.Wrote, validation, CombineErrors(storeError, typed), current.Snapshot);
+                storeResult.Wrote, validation, CombineErrors(storeError, typed), snapshot: null);
         }
     }
 

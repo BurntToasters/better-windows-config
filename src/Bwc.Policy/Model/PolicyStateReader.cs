@@ -246,7 +246,9 @@ public static class PolicyStateReader
             return new BooleanValue(!string.Equals(PolicyRules.LooseText(record), falseValue.Text, StringComparison.OrdinalIgnoreCase));
         }
 
-        return PolicyRules.LooseNumber(record, maxBytes: 4) is { } number ? new BooleanValue(number != falseValue.Number) : null;
+        // A longDecimal literal is written as REG_QWORD (PolicyEncoding.Encode), so its record is up to eight bytes long.
+        var wide = element.TrueValue?.Kind == PolicyValueKind.LongDecimal || falseValue.Kind == PolicyValueKind.LongDecimal;
+        return PolicyRules.LooseNumber(record, maxBytes: wide ? 8 : 4) is { } number ? new BooleanValue(number != falseValue.Number) : null;
     }
 
     // A number element is present when a record has its name and fits its size, whatever the type: a decimal needs at

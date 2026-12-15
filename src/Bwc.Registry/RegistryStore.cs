@@ -187,12 +187,14 @@ public sealed class RegistryStore
     }
 
     /// <summary>
-    /// Changes only the casing of a value name: delete the old spelling, then write the same type and data
-    /// under the new spelling. If the write fails, the old spelling is written back and the write error is
-    /// rethrown. If that restore also fails, the error names both failures.
+    /// Changes only the casing of a value name: check that the new spelling may be written, delete the old
+    /// spelling, then write the same type and data under the new spelling. A refusal of the check leaves the old
+    /// value in place. If the write fails, the old spelling is written back and the write error is rethrown. If
+    /// that restore also fails, the error names both failures.
     /// </summary>
     private void RenameCaseOnly(RegistryPath key, string oldName, string newName, RegistryValueInfo existing)
     {
+        _writer.EnsureValueWriteAllowed(key, newName, existing.Type);
         _writer.DeleteValue(key, oldName);
 
         try

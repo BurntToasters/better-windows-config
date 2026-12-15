@@ -206,6 +206,11 @@ UI/provider corrections:
   `Administrators` is refused until the user changes Object Types by hand. Service
   accounts are not preselected because this picker's uplevel filter does not offer
   them.
+- **F47. A store failure shows the type name "GpoStoreException", and access denied is shown as
+  a general failure.** A `GpoStoreException` with a nonzero `Win32Error` maps to a Win32 native
+  code and a readable message in the read, apply and readback paths, as the account policy
+  provider does. Access denied (Win32 5) is then reported as denied. A zero Win32 error keeps
+  the existing provider code.
 
 ## Required proof
 

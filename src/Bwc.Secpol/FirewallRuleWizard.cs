@@ -382,14 +382,6 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         SetControlEnabled("SecpolFirewallWizardService", SelectedId(_type) == "Custom");
     }
 
-    private void SetControlEnabled(string automationId, bool enabled)
-    {
-        if (FindControl<Control>(automationId) is { } control)
-        {
-            control.IsEnabled = enabled;
-        }
-    }
-
     private List<UIElement> FindControls(IEnumerable<string> ids) =>
         ids.Select(id => FindControl<UIElement>(id) ?? throw new InvalidOperationException($"The wizard template is missing '{id}'."))
             .ToList();

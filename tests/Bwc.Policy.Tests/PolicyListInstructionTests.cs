@@ -76,6 +76,29 @@ public sealed class PolicyListInstructionTests
     }
 
     [TestMethod]
+    public void AdditiveValuePrefix_EditingTheMiddleRow_KeepsTheRowOrderAfterRegistryPolRoundtrip()
+    {
+        using var templates = new TempTemplates();
+        var (policy, element, key) = AdditivePrefixPolicy(templates);
+        var document = Parse(RecSz(key, "Item1", "alpha"), RecSz(key, "Item2", "bravo"), RecSz(key, "Item3", "charlie"));
+        var oldEntries = ((ListValue)PolicyStateReader.Read(policy, document).Elements["PrefixList"]).Entries;
+        var finalEntries = new[] { ListEntry.Of("alpha"), ListEntry.Of("delta"), ListEntry.Of("charlie") };
+        var removed = Removed(element, oldEntries, finalEntries);
+        var edit = PolicyEdit.Enabled(("PrefixList", ElementValue.FromListWithRemoved(finalEntries, removed)));
+
+        var result = PolicyStateWriter.Apply(policy, document, edit);
+
+        Assert.IsTrue(result.IsValid, string.Join(", ", result.Problems));
+        AssertBytes(document, RecSz(key, "Item1", "alpha"), RecSz(key, "Item2", "delta"), RecSz(key, "Item3", "charlie"));
+
+        var roundtrip = PolDocument.Parse(document.ToBytes());
+        AssertBytes(roundtrip, RecSz(key, "Item1", "alpha"), RecSz(key, "Item2", "delta"), RecSz(key, "Item3", "charlie"));
+        CollectionAssert.AreEqual(
+            new[] { "alpha", "delta", "charlie" },
+            Entries(PolicyStateReader.Read(policy, roundtrip), "PrefixList"));
+    }
+
+    [TestMethod]
     public void ValuePrefixRemoval_UsesGeneratedNamesForFirstDeletionReorderAndDuplicateData()
     {
         var element = P("Pol_List_ValuePrefix").Element<ListElement>("PrefixList");
@@ -272,6 +295,34 @@ public sealed class PolicyListInstructionTests
         Apply("Pol_List_Additive", document, AdditiveEdit([ListEntry.Of("a")], ListEntry.Of("a")));
 
         AssertBytes(document, RecSz(Additive, "a", "a"));
+    }
+
+    [TestMethod]
+    public void Additive_CaseOnlyEditOfAnEntry_ReplacesTheOldSpelling()
+    {
+        var document = Parse(RecSz(Additive, "keep", "keep"), RecSz(Additive, "Alpha", "Alpha"));
+
+        var result = Apply("Pol_List_Additive", document, AdditiveEdit([ListEntry.Of("alpha")], ListEntry.Of("Alpha")));
+
+        Assert.IsTrue(result.IsValid, string.Join(", ", result.Problems));
+        AssertBytes(document, RecSz(Additive, "keep", "keep"), RecSz(Additive, "alpha", "alpha"));
+        var read = Read("Pol_List_Additive", PolDocument.Parse(document.ToBytes()));
+        Assert.AreEqual(PolicyState.Enabled, read.State);
+        CollectionAssert.AreEqual(new[] { "keep", "alpha" }, Entries(read, "AdditiveList"));
+    }
+
+    [TestMethod]
+    public void Additive_RemovingTheMiddleRow_KeepsTheOtherRowsInOrderAfterRegistryPolRoundtrip()
+    {
+        var document = Parse(RecSz(Additive, "alpha", "alpha"), RecSz(Additive, "bravo", "bravo"), RecSz(Additive, "charlie", "charlie"));
+
+        var result = Apply("Pol_List_Additive", document, AdditiveEdit([ListEntry.Of("alpha"), ListEntry.Of("charlie")], ListEntry.Of("bravo")));
+
+        Assert.IsTrue(result.IsValid, string.Join(", ", result.Problems));
+        AssertBytes(document, RecSz(Additive, "alpha", "alpha"), RecSz(Additive, "charlie", "charlie"));
+        var roundtrip = PolDocument.Parse(document.ToBytes());
+        AssertBytes(roundtrip, RecSz(Additive, "alpha", "alpha"), RecSz(Additive, "charlie", "charlie"));
+        CollectionAssert.AreEqual(new[] { "alpha", "charlie" }, Entries(Read("Pol_List_Additive", roundtrip), "AdditiveList"));
     }
 
     [TestMethod]

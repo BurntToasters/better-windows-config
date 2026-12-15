@@ -139,7 +139,8 @@ contain a NUL is preserved as far as the count allows.
 
 `RegQueryInfoKey` returns a `FILETIME` in UTC. The reader combines the low and high 32-bit words
 into a 64-bit count and calls `DateTime.FromFileTimeUtc`, so `LastWriteTimeUtc.Kind` is
-`DateTimeKind.Utc`. A zero time is the Win32 epoch (1601-01-01), not `DateTime.MinValue`.
+`DateTimeKind.Utc`. A zero time is the Win32 epoch (1601-01-01), not `DateTime.MinValue`. A time
+that `DateTime` cannot hold is mapped to the sentinel in section 19.
 
 ## 13. Unknown and odd value types
 
@@ -207,3 +208,43 @@ a path that reports 3 threw from the reader while the writer treated it as missi
 still throws `RegistryOperationException`, so access denied is never reported as missing. Tests:
 `KeyExistsTreatsPathNotFoundAsMissing` (reader, through a path whose open reports 3) and
 `KeyExistsAndTheWriterAgreeOnMissingKeys` (the same path through the writer's rename fallback).
+
+## 19. Last write time outside the DateTime range
+
+`RegQueryInfoKey` can report a last write time that `DateTime` cannot hold. The `FILETIME` is a
+64-bit count of 100-nanosecond ticks from 1601. A value with the top bit set is negative once it is
+read as a `long`, and a value past 9999-12-31 is above the `DateTime` range. `DateTime.FromFileTimeUtc`
+throws `ArgumentOutOfRangeException`, which is not a registry error. Before this change `GetKeyInfo`
+let that exception escape, so expanding the parent of such a key and the text export both failed.
+
+Intended behavior: `RegistryReader.LastWriteTimeFromFileTime` maps an unrepresentable time to the
+sentinel `DateTime.MinValue` with `DateTimeKind.Utc`, and `GetKeyInfo` returns the key normally. The
+sentinel follows the display rule for an empty default name: a value that has no usable text is shown
+as a fixed label, not as a guessed value. The text export shows the label `(unknown)` for the sentinel
+and never converts it to local time. A time inside the range is unchanged. Tests:
+`LastWriteTimeOutOfRangeMapsToTheSentinel` (negative and above-maximum values),
+`LastWriteTimeInRangeIsUnchanged`, `KeyWithAnOutOfRangeLastWriteTimeStillReadsAndExpandsItsParent`
+(a sandbox key whose time is set with `RegistryLinkFixture.SetLastWriteTime`), and
+`TextExportShowsAnUnknownLastWriteTimeWithoutFailing` (fake export source).
+
+## 20. Subkey names that RegistryPath refuses
+
+`EnumerateSubKeyNames` returns each name the registry holds, including a name with an embedded NUL.
+The managed API cannot pass such a name back as an argument, and `RegistryPath.AppendEnumeratedName`
+refuses it with `ArgumentException`. A walk that builds the child path outside its guarded part is
+aborted by that exception and leaves the walk half done. Intended behavior: each walk builds the child
+path inside its guarded part and records error 123 (`ERROR_INVALID_NAME`) for that key, then goes on
+with its siblings.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Security propagation builds the child path outside its `try` | The child is recorded with error 123 in the failure list, its siblings are still changed, and `RegistrySecurityWalkException` is thrown after the walk (permissions section 44) |
+| The owner walk builds the child path outside its `try` | Same as propagation: error 123 recorded, siblings still changed |
+| The text export builds the child path outside its guard | The key is counted as skipped, its siblings are exported, and the export completes |
+| The remote copy builds the child path outside its guard | Siblings are still copied, then the copy throws error 123, so it is not reported complete and `RenameKeyByCopy` removes the partial copy without deleting the source |
+| The finder builds the child path with `TryAppend` | The key is skipped silently, as an unreadable key is (unchanged) |
+
+Tests: `PropagationRecordsAnInvalidNameAndGoesOn` and `OwnerWalkRecordsAnInvalidNameAndGoesOn`
+(sandbox, the key name made with `RegistryLinkFixture.CreateKeyWithCountedName`),
+`TextExportSkipsAKeyWithANulNameAndExportsItsSiblings` (fake export source, no registry), and
+`RoutedCopyReportsAnInvalidNameAfterCopyingTheSiblings` (route connection to the local handles).

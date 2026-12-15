@@ -81,6 +81,7 @@ public sealed class HubTests
     private const string UnexpectedCode = "Unexpected";
     private const uint WindowCloseMessage = 0x0010;
     private const string BoundsScope = "hub-bounds";
+    private const string FileExitScope = "hub-file-exit";
     private const string CheckFinishedLine = "Update check finished: UpToDate.";
     private const string SettingsFileName = "settings.json";
     private const string LegacySettingsJson = "{\n  \"UpdateChannel\": \"stable\",\n  \"CheckForUpdatesOnStartup\": false\n}";
@@ -1179,6 +1180,91 @@ public sealed class HubTests
             "The close saved the restored rectangle 120,140 720x520, not the maximized size.");
 
         AssertNoFailures("Hub window bounds checks");
+    }
+
+    /// <summary>
+    /// A window the user moved is saved when the Hub is closed through File > Exit, and the next start restores it.
+    /// Exit is taken through the menu, as a user takes it, so the close must run the same save as the close button.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Hub")]
+    public void Hub_FileExit_SavesWindowBounds()
+    {
+        _checkStart = E2EResults.CheckCount;
+        var config = GuiGate.Config;
+        EnsureExecutables(config);
+        string path = SettingsPath(config, FileExitScope);
+        const string json = "{\n  \"CheckForUpdatesOnStartup\": false,\n  \"SettingsVersion\": 2," +
+            "\n  \"WindowBounds\": { \"X\": 120, \"Y\": 140, \"Width\": 720, \"Height\": 520 },\n  \"WindowMaximized\": false\n}";
+        var moved = new Rectangle(200, 220, 640, 480);
+
+        // One environment for both starts: the settings are seeded once, so the second start reads what the first saved.
+        Dictionary<string, string> environment = Environment(config, FileExitScope, null, settingsJson: json);
+
+        Process hubProcess = StartHubWithArguments(config, environment);
+        try
+        {
+            using var automation = new UIA3Automation();
+            AutomationElement? main = HubUi.FindWindowInProcess(automation, hubProcess.Id, HubTitle, ElementTimeout);
+            IntPtr hwnd = main is null ? IntPtr.Zero : (IntPtr)main.Properties.NativeWindowHandle.ValueOrDefault;
+            E2EResults.Record("hub.fileExit.window", hwnd != IntPtr.Zero, "The Hub main window was found before it was moved.");
+            if (hwnd != IntPtr.Zero)
+            {
+                HubUi.PlaceWindow(hwnd, moved);
+                HubUi.OpenMenuByMouse(hwnd, hubProcess.Id, automation, "MenuCommand_File", "MenuItem_Exit");
+                AutomationElement? exit = HubUi.FindInProcess(automation, hubProcess.Id, "MenuItem_Exit", ElementTimeout);
+                E2EResults.Record("hub.fileExit.menu", exit is not null, "File > Exit was found in the File menu.");
+                HubUi.ClickMenuItem(exit);
+            }
+
+            bool exited = hubProcess.WaitForExit(TimeSpan.FromSeconds(15));
+            E2EResults.Record("hub.fileExit.exited", exited, "File > Exit closed the Hub within 15 seconds.");
+
+            // Read before the process is stopped, so a close that skipped the save cannot be rescued by the cleanup.
+            JsonElement? saved = ReadSettingsRoot(path);
+            E2EResults.Record(
+                "hub.fileExit.saved",
+                SavedBoundsAre(saved, moved),
+                $"File > Exit must save the moved rectangle {moved.Left},{moved.Top} {moved.Width}x{moved.Height}.");
+        }
+        finally
+        {
+            InstallEvidence.StopProcess(hubProcess);
+        }
+
+        Process restarted = StartHubWithArguments(config, environment);
+        try
+        {
+            using var automation = new UIA3Automation();
+            AutomationElement? main = HubUi.FindWindowInProcess(automation, restarted.Id, HubTitle, ElementTimeout);
+            IntPtr hwnd = main is null ? IntPtr.Zero : (IntPtr)main.Properties.NativeWindowHandle.ValueOrDefault;
+            Rectangle restoredRect = hwnd == IntPtr.Zero ? Rectangle.Empty : HubUi.WindowRect(hwnd);
+            E2EResults.Record(
+                "hub.fileExit.restored",
+                restoredRect == moved,
+                $"The next start must restore {moved.Left},{moved.Top} {moved.Width}x{moved.Height}; it was " +
+                $"{restoredRect.Left},{restoredRect.Top} {restoredRect.Width}x{restoredRect.Height}.");
+        }
+        finally
+        {
+            InstallEvidence.StopProcess(restarted);
+        }
+
+        AssertNoFailures("Hub File > Exit window bounds checks");
+    }
+
+    /// <summary>True when the settings file holds the rectangle in its WindowBounds.</summary>
+    private static bool SavedBoundsAre(JsonElement? root, Rectangle rect)
+    {
+        if (root is not { } settings || !settings.TryGetProperty("WindowBounds", out JsonElement bounds))
+        {
+            return false;
+        }
+
+        return bounds.GetProperty("X").GetInt32() == rect.Left &&
+            bounds.GetProperty("Y").GetInt32() == rect.Top &&
+            bounds.GetProperty("Width").GetInt32() == rect.Width &&
+            bounds.GetProperty("Height").GetInt32() == rect.Height;
     }
 
     /// <summary>Reads the settings file root, or null when the file does not exist.</summary>
