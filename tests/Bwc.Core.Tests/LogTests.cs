@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.Core.Tests;
@@ -189,6 +190,40 @@ public sealed class LogTests
         finally
         {
             Trace.Listeners.Remove(listener);
+            Log.Shutdown();
+        }
+    }
+
+    [TestMethod]
+    public void DayChangeRetriesAfterFailedOpenOfTheNewDay()
+    {
+        using var temp = new TempDirectory();
+        try
+        {
+            Log.Initialize("log-day", new LogOptions { Directory = temp.Path });
+            string today = Log.CurrentFile!;
+            string stale = Path.Combine(temp.Path, "log-stale.txt");
+
+            // Pretend the logger last wrote on an earlier UTC day, so the next entry starts a day change.
+            typeof(Log).GetField("_currentDay", BindingFlags.NonPublic | BindingFlags.Static)!
+                .SetValue(null, DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1)));
+            typeof(Log).GetProperty("CurrentFile", BindingFlags.Public | BindingFlags.Static)!
+                .SetValue(null, stale);
+
+            using (new FileStream(today, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Log.Info("refused while today's file is held");
+            }
+
+            Log.Info("written after the retry");
+            Log.Shutdown();
+
+            Assert.IsTrue(File.ReadAllText(today).Contains("written after the retry", StringComparison.Ordinal),
+                "the first entry after a failed open should retry the day change and write to today's file.");
+            Assert.IsFalse(File.Exists(stale), "no entry should go to the stale file.");
+        }
+        finally
+        {
             Log.Shutdown();
         }
     }

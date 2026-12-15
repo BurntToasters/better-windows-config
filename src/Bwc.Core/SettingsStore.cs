@@ -38,6 +38,12 @@ public sealed class SettingsStore<T>
     private bool _memoryOnly;
     private T? _memory;
 
+    /// <summary>True after <see cref="Load"/> threw, until a later load succeeds. <see cref="Save"/> is refused.</summary>
+    private bool _loadFailed;
+
+    /// <summary>True once the refused save of a failed load has been logged, so it is logged only once.</summary>
+    private bool _refusedSaveLogged;
+
     public SettingsStore(string filePath, JsonTypeInfo<T> jsonTypeInfo)
         : this(filePath, jsonTypeInfo, ElevationProbe.IsElevatedOrHighIntegrity(), null)
     {
@@ -62,6 +68,76 @@ public sealed class SettingsStore<T>
     public string Path { get; }
 
     public T Load()
+    {
+        try
+        {
+            T value = LoadFromDisk();
+            _loadFailed = false;
+            _refusedSaveLogged = false;
+            return value;
+        }
+        catch (Exception)
+        {
+            // The file is unreadable or damaged, so a later save must not replace it with defaults.
+            _loadFailed = true;
+            _refusedSaveLogged = false;
+            throw;
+        }
+    }
+
+    public void Save(T value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+
+        if (_loadFailed)
+        {
+            if (!_refusedSaveLogged)
+            {
+                _refusedSaveLogged = true;
+                SafeTrace.WriteLine(
+                    "Settings '" + Path + "' were not saved because loading them failed; the file is unchanged.");
+            }
+
+            return;
+        }
+
+        byte[] bytes = SerializeCapped(value);
+
+        if (_elevated)
+        {
+            SaveElevated(value, bytes);
+            return;
+        }
+
+        string? directory = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            System.IO.Directory.CreateDirectory(directory);
+        }
+
+        string temporaryPath = Path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (var stream = new FileStream(
+                temporaryPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None))
+            {
+                stream.Write(bytes, 0, bytes.Length);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temporaryPath, Path, overwrite: true);
+        }
+        catch
+        {
+            TryDeleteTemporaryFile(temporaryPath);
+            throw;
+        }
+    }
+
+    private T LoadFromDisk()
     {
         if (_elevated)
         {
@@ -100,46 +176,6 @@ public sealed class SettingsStore<T>
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new IOException("Failed to load settings from '" + Path + "'.", ex);
-        }
-    }
-
-    public void Save(T value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-
-        byte[] bytes = SerializeCapped(value);
-
-        if (_elevated)
-        {
-            SaveElevated(value, bytes);
-            return;
-        }
-
-        string? directory = System.IO.Path.GetDirectoryName(Path);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            System.IO.Directory.CreateDirectory(directory);
-        }
-
-        string temporaryPath = Path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            using (var stream = new FileStream(
-                temporaryPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
-                FileShare.None))
-            {
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temporaryPath, Path, overwrite: true);
-        }
-        catch
-        {
-            TryDeleteTemporaryFile(temporaryPath);
-            throw;
         }
     }
 

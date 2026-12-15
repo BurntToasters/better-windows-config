@@ -34,6 +34,9 @@ const MINISIGN_TEXT_START = "untrusted comment:";
 const MAX_ENV_KEY_CHARS = 16 * 1024;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/** A bad or missing argument. main() maps it to exit 2; any other thrown error exits 1 (release.md S11). */
+class UsageError extends Error {}
+
 function keyFailure(reason, detail, exitCode) {
   return { ok: false, reason, detail, exitCode };
 }
@@ -165,7 +168,7 @@ Exit codes: 0 success, 1 refused, 2 usage (includes password-missing), 3 input o
 
 function keygen(parsed) {
   const out = parsed.get("out");
-  if (!out) throw new Error("keygen needs --out <dir>");
+  if (!out) throw new UsageError("keygen needs --out <dir>");
   const directory = path.resolve(out);
   const publicPath = path.join(directory, "minisign.pub");
   const secretPath = path.join(directory, "minisign.key");
@@ -212,14 +215,14 @@ function keygen(parsed) {
 
 async function sign(parsed) {
   const file = parsed.positionals[0];
-  if (!file) throw new Error("sign needs a file argument");
+  if (!file) throw new UsageError("sign needs a file argument");
   const filePath = path.resolve(file);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${filePath}`);
     return EXIT.MISSING;
   }
   const trustedComment = parsed.get("trusted-comment");
-  if (!trustedComment) throw new Error("sign needs --trusted-comment <text>");
+  if (!trustedComment) throw new UsageError("sign needs --trusted-comment <text>");
   if (/[\r\n]/.test(trustedComment)) {
     console.error(`${SCRIPT}: REFUSED [trusted-comment-invalid]: comment must be one line`);
     return EXIT.REFUSED;
@@ -276,7 +279,7 @@ async function sign(parsed) {
 
 function fingerprint(parsed) {
   const keyValue = parsed.get("key");
-  if (!keyValue) throw new Error("fingerprint needs --key <dir|file>");
+  if (!keyValue) throw new UsageError("fingerprint needs --key <dir|file>");
   const loaded = loadKeyMaterial(keyValue, { kind: "public" });
   if (!loaded.ok) {
     console.error(`${SCRIPT}: REFUSED [${loaded.reason}]: ${loaded.detail}`);
@@ -298,7 +301,7 @@ function fingerprint(parsed) {
 
 async function verify(parsed) {
   const file = parsed.positionals[0];
-  if (!file) throw new Error("verify needs a file argument");
+  if (!file) throw new UsageError("verify needs a file argument");
   const filePath = path.resolve(file);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
     console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${filePath}`);
@@ -306,8 +309,8 @@ async function verify(parsed) {
   }
   const signaturePath = parsed.get("signature");
   const keyValue = parsed.get("trusted-key");
-  if (!signaturePath) throw new Error("verify needs --signature <path>");
-  if (!keyValue) throw new Error("verify needs --trusted-key <path>");
+  if (!signaturePath) throw new UsageError("verify needs --signature <path>");
+  if (!keyValue) throw new UsageError("verify needs --trusted-key <path>");
   if (!fs.existsSync(path.resolve(signaturePath))) {
     console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${path.resolve(signaturePath)}`);
     return EXIT.MISSING;
@@ -367,7 +370,7 @@ async function main(argv = process.argv.slice(2)) {
     }
   } catch (error) {
     console.error(`${SCRIPT}: ${describeError(error)}`);
-    return EXIT.USAGE;
+    return error instanceof UsageError ? EXIT.USAGE : EXIT.REFUSED;
   }
 }
 

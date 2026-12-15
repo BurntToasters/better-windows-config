@@ -46,6 +46,7 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | S8 | Encrypted secret key (`EdSc` layout) is opened with a wrong password | A wrong password looks like a valid key | Refuse `wrong-password` when the BLAKE2b checksum of the decrypted key fails. Exit 1. Nothing is written. |
 | S9 | Encrypted key uses another kdf or checksum, or its scrypt parameters are out of range | Wrong or unsafe derivation | Refuse `unsupported-key-kdf` or `malformed-secret-key`. Exit 1. |
 | S10 | Password is given on the command line | It leaks into shell history and process lists | Refuse `password-argument` with exit 2. Only an environment variable name or an interactive prompt is accepted. |
+| S11 | `sign-update-manifest.js` fails for a reason that is not bad arguments (a missing or unreadable key file, a wrong password, a write error) | Exit 2 says the arguments were wrong, so a caller retries with other arguments | Exit 1 for every error that is not a usage error. Usage errors (bad or missing arguments, `password-argument`) stay exit 2. |
 
 ## B. Manifest validator (`scripts/validate-updater-manifest.js`)
 
@@ -81,6 +82,7 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | V27 | Signed `expires:` is in the past, by the checker's clock | Replay of an old, signed manifest | Refuse `expired`. Exit 1. |
 | V28 | Trusted comment has extra fields, or an expiry that is not `yyyy-MM-ddTHH:mm:ssZ` | Two readers parse the signed claim differently | Refuse `trusted-comment-invalid`. Exit 1. The manifest format is exactly `version:<semver> channel:<stable or beta> expires:<utc>`. |
 | V29 | Manifest signed for one channel, with the manifest `channel` field set to the other | Cross-channel reuse | Refuse `channel-mismatch`. Exit 1. |
+| V30 | Signed `expires:` equals the checker's clock | The C# client refuses at `>=`; a checker that accepts at equality would pass a manifest the client rejects | Refuse `expired`. Exit 1. The check is `now >= expires`. |
 
 ## C. Dry-run harness (`scripts/release-dry-run.js`)
 
@@ -98,6 +100,11 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | D10 | A real key is given but its public key is not in `src/Bwc.Update/Signing/TrustedKeys.cs` | A test or foreign key signs a release bundle | Refuse `embedded-key-mismatch`. Exit 1 in `assemble-bundle`. A dry run with a test key is labelled `testKey: true` by key id and bytes, never by comment text. |
 | D11 | `assemble-bundle` output is not exactly what `BwcUpdate --check` and `--apply` read | Updater refuses a valid bundle, or accepts a bad one | The bundle is validated with the same validator the updater contract describes before the command reports PASS. Manifest trusted comment: exactly `version:<semver> channel:<stable or beta> expires:<yyyy-MM-ddTHH:mm:ssZ>`. Installer trusted comment: exactly `version:<semver> arch:<win-x64 or win-arm64> product:bwc channel:<stable or beta>`, with the channel of the bundle. |
 | D12 | Manifest for one channel is written into another channel's folder | Stable and beta bundles mixed | One manifest per channel, in `artifacts/release/<version>/<channel>/`. The channel is part of the path and of the signed comment. |
+| D13 | `release-dry-run.js` output (the default or `--out`) names a folder that holds `publish-result.json`, `draft-result.json`, any `*.asc`, or an `assembly.json` whose `key.testKey` is not `true` (a real signed channel) | The dry run deletes a signed release | Refuse `real-release-folder` before any delete, naming the file. Exit 1. Nothing is deleted or written. The default output is `artifacts/release/dry-run/<version>/<channel>`, never the real channel folder. |
+| D14 | The dry run clears its channel folder before it writes | Files the dry run did not create are deleted | Delete only the files this tool writes: the channel manifest and its `.minisig` and `.sig`, installer copies with their `.minisig` and `.sig`, `assembly.json` with `key.testKey: true`, `release-plan.json`, `validation-report.json`, and `ephemeral/minisign.pub`. `publish-<rid>.json` beside the channel folder is removed too. Any other file stays, and a folder is removed only when it is then empty. |
+| D15 | `assemble-bundle` is given an installer with no `-setup.json` beside it (the same name with `.json` in place of `.exe`) | Any file is signed as a release installer | Refuse `setup-record-missing`. Exit 3. Nothing is copied or signed. A dry run with a `.dry-run.json` stand-in and the ephemeral test key is exempt, and its output is labelled. |
+| D16 | The matching `-setup.json` has `pass` not `true`, `flavor` not `ship`, another `rid` or `version`, or a `sha256` that is not the installer's bytes | A dev or E2E build, or the bytes of another build, are signed as a release | Refuse `setup-record-mismatch`. Exit 1. Nothing is signed. |
+| D17 | The installer's embedded manifest fails `checkSetupManifestLevel(bytes, "ship")` (it does not request `requireAdministrator`) | An E2E `asInvoker` setup is signed for release | Refuse `setup-level-mismatch`. Exit 1. Nothing is signed. |
 
 ## D. Preflight and session (`scripts/release-preflight.js`, `scripts/release-session.js`)
 
@@ -141,6 +148,11 @@ lives under `artifacts/release/session.json`, which is git-ignored.
 | G18 | An asset id, name, or digest changes between verification and the publish PATCH | Race with another upload or edit | `release-publish --apply` re-reads the release immediately before the PATCH and refuses `asset-changed` when any asset id, name, or digest differs from the verified set. No PATCH is sent. Exit 1. |
 | G19 | `--replace-assets` and a same-name draft asset exists | The existing asset is downloaded and hashed first, so a broken asset fails before the replace | With `--replace-assets`, the same-name asset is deleted and re-uploaded. No download of the old asset. |
 | G20 | A draft asset has `state` other than `uploaded` (for example `new` or `starter`) | `gh` download fails with an unclear error | Treat as broken. With `--replace-assets`, delete and re-upload. Without it, refuse `asset-incomplete`. Exit 1. |
+| G21 | Draft `target_commitish` is a branch name (`main`), a short SHA, or any text that is not 40 hex characters | Git resolves a moving name, so the draft may target another commit | Refuse `draft-target-mismatch` without resolving the name. Exit 1. One helper, `draftTargetCommit`, is used by draft, verify, and publish. |
+| G22 | The draft's assets, `target_commitish`, or `prerelease` change between the snapshot and the publish PATCH | Race with an edit of the draft's target or channel flag | `release-publish --apply` refuses `asset-changed`. No PATCH is sent. Exit 1. The snapshot covers the release id, `target_commitish`, `prerelease`, and each asset's id, name, size, digest, and state. |
+| G23 | `release:publish` finds the release already published after its verify step ran | Exit 0 with no record, so the operator cannot tell what happened | Run the rerun check: the published assets are verified against the local files, and `publish-result.json` is written with `noop: true`. Exit 0 only with that record. A mismatch refuses (G8, F10). |
+| G24 | `release:publish` runs its verify child for a repository root other than this checkout | The child reads another checkout's session, keys, or HEAD | `--root` is passed through to `release-verify.js`, which accepts it. |
+| G25 | The self-test for `release-verify --allow-published` only checks that the flag is not a usage error | A refusal for an unrelated reason passes the case | The case reads the JSON that the dry run prints (`apply: false`) and fails unless the flag and `--root` were accepted. |
 
 `release-draft.js --apply` creates or updates a draft only. `release-publish.js --apply`
 requires a fresh verification of the downloaded draft assets before the PATCH that clears
@@ -192,6 +204,7 @@ signing key by construction. `--check` prints the result and writes nothing.
 | M6 | The same key is already embedded | Duplicate entries | Exit 0 with "already embedded". The file is unchanged. |
 | M7 | The written file cannot be read back by `scripts/lib/trusted-keys.js` | The release tooling cannot see the key it must match | After writing, the file is parsed again and every embedded key must match; otherwise the old file is restored and the run fails. |
 | M8 | The public key is a secret | None: a public key is public | The key text and fingerprint are printed so the user can check them. |
+| M9 | The `--from-env` wrong-password self-test checks the refusal message for the secret | The assertion is an `||` that is always true, so a leak passes | The case fails when the refusal message contains the secret key text or the wrong password. |
 
 ## L. Repository and hosting names
 
@@ -322,6 +335,7 @@ otherwise.
 | RP22 | A published (not draft) release already exists for `v<version>` | Second release for one tag | Refuse `release-published`. Exit 1. |
 | RP23 | `<version>` is not greater than the latest published non-draft release | Update feed moves backward | Refuse `version-not-newer`. Exit 1. |
 | RP24 | A network check (RP20 to RP23) runs after a local check failed | Wasted gh calls | Not run. Only local findings are reported in that case. |
+| RP25 | The RP11 self-test case runs on a machine where every drive letter Q to Z is mapped | The case passes without running the probe | The case runs the real probe on an unmapped drive when one exists, or else on a folder that does not exist under the test's temp root. It asserts `after-pack-loc-unavailable` and no throw. It never passes as skipped. |
 
 ### Resume and cleanup (`scripts/run-release.js --from`, `scripts/release-cleanup.js`)
 

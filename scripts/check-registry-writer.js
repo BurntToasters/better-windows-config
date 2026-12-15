@@ -14,12 +14,15 @@ const repoRoot = path.resolve(scriptDir, "..");
 const scannedRoots = ["src", "tests", "tools", "scripts"];
 const writerDirectory = path.join("src", "Bwc.Registry");
 const skippedDirectories = new Set(["bin", "obj", "node_modules"]);
-// Script files, mapped to the tokenizer that reads them.
+// Script files, mapped to the tokenizer that reads them. Batch files have their own quoting and REM comments.
 const scriptExtensions = new Map([
   [".ps1", "ps1"],
+  [".psm1", "ps1"],
   [".js", "js"],
   [".mjs", "js"],
   [".cjs", "js"],
+  [".cmd", "bat"],
+  [".bat", "bat"],
 ]);
 
 // Native write entry points. Names match with or without the A, W, Ex, ExA, and ExW suffixes.
@@ -36,11 +39,16 @@ const nativeWriteExactName = new RegExp(`^(?:${nativeWritePatterns.join("|")})$`
 
 // Managed registry writes. They are flagged only in files that reference a managed registry type,
 // because the checker has no type information for a receiver.
+// global::Microsoft.Win32.X and an alias such as Win::RegistryView name the registry types too, so the qualified and
+// aliased forms count as references.
 const managedTypeReference =
-  /\bRegistryKey\b|\bRegistryHive\b|\bMicrosoft\.Win32\.Registry\b|\bRegistry\.(?:CurrentUser|LocalMachine|Users|ClassesRoot|CurrentConfig|SetValue)\b/;
+  /\bRegistryKey\b|\bRegistryHive\b|\bMicrosoft\.Win32\.Registry\w*|\bRegistry\.(?:CurrentUser|LocalMachine|Users|ClassesRoot|CurrentConfig|SetValue)\b|\b\w+::Registry\w*/;
 const managedWriteCall =
   /\.(?:SetValue|CreateSubKey|DeleteSubKey|DeleteSubKeyTree|DeleteValue|SetAccessControl)\s*\(/;
 const managedWriteCallGlobal = new RegExp(managedWriteCall.source, "g");
+// A file that imports the registry statics with using static calls them with no receiver.
+const usingStaticRegistry = /\busing\s+static\s+(?:global::)?Microsoft\.Win32\.Registry\w*/;
+const bareManagedWriteCall = /(?<![\w.:])(?:SetValue|CreateSubKey|DeleteSubKey|DeleteSubKeyTree|DeleteValue|SetAccessControl)\s*\(/;
 const managedWritableOpen = /\bOpenSubKey\s*\([^;]*?(?:,\s*true\s*\)|\bwritable\s*:\s*true)/;
 const managedReadWriteRights = /\bReadWriteSubTree\b/;
 // A SetValue or CreateSubKey call on a receiver the checker cannot type. Files that name no registry type are
@@ -193,6 +201,10 @@ const regWriteCommandLiteral = /\b(?:reg|regedit)(?:\.exe)?\s+(?:add|delete|copy
 
 // Script rules. The reg command is read from code, where a PowerShell call is code and its arguments are not.
 const regWriteCommandCode = /\breg(?:\.exe)?\s+(?:add|delete|copy|save|restore|load|unload|import)\b/i;
+// A PowerShell call operator launches reg or regedit by a quoted or full path, which the code text blanks. Read the
+// text with strings kept. regedit /s imports a file without a prompt.
+const powerShellRegWriteLaunch =
+  /&\s*['"]?(?:[^\s'"]*[\\/])?(?:reg|regedit)(?:\.exe)?['"]?\s+(?:add|delete|copy|save|restore|load|unload|import|\/s)\b/i;
 const registryPathText = /\bHK(?:CU|LM|CR|U|CC)\b|\bHKEY_[A-Z_]+\b|\bRegistry::/i;
 const powerShellRegistryWrite = /\b(?:Set|New|Remove|Clear|Rename|Copy|Move)-(?:ItemProperty|Item)\b|\bSet-Acl\b/i;
 const scriptProcessLaunch =
@@ -353,6 +365,10 @@ const unnamedCallAllowlist = new Map([
     "src/Bwc.Update/Helper/ShortcutAumid.cs",
     "IPropertyStore.SetValue of a shortcut's AppUserModelID (a COM property store of a .lnk file, not the registry).",
   ],
+  [
+    "tests/Bwc.Core.Tests/LogTests.cs",
+    "Calls FieldInfo.SetValue and PropertyInfo.SetValue, through reflection, on the private state of Bwc.Core.Log. No registry API is reached.",
+  ],
   ["tests/Bwc.E2E/ContextMenus/ContextMenuTests.cs", sandboxedSeedReason],
   ["tests/Bwc.E2E/Favorites/FavoritesFixesTests.cs", sandboxedSeedReason],
   ["tests/Bwc.E2E/Hex/HexEditingFixesTests.cs", sandboxedSeedReason],
@@ -431,7 +447,7 @@ const scriptWriteAllowlist = new Map([
 
 const usage = `Usage: node scripts/check-registry-writer.js [options]
 
-Scans every .cs, NativeMethods.txt, .ps1, .js, .mjs, and .cjs file under src/, tests/, tools/, and scripts/
+Scans every .cs, NativeMethods.txt, .ps1, .psm1, .js, .mjs, .cjs, .cmd, and .bat file under src/, tests/, tools/, and scripts/
 (skipping bin/, obj/, and node_modules/). Fails when a file outside the registry writer (src/Bwc.Registry/
 RegistryWriter*.cs) names a native write API, when a managed registry write appears outside the allowlist,
 when a SetValue or CreateSubKey call sits in a file that names no registry type, when a script runs a reg
@@ -581,9 +597,13 @@ function tokenize(source) {
   return { code: code.join(""), literals };
 }
 
-// Walks a script. kind is "js" or "ps1". Returns the code with comments and string contents blanked (code),
+// Walks a script. kind is "js", "ps1", or "bat". Returns the code with comments and string contents blanked (code),
 // the text with comments blanked and strings kept (withStrings), and each string literal with its offset.
 function tokenizeScript(source, kind) {
+  // A batch REM line or :: label comment is blanked before the walk. Blanking keeps every offset and line number.
+  if (kind === "bat") {
+    source = source.replace(/^[ \t]*(?:rem(?=\s|$)|::)[^\n]*/gim, (line) => " ".repeat(line.length));
+  }
   const code = source.split("");
   const withStrings = source.split("");
   const literals = [];
@@ -601,7 +621,7 @@ function tokenizeScript(source, kind) {
     const next = source[index + 1];
     const isJs = kind === "js";
 
-    if (isJs ? character === "/" && next === "/" : character === "#") {
+    if (isJs ? character === "/" && next === "/" : kind === "ps1" && character === "#") {
       const start = index;
       while (index < source.length && source[index] !== "\n") {
         index += 1;
@@ -612,7 +632,7 @@ function tokenizeScript(source, kind) {
       continue;
     }
 
-    if (isJs ? character === "/" && next === "*" : character === "<" && next === "#") {
+    if (isJs ? character === "/" && next === "*" : kind === "ps1" && character === "<" && next === "#") {
       const start = index;
       const close = isJs ? "*/" : "#>";
       index += 2;
@@ -626,10 +646,13 @@ function tokenizeScript(source, kind) {
       continue;
     }
 
-    const quoted = character === "'" || character === '"' || (isJs && character === "`");
+    // Batch quotes only double quotes, and a batch string has no escape character.
+    const quoted = kind === "bat"
+      ? character === '"'
+      : character === "'" || character === '"' || (isJs && character === "`");
     if (quoted) {
       // JavaScript escapes with a backslash. PowerShell escapes with a backtick in double quotes, and doubles a single quote.
-      const escape = isJs ? "\\" : character === '"' ? "`" : null;
+      const escape = isJs ? "\\" : kind === "ps1" && character === '"' ? "`" : null;
       const end = skipScriptString(source, index, character, escape);
       literals.push({ text: source.slice(index + 1, Math.max(index + 1, end - 1)), offset: index });
       blank(code, index, end);
@@ -844,6 +867,7 @@ function scanSource(root, relative, source, violations) {
   }
 
   if (managedTypeReference.test(code) && !managedWriteAllowlist.has(relative) && !isWriterFile(relative)) {
+    const importsRegistryStatics = usingStaticRegistry.test(code);
     let lineOffset = 0;
     codeLines.forEach((line, lineIndex) => {
       let hasManagedWriteCall = false;
@@ -854,7 +878,8 @@ function scanSource(root, relative, source, violations) {
         }
       }
 
-      if (hasManagedWriteCall || managedWritableOpen.test(line) || managedReadWriteRights.test(line)) {
+      const hasBareWriteCall = importsRegistryStatics && bareManagedWriteCall.test(line);
+      if (hasManagedWriteCall || hasBareWriteCall || managedWritableOpen.test(line) || managedReadWriteRights.test(line)) {
         addViolation(violations, relative, lineIndex + 1, "managed-write", line.trim());
       }
       lineOffset += line.length + 1;
@@ -916,7 +941,7 @@ function scanScript(relative, source, kind, violations) {
   });
 
   codeLines.forEach((line, lineIndex) => {
-    if (regWriteCommandCode.test(line)) {
+    if (regWriteCommandCode.test(line) || powerShellRegWriteLaunch.test(textLines[lineIndex] ?? "")) {
       addViolation(violations, relative, lineIndex + 1, "reg-write-command", line.trim());
     }
 
@@ -935,6 +960,17 @@ function scanScript(relative, source, kind, violations) {
       if (regExecutableLiteral.test(text)) {
         addViolation(violations, relative, lineOf(source, literal.offset), "reg-process-launch", text);
       }
+    }
+  }
+
+  // A command string handed to a shell (execSync("reg add ...")) is code too, though the code text blanks it. Prose
+  // that names a reg command is not flagged, so the literal check runs only in a file that starts a process.
+  if (!scriptProcessLaunch.test(code)) {
+    return;
+  }
+  for (const literal of literals) {
+    if (regWriteCommandLiteral.test(literal.text)) {
+      addViolation(violations, relative, lineOf(source, literal.offset), "reg-write-command", literal.text.trim());
     }
   }
 }
@@ -1109,6 +1145,61 @@ function runSelfTest() {
         "const text = 'reg add HKCU is text';",
         "module.exports = { text };",
       ],
+      "scripts/Fixture/CommandString.js": [
+        "import { execSync } from 'node:child_process';",
+        'execSync("cmd /c reg add HKCU\\\\Software\\\\Fixture /v a /d 1");',
+      ],
+      "scripts/Fixture/AmpersandWriter.ps1": [
+        "& 'reg.exe' add 'HKCU\\Software\\Fixture' /v a /d 1",
+        '& "$env:SystemRoot\\System32\\regedit.exe" /s C:\\Temp\\fixture.reg',
+        "Write-Output 'reg.exe query is read only'",
+      ],
+      "scripts/Fixture/Module.psm1": [
+        "function Set-Fixture {",
+        "    Set-ItemProperty -Path 'HKCU:/Software/Fixture' -Name a -Value 1",
+        "}",
+      ],
+      "scripts/Fixture/Batch.cmd": [
+        "@echo off",
+        "reg add HKCU\\Software\\Fixture /v a /d 1",
+        "REM reg add HKCU\\Software\\Comment is a comment",
+      ],
+      "scripts/Fixture/Legacy.bat": [
+        "@echo off",
+        'reg.exe import "C:\\Temp\\fixture.reg"',
+      ],
+      "scripts/Fixture/Clean.bat": [
+        "@echo off",
+        "reg query HKCU\\Software\\Fixture",
+        "REM reg add HKCU\\Software\\Fixture is a comment",
+      ],
+      "src/Fixture/UsingStaticWrite.cs": [
+        "using static Microsoft.Win32.Registry;",
+        "internal static class UsingStaticWrite",
+        "{",
+        '    internal static void Write() => SetValue("HKEY_CURRENT_USER\\\\Software\\\\Fixture", "A", 1);',
+        "}",
+      ],
+      "src/Fixture/UsingStaticClean.cs": [
+        "using static System.Math;",
+        "internal static class UsingStaticClean",
+        "{",
+        "    internal static int Pick() => Max(1, 2);",
+        "}",
+      ],
+      "src/Fixture/QualifiedWrite.cs": [
+        "internal static class QualifiedWrite",
+        "{",
+        '    internal static void Remove(dynamic key) => key.DeleteValue("A", global::Microsoft.Win32.RegistryValueKind.DWord);',
+        "}",
+      ],
+      "src/Fixture/AliasWrite.cs": [
+        "using Win = Microsoft.Win32;",
+        "internal static class AliasWrite",
+        "{",
+        '    internal static void Remove(dynamic key, Win::RegistryView view) => key.DeleteValue("A");',
+        "}",
+      ],
     };
 
     for (const [relative, lines] of Object.entries(fixtures)) {
@@ -1152,6 +1243,15 @@ function runSelfTest() {
       "scripts/Fixture/Registry.ps1:5: unnamed-registry-call",
       "scripts/Fixture/Launch.js:2: reg-process-launch: reg",
       "scripts/Fixture/Names.js:2: native-write-name: RegSetValueExW",
+      "scripts/Fixture/CommandString.js:2: reg-write-command",
+      "scripts/Fixture/AmpersandWriter.ps1:1: reg-write-command",
+      "scripts/Fixture/AmpersandWriter.ps1:2: reg-write-command",
+      "scripts/Fixture/Module.psm1:2: ps-registry-write",
+      "scripts/Fixture/Batch.cmd:2: reg-write-command",
+      "scripts/Fixture/Legacy.bat:2: reg-write-command",
+      "src/Fixture/UsingStaticWrite.cs:4: managed-write",
+      "src/Fixture/QualifiedWrite.cs:3: managed-write",
+      "src/Fixture/AliasWrite.cs:4: managed-write",
     ];
 
     for (const fragment of expectedFragments) {
@@ -1168,6 +1268,10 @@ function runSelfTest() {
       "scripts/Fixture/Clean.ps1",
       "scripts/Fixture/Clean.js",
       "scripts/Fixture/Registry.ps1:4",
+      "scripts/Fixture/AmpersandWriter.ps1:3:",
+      "scripts/Fixture/Clean.bat",
+      "scripts/Fixture/Batch.cmd:3:",
+      "src/Fixture/UsingStaticClean.cs",
     ];
 
     for (const fragment of forbiddenFragments) {

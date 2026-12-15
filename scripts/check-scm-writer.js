@@ -222,6 +222,51 @@ const selfTestFixtures = [
       Process.Start(startInfo);`,
     violations: [],
   },
+  {
+    path: "src/NoVariableController.cs",
+    source: "internal static class NoVariableController { internal static void Stop() => ServiceController.GetServices()[0].Stop(); }",
+    violations: ["managed-write"],
+  },
+  {
+    path: "src/ServicesReadOnly.cs",
+    source: "internal static class ServicesReadOnly { internal static string First() => ServiceController.GetServices()[0].DisplayName; }",
+    violations: [],
+  },
+  {
+    path: "src/StaticInstallerBypass.cs",
+    source: "using static System.Configuration.Install.ManagedInstallerClass;\ninternal static class StaticInstallerBypass\n{\n    internal static void Run(string[] args) => InstallHelper(args);\n}",
+    violations: ["managed-write"],
+  },
+  {
+    path: "src/AliasControllerBypass.cs",
+    source: "using Svc = global::System.ServiceProcess.ServiceController;\ninternal static class AliasControllerBypass\n{\n    internal static void Stop(Svc service) => service.Stop();\n}",
+    violations: ["managed-write"],
+  },
+  {
+    path: "src/NamespaceAliasBypass.cs",
+    source: "using Proc = System.ServiceProcess;\ninternal static class NamespaceAliasBypass\n{\n    internal static void Stop(Proc::ServiceController service) => service.Stop();\n}",
+    violations: ["managed-write"],
+  },
+  {
+    path: "scripts/ModuleBypass.psm1",
+    source: "Set-Service -Name $name -StartupType Disabled",
+    violations: ["process-write"],
+  },
+  {
+    path: "scripts/BatchBypass.bat",
+    source: "sc.exe config %SERVICE% start= disabled",
+    violations: ["process-write"],
+  },
+  {
+    path: "scripts/AmpersandBypass.ps1",
+    source: "& 'sc.exe' config Demo start= disabled\n& \"$env:SystemRoot\\System32\\net.exe\" stop Demo",
+    violations: ["process-write", "process-write"],
+  },
+  {
+    path: "scripts/CimBypass.ps1",
+    source: "Invoke-CimMethod -InputObject $service -MethodName StopService\nInvoke-CimMethod -ClassName Win32_Service -MethodName Change -Arguments @{ StartMode = 'Disabled' }\nInvoke-CimMethod -InputObject $service -MethodName GetSecurityDescriptor",
+    violations: ["process-write", "process-write"],
+  },
 ];
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -603,7 +648,7 @@ function applyCountedFixtureAllowance(relative, findings, code) {
 function managedWriteFindings(relative, code, source) {
   const findings = [];
   const controllerTypes = new Set(["ServiceController"]);
-  const aliasPattern = /\busing\s+(\w+)\s*=\s*(?:System\.ServiceProcess\.)?ServiceController\s*;/g;
+  const aliasPattern = /\busing\s+(\w+)\s*=\s*(?:global::)?(?:System\.ServiceProcess\.)?ServiceController\s*;/g;
   for (const match of code.matchAll(aliasPattern)) {
     controllerTypes.add(match[1]);
   }
@@ -624,11 +669,20 @@ function managedWriteFindings(relative, code, source) {
   const directControllerPattern = new RegExp(`\\bnew\\s+(?:System\\.ServiceProcess\\.)?ServiceController\\s*\\([^)]*\\)\\s*\\.\\s*(${[...serviceControllerMutations].join("|")})\\s*\\(`, "gi");
   addPatternFindings(findings, relative, code, directControllerPattern, "managed-write", source);
 
+  // A controller taken from GetServices() with no variable, such as GetServices()[0].Stop(). A call made through
+  // using static ServiceController also reaches GetServices with no receiver, so this pattern does not need the type name.
+  const getServicesMutationPattern = new RegExp(`\\bGetServices\\s*\\([^;]*?\\.\\s*(${[...serviceControllerMutations].join("|")})\\s*\\(`, "gi");
+  addPatternFindings(findings, relative, code, getServicesMutationPattern, "managed-write", source);
+
   if (/\b(?:System\.Configuration\.Install\.)?ServiceInstaller\b/i.test(code)) {
     const installerPattern = new RegExp(`\\.\\s*(${[...installerMutations].join("|")})\\s*\\(`, "gi");
     addPatternFindings(findings, relative, code, installerPattern, "managed-write", source);
   }
   addPatternFindings(findings, relative, code, /\bManagedInstallerClass\s*\.\s*InstallHelper\s*\(/gi, "managed-write", source);
+  // A file that imports ManagedInstallerClass with using static calls InstallHelper with no receiver.
+  if (/\busing\s+static\s+(?:global::)?(?:System\.Configuration\.Install\.)?ManagedInstallerClass\s*;/.test(code)) {
+    addPatternFindings(findings, relative, code, /(?<![\w.])InstallHelper\s*\(/gi, "managed-write", source);
+  }
 
   if (/\bWin32_Service\b/i.test(code)) {
     const wmiPattern = new RegExp(`\\.\\s*(${[...wmiServiceMutations].join("|")})\\s*\\(`, "gi");
@@ -643,6 +697,15 @@ function serviceToolFindings(relative, code, noComments, kind, source) {
   if (kind === "ps") {
     const cmdletPattern = new RegExp(`\\b(?:${[...powerShellServiceMutations].join("|")})\\b`, "gi");
     addPatternFindings(findings, relative, code, cmdletPattern, "process-write", source);
+    // Invoke-CimMethod or Invoke-WmiMethod with a service write method name, such as -MethodName StopService.
+    const cimServiceWritePattern = new RegExp(`\\bInvoke-(?:CimMethod|WmiMethod)\\b[^\\n;]*?-MethodName\\s+['"]?(?:${[...wmiServiceMutations].join("|")})\\b`, "gi");
+    addPatternFindings(findings, relative, noComments, cimServiceWritePattern, "process-write", source);
+    // A call operator launches sc or net through a quoted or full path, which the code text blanks.
+    const verbs = [...scWriteVerbs].join("|");
+    const ampersandScWritePattern = new RegExp(`&\\s*(['"]?)(?:[^'"\\s]*[\\\\/])?sc(?:\\.exe)?\\1\\s+(?:${verbs})\\b`, "gi");
+    const ampersandNetWritePattern = new RegExp(`&\\s*(['"]?)(?:[^'"\\s]*[\\\\/])?net(?:\\.exe)?\\1\\s+(?:start|stop)\\b`, "gi");
+    addPatternFindings(findings, relative, noComments, ampersandScWritePattern, "process-write", source);
+    addPatternFindings(findings, relative, noComments, ampersandNetWritePattern, "process-write", source);
   }
 
   const extension = path.extname(relative).toLowerCase();

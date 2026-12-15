@@ -386,7 +386,7 @@ FunctionEnd
   BwcClose_${ID}_session:
   DetailPrint "Better Windows Config runs in another Windows session (see the lines above). It was not closed."
   IfSilent BwcClose_${ID}_sessionSilent 0
-  MessageBox MB_OK|MB_ICONSTOP "${BWC_PRODUCT}, Registry Editor (BWC), or Local Group Policy Editor (BWC) is running in another Windows session, for example for another signed-in user. Sign that user out or close the apps there, then run setup again. Nothing was changed."
+  MessageBox MB_OK|MB_ICONSTOP "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), or Local Security Policy (BWC) is running in another Windows session, for example for another signed-in user. Sign that user out or close the apps there, then run setup again. Nothing was changed."
   Abort "Stopped: Better Windows Config runs in another Windows session. Nothing was changed."
   BwcClose_${ID}_sessionSilent:
   SetErrorLevel 4
@@ -394,7 +394,7 @@ FunctionEnd
   BwcClose_${ID}_busy:
   DetailPrint "Better Windows Config is still running from ${DIR}."
   IfSilent BwcClose_${ID}_silent 0
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${BWC_PRODUCT}, Registry Editor (BWC), or Local Group Policy Editor (BWC) is still running from ${DIR}.$\r$\n$\r$\nClose those windows, then click Retry. Click Cancel to stop without changing anything." IDRETRY BwcClose_${ID}_run
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), or Local Security Policy (BWC) is still running from ${DIR}.$\r$\n$\r$\nClose those windows, then click Retry. Click Cancel to stop without changing anything." IDRETRY BwcClose_${ID}_run
   Abort "Stopped: Better Windows Config is still running. Nothing was changed."
   BwcClose_${ID}_silent:
   SetErrorLevel 2
@@ -535,6 +535,9 @@ FunctionEnd
   StrCpy $BwcRestoreFailed "0"
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcRes_${ID}_open BwcRes_${ID}_done
   BwcRes_${ID}_open:
+  ; An earlier Delete or RMDir in the rollback can leave the error flag set (a folder that still holds a user file).
+  ; The flag must not stop the restore, so it is cleared before the first check.
+  ClearErrors
   FileOpen $R0 "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" r
   IfErrors BwcRes_${ID}_failed 0
   BwcRes_${ID}_loop:

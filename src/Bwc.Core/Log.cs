@@ -214,11 +214,11 @@ public static class Log
                 DateOnly today = DateOnly.FromDateTime(DateTime.UtcNow);
                 if (today != _currentDay)
                 {
-                    _currentDay = today;
                     _capReached = false;
                     DeleteExpiredLocked(Directory, _options.RetainDays);
                     string daily = DailyPath(Directory, today, 0);
                     EnsureWritable(daily);
+                    _currentDay = today;
                     CurrentFile = daily;
                 }
 

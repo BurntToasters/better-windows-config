@@ -42,9 +42,14 @@ import { resolveKeyPassword, secretKeyFromPath } from "./sign-update-manifest.js
 const SCRIPT = "scripts/release-dry-run.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
 const RIDS = ["win-x64", "win-arm64"];
-const DEFAULT_OUT = path.join("artifacts", "release");
+// The default output is apart from the signed channel folders (artifacts/release/<version>/<channel>).
+const DEFAULT_OUT = path.join("artifacts", "release", "dry-run");
 const INSTALLER_DIR = path.join(REPO_ROOT, "artifacts", "installer");
 const DEFAULT_EXPIRES_HOURS = 168;
+// Files a signed release writes. A folder that holds one of them is never cleared (release.md D13).
+const REAL_RELEASE_NAMES = new Set(["publish-result.json", "draft-result.json"]);
+// Files this tool writes in a channel folder (release.md D14). Any other file in the folder is kept.
+const OWNED_FILE = /^(bwc-(stable|beta)-v2\.json(\.minisig|\.sig)?|assembly\.json|release-plan\.json|validation-report\.json|BetterWindowsConfig-.+-(win-x64|win-arm64)-setup\.(exe|dry-run\.json)(\.minisig|\.sig)?)$/;
 
 function printHelp() {
   console.log(`Usage:
@@ -73,12 +78,15 @@ Options:
   --installer-<rid> <path>     Use an explicit installer file for one RID.
   --current-version <semver>   Also check that the generated version is newer.
   --max-age-hours <n>          Manifest freshness limit for the validation report. Default 24.
+  --out <dir>                  Output root. Default artifacts/release/dry-run. A folder that holds a signed
+                               release (publish-result.json, draft-result.json, *.asc, or an assembly.json
+                               whose key.testKey is not true) is refused, and nothing is deleted.
   --json                       Print one JSON line summary.
   --help                       Show this help.
 
-Output: artifacts/release/<version>/<channel>/ with bwc-<channel>.json, bwc-<channel>.json.minisig,
-bwc-<channel>.json.sig, installer copies with signatures, publish hashes, assembly.json,
-release-plan.json, and validation-report.json. Also artifacts/release/<version>/publish-<rid>.json.
+Output: <out>/<version>/<channel>/ with bwc-<channel>-v2.json, its .minisig and .sig, installer copies with
+signatures, publish hashes, assembly.json, release-plan.json, and validation-report.json. Also <out>/<version>/publish-<rid>.json.
+Before a run, only the files this tool wrote earlier are removed from the channel folder.
 
 Exit codes: 0 pass, 1 validation refused, 2 usage, 3 input missing, 4 build failed.`);
 }
@@ -248,6 +256,52 @@ async function signingKey(options) {
   return { text: loaded.text, password: resolved.password, ephemeral: false };
 }
 
+function isTestKeyAssembly(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")).key?.testKey === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Every file under the folder that a signed release writes (release.md D13). Empty when the folder is not signed. */
+function realReleaseFiles(folder, found = []) {
+  if (!fs.existsSync(folder)) return found;
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) {
+      realReleaseFiles(full, found);
+    } else if (REAL_RELEASE_NAMES.has(entry.name) || entry.name.endsWith(".asc")) {
+      found.push(full);
+    } else if (entry.name === "assembly.json" && !isTestKeyAssembly(full)) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
+/** Deletes the files this tool wrote in the channel folder, then the ephemeral folder and the folder if they are empty. */
+function removeOwnedFiles(folder) {
+  if (!fs.existsSync(folder)) return;
+  for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+    if (entry.isFile() && OWNED_FILE.test(entry.name)) fs.rmSync(path.join(folder, entry.name), { force: true });
+  }
+  const ephemeralDir = path.join(folder, "ephemeral");
+  if (fs.existsSync(ephemeralDir)) {
+    fs.rmSync(path.join(ephemeralDir, "minisign.pub"), { force: true });
+    removeIfEmpty(ephemeralDir);
+  }
+  removeIfEmpty(folder);
+}
+
+function removeIfEmpty(directory) {
+  try {
+    fs.rmdirSync(directory);
+  } catch {
+    // Not empty, or already gone: either way nothing else is deleted.
+  }
+}
+
 async function run(options) {
   let parsedVersion;
   try {
@@ -280,7 +334,15 @@ async function run(options) {
 
   const artifactRoot = path.join(options.out, options.version);
   const artifactDir = path.join(artifactRoot, channel);
-  fs.rmSync(artifactDir, { recursive: true, force: true });
+  const signed = realReleaseFiles(artifactDir);
+  if (signed.length > 0) {
+    console.error(
+      `${SCRIPT}: REFUSED [real-release-folder]: ${relativeTo(REPO_ROOT, signed[0])} belongs to a signed release; ` +
+        "nothing was deleted. Use another --out (the default is artifacts/release/dry-run).",
+    );
+    return EXIT.REFUSED;
+  }
+  removeOwnedFiles(artifactDir);
   for (const rid of RIDS) {
     fs.rmSync(path.join(artifactRoot, `publish-${rid}.json`), { force: true });
   }

@@ -83,7 +83,8 @@ from publish/<rid> (e2e: publish/<rid>-e2e). Publishes first when no good publis
 Options:
   --rid <rid>        Required. win-x64 or win-arm64.
   --flavor <flavor>  ship (default) or e2e. The e2e installer requires /RUNID and /SHORTCUTS.
-  --version <semver> Default: package.json version. Accepts X.Y.Z or X.Y.Z-beta.N.
+  --version <semver> Default: package.json version. Accepts X.Y.Z or X.Y.Z-beta.N. A ship build must use the
+                     package.json version; only e2e may name another (the installer E2E needs it).
   --dry-run          Print the exact makensis command line and exit 0. NSIS is not needed.
   --help             Show this help.
 
@@ -146,6 +147,12 @@ export function parseArgs(argv, packageVersion) {
   }
   if (!FLAVORS.has(options.flavor)) {
     throw new Error(`--flavor must be one of ${[...FLAVORS].join(", ")}; received ${options.flavor}`);
+  }
+  // A ship build labels the binaries it packs with package.json's version. Only the e2e flavor may name another one.
+  if (options.flavor === "ship" && options.version !== packageVersion) {
+    throw new Error(
+      `--version ${options.version} differs from package.json (${packageVersion}); a ship build uses the package.json version`,
+    );
   }
   return options;
 }
@@ -437,6 +444,19 @@ function signPublishBinaries(publishDir) {
     console.log(`build-installer: signed ${name}`);
   }
   return targets;
+}
+
+/**
+ * Runs an action that checks a built file. When the action throws, the file is removed before the error goes on, so a
+ * setup EXE whose signature check failed is never left where a later step could take it as signed.
+ */
+export function removeFileOnFailure(file, action) {
+  try {
+    action();
+  } catch (error) {
+    fs.rmSync(file, { force: true });
+    throw error;
+  }
 }
 
 /** Checks each file with verify-windows-authenticode.ps1. One call per file keeps the arguments simple. */
@@ -1063,7 +1083,7 @@ function main(argv = process.argv) {
       ? [...signedPublish, names.setup, signing.uninstallerCopy]
       : [];
     if (signing.enforced) {
-      verifySigned(signedFiles);
+      removeFileOnFailure(names.setup, () => verifySigned(signedFiles));
     }
 
     const stat = fs.statSync(names.setup);

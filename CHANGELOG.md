@@ -2,9 +2,9 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE (planned for the 0.4.0 release):** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-arm64-setup.exe) | | |
 
-0.4.0 is in development. The published 0.3.0 installers remain available from the [0.3.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.3.0).
+0.4.1 is in development. The published 0.4.0 release is on the [0.4.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.4.0), and the published 0.3.0 installers remain available from the [0.3.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.3.0).
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -25,10 +25,8 @@ This version is in development. It fixes the defects found by a [full audit of 0
 
 ## Changes in `v0.4.0:`
 
-This version is in development.
-
 - **Local Security Policy:** A new tool, opened from the Hub, that re-implements classic `secpol.msc`. It shows Local Group Policy overrides (configured values) and effective Windows values in separate views, never merged. Run as an administrator, it can edit Account Policies (password, lockout, and Kerberos), Audit Policy, User Rights Assignment, Security Options, Advanced Audit Policy Configuration (including Global Object Access Auditing), Windows Defender Firewall with Advanced Security rules, AppLocker rules, Encrypting File System recovery agents, and existing Software Restriction Policies rules. Account, audit, rights, options, and advanced audit edits are saved to the local Group Policy object. Firewall and AppLocker edits go to their local stores.
-- **Local Security Policy limits:** Network List Manager Policies, IP Security Policies, certificate auto-enrollment, the Data Protection and BitLocker rows under Public Key Policies, and creating new Software Restriction Policies are read-only in this release. Ordinary-account GUI E2E runs against disposable policy data pass. Live administrator save and restore on a real machine, and the side-by-side comparison with classic `secpol.msc`, are still pending. See the [0.4.0 audit](docs/audits/0.4.0.md).
+- **Local Security Policy limits:** Network List Manager Policies, IP Security Policies, certificate auto-enrollment, the Data Protection and BitLocker rows under Public Key Policies, and creating new Software Restriction Policies are read-only in this release. Ordinary-account GUI E2E runs against disposable policy data pass. Live administrator save and restore on a real machine, and the side-by-side comparison with classic `secpol.msc`, are still open. See the [0.4.0 audit](docs/audits/0.4.0.md).
 - **Hub and installer:** The Hub and installer include Local Security Policy.
 
 ## Changes in `v0.3.0:`

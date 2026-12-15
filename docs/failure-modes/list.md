@@ -331,7 +331,7 @@ Design:
 E2E: `tests/Bwc.E2E/List/ListKeyIdentityTests.cs`.
 - `ListKeyIdentity_RenameCommitsToItsOwnKey` starts renaming A\X, right-clicks B, and checks that A's X is
   renamed and B's X is untouched.
-- `ListKeyIdentity_DeleteDuringLoadTouchesNothing` holds B's load with the E2E-only delay hook, invokes
+- `ListKeyIdentity_DeleteWhileKeyBLoadsTouchesNothing` holds B's load with the E2E-only delay hook, invokes
   Delete, and checks that B's X still exists.
 - `ListKeyIdentity_NulNamedValueIsRefused` covers the NUL-named value (section 11 of
   `value-display-enumeration.md`): Modify is refused, and a multi-delete that includes it deletes the rest

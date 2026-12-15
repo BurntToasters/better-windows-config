@@ -39,8 +39,8 @@ signing variables and the Artifact Signing Client Tools (unless `SKIP_WIN_CODESI
 flavor, and exact HEAD commit with a clean worktree at both build start and finish. A legacy record
 without that proof, a dirty or changed source state, or any mismatch triggers
 `scripts/dotnet-build.js` again. The installer then requires
-`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, and `BwcUpdate.exe` in the publish folder, signs the BWC
-binaries in that folder, generates the notices, writes the payload include, checks the NSIS source,
+`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcUpdate.exe`, and `bwc.ico` in the
+publish folder, signs the BWC binaries in that folder, generates the notices, writes the payload include, checks the NSIS source,
 runs `makensis` (which signs the setup EXE and the uninstaller), audits the manifest level of the built
 EXE (below), verifies every signed file, and writes a JSON record next to the EXE. The record holds the
 size, the SHA-256 of the EXE and of the notices, the payload file count, the NSIS version, the manifest
@@ -79,7 +79,7 @@ node scripts/build-installer.js --rid win-arm64 --dry-run
 ## Third-party notices
 
 `scripts/generate-nuget-licenses.js` reads the selected flavor's `obj/<flavor>/project.assets.json` for `Bwc.Hub`,
-`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, and `Bwc.Update`. Every product project under `src/` uses
+`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, `Bwc.Secpol.App`, and `Bwc.Update`. Every product project under `src/` uses
 flavor-specific intermediate and output roots; the legacy unflavored `obj/project.assets.json` files are not read. It keeps
 the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
@@ -118,13 +118,14 @@ or a build first.
   The same version is a repair and installs again. A recorded version that is not `X.Y.Z` or
   `X.Y.Z-beta.N` never blocks.
 - Copies the whole published folder, plus `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and the uninstaller.
-- Writes four all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
+- Writes five all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
   - `Better Windows Config` runs `BetterWindowsConfig.exe`.
   - `Registry Editor (BWC)` runs `BwcRegedit.exe`.
   - `Local Group Policy Editor (BWC)` runs `BwcGpedit.exe` and shows the gpedit icon (`resources/bwc-gpo.ico`, embedded in the exe).
   - `Services (BWC)` runs `BwcServices.exe` and shows the Services icon (`resources/bwc-services.ico`, embedded in the exe).
+  - `Local Security Policy (BWC)` runs `BwcSecpol.exe`.
   The shortcuts carry the AppUserModelIDs the apps set at startup (`BetterWindowsConfig.Hub`,
-  `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, and `BetterWindowsConfig.Services`). Failing to write the AppUserModelID is a logged warning. Failing to
+  `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, `BetterWindowsConfig.Services`, and `BetterWindowsConfig.Secpol`). Failing to write the AppUserModelID is a logged warning. Failing to
   write a shortcut is an error: the install rolls back. The AppUserModelID script is written into
   `<install folder>.new` (under Program Files) and run from there, never from `%TEMP%`, because the
   setup is elevated.
@@ -187,13 +188,12 @@ new version is complete on disk, and a failure puts the old version back.
 2. **Close.** The installer runs the copy of `BwcUpdate.exe` in the staging folder. The helper is
    NativeAOT, a standalone exe, so that copy starts there with nothing beside it. With `/PARENTPID=` first it runs
    `BwcUpdate.exe --wait-pid <PARENTPID> --timeout-seconds 30`, so the updater that launched the setup
-   has exited before any file is replaced. When `BwcUpdate.exe` is already in the install folder (an
+   has exited before any file is replaced. When the install folder holds `installed-files.txt` (an
    earlier version), it then runs
    `BwcUpdate.exe --close-running --install-dir <folder> [--exclude-pid <PARENTPID>] --timeout-seconds 30`.
    That closes every BWC process that runs from the folder (`WM_CLOSE` to its windows) and waits up
-   to 30 seconds. The step runs elevated, so it reaches an elevated Registry Editor or Local Group Policy Editor too. When `/D=` named
-   an earlier per-user install, the same command runs once more with `--install-dir <that folder>`, also on
-   a first install; nothing there is removed. Exit `0` continues. Exit `3` (a process stays open or the
+   to 30 seconds. The step runs elevated, so it reaches an elevated Registry Editor or Local Group Policy Editor too. `/D=` plays no
+   part in the close step (ship ignores it). Exit `0` continues. Exit `3` (a process stays open or the
    updater still runs) offers Retry or Cancel in an interactive run, and a silent run aborts with exit
    code `2`. Exit `4` (`RunningInOtherSession`: a BWC process of the folder runs in another Windows
    session) aborts at once, in an interactive run with a message that names the reason, in a silent run
@@ -220,9 +220,9 @@ with `--launch-hub --update-result InstallerFailed` after a failure (only if tha
 The setup never starts the Hub itself, so a setup that runs elevated never leaves an elevated Hub. When the
 setup is not elevated (the E2E flavor), the same call is a normal start. The helper's exit code is not read: a
 failed launch is not an installer failure. The finish page option "Start Better Windows Config" makes the
-same call. Without `/RELAUNCH` it starts nothing. After the swap the setup's working directory is `%WINDIR%`,
-so the helpers it starts (`--close-running`, `--launch-hub`) never inherit a folder that a standard user can
-write.
+same call. Without `/RELAUNCH` it starts nothing. The close step runs from the staging folder, which is under Program Files in
+a per-machine install, so only an administrator can write it. After the swap the setup's working directory is
+`%WINDIR%`, so the `--launch-hub` helper never inherits a folder that a standard user can write.
 
 Before step 0 a per-machine run removes what a crashed update left in `<install folder>.upd`, the protected
 folder of the elevated updater (`<install folder>.upd\<32 hex>\installer.exe`): only direct subfolders named with
@@ -242,8 +242,10 @@ starts the Hub through the helper. The updater does not start the Hub.
 The uninstaller closes running BWC processes with the `BwcUpdate.exe` in the install folder, with the
 same exit-code rules. If that copy is missing, the uninstall stops and changes nothing.
 
-It deletes the installed files listed at build time, the four all-users shortcuts (the Hub, Registry Editor, Local Group Policy Editor, and Services), `LICENSE`,
-`THIRD-PARTY-NOTICES.txt`, `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. It removes folders only when they are empty. It removes the
+It deletes the installed files listed at build time, the five all-users shortcuts (the Hub, Registry Editor, Local Group Policy Editor, Services, and Local Security Policy), `LICENSE`,
+`THIRD-PARTY-NOTICES.txt`, `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. A backup left by a finished
+upgrade, `<install folder>.old`, is removed too, but only when `upgrade-cleanup-pending` exists and `.old` is a plain folder (never a
+link or junction). It removes folders only when they are empty. It removes the
 protected folder of the elevated updater, `<install folder>.upd`: only the `<32 hex>` folders in it, never
 through a link or junction, then the folder itself when it is empty. It no longer removes `%TEMP%\BWC-Update`
 (an elevated recursive delete in a folder that a standard user writes; the Hub prunes its own staging), and it

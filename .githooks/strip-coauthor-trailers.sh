@@ -1,5 +1,6 @@
 #!/bin/sh
-# Shared by commit-msg and prepare-commit-msg. Strips Co-authored-by trailers
+# Run from commit-msg only, so it runs once per commit. A prepare-commit-msg run would unbang a human co-author
+# (<!you@example.com>) before commit-msg sees it, and commit-msg would then drop it. Strips Co-authored-by trailers
 # that include an email so GitHub does not add extra contributors. Prefix the
 # email with `!` to keep a human co-author (`<!you@example.com>`).
 # Bypass with: git commit --no-verify

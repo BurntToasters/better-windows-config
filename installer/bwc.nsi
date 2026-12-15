@@ -128,6 +128,8 @@ Var BwcFailAfterDisplayVersion
 !endif
 
 Name "${BWC_PRODUCT}"
+; The window caption names the version, so the build a user runs is visible in the title bar.
+Caption "${BWC_PRODUCT} ${BWC_VERSION} Setup"
 OutFile "${BWC_OUTPUT}"
 ; Ship and /MACHINE: a per-machine run sets $INSTDIR itself in .onInit (BwcPickMachineTarget), so this default is not
 ; used. There is no InstallDirRegKey: the recorded folder is read and checked by hand. E2E per-user sandbox: /D= or
@@ -304,7 +306,8 @@ Function BwcCloseRunningApps
   !insertmacro BWC_WAIT_PARENT_BODY "install" "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_UPDATER_EXE}"
   StrCpy $BwcCloseArgs "--exclude-pid $BwcParentPid"
   BwcCloseInst_args:
-  IfFileExists "$INSTDIR\${BWC_UPDATER_EXE}" 0 BwcCloseInst_end
+  ; Only an earlier install has apps to close. The install folder is accepted only when empty or with this manifest (BwcCheckInstDir).
+  IfFileExists "$INSTDIR\${BWC_MANIFEST}" 0 BwcCloseInst_end
   !insertmacro BWC_CLOSE_APPS_BODY "install" "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_UPDATER_EXE}" "$INSTDIR"
   BwcCloseInst_end:
 FunctionEnd
@@ -612,6 +615,16 @@ Section "Uninstall"
     RMDir "$R0"
   !endif
   BwcUn_noShortcuts:
+
+  ; The backup of a finished upgrade goes here, before the payload loop deletes the cleanup marker. The finish step writes
+  ; the marker before it removes the backup, so the marker says the backup may go. A link is never followed.
+  StrCpy $R0 "$INSTDIR${BWC_BACKUP_SUFFIX}"
+  Call un.BwcPathKind
+  StrCmp $R1 "1" 0 BwcUn_noBackup
+  IfFileExists "$INSTDIR\${BWC_CLEANUP_MARKER}" 0 BwcUn_noBackup
+  SetOutPath "$WINDIR"
+  RMDir /r "$INSTDIR${BWC_BACKUP_SUFFIX}"
+  BwcUn_noBackup:
 
   ; Payload. The lists come from this version's build, and the uninstaller is written by the same
   ; version, so they match what was installed. A file left by an older version was removed by the

@@ -22,6 +22,7 @@ import {
 } from "./lib/cli.js";
 import {
   displayGh,
+  draftTargetCommit,
   getRelease,
   ghGetReleaseArgs,
   ghListReleasesArgs,
@@ -33,7 +34,6 @@ import {
   writeGhBody,
 } from "./lib/github-release.js";
 import { prepareReleaseContext } from "./lib/release-context.js";
-import { git } from "./lib/release-policy.js";
 import { readUploadInventory, verifyUploadInventory } from "./lib/release-bundle.js";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 
@@ -124,15 +124,13 @@ function parseOptions(argv) {
   };
 }
 
-function resolveCommitish(root, value) {
-  if (typeof value !== "string" || value.length === 0) return null;
-  if (/^[0-9a-f]{40}$/i.test(value)) return value.toLowerCase();
-  const resolved = git(root, ["rev-parse", `${value}^{commit}`], { allowFailure: true });
-  return resolved && /^[0-9a-f]{40}$/i.test(resolved) ? resolved.toLowerCase() : null;
-}
-
-function verifyArgs(context, options, { allowPublished = false } = {}) {
+/**
+ * The arguments of the verify child. It runs in context.root and is given that same root, so it checks the checkout this
+ * publish checked, never the one a relative option would name from its own working folder.
+ */
+export function verifyArgs(context, options, { allowPublished = false } = {}) {
   const args = [VERIFY_SCRIPT];
+  args.push("--root", context.root);
   if (options.version) args.push("--version", options.version);
   if (options.channel) args.push("--channel", options.channel);
   args.push("--dir", context.dir);
@@ -198,12 +196,16 @@ function runVerification(context, options, { allowPublished = false } = {}) {
   return EXIT.OK;
 }
 
-/** Asset ids, names, sizes, and digests of a release, as one comparable string. */
-function assetSnapshot(release) {
+/**
+ * The draft's target and channel flag, and its asset ids, names, sizes, digests, and states, as one comparable string.
+ * A change to either the target or the prerelease flag between two reads is a change of the snapshot.
+ */
+export function assetSnapshot(release) {
   const lines = (release?.assets ?? [])
     .map((asset) => `${asset.id}|${asset.name}|${asset.size}|${asset.digest ?? ""}|${asset.state ?? ""}`)
     .sort();
-  return { id: release?.id ?? null, text: lines.join("\n") };
+  const header = `target_commitish=${release?.target_commitish ?? ""}|prerelease=${Boolean(release?.prerelease)}`;
+  return { id: release?.id ?? null, text: [header, ...lines].join("\n") };
 }
 
 function writePublishResult(context, { releaseId, htmlUrl, noop }) {
@@ -231,7 +233,7 @@ function writePublishResult(context, { releaseId, htmlUrl, noop }) {
 async function rerunPublished(context, options, release) {
   const mismatch = publishedReleaseMismatch(release, {
     commit: context.commit,
-    targetCommit: resolveCommitish(context.root, release.target_commitish),
+    targetCommit: draftTargetCommit(release.target_commitish),
     prerelease: context.prerelease,
   });
   if (mismatch) {
@@ -280,29 +282,16 @@ async function applyPublish(context, options, publishFile) {
     return EXIT.REFUSED;
   }
 
+  // Published while verify ran (another run, or a person). Take the rerun path: it checks the target and the assets
+  // against the local files, and writes the publish record. An exit 0 without a record is never returned.
   if (selected.kind === "published") {
-    const publishedTarget = resolveCommitish(context.root, selected.release.target_commitish);
-    if (publishedTarget !== context.commit) {
-      console.error(
-        `${SCRIPT}: REFUSED [draft-target-mismatch]: published release targets ` +
-          `${selected.release.target_commitish ?? "(unknown)"}, not HEAD ${context.commit}`,
-      );
-      return EXIT.REFUSED;
-    }
-    if (Boolean(selected.release.prerelease) !== context.prerelease) {
-      console.error(
-        `${SCRIPT}: REFUSED [prerelease-mismatch]: published prerelease=${selected.release.prerelease}, ` +
-          `expected ${context.prerelease}`,
-      );
-      return EXIT.REFUSED;
-    }
-    console.log(`release-publish: already published ${context.tag} (id ${selected.release.id}); no-op`);
-    return EXIT.OK;
+    console.log(`release-publish: ${context.tag} was published while verification ran; checking it as a rerun`);
+    return rerunPublished(context, options, selected.release);
   }
 
   const release = selected.release;
-  const target = resolveCommitish(context.root, release.target_commitish);
-  if (target !== context.commit) {
+  const target = draftTargetCommit(release.target_commitish);
+  if (target === null || target !== context.commit) {
     console.error(
       `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
         `not HEAD ${context.commit}`,

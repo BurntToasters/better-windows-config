@@ -10,11 +10,11 @@
 //   src/Bwc.Gpo/Refresh/PolicyRefresh.cs        the only file that names RefreshPolicy* and the policy COM objects
 //
 // Rules (docs/failure-modes/policy-writer.md has every case and how each is caught):
-//   protected-write         a file-write API in src/Bwc.Gpo, Bwc.Policy, Bwc.Gpedit, Bwc.Gpedit.Editor, or
-//                           Bwc.Gpedit.App outside the two writer files
+//   protected-write         a file-write API in src/Bwc.Gpo, Bwc.Policy, Bwc.Gpedit, Bwc.Gpedit.Editor, Bwc.Gpedit.App,
+//                           Bwc.SecurityPolicy, or Bwc.Secpol.App outside the two writer files
 //   protected-native-name   a native file-write name there (code or NativeMethods.txt) outside the writers
 //   policy-path-write       a file-write API in a file that names GroupPolicy, GroupPolicyUsers, PolicyDefinitions,
-//                           Registry.pol, gpt.ini, or comment.cmtx, unless allowlisted with a reason
+//                           Registry.pol, gpt.ini, comment.cmtx, GptTmpl.inf, or audit.csv, unless allowlisted with a reason
 //   refresh-name            RefreshPolicy, RefreshPolicyEx, ForceSyncFgPolicy, the critical section calls, or
 //                           IGroupPolicyObject anywhere but PolicyRefresh.cs
 //   policy-process-launch   a launch of gpupdate, secedit, auditpol, gpedit.msc, or mmc outside tools/Bwc.Oracle.Capture/Gpedit
@@ -48,6 +48,8 @@ const protectedPrefixes = [
   "src/Bwc.Gpedit/",
   "src/Bwc.Gpedit.Editor/",
   "src/Bwc.Gpedit.App/",
+  "src/Bwc.SecurityPolicy/",
+  "src/Bwc.Secpol.App/",
 ];
 const gpoWriterFile = "src/Bwc.Gpo/Store/GpoFileWriter.cs";
 const templateWriterFile = "src/Bwc.Policy/Store/TemplateStoreWriter.cs";
@@ -60,7 +62,9 @@ const launchAllowedPrefix = "tools/Bwc.Oracle.Capture/Gpedit/";
 // Names a policy folder or file. GroupPolicy counts only as a whole word with no dot beside it, so GroupPolicyObject
 // and the assembly name Microsoft.GroupPolicy.AdmTmplEditor do not match. PolicyDefinitions is case sensitive,
 // because the ADMX root element is policyDefinitions.
-const gpoFolderLiteral = /(?<![A-Za-z0-9.])GroupPolicy(?:Users)?(?![A-Za-z0-9.])|Registry\.pol|gpt\.ini|comment\.cmtx/i;
+// GptTmpl.inf (the SecEdit template) and audit.csv (the advanced audit file) are whole names, so a longer name does not match.
+const gpoFolderLiteral =
+  /(?<![A-Za-z0-9.])GroupPolicy(?:Users)?(?![A-Za-z0-9.])|Registry\.pol|gpt\.ini|comment\.cmtx|(?<![A-Za-z0-9.])(?:GptTmpl\.inf|audit\.csv)(?![A-Za-z0-9])/i;
 const policyDefinitionsLiteral = /PolicyDefinitions/;
 const policyPathPatterns = [gpoFolderLiteral, policyDefinitionsLiteral];
 
@@ -220,6 +224,10 @@ const policyPathAllowlist = new Map([
     "Writes only a temporary fixture tree under os.tmpdir() for its --self-test. Registry.pol appears only in an allowlist reason string.",
   ],
   [
+    "tests/Bwc.E2E/Harness/GpoGuardTests.cs",
+    "Self test of GpoGuard: writes only folders under the run's data root (DataRootFor gpo-guard), and names GptTmpl.inf as a fixture file name. The real GPO folder is never touched.",
+  ],
+  [
     "tests/Bwc.E2E/Installer/InstallerRollbackAndDataTests.cs",
     "Installer E2E: writes only under the run's stand-in %ProgramData% folder (a temp run folder), never the real one; PolicyDefinitions is a name it seeds there.",
   ],
@@ -357,6 +365,14 @@ const countedWriteAllowlist = new Map([
       allowances: [{ label: ".Save over a path", max: 1 }],
       reason:
         "Bwc.Core.SettingsStore<T>.Save writes the editor's view settings (window, tree width, columns, view mode, tab) to settings.json in the BWC data root. It never reaches the GPO folder or a template folder.",
+    },
+  ],
+  [
+    "src/Bwc.Secpol.App/MainWindow.xaml.cs",
+    {
+      allowances: [{ label: ".Save over a path", max: 1 }],
+      reason:
+        "Bwc.Core.SettingsStore<T>.Save writes the Security Policy window settings (bounds and maximized state) to the app's settings file (AppPaths.SettingsFile) in the BWC data root. It never reaches the GPO folder or a template folder.",
     },
   ],
   [
@@ -1121,7 +1137,17 @@ function scanSource(relative, source, violations) {
     // A counted allowance covers the first max hits of each of its labels; every other hit is reported.
     const counted = countedWriteAllowlist.get(relative);
     const allowedLeft = new Map((counted?.allowances ?? []).map((item) => [item.label, item.max]));
+    // The SRP and Public Key providers save the Registry.pol transaction through their declared GpoStore receiver.
+    // Only that exact call, with its one-call bound, is exempt, so the same file's other saves are still reported.
+    const exactSave = exactGpoStoreSaveAllowlist.get(relative);
+    let exactSavesUsed = 0;
     for (const hit of writes) {
+      if (exactSave !== undefined && exactSavesUsed < exactSave.max &&
+          !hit.native && isExactGpoStoreSave(relative, code, source, hit, exactSave)) {
+        exactSavesUsed += 1;
+        continue;
+      }
+
       if (!hit.native && (allowedLeft.get(hit.detail) ?? 0) > 0) {
         allowedLeft.set(hit.detail, allowedLeft.get(hit.detail) - 1);
         continue;
@@ -1782,6 +1808,46 @@ function runSelfTest() {
         "const note = 'Run gpupdate later';",
       ],
       "scripts/Fixture/NoLaunch.js": ["const help = 'gpupdate';", "const tool = 'mmc.exe';"],
+      // Secpol projects are protected, and GptTmpl.inf, audit.csv, and SecEdit name policy files.
+      "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs": [
+        "using System.IO;",
+        "internal static class DirectDelete",
+        "{",
+        "    internal static void A(string p) => File.Delete(p);",
+        "}",
+      ],
+      "src/Bwc.Secpol.App/Fixture/DirectWrite.cs": [
+        "using System.IO;",
+        "internal static class DirectWrite",
+        "{",
+        '    internal static void A(string p) => File.WriteAllText(p, "x");',
+        "}",
+      ],
+      "src/Fixture/SecEditTemplate.cs": [
+        "using System.IO;",
+        "internal static class SecEditTemplate",
+        "{",
+        '    internal static void A(string root) => File.WriteAllText(Path.Combine(root, "GptTmpl.inf"), "x");',
+        "}",
+      ],
+      "src/Fixture/AuditCsv.cs": [
+        "using System.IO;",
+        "internal static class AuditCsv",
+        "{",
+        '    internal static void A(string root) => File.Copy(root, Path.Combine(root, "audit.csv"));',
+        "}",
+      ],
+      "src/Fixture/SecEditLaunch.cs": [
+        "using System.Diagnostics;",
+        "internal static class SecEditLaunch",
+        "{",
+        '    internal static void A() => Process.Start("SecEdit.exe", "/export /cfg out.inf");',
+        "}",
+      ],
+      "scripts/Fixture/SecEdit.ps1": [
+        "& SecEdit.exe /export /cfg out.inf",
+        "Start-Process 'SecEdit.exe' -ArgumentList '/configure'",
+      ],
     };
 
     for (const [relative, lines] of Object.entries(fixtures)) {
@@ -1842,13 +1908,13 @@ function runSelfTest() {
       "src/Bwc.Gpo/Pol/DirectWrite.cs:13: protected-write: File.Delete",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:14: protected-write: FileMode.OpenOrCreate",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:15: protected-write: .Save over a path",
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:9: policy-path-write: .Save over a path in a file that names Registry.pol",
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:10: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:9: protected-write: .Save over a path",
+      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
       "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:13: policy-path-write: .Save over a path in a file that names Registry.pol",
       "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:15: policy-path-write: .Save over a path in a file that names Registry.pol",
       "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:16: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:9: policy-path-write: .Save over a path in a file that names Registry.pol",
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:10: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:9: protected-write: .Save over a path",
+      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:16: protected-write: .OpenWrite",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:17: protected-write: FileOptions.DeleteOnClose",
       "src/Bwc.Gpo/Pol/DirectWrite.cs:18: protected-write: .Delete",
@@ -1907,6 +1973,13 @@ function runSelfTest() {
       "scripts/Fixture/Launch.ps1:4: policy-process-launch: auditpol.exe",
       "scripts/Fixture/Launch.js:2: policy-process-launch: gpupdate",
       "scripts/Fixture/Launch.js:3: policy-process-launch: mmc.exe",
+      "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs:4: protected-write: File.Delete",
+      "src/Bwc.Secpol.App/Fixture/DirectWrite.cs:4: protected-write: File.WriteAllText",
+      "src/Fixture/SecEditTemplate.cs:4: policy-path-write: File.WriteAllText in a file that names GptTmpl.inf",
+      "src/Fixture/AuditCsv.cs:4: policy-path-write: File.Copy in a file that names audit.csv",
+      "src/Fixture/SecEditLaunch.cs:4: policy-process-launch: SecEdit.exe",
+      "scripts/Fixture/SecEdit.ps1:1: policy-process-launch: SecEdit.exe",
+      "scripts/Fixture/SecEdit.ps1:2: policy-process-launch: SecEdit.exe",
     ];
 
     for (const fragment of expectedFragments) {

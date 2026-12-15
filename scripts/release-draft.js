@@ -29,6 +29,7 @@ import {
   displayGh,
   downloadAssetToFile,
   draftBody,
+  draftTargetCommit,
   ghCreateReleaseArgs,
   ghDeleteReleaseArgs,
   ghDownloadAssetArgs,
@@ -58,7 +59,7 @@ import {
   writeUploadInventory,
 } from "./lib/release-bundle.js";
 import { artifactDirectory, prepareReleaseContext } from "./lib/release-context.js";
-import { git, readPackageVersion } from "./lib/release-policy.js";
+import { readPackageVersion } from "./lib/release-policy.js";
 import { channelForVersion, tryParseSemVer } from "./lib/semver.js";
 import { stableReleaseOverrideProblems } from "./release-policy.js";
 
@@ -182,13 +183,6 @@ async function downloadedSha256(context, asset) {
   }
 }
 
-function resolveCommitish(root, value) {
-  if (typeof value !== "string" || value.length === 0) return null;
-  if (/^[0-9a-f]{40}$/i.test(value)) return value.toLowerCase();
-  const resolved = git(root, ["rev-parse", `${value}^{commit}`], { allowFailure: true });
-  return resolved && /^[0-9a-f]{40}$/i.test(resolved) ? resolved.toLowerCase() : null;
-}
-
 /**
  * The public release assets: the manifest and the installers, each one's .minisig and .sig beside it when present,
  * and the GPG .asc of every one of those (written by release:sign:gpg). Internal files such as assembly.json and
@@ -262,8 +256,8 @@ async function applyDraft(context, options, bodyFiles) {
     }
 
     if (selected.kind === "draft") {
-      const target = resolveCommitish(context.root, release.target_commitish);
-      if (target !== context.commit) {
+      const target = draftTargetCommit(release.target_commitish);
+      if (target === null || target !== context.commit) {
         console.error(
           `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
             `not HEAD ${context.commit}`,

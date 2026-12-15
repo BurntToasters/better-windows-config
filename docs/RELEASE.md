@@ -53,7 +53,7 @@ the feed) at least once a year.
 
 ### 2. Release branch
 
-Stable releases come from `main`. Merge `experimental` into `main` through the normal review, then:
+Stable releases come from `main`. Merge the release branch into `main` through the normal review, then:
 
 ```powershell
 git switch main
@@ -79,12 +79,12 @@ This runs, in order:
 2. `release:preflight --require-trusted-key`. Before anything is built, it checks the update key (decrypts, and is embedded in `TrustedKeys.cs`), the GPG key (a probe file is signed in a temporary folder), `AFTER_PACK_LOC` (exists, is writable, is outside the repository), the Azure variables and SignTool, `makensis.exe`, the Node version, that HEAD is pushed to `origin/main`, `gh auth status`, that no published release exists for the tag, and that the version is newer than the latest published release. Every local failure is listed in one run. The reasons are RP1 to RP24 in [failure-modes/release.md](failure-modes/release.md).
 3. The VM quality gate (`node scripts/test-all.js --quick --release-gate --rid all`). It runs all static checks and self-tests, builds the solution for both architectures, runs the non-GUI `dotnet test` projects once on the host architecture, and runs `test-policy-release-gate` last on the host architecture (automatically de-elevated through `scripts/run-restricted.ps1` when called from an elevated OpenSSH shell). GUI E2E steps are skipped here because they run locally before releasing. The gate stops at the first failure and writes `artifacts/gate/result.json`. Its steps run in this order:
    - Shared steps, run once: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
-     `policy-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`, `tracked-paths-selftest`,
-     `tracked-paths`, `oracle-json-selftest`, `oracle-json`, `e2e-timing-selftest`, `changelog-version`,
-     `comment-lint`, `release-selftest`, `release-flow-selftest`, `release-assets-selftest`, `embed-key-selftest`,
-     and `signing-selftest`.
+     `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
+     `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
+     `oracle-selftest`, `e2e-timing-selftest`, `changelog-version`, `comment-lint`, `release-selftest`, `release-flow-selftest`,
+     `release-assets-selftest`, `embed-key-selftest`, and `signing-selftest`.
    - Builds and test projects, run once: `build-arm64`, `build-x64`, `test-core`, `test-gpo`, `test-policy`,
-     `test-registry-e2e`, `test-registry-shipping`, `test-update`, and `test-update-e2e`.
+     `test-registry-e2e`, `test-registry-shipping`, `test-update`, `test-update-e2e`, `test-scm`, and `test-scm-e2e`.
    - `test-policy-release-gate`, last. It runs the tests tagged `ReleaseGate` in `tests/Bwc.Policy.Tests` and fails while a capture case still awaits a recapture. `qualityGateProof` refuses `gate-release-step-not-run` when it is missing or did not pass.
 4. A release session that records the gate with `mode: "quick"`, both rids, and `e2e: "skipped"` (or `mode: "full"` and `e2e: "passed"` if a full gate result is present).
 5. A clean `artifacts/release/<version>/` folder, then `npm run release:win:continue`.
@@ -244,7 +244,10 @@ PowerShell Authenticode step (`release:authenticode`) reads the environment of t
 `.env`, so start it through `npm run release:win:continue`, or set the Azure variables in the shell.
 
 The variables this tooling reads are `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
-`GPG_KEY_ID`, `GPG_PASSPHRASE`, `GH_REPO`, `GH_REPO_OWNER`, and `GH_REPO_NAME`. The trusted public keys are
+`GPG_KEY_ID`, `GPG_PASSPHRASE`, `AFTER_PACK_LOC`, `OVERRIDE_BETA_MIRROR_SKIP`, `GH_REPO`, `GH_REPO_OWNER`, `GH_REPO_NAME`,
+and the Azure values (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_SECRET`,
+`AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`, `AZURE_ARTIFACT_SIGNING_PROFILE`,
+`AZURE_ARTIFACT_SIGNING_PUBLISHER`, and `AZURE_ARTIFACT_SIGNING_PUBLISHER_DN`). The trusted public keys are
 not read from the environment: when no `--trusted-key` is given, the release tooling trusts exactly the
 non-placeholder keys embedded in `TrustedKeys.cs`. A stable release refuses
 `SKIP_WIN_CODESIGN`, `FORCE_UPLOAD`, `SKIP_RELEASE_MIRROR`, `ALLOW_ASSET_REPLACE`, and `SKIP_E2E` when
@@ -301,13 +304,13 @@ Validate a manifest, its signature, and optional installer bytes:
 
 ```powershell
 node scripts/validate-updater-manifest.js `
-  --manifest artifacts/release/0.1.0-beta.1/beta/bwc-beta-v2.json `
-  --signature artifacts/release/0.1.0-beta.1/beta/bwc-beta-v2.json.minisig `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub `
+  --manifest artifacts/release/dry-run/0.1.0-beta.1/beta/bwc-beta-v2.json `
+  --signature artifacts/release/dry-run/0.1.0-beta.1/beta/bwc-beta-v2.json.minisig `
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub `
   --version 0.1.0-beta.1 --channel beta `
   --require-arch win-x64 --require-arch win-arm64 `
-  --installer win-x64=artifacts/release/0.1.0-beta.1/beta/BetterWindowsConfig-0.1.0-beta.1-win-x64-setup.dry-run.json `
-  --installer win-arm64=artifacts/release/0.1.0-beta.1/beta/BetterWindowsConfig-0.1.0-beta.1-win-arm64-setup.dry-run.json
+  --installer win-x64=artifacts/release/dry-run/0.1.0-beta.1/beta/BetterWindowsConfig-0.1.0-beta.1-win-x64-setup.dry-run.json `
+  --installer win-arm64=artifacts/release/dry-run/0.1.0-beta.1/beta/BetterWindowsConfig-0.1.0-beta.1-win-arm64-setup.dry-run.json
 ```
 
 Add `--current-version <installed>` to refuse `same-version` and `downgrade`. Add
@@ -342,8 +345,9 @@ Options:
 | `--installer-<rid> <path>` | Use an explicit installer file for one RID. |
 | `--current-version <semver>` | Also check the generated version is newer. |
 | `--max-age-hours <n>` | Freshness limit used by the validation report. Default 24. |
+| `--out <dir>` | Output root. Default `artifacts/release/dry-run`. A folder that holds a signed release (`publish-result.json`, `draft-result.json`, `*.asc`, or an `assembly.json` whose key is not a test key) is refused, and nothing is deleted. |
 
-Output is `artifacts/release/<version>/<channel>/` (one manifest per channel). The version
+Output is `artifacts/release/dry-run/<version>/<channel>/` (one manifest per channel). The version
 folder also holds `publish-<rid>.json`:
 
 | File | Contents |
@@ -420,10 +424,10 @@ Preflight alone:
 
 ```powershell
 node scripts/release-preflight.js --version 0.1.0-beta.1 --channel beta `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub
 ```
 
-Add `--artifact-dir artifacts/release/0.1.0-beta.1` to validate the manifest, signature,
+Add `--artifact-dir artifacts/release/dry-run/0.1.0-beta.1` to validate the manifest, signature,
 both architectures, and installer hashes as part of preflight. Add `--allow-detached` only
 for a CI checkout whose commit is contained in `experimental` or `main`.
 
@@ -431,8 +435,8 @@ Create the session after preflight passes:
 
 ```powershell
 node scripts/release-session.js create --version 0.1.0-beta.1 --channel beta `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub `
-  --artifact-dir artifacts/release/0.1.0-beta.1
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub `
+  --artifact-dir artifacts/release/dry-run/0.1.0-beta.1
 ```
 
 Verify or show it:
@@ -465,8 +469,8 @@ The default is a dry run. It prints the exact commands and starts no `gh` proces
 
 ```powershell
 node scripts/release-draft.js --version 0.1.0-beta.1 --channel beta `
-  --dir artifacts/release/0.1.0-beta.1 `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub
+  --dir artifacts/release/dry-run/0.1.0-beta.1 `
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub
 ```
 
 A dry run accepts a test key only with `--allow-test-key`, and accepts a `.dry-run.json`
@@ -505,8 +509,8 @@ Dry run:
 
 ```powershell
 node scripts/release-verify.js --version 0.1.0-beta.1 --channel beta `
-  --dir artifacts/release/0.1.0-beta.1 `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub
+  --dir artifacts/release/dry-run/0.1.0-beta.1 `
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub
 ```
 
 Apply, against the draft:
@@ -534,8 +538,8 @@ Dry run:
 
 ```powershell
 node scripts/release-publish.js --version 0.1.0-beta.1 --channel beta `
-  --dir artifacts/release/0.1.0-beta.1 `
-  --trusted-key artifacts/release/0.1.0-beta.1/beta/ephemeral/minisign.pub
+  --dir artifacts/release/dry-run/0.1.0-beta.1 `
+  --trusted-key artifacts/release/dry-run/0.1.0-beta.1/beta/ephemeral/minisign.pub
 ```
 
 Apply:
@@ -774,4 +778,4 @@ Verify one file by hand: `powershell.exe -NoProfile -ExecutionPolicy Bypass -Fil
 
 ## What remains
 
-- The `0.2.0` stable run on the release VM (runbook above), with a real `gh` login.
+- The `0.4.1` stable run on the release VM (runbook above), with a real `gh` login.

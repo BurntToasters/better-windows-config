@@ -17,10 +17,16 @@ artifacts/
 # Node
 node_modules/
 
-# Local secrets
+# Local secrets. .env.example is the tracked template, so it is the one .env.* file that is not ignored.
 .env
+.env.*
+!.env.example
 *.key
 *.pfx
+*.pem
+*.p12
+*.snk
+*.cer
 
 # Agent worktrees created by Claude Code
 .claude/worktrees/

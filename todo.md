@@ -5,7 +5,7 @@ automated gate does not have. Record the result, the commit, and the machine in 
 candidate notes when one is done, then remove its line here.
 
 - Native ARM64 execution of the shipped apps and the installer on a real Arm64 device.
-- On Windows 10 version 2004 (build 19041) or later, install and upgrade 0.3.0 and open each of the four tools and the Hub.
+- On Windows 10 version 2004 (build 19041) or later, install 0.4.0 or later, upgrade from an earlier version, and open each of the five apps.
 - Reboot path: the installer's restart-first refusal, then a reinstall after the restart.
 - Live remote registry: a rename that collides with a key another writer creates on the remote
   computer during the rename.

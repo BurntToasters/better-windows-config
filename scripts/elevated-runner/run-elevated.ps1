@@ -5,8 +5,9 @@
 #
 # It runs exactly one test command, from the repo recorded in config.json at install time:
 #   node scripts/test-e2e.js --rid <host rid> --flavor e2e --filter "TestCategory=Elevated"
-# It first checks the E2E and the ship publish folders with scripts/flavor-metadata.js. It writes
-# its log to %ProgramData%\BwcElevatedRunner\logs and its state to last-run.txt, then exits.
+# It disables the scheduled task first, before any check, then checks the E2E and the ship publish
+# folders with scripts/flavor-metadata.js. It writes its log to %ProgramData%\BwcElevatedRunner\logs
+# and its state to last-run.txt, then exits.
 #
 # Exit codes: 0 pass, 1 fail, 2 refused before the tests ran, 3 not run.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII.
@@ -55,7 +56,7 @@ function Disable-RunnerTask {
     }
     try {
         if ($script:TaskDisabled -eq 'yes') {
-            Add-LogLine '# task disabled after this run'
+            Add-LogLine '# task disabled for this run'
         } else {
             Add-LogLine ('# could not disable the task: ' + $script:TaskDisableError)
         }
@@ -129,6 +130,25 @@ try {
     Write-Error ('Could not initialize runner state: ' + $_.Exception.Message) -ErrorAction Continue
     $disabled = Disable-RunnerTask
     $status = Complete-RunnerStatus 'fail' $disabled
+    exit 1
+}
+
+# Disable the task before any check, and before any repository code can run. install.ps1 registers
+# the task disabled and the operator enables it for one run, so this turn-off must hold for the rest of
+# the run. If it fails, nothing runs.
+$disabled = Disable-RunnerTask
+if ($disabled -ne 'yes') {
+    $message = 'The task could not be disabled before the run, so nothing ran: ' + $script:TaskDisableError
+    Write-Error $message -ErrorAction Continue
+    try {
+        Write-RunRecord ([ordered]@{
+            runId = $runId; status = 'fail'; startedUtc = $startedUtc; finishedUtc = (Get-Date).ToUniversalTime().ToString('o');
+            exitCode = 1; rid = ''; repo = ''; log = $script:LogPath; resultArtifact = ''; message = $message;
+            taskDisabled = $disabled
+        })
+    } catch {
+        Write-Error ('Could not write the runner failure record: ' + $_.Exception.Message) -ErrorAction Continue
+    }
     exit 1
 }
 
@@ -227,17 +247,24 @@ Set-Location -LiteralPath $repo -ErrorAction Stop
 # Only the machine PATH plus System32. The user PATH is not used: it can name folders that a normal
 # account can write, and an elevated run must not load a tool from one of them.
 $env:Path = (Join-Path $env:SystemRoot 'System32') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
-$env:MSBUILDDISABLENODEREUSE = '1'
-$env:DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
-# The task's inherited environment must not steer node or the E2E publish folder. NODE_OPTIONS and NODE_PATH
-# load code, and BWC_* (BWC_PUBLISH_DIR above all) moves the folder under test. The runner takes no
-# parameters, so BWC_PUBLISH_DIR is never set here: test-e2e.js then uses its default publish folder.
+# The task's inherited environment must not steer node, dotnet or the E2E publish folder. NODE_OPTIONS and NODE_PATH
+# load code, BWC_* (BWC_PUBLISH_DIR above all) moves the folder under test, and DOTNET_*, MSBuild*, COMPlus_* and
+# CORECLR_* change how the build and the runtime start. All of them are removed before the first node, dotnet or
+# test process starts. The runner takes no parameters, so BWC_PUBLISH_DIR is never set here: test-e2e.js then uses
+# its default publish folder.
+$inheritedPattern = '^(BWC_|DOTNET_|MSBuild|COMPlus_|CORECLR_)'
 foreach ($inherited in @('NODE_OPTIONS', 'NODE_PATH')) {
     Remove-Item -LiteralPath ('Env:' + $inherited) -ErrorAction SilentlyContinue
 }
-Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -like 'BWC_*' } | ForEach-Object {
+Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -match $inheritedPattern } | ForEach-Object {
     Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue
 }
+if (@(Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -match $inheritedPattern }).Count -gt 0) {
+    Stop-Refused 'Could not clear the inherited BWC, DOTNET, MSBuild, COMPlus or CORECLR settings. Nothing ran.'
+}
+# Only these two build settings are set, and only after the inherited ones are gone.
+$env:MSBUILDDISABLENODEREUSE = '1'
+$env:DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER = '1'
 
 $rid = Get-HostRid $script:NodePath
 if ($null -eq $rid) {

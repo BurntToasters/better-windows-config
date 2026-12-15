@@ -285,7 +285,7 @@ export async function validateManifestBuffer(bytes, options = {}) {
           }
           if (!signedExpires || !EXPIRES_PATTERN.test(signedExpires) || Number.isNaN(Date.parse(signedExpires))) {
             result.add("trusted-comment-invalid", "manifest trusted comment has no valid expires field (yyyy-MM-ddTHH:mm:ssZ)");
-          } else if (now.getTime() > Date.parse(signedExpires)) {
+          } else if (now.getTime() >= Date.parse(signedExpires)) {
             result.add("expired", `the signed expiry ${signedExpires} has passed`);
           }
           const canonical = `version:${versionText} channel:${channelText} expires:${signedExpires}`;

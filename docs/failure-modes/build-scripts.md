@@ -179,6 +179,27 @@ without a `<Version>` element stops the run with exit 1 before writing. The erro
 the file and the missing structure. `--check` follows the same validation and never
 writes a partial result.
 
+### Setup EXE left after a failed signature check
+
+`build-installer.js` checks the Authenticode signature of the setup EXE and its uninstaller
+copy after NSIS writes them. A failed check leaves the EXE in `artifacts/installer`, where a
+later step can pick it up as a signed installer.
+
+- A failed signature check deletes the setup EXE before the run exits 1, as the manifest audit
+  already does for a wrong execution level.
+- The failure record names the check, and `pass` is `false`, so the setup record is not reusable.
+- A run starts by removing the previous setup EXE and record, so a failed run never leaves an old setup that looks new.
+
+### Installer version label
+
+`--version` labels the setup EXE file name, the FileVersion, and the setup record. A ship build
+that names another version than `package.json` would stamp the old binaries with the new label.
+
+- A ship build (the default flavor) refuses `--version` when it differs from `package.json`,
+  before any publish or NSIS work. Exit 2.
+- An e2e build may use `--version` to build the installer the E2E run needs. Its file name carries
+  `-e2e`, so it cannot be mistaken for a ship installer.
+
 ## Tool lists
 
 The exe heads of the suite are listed once, in `scripts/lib/tools.js`. The build, flavor, icon, launch and

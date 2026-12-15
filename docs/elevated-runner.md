@@ -22,8 +22,9 @@ Read this before you install it.
   `install.ps1` refuses to reuse a folder that a link or a non-administrator owns. It does not
   protect the checkout that the runner builds and tests. Whatever is in that checkout runs as
   administrator when the task runs.
-- The task is disabled at the end of every run, including a refused run. You must enable it again
-  for each run. A forgotten enable is not a risk; a left-on task is, so the runner turns itself off.
+- The task is disabled as the first step of every run, before any check or repository code runs, and
+  again at the end, including a refused run. You must enable it again for each run. A forgotten enable
+  is not a risk; a left-on task is, so the runner turns itself off.
 - The runner uses only the machine PATH plus `System32`. It does not use the user PATH, because a
   user-writable folder on that PATH could supply a tool to the elevated run.
 - Prefer a disposable Windows VM with a copy of the repo for this. Use the runner on your
@@ -53,27 +54,32 @@ Read this before you install it.
 
 When the task runs, `run-elevated.ps1` does only this:
 
-1. checks that it is elevated and that it takes no arguments;
-2. reads the repo and node paths from `config.json`, checks that the repo is a real folder (not a
+1. disables the scheduled task "BWC Elevated E2E" before any other step. If that fails, it stops
+   before running anything and records `status=fail` with `taskDisabled=no`;
+2. checks that it is elevated and that it takes no arguments;
+3. reads the repo and node paths from `config.json`, checks that the repo is a real folder (not a
    link or junction) and a BWC checkout, and checks that the node file exists;
-3. sets the PATH to `System32` and the machine PATH only, then maps the node architecture to the
-   host RID (`win-arm64` or `win-x64`);
-4. checks the E2E publish folder `publish/<rid>-e2e` and the ship publish folder `publish/<rid>`
+4. sets the PATH to `System32` and the machine PATH only, removes `NODE_OPTIONS`, `NODE_PATH`,
+   `BWC_*`, `DOTNET_*`, `MSBuild*`, `COMPlus_*` and `CORECLR_*` from its environment before any node,
+   dotnet or test process starts, then maps the node architecture to the host RID (`win-arm64` or
+   `win-x64`);
+5. checks the E2E publish folder `publish/<rid>-e2e` and the ship publish folder `publish/<rid>`
    with `scripts/flavor-metadata.js`. The E2E folder must be flavor E2E, with `asInvoker` in every
    exe head, and the ship folder must be flavor ship. The gpedit interop tests start the ship
    editor from that folder;
-5. runs `node scripts/test-e2e.js --rid <rid> --flavor e2e --filter "TestCategory=Elevated"` from
+6. runs `node scripts/test-e2e.js --rid <rid> --flavor e2e --filter "TestCategory=Elevated"` from
    that repo, and nothing else;
-6. disables the scheduled task "BWC Elevated E2E", on every path including startup errors when
-   possible, and records `taskDisabled=yes` (or `no`) in `last-run.txt`. If disabling fails, a
-   passing test is finalized as `fail`;
-7. writes its log to `%ProgramData%\BwcElevatedRunner\logs\<runId>.log` and its state to
+7. disables the scheduled task again on every path, including startup errors when possible, and
+   records `taskDisabled=yes` (or `no`) in `last-run.txt`. If disabling fails at the end, a passing
+   test is finalized as `fail`;
+8. writes its log to `%ProgramData%\BwcElevatedRunner\logs\<runId>.log` and its state to
    `%ProgramData%\BwcElevatedRunner\last-run.txt`, then exits.
 
 `run.js` (non-elevated) does this:
 
 1. checks that the task exists and is enabled. If not, it prints the install or enable command and
-   exits 2;
+   exits 2. If the task is already running, it refuses with exit 2 and starts nothing, so two runs
+   never share a checkout;
 2. checks that the recorded checkout is the one `run.js` is in. If not, it refuses, so results never
    come from a different tree. Re-run `install.ps1` from the other checkout to switch;
 3. checks the E2E publish folder and the ship publish folder, and asks for a build if either is
@@ -93,7 +99,7 @@ others run from a normal shell.
 # Once: install the task, disabled. Elevated.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1
 
-# Before a run: enable the task. Elevated. The runner disables it again when it finishes.
+# Before a run: enable the task. Elevated. The runner disables it first, and again when it finishes.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1 -Enable
 
 # Once: authorize the real policy save by the gpedit interop tests, and enable the task. Elevated.
@@ -121,7 +127,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\unin
 The runner starts the tests with no arguments and no environment, so it cannot build the installers or pass their
 paths. `--prepare` is that step. It runs unelevated and writes `artifacts/e2e/installer-inputs.json` (rid, and for each
 setup its path, version, size, and SHA-256). Without the file, or when it is for another rid or a setup was rebuilt
-since, the seven installer tests below report Inconclusive (not run) with the command to run. Run `--prepare` last,
+since, the eight installer tests below report Inconclusive (not run) with the command to run. Run `--prepare` last,
 after the E2E publish build, so the recorded setups match what the runner tests.
 
 `install.ps1 -Enable` and `-Disable` both need an elevated shell. A later `install.ps1` without
@@ -136,9 +142,9 @@ only Administrators and SYSTEM can write it, so only an elevated install can cre
 | Exit | Meaning |
 |---|---|
 | 0 | At least one selected test passed, all recorded checks passed, and the task disabled itself. See `testRun.skipped` for prerequisites that prevented individual tests from running. |
-| 1 | An Elevated test failed, or the task stopped without a final result. |
+| 1 | An Elevated test failed, or the runner failed after it started (for example, the task could not be disabled). |
 | 2 | Not set up, or the runner refused before any test ran. The message says what to do. |
-| 3 | NOT RUN. The task did not start or timed out, or no Elevated test ran. |
+| 3 | NOT RUN. The task did not start, stopped without a final result, or timed out, or no Elevated test ran. |
 
 An Elevated run that is not elevated never reports PASS. `test-e2e.js --filter TestCategory=Elevated`
 run from a normal shell exits 3 with NOT RUN.
@@ -147,7 +153,9 @@ run from a normal shell exits 3 with NOT RUN.
 
 The runner selects tests tagged `[TestCategory("Elevated")]`. Its preflight checks elevation before starting the test host. Individual tests also check the privileges and fixtures they require.
 
-The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`:
+The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`.
+That filter selects 30 cases: 26 tagged test methods, and the four shared SCM contract cases that
+`RealScmContractTests` inherits. The list below names them by file:
 
 - `Services/RealScmContractTests.cs` runs four shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for four passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
 - `Permissions/PermissionsTests.cs`: `Permissions_ElevatedAddAndRemoveAudit` (adds and removes an audit entry on
@@ -159,11 +167,11 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
   mount is gone. Its `finally` unloads a mount that is left and deletes the hive file. It needs SeBackupPrivilege and
   SeRestorePrivilege. Failure modes: `docs/failure-modes/hives.md` section 14.
 
-- `Installer/InstallerMachineTests.cs`: seven tests that run the E2E `/MACHINE` setup (it needs the elevated token the
+- `Installer/InstallerMachineTests.cs`: eight tests that run the E2E `/MACHINE` setup (it needs the elevated token the
   task has, and never prompts). They need `--prepare` (above). Failure modes: `docs/failure-modes/installer-e2e.md`,
   43 to 81. Each test uses its own run id and writes only the names below; `finally` removes them.
   - `InstallerMachine_FreshInstallOfB`: installs B. Checks the files, the HKLM key (64-bit view, nothing under
-    WOW6432Node), the `_?=` uninstall strings, the three all-users shortcuts and their AppUserModelIDs, and that the
+    WOW6432Node), the `_?=` uninstall strings, the five all-users shortcuts and their AppUserModelIDs, and that the
     folder inherits from Program Files with no write access for Users.
   - `InstallerMachine_RawDirNamingAnotherFolderIsIgnored`: B is installed per machine with `/D=` naming a folder the
     test owns inside its run folder. B goes to Program Files and that folder is unchanged.
@@ -173,19 +181,21 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
   - `InstallerMachine_LaunchHubStartsAtMediumIntegrity`: `--launch-hub` from the elevated test starts the (stand-in)
     Hub at medium integrity through the desktop shell.
   - `InstallerMachine_CloseRunningClosesElevatedRegedit`: `--close-running` closes an elevated Registry Editor of the
-    test install (the shortcut checks of the other tests read all four product shortcuts and their AUMIDs),
+    test install (the shortcut checks of the other tests read all five product shortcuts and their AUMIDs),
     and the helper's token shows SeDebugPrivilege enabled while it scans.
   - `InstallerMachine_UninstallThroughTheUninstallString`: the QuietUninstallString (in place, `_?=`) removes the key,
     shortcuts, files, and `.upd`. Only `Uninstall.exe` may be left, queued for the restart.
   - `InstallerMachine_DowngradeIsRefusedAndSameVersionRepairs`: A over B is refused with no change, and B over B
     repairs.
-  The tests write only these paths, all named for the run id: `%ProgramFiles%BWC-E2E<id>` and its siblings
-  `<id>.new`, `<id>.old`, and `<id>.upd`; `HKLMSoftwareBWC-E2E<id>` (64-bit view); the all-users Start menu folder
+  - `InstallerMachine_UninstallerRefusesAnotherFolder`: an uninstaller started with `_?=` that names another
+    folder stops.
+  The tests write only these paths, all named for the run id: `%ProgramFiles%\BWC-E2E<id>` and its siblings
+  `<id>.new`, `<id>.old`, and `<id>.upd`; `HKLM\Software\BWC-E2E<id>` (64-bit view); the all-users Start menu folder
   `BWC-E2E-<id>`; and the per-user sandbox in the upgrade test (HKCU, a folder in %TEMP%, and its own Start menu folder). The in-place uninstaller
   may add entries for `Uninstall.exe` and the run folder to `PendingFileRenameOperations` under
-  `HKLMSYSTEMCurrentControlSetControlSession Manager`. The test cannot remove them; they delete the leftover at
+  `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`. The test cannot remove them; they delete the leftover at
   the next restart and are recorded in the artifact. Results: `artifacts/e2e/installer-machine.json` (every check, plus
-  the icacls and SDDL text of the folders). A stray key under `HKLMSoftwareWOW6432NodeBWC-E2E` is reported, not deleted.
+  the icacls and SDDL text of the folders). A stray key under `HKLM\Software\WOW6432Node\BWC-E2E` is reported, not deleted.
 
 - `Gpedit/Interop/GpeditInteropTests.cs`: four tests that start the ship editor from `publish/<rid>` and drive the real
   Local Group Policy Editor in classic. They need the administrator marker
@@ -209,6 +219,10 @@ The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filte
     `BwcUpdate.exe --close-running --install-dir publish/<rid>` must close it.
   Failure modes: `docs/failure-modes/e2e-harness.md`, section 49.
 
+- `Secpol/SecpolElevatedReadOnlyTests.cs`: `SecpolElevated_ReadOnlyShippingAccountPolicyMatchesNative` reads the
+  shipping account-policy page and compares it, read only, with the local SAM values.
+- `Secpol/SecpolFirewallRealSaveTests.cs`: `SecpolFirewallRealSave_ReadOnlyPreflightCapturesEvidenceAndKeepsWritesBlocked`
+  is a read-only preflight that captures evidence and keeps writes blocked. Its other test is not Elevated.
 - `Secpol/SecpolLiveSaveTests.cs`: two tests that save the shipping `BwcSecpol.exe` into the real local Group Policy
   folder and restore it. Each saves an override equal to the effective value read just before, so a background refresh
   changes nothing. `SecpolLiveSave_AccountPasswordHistoryEffectNeutralSaveAndRestore` writes `PasswordHistorySize` in
@@ -269,8 +283,8 @@ them yourself from an elevated shell, for example
 - `RegistryExportHiveTests.cs`: `ElevatedHiveExportReloadsInsideTheSandbox`.
 - `RegistrySecurityPropagationTests.cs`: `PropagationOverAnAdministratorsOwnedChild`.
 
-Until the user runs the E2E Elevated tests through the runner, their rows in `docs/parity/regedit-audit.md` (MENU-005,
-MENU-006, DLG-007, DLG-008) stay `gap` with the reason "pending the user's elevated run".
+Their rows in `docs/parity/regedit-audit.md` (MENU-005, MENU-006, DLG-007, DLG-008) cite a recorded elevated run as
+their evidence. A new run through the runner is needed to change that evidence.
 
 ## Files
 

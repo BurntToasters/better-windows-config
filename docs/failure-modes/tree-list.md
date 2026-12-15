@@ -2,8 +2,7 @@
 
 Scope: `src/Bwc.UI/Tree` (`DenseTree`, `TreeNode`, `FlatNodeList`), `src/Bwc.UI/List`
 (`DetailsList`, `DetailsColumn`, `DetailsRow`, header and row panels), their code-built
-automation peers, and the demo wiring in `src/Bwc.Regedit/RegeditDemoData.cs` plus
-`RegeditRootView`.
+automation peers, and the Registry Editor wiring in `src/Bwc.Regedit/RegeditRootView.xaml.cs`.
 
 Both controls follow the S2 and S3 decisions: `ItemsRepeater` with a `StackLayout` inside a
 `ScrollViewer`, fixed-height row elements with no item container chrome, and column widths in a
@@ -86,8 +85,8 @@ buffer length is bounded to keep a key held down from growing it without limit.
 
 F2 shows a single `TextBox` with automation id `TreeRenameBox` over the selected row. Enter commits
 and raises `RenameRequested`; Escape cancels and restores focus to the tree. Losing focus cancels
-rather than commits, so clicking another row cannot silently rename a key. The demo host never
-writes the registry: it receives the event and decides what to do. The text box is positioned in
+rather than commits, so clicking another row cannot silently rename a key. The host never
+writes the registry itself: it receives the event and decides what to do. The text box is positioned in
 the scrolled content so it stays aligned while the tree is scrolled.
 
 ### UIA stale peers
@@ -184,7 +183,7 @@ After a sort the selection is cleared because indices no longer describe the sam
 ### Rename commit and cancel
 
 F2 shows `ListRenameBox` over the name cell of the focused row when that row is renameable. Enter
-raises `RenameRequested` with the old row and the new text; Escape cancels. The demo does not
+raises `RenameRequested` with the old row and the new text; Escape cancels. The host does not
 mutate its data. Focus loss cancels. The box is not created for a non-renameable row.
 
 ### Column resize

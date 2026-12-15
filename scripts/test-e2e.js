@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { elevationState } from "./elevated-runner/elevation.mjs";
 import { summaryLines } from "./e2e-timing-report.js";
+import { checkPublishFlavor, formatFlavorReport } from "./flavor-metadata.js";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
@@ -16,8 +17,9 @@ const MTP_NO_TESTS_EXIT_CODE = 8;
 // The ship publish writes the real registry (ShippingWritePolicy), so it only runs tests that are
 // neither mutating, e2e-only, nor elevated. A user --filter can narrow this further but never widen it.
 const SHIP_FILTER = "TestCategory!=Mutating&TestCategory!=E2EOnly&TestCategory!=Elevated";
-// Normal e2e runs skip Elevated tests so they never need an administrator token.
-const E2E_FILTER = "TestCategory!=Elevated";
+// Normal e2e runs skip Elevated tests so they never need an administrator token. Installer tests run
+// through scripts/test-installer-e2e.js, which has its own filter (TestCategory=Installer).
+const E2E_FILTER = "TestCategory!=Elevated&TestCategory!=Installer";
 // A filter that names the Elevated category selects the elevated run. That run needs an elevated
 // process, and it is never combined with the exclusion above.
 const ELEVATED_SELECTOR = /TestCategory=Elevated(?![A-Za-z0-9_])/;
@@ -68,6 +70,10 @@ Options:
                             TestCategory=Elevated.
   --self-test                Exercise structured test-result verdicts without dotnet or a publish folder
   --help                    Show this help
+
+Skipped tests: every skipped test (Inconclusive, or NotExecuted in dotnet's summary) must be listed in
+tests/Bwc.E2E/expected-skips.<flavor>.txt, one fully qualified name per line, # starts a comment. A missing
+file lists nothing. An unlisted skip, or a skip that the run result does not name, exits 1.
 
 Elevated tests: --filter TestCategory=Elevated runs only the tests tagged Elevated.
 It needs --flavor e2e and an elevated process. Start it through
@@ -152,32 +158,116 @@ function parseArgs(argv) {
 // Exercises the run-result outcome contract without starting a build, test host, or GUI process.
 function runSelfTest() {
   const failures = [];
+  let cases = 0;
   const check = (name, condition, detail) => {
+    cases += 1;
     if (!condition) failures.push(`${name}: ${detail}`);
   };
-  const mixed = summarizeTestOutcomes({
+  const remoteSkip = "Bwc.E2E.Remote.RemoteComputerListTests.RemoteComputerList_IsNamedByItsLabel";
+  const mixedResult = {
     checks: [
       { id: "gate.acquire", pass: true, notes: "Acquired." },
-      { id: "test.ImportComputerList_IsNamedByItsLabel.outcome", pass: true, notes: "Passed." },
+      { id: "test.RemoteComputerListTests.ImportComputerList_IsNamedByItsLabel.outcome", pass: true, notes: "Passed." },
     ],
-    notes: [{ id: "test.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" }],
-  });
+    notes: [{ id: "test.RemoteComputerListTests.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" }],
+  };
+  const mixed = summarizeTestOutcomes(mixedResult);
   check(
-    "one passed plus one skipped counts as a run",
-    mixed.total === 2 && mixed.passed === 1 && mixed.failed === 0 && mixed.skipped === 1 && classifyTestRun(0, mixed) === "pass",
+    "one passed plus one unexpected skip fails the run",
+    mixed.total === 2 && mixed.passed === 1 && mixed.failed === 0 && mixed.skipped === 1 && mixed.unexpectedSkipped === 1 && classifyTestRun(0, mixed) === "fail",
     JSON.stringify(mixed),
   );
-  const skipped = summarizeTestOutcomes({
-    checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }],
-    notes: [
-      { id: "test.ImportComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
-      { id: "test.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
-    ],
-  });
+  const listed = summarizeTestOutcomes(mixedResult, { expectedSkips: [remoteSkip] });
   check(
-    "all skipped or inconclusive is not run",
+    "a skip listed in expected-skips is expected and the run passes",
+    listed.unexpectedSkipped === 0 && listed.skippedTests[0]?.expected === true && classifyTestRun(0, listed) === "pass",
+    JSON.stringify(listed),
+  );
+  const parameterized = summarizeTestOutcomes(
+    {
+      checks: mixedResult.checks,
+      notes: [{ id: "test.RemoteComputerListTests.RemoteComputerList_IsNamedByItsLabel (2).outcome", text: "Inconclusive: service is stopped" }],
+    },
+    { expectedSkips: [remoteSkip] },
+  );
+  check(
+    "a parameterized skip matches its listed method name",
+    parameterized.unexpectedSkipped === 0 && classifyTestRun(0, parameterized) === "pass",
+    JSON.stringify(parameterized),
+  );
+  const otherName = summarizeTestOutcomes(mixedResult, { expectedSkips: ["Bwc.E2E.Remote.RemoteComputerListTests.SomeOtherTest"] });
+  check(
+    "a different listed name does not cover the skip",
+    otherName.unexpectedSkipped === 1 && classifyTestRun(0, otherName) === "fail",
+    JSON.stringify(otherName),
+  );
+  const stale = summarizeTestOutcomes({ checks: mixedResult.checks.slice(0, 2), notes: [] }, { expectedSkips: [remoteSkip] });
+  check(
+    "a listed name that was not skipped is only a note",
+    stale.expectedNotSkipped.length === 1 && stale.expectedNotSkipped[0] === remoteSkip && classifyTestRun(0, stale) === "pass",
+    JSON.stringify(stale),
+  );
+  const skipped = summarizeTestOutcomes(
+    {
+      checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }],
+      notes: [
+        { id: "test.RemoteComputerListTests.ImportComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
+        { id: "test.RemoteComputerListTests.RemoteComputerList_IsNamedByItsLabel.outcome", text: "Inconclusive: service is stopped" },
+      ],
+    },
+    { expectedSkips: ["Bwc.E2E.Remote.RemoteComputerListTests.ImportComputerList_IsNamedByItsLabel", remoteSkip] },
+  );
+  check(
+    "all skipped and all listed is not run",
     skipped.total === 2 && skipped.passed === 0 && skipped.failed === 0 && skipped.skipped === 2 && classifyTestRun(0, skipped) === "not-run",
     JSON.stringify(skipped),
+  );
+  const unnamed = summarizeTestOutcomes(mixedResult, { expectedSkips: [remoteSkip], dotnetSkipped: 2 });
+  check(
+    "a skip that dotnet counts but no run result names fails the run",
+    unnamed.unnamedSkipped === 1 && classifyTestRun(0, unnamed) === "fail",
+    JSON.stringify(unnamed),
+  );
+  check(
+    "the dotnet skipped count is read from the last test run summary",
+    parseDotnetSkipped("  total: 3\n  skipped: 2\n") === 2 &&
+      parseDotnetSkipped("Passed!  - Failed: 0, Passed: 3, Skipped: 1, Total: 4") === 1 &&
+      parseDotnetSkipped("Build succeeded.") === null,
+    "parser disagrees with the summary formats",
+  );
+  const secpolAll = summarizeTestOutcomes({
+    checks: [
+      { id: "test.SecpolLiveSaveAppLockerTests.SecpolLiveSave_AppLockerAllowAll.outcome", pass: true, notes: "Passed." },
+      { id: "test.RemoteComputerListTests.Elevated_Case.outcome", pass: true, notes: "Passed." },
+    ],
+    notes: [],
+  });
+  check(
+    "an elevated run passes when every selected SecpolLiveSave test passed",
+    runVerdict(0, secpolAll, true) === "pass",
+    JSON.stringify(secpolAll),
+  );
+  const firewallSkip = "Bwc.E2E.Secpol.SecpolLiveSaveFirewallTests.SecpolLiveSave_FirewallInertBlockRule";
+  const secpolSkipped = summarizeTestOutcomes(
+    {
+      checks: [{ id: "test.RemoteComputerListTests.Elevated_Case.outcome", pass: true, notes: "Passed." }],
+      notes: [{ id: "test.SecpolLiveSaveFirewallTests.SecpolLiveSave_FirewallInertBlockRule.outcome", text: "Inconclusive: no firewall" }],
+    },
+    { expectedSkips: [firewallSkip] },
+  );
+  check(
+    "an elevated run is NOT RUN when a selected SecpolLiveSave test is skipped, and only an elevated run is held to that",
+    runVerdict(0, secpolSkipped, true) === "not-run" && runVerdict(0, secpolSkipped, false) === "pass",
+    JSON.stringify(secpolSkipped),
+  );
+  const secpolUnlisted = summarizeTestOutcomes({
+    checks: [{ id: "test.RemoteComputerListTests.Elevated_Case.outcome", pass: true, notes: "Passed." }],
+    notes: [{ id: "test.SecpolLiveSaveFirewallTests.SecpolLiveSave_FirewallInertBlockRule.outcome", text: "Inconclusive: no firewall" }],
+  });
+  check(
+    "an unlisted SecpolLiveSave skip fails an elevated run rather than reporting NOT RUN",
+    runVerdict(0, secpolUnlisted, true) === "fail",
+    JSON.stringify(secpolUnlisted),
   );
   const zero = summarizeTestOutcomes({ checks: [{ id: "gate.acquire", pass: true, notes: "Acquired." }], notes: [] });
   check(
@@ -225,48 +315,140 @@ function runSelfTest() {
     noSelectionReport.headline === "E2E NOT RUN" && !noSelectionReport.headline.includes("PASS"),
     JSON.stringify(noSelectionReport),
   );
-  return failures;
+  return { failures, cases };
 }
 
-function summarizeTestOutcomes(result) {
-  const outcomes = { total: 0, passed: 0, failed: 0, skipped: 0, error: null };
-  const testOutcomeId = /^test\..+\.outcome$/;
+const TEST_OUTCOME_ID = /^test\..+\.outcome$/;
+
+// Splits test.<class>.<test name>.outcome. A class name has no dot; a parameterized test name carries its
+// arguments in parentheses after the method name, which is what an expected-skips entry names.
+function parseTestOutcomeId(id) {
+  const body = id.slice("test.".length, -".outcome".length);
+  const dot = body.indexOf(".");
+  const className = dot < 0 ? "" : body.slice(0, dot);
+  const method = (dot < 0 ? body : body.slice(dot + 1)).replace(/\s*\(.*$/s, "");
+  return { className, method, fullName: className ? `${className}.${method}` : method };
+}
+
+// The names in tests/Bwc.E2E/expected-skips.<flavor>.txt. A missing file is an empty list.
+function readExpectedSkips(flavor) {
+  const file = path.join(repoRoot, "tests", "Bwc.E2E", `expected-skips.${flavor}.txt`);
+  if (!existsSync(file)) {
+    return [];
+  }
+  return readFileSync(file, "utf8")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/#.*$/, "").trim())
+    .filter((line) => line.length > 0);
+}
+
+// The count on the last "skipped: N" line of the Microsoft.Testing.Platform summary, or of the VSTest one.
+function parseDotnetSkipped(output) {
+  const text = String(output ?? "");
+  const platform = [...text.matchAll(/^\s*skipped:\s*(\d+)\s*$/gim)];
+  if (platform.length > 0) {
+    return Number(platform[platform.length - 1][1]);
+  }
+  const vstest = [...text.matchAll(/\bSkipped:\s*(\d+),\s*Total:/gi)];
+  return vstest.length > 0 ? Number(vstest[vstest.length - 1][1]) : null;
+}
+
+// Every test outcome of the run result. A skip is an Inconclusive note; NotExecuted tests have no outcome in
+// the result, so dotnetSkipped (the count dotnet printed) shows how many skips the result does not name.
+function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped = null } = {}) {
+  const outcomes = {
+    total: 0,
+    passed: 0,
+    failed: 0,
+    skipped: 0,
+    unexpectedSkipped: 0,
+    unnamedSkipped: 0,
+    tests: [],
+    skippedTests: [],
+    expectedNotSkipped: [],
+    error: null,
+  };
   const checks = Array.isArray(result?.checks) ? result.checks : [];
   const notes = Array.isArray(result?.notes) ? result.notes : [];
 
   for (const check of checks) {
-    if (typeof check?.id !== "string" || !testOutcomeId.test(check.id)) continue;
+    if (typeof check?.id !== "string" || !TEST_OUTCOME_ID.test(check.id)) continue;
     outcomes.total += 1;
+    const test = parseTestOutcomeId(check.id);
     if (check.pass === true) {
       outcomes.passed += 1;
+      outcomes.tests.push({ ...test, outcome: "passed" });
     } else {
       outcomes.failed += 1;
+      outcomes.tests.push({ ...test, outcome: "failed" });
       outcomes.error ??= `test outcome check did not pass: ${check.id}`;
     }
   }
 
   for (const note of notes) {
-    if (typeof note?.id !== "string" || !testOutcomeId.test(note.id)) continue;
+    if (typeof note?.id !== "string" || !TEST_OUTCOME_ID.test(note.id)) continue;
     outcomes.total += 1;
+    const test = parseTestOutcomeId(note.id);
     if (typeof note.text === "string" && note.text.startsWith("Inconclusive:")) {
       outcomes.skipped += 1;
+      outcomes.tests.push({ ...test, outcome: "skipped" });
     } else {
       outcomes.failed += 1;
+      outcomes.tests.push({ ...test, outcome: "failed" });
       outcomes.error ??= `test outcome note is malformed: ${note.id}`;
     }
+  }
+
+  // An entry names a test when it is the test's full name or ends with it, so the class may be given with its namespace.
+  const names = (entry, test) => entry === test.fullName || entry.endsWith(`.${test.fullName}`);
+  const skippedTests = outcomes.tests.filter((test) => test.outcome === "skipped");
+  outcomes.skippedTests = skippedTests.map((test) => ({
+    name: test.fullName,
+    expected: expectedSkips.some((entry) => names(entry, test)),
+  }));
+  outcomes.unexpectedSkipped = outcomes.skippedTests.filter((skip) => !skip.expected).length;
+  outcomes.expectedNotSkipped = expectedSkips.filter((entry) => !skippedTests.some((test) => names(entry, test)));
+  if (dotnetSkipped !== null) {
+    outcomes.unnamedSkipped = Math.max(0, dotnetSkipped - outcomes.skipped);
+  }
+  const unexpected = outcomes.skippedTests.find((skip) => !skip.expected);
+  if (unexpected) {
+    outcomes.error ??= `skipped test is not listed in expected-skips: ${unexpected.name}`;
+  }
+  if (outcomes.unnamedSkipped > 0) {
+    outcomes.error ??= `dotnet skipped ${outcomes.unnamedSkipped} test(s) that the run result does not name`;
   }
 
   return outcomes;
 }
 
 function classifyTestRun(exitCode, outcomes) {
-  if (exitCode !== 0 || outcomes.failed > 0) {
+  if (exitCode !== 0 || outcomes.failed > 0 || outcomes.unexpectedSkipped > 0 || outcomes.unnamedSkipped > 0) {
     return "fail";
   }
   if (!Number.isSafeInteger(outcomes.passed) || outcomes.passed < 1) {
     return "not-run";
   }
   return "pass";
+}
+
+// The SecpolLiveSave* tests are the live saves of an elevated run (scripts/elevated-runner). Each one that was
+// selected must have the outcome passed.
+function isSecpolLiveSave(test) {
+  return /^SecpolLiveSave/.test(test.className) || /^SecpolLiveSave/.test(test.method);
+}
+
+function secpolLiveSavesPassed(outcomes) {
+  return outcomes.tests.filter(isSecpolLiveSave).every((test) => test.outcome === "passed");
+}
+
+// The verdict of one dotnet test run. An elevated run is NOT RUN unless every selected live save passed.
+function runVerdict(exitCode, outcomes, elevated) {
+  const verdict = classifyTestRun(exitCode, outcomes);
+  if (verdict !== "pass") {
+    return verdict;
+  }
+  return elevated && !secpolLiveSavesPassed(outcomes) ? "not-run" : "pass";
 }
 
 function missingRunResultDisposition(exitCode, runOwnedResultExists) {
@@ -407,6 +589,12 @@ function printResult(result, verdict = result.pass === true) {
     if (result.testRun.error) {
       console.log(`test result detail: ${result.testRun.error}`);
     }
+    for (const skip of result.testRun.skippedTests ?? []) {
+      console.log(`skipped: ${skip.name} (${skip.expected ? "expected" : "unexpected"})`);
+    }
+    for (const entry of result.testRun.expectedNotSkipped ?? []) {
+      console.log(`note: listed in expected-skips but not skipped in this run: ${entry}`);
+    }
   }
   console.log(`known gaps: ${knownGaps.length} (documented differences from the oracle; not passes, do not fail the run)`);
   for (const workPackage of groupedWorkPackages(knownGaps)) {
@@ -464,12 +652,12 @@ if (options.help) {
 }
 
 if (options.selfTest) {
-  const failures = runSelfTest();
+  const { failures, cases } = runSelfTest();
   for (const failure of failures) {
     console.error(`FAIL ${failure}`);
   }
   if (failures.length === 0) {
-    console.log("test-e2e: self-test passed (11 cases)");
+    console.log(`test-e2e: self-test passed (${cases} cases)`);
   } else {
     console.error(`test-e2e: self-test failed (${failures.length} case(s))`);
   }
@@ -526,6 +714,14 @@ const publishDir = configuredPublish
 
 const runId = `${stamp(new Date())}-${randomBytes(4).toString("hex")}`;
 const runResultPath = runResultPathFor(rid, flavor, runId);
+
+let expectedSkips;
+try {
+  expectedSkips = readExpectedSkips(flavor);
+} catch (error) {
+  console.error(`Could not read tests/Bwc.E2E/expected-skips.${flavor}.txt: ${error.message}`);
+  process.exit(1);
+}
 
 // Elevated tests never run in a process that is not elevated. They report NOT RUN instead.
 if (elevatedRun) {
@@ -594,6 +790,17 @@ if (options.build) {
     console.error(`Build failed with exit code ${build.code}.`);
     process.exit(build.code ?? 1);
   }
+}
+
+// The publish folder must carry this run's flavor. A ship folder under --flavor e2e (for example one named by
+// BWC_PUBLISH_DIR) is refused here, before the oracle preparation and dotnet test start.
+const publishCheck = checkPublishFlavor(publishDir, flavor);
+if (!publishCheck.ok) {
+  for (const line of formatFlavorReport(publishCheck)) {
+    console.log(line);
+  }
+  console.error(`Refused: ${publishDir} is not a ${flavor} publish. Build it with: node scripts/dotnet-build.js --rid ${rid} --flavor ${flavor}`);
+  process.exit(1);
 }
 
 const dotnet = findOnPath("dotnet") ?? (existsSync(dotnetFallback) ? dotnetFallback : undefined);
@@ -724,21 +931,22 @@ const identityValid = identityMismatches.length === 0;
 const hasChecks = Array.isArray(result.checks) && result.checks.length > 0;
 const checksPassed = hasChecks && result.checks.every((check) => check?.pass === true);
 const artifactPass = identityValid && checksPassed && result.pass === true;
+const dotnetSkipped = parseDotnetSkipped(testRun.output);
 const testOutcomes = identityValid
-  ? summarizeTestOutcomes(result)
-  : { total: 0, passed: 0, failed: 0, skipped: 0, error: "run result identity does not match this invocation" };
-const testVerdict = classifyTestRun(testRun.code, testOutcomes);
-const overallVerdict =
-  testVerdict === "fail" || !artifactPass
-    ? "fail"
-    : testVerdict === "not-run"
-      ? "not-run"
-      : "pass";
+  ? summarizeTestOutcomes(result, { expectedSkips, dotnetSkipped })
+  : { ...summarizeTestOutcomes(null), error: "run result identity does not match this invocation" };
+const testVerdict = runVerdict(testRun.code, testOutcomes, elevatedRun);
+const overallVerdict = testVerdict === "fail" || !artifactPass ? "fail" : testVerdict;
 result.testRun = {
   exitCode: testRun.code,
   passed: testOutcomes.passed,
   failed: testOutcomes.failed,
   skipped: testOutcomes.skipped,
+  unexpectedSkipped: testOutcomes.unexpectedSkipped,
+  unnamedSkipped: testOutcomes.unnamedSkipped,
+  dotnetSkipped,
+  skippedTests: testOutcomes.skippedTests,
+  expectedNotSkipped: testOutcomes.expectedNotSkipped,
   total: testOutcomes.total,
   verdict: testVerdict,
   error: testOutcomes.error,
@@ -787,6 +995,14 @@ if (testOutcomes.failed > 0) {
   process.exit(1);
 }
 
+if (testOutcomes.unexpectedSkipped > 0 || testOutcomes.unnamedSkipped > 0) {
+  console.error(
+    `${testOutcomes.unexpectedSkipped} skipped test(s) are not listed in tests/Bwc.E2E/expected-skips.${flavor}.txt, ` +
+      `and dotnet skipped ${testOutcomes.unnamedSkipped} test(s) that the run result does not name.`,
+  );
+  process.exit(1);
+}
+
 if (!Array.isArray(result.checks) || result.checks.length === 0) {
   console.error("Result artifact has no checks. A run with no checks is not evidence.");
   process.exit(1);
@@ -802,7 +1018,11 @@ if (identityMismatches.length > 0) {
 }
 
 if (overallVerdict === "not-run") {
-  console.error("NOT RUN: no selected E2E test reported a Passed outcome in the run result.");
+  console.error(
+    testVerdict === "pass"
+      ? "NOT RUN: a selected SecpolLiveSave* test did not pass, so the elevated live saves are not proven."
+      : "NOT RUN: no selected E2E test reported a Passed outcome in the run result.",
+  );
   if (testOutcomes.error) {
     console.error(`test result detail: ${testOutcomes.error}`);
   }

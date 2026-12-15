@@ -193,6 +193,11 @@ try {
     if (-not [Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Runtime.InteropServices.OSPlatform]::Windows)) { throw "This check requires Windows." }
     if ($PSVersionTable.PSEdition -ne "Core" -or [Environment]::Version.Major -lt 10) { throw "This check requires PowerShell Core on .NET 10 or later." }
     if (-not (Test-Path -LiteralPath $AssemblyPath -PathType Leaf)) { throw "Build the E2E provider first: $AssemblyPath" }
+    $assembly = [Reflection.Assembly]::LoadFrom($resolvedAssemblyPath)
+    $metadata = $assembly.GetCustomAttributesData() | Where-Object { $_.AttributeType.FullName -eq "System.Reflection.AssemblyMetadataAttribute" }
+    $flavorMetadata = $metadata | Where-Object { $_.ConstructorArguments.Count -ge 2 -and $_.ConstructorArguments[0].Value -eq "BwcFlavor" } | Select-Object -First 1
+    if ($null -eq $flavorMetadata) { throw "The assembly has no explicit BwcFlavor metadata; it cannot count as E2E proof." }
+    if ([string]$flavorMetadata.ConstructorArguments[1].Value -ne "E2E") { throw "Sandbox mode requires the BwcFlavor=E2E assembly." }
 
     Assert-NoReparseArtifactPath $RepositoryRoot $ArtifactRoot
     [void][System.IO.Directory]::CreateDirectory($ArtifactRoot)

@@ -202,7 +202,8 @@ $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
     -MultipleInstances IgnoreNew `
-    -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
+    -Disable
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $taskPrincipal -Settings $settings `
     -Description 'Runs the BWC elevated E2E tests from the checkout recorded in config.json. Manual start only.' `

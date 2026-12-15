@@ -21,6 +21,7 @@ import path from "node:path";
 
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 import { EXIT, describeError, exitCodeForErrors, parseArguments, printRefusals, relativeTo, repoRootFrom, sha256FileStream, writeJson } from "./lib/cli.js";
+import { checkSetupManifestLevel } from "./flavor-metadata.js";
 import { envelope, isPlaceholderKeyText, parseSecretKeyText, publicKeyFingerprint, signFile } from "./lib/minisign.js";
 import { resolveRepo } from "./lib/github-release.js";
 import { passwordArgumentGiven } from "./lib/secret-input.js";
@@ -126,6 +127,48 @@ function fail(errors, reason, detail, exitCode = EXIT.REFUSED) {
 }
 
 /**
+ * Only a setup EXE that build-installer.js built for the ship flavor is signed as a release installer (release.md D15 to
+ * D17). The build record beside it (the same name with .json) must agree on the flavor, rid, version, and the SHA-256 of
+ * the bytes, and the EXE must request requireAdministrator. A dry run may sign its .dry-run.json stand-in, which is
+ * labelled and signed with the test key only.
+ */
+async function checkInstallerSource({ architecture, resolved, version, dryRun }) {
+  if (dryRun && resolved.endsWith(".dry-run.json")) {
+    return { ok: true, standIn: true };
+  }
+  const recordPath = `${resolved.replace(/\.exe$/i, "")}.json`;
+  if (!fs.existsSync(recordPath)) {
+    return {
+      ok: false,
+      reason: "setup-record-missing",
+      detail: `${architecture}: no build record ${recordPath}; only a setup EXE from build-installer.js is signed`,
+      exitCode: EXIT.MISSING,
+    };
+  }
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(recordPath, "utf8"));
+  } catch {
+    return { ok: false, reason: "setup-record-mismatch", detail: `${architecture}: the build record is not JSON: ${recordPath}` };
+  }
+  const digest = await sha256FileStream(resolved);
+  const problems = [];
+  if (record.pass !== true) problems.push("pass is not true");
+  if (record.flavor !== "ship") problems.push(`flavor is ${record.flavor}, not ship`);
+  if (record.rid !== architecture) problems.push(`rid is ${record.rid}, not ${architecture}`);
+  if (record.version !== version) problems.push(`version is ${record.version}, not ${version}`);
+  if (record.sha256 !== digest) problems.push("sha256 is not the sha256 of the installer bytes");
+  if (problems.length > 0) {
+    return { ok: false, reason: "setup-record-mismatch", detail: `${architecture}: ${problems.join("; ")} (${recordPath})` };
+  }
+  const level = checkSetupManifestLevel(fs.readFileSync(resolved), "ship");
+  if (!level.ok) {
+    return { ok: false, reason: "setup-level-mismatch", detail: `${architecture}: ${level.problem}` };
+  }
+  return { ok: true, standIn: false };
+}
+
+/**
  * Assembles and validates one channel's bundle. Returns { ok, errors, checks, ... }. Nothing is
  * published here; the caller decides what to do with the folder.
  */
@@ -217,6 +260,12 @@ export async function assembleBundle(options) {
       fail(errors, "installer-missing", `${architecture}: installer is missing: ${resolved}`, EXIT.MISSING);
       return result;
     }
+    const source = await checkInstallerSource({ architecture, resolved, version, dryRun: Boolean(options.dryRun) });
+    if (!source.ok) {
+      fail(errors, source.reason, source.detail, source.exitCode);
+      return result;
+    }
+    checks.push({ name: "setup-record", pass: true, detail: `${architecture}: ${source.standIn ? "dry-run stand-in" : "ship setup record agrees"}` });
     const fileName = path.basename(resolved);
     const target = path.join(channelDir, fileName);
     if (path.resolve(target) !== resolved) {
