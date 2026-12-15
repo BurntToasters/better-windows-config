@@ -117,6 +117,16 @@ key) and never starts a rename.
 
 The threshold is `GetDoubleClickTime()`, not a constant.
 
+### A rename box in a test opens on a sandbox key only
+
+A rename box that opens by mistake stays open until a key ends it, and Enter on it renames the key. The
+slow-click check (`keyboard.slowClick.startsRename`) and the double-click check on a key
+(`keyboard.doubleClickKey.toggles`, `keyboard.doubleClickKey.noRename`) therefore run on a key below the run
+sandbox (`HKCU\Software\BWC-E2E\<run-id>\...`), never on a real key such as `HKCU\Software`. Each is tagged
+`Mutating`. The guards prove the sandbox key is selected before the click that can start a rename, and the
+test removes the sandbox key afterwards. The seeded value must still hold its text afterwards
+(`keyboard.value.unchanged`).
+
 ## Context menus (keyboard and pointer)
 
 ### Computer root menu

@@ -648,6 +648,84 @@ public sealed class AppServicesTests
         FailIfNeeded(checkStart);
     }
 
+    [TestMethod]
+    [TestCategory("AppServices")]
+    public void AppServices_MaximizedCloseWithoutMoveKeepsNormalSize()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        if (!RequirePublish(config))
+        {
+            return;
+        }
+
+        CheckNormalSizeAfterClose(config, "maxclose", "appsvc.maxclose", AppServicesSupport.Maximize);
+        FailIfNeeded(checkStart);
+    }
+
+    [TestMethod]
+    [TestCategory("AppServices")]
+    public void AppServices_MinimizedCloseWithoutMoveKeepsNormalSize()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        if (!RequirePublish(config))
+        {
+            return;
+        }
+
+        CheckNormalSizeAfterClose(config, "minclose", "appsvc.minclose", AppServicesSupport.Minimize);
+        FailIfNeeded(checkStart);
+    }
+
+    /// <summary>
+    /// Starts the editor on a fresh data root, reads its normal size, puts it in the state <paramref name="enterState"/>
+    /// sets, and closes it with no move or resize before. The restart restores the window: the restored size must be the
+    /// normal size read before the change, and the window must lie on the work area.
+    /// </summary>
+    private static void CheckNormalSizeAfterClose(E2EConfig config, string scope, string checkPrefix, Action<IntPtr> enterState)
+    {
+        string dataRoot = AppServicesSupport.FreshDataRoot(config, scope);
+        int normalWidth;
+        int normalHeight;
+        using (RegeditProcess app = RegeditProcess.Start(config, dataRoot, Array.Empty<string>()))
+        {
+            // The first layout applies the DIP default scaled to the monitor, so the normal size is read after it.
+            Thread.Sleep(1500);
+            var normal = AppServicesSupport.RectOf(app.MainHwnd);
+            normalWidth = normal.Right - normal.Left;
+            normalHeight = normal.Bottom - normal.Top;
+            enterState(app.MainHwnd);
+            Thread.Sleep(800);
+            app.Close();
+        }
+
+        using RegeditProcess again = RegeditProcess.Start(config, dataRoot, Array.Empty<string>());
+        Thread.Sleep(800);
+        AppServicesSupport.Restore(again.MainHwnd);
+        bool sized = AppServicesSupport.WaitUntil(() => SizeNear(again.MainHwnd, normalWidth, normalHeight, 3), DialogTimeout);
+        var rect = AppServicesSupport.RectOf(again.MainHwnd);
+        var work = AppServicesSupport.WorkArea();
+        const int slack = 2;
+        bool onScreen = rect.Left >= work.Left - slack && rect.Top >= work.Top - slack
+            && rect.Right <= work.Right + slack && rect.Bottom <= work.Bottom + slack;
+        E2EResults.Record(
+            checkPrefix + ".size",
+            sized,
+            $"restored size {rect.Right - rect.Left} by {rect.Bottom - rect.Top} physical pixels; normal size before the change {normalWidth} by {normalHeight}.");
+        E2EResults.Record(
+            checkPrefix + ".onScreen",
+            onScreen,
+            $"restored window {rect.Left},{rect.Top},{rect.Right},{rect.Bottom} against work area {work.Left},{work.Top},{work.Right},{work.Bottom}.");
+        again.Close();
+    }
+
+    private static bool SizeNear(IntPtr hwnd, int width, int height, int slack)
+    {
+        var rect = AppServicesSupport.RectOf(hwnd);
+        return Math.Abs((rect.Right - rect.Left) - width) <= slack && Math.Abs((rect.Bottom - rect.Top) - height) <= slack;
+    }
+
     private static bool RequirePublish(E2EConfig config)
     {
         try

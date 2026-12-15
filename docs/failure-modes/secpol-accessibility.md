@@ -58,12 +58,16 @@ appearance checks launch the published E2E app with `BWC_E2E_HIGH_CONTRAST=1` or
   row. If any HWND check differs, record failure and send no key. Recheck foreground immediately
   before sending real Escape, then require the sheet to disappear, the owner to resume, the original
   row to stay selected, and keyboard focus to return to the result pane.
+- **F102. Measurements from one run overwrite the file of another run.** `WriteMeasurements` wrote one
+  `measurements.json` for every run, so a later run replaced the evidence of an earlier one. The file is now
+  `measurements-<run id>.json`. Detection: the `secpol.accessibility.measurements-artifact` check records the
+  path, which contains the run id. Containment: `WriteMeasurements` only.
 
 ## Acceptance
 
 The E2E suite records independently named checks for keyboard focus in both panes, Escape return
 from Properties, configured/effective/editor names, fixed high-contrast selection color,
 default-versus-1.5 metrics, system-setting invariance, and screenshot validity. Measured palette/scale values and screenshot
-paths are written to `artifacts/e2e/secpol-accessibility/measurements.json`. Any missing name,
+paths are written to `artifacts/e2e/secpol-accessibility/measurements-<run id>.json`. Any missing name,
 unknown focus, invalid capture, unchanged scaled metric, or changed system setting remains a failed
 check; the report does not infer success from a successful app launch.

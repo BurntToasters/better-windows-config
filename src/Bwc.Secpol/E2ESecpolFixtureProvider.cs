@@ -474,13 +474,16 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
         value is "DNS" or "DHCP" or "WINS" or "DefaultGateway" ||
         System.Net.IPAddress.TryParse(value.Split('/')[0], out _);
 
-    private static bool HasFirewallRuleName(FixtureDocument document, string displayName) =>
-        document.Entries.Any(entry => entry.Id.EndsWith(".display-name", StringComparison.Ordinal) &&
-            string.Equals(entry.Configured.Text, displayName, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// Windows stores no program for a rule that has none, so the "Any" the wizards send is an absent value here.
+    /// </summary>
+    private static bool IsAbsentFirewallProgram(string program) =>
+        string.IsNullOrEmpty(program) || string.Equals(program, "Any", StringComparison.Ordinal);
 
     private static void AddFirewallRule(FixtureDocument document, FirewallRuleDraft draft)
     {
-        string nativeId = "key:localhost|MSFT_NetFirewallRule|MSFT_NetFirewallRule|" + draft.DisplayName;
+        // Windows gives every rule its own internal name, so two rules may share a display name.
+        string nativeId = "key:localhost|MSFT_NetFirewallRule|MSFT_NetFirewallRule|" + Guid.NewGuid().ToString("N");
         string prefix = FirewallPolicyProvider.GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, nativeId)[..^".identity".Length];
         Add(prefix + ".identity", SecurityPolicyValueKind.RuleReference, "Unknown",
             new SecurityPolicyRuleReferenceValue(nativeId), null);
@@ -508,6 +511,15 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             new SecurityPolicyStringListValue(draft.RemoteAddresses), null, maximumCount: 256);
         Add(prefix + ".program", SecurityPolicyValueKind.String, "String",
             new SecurityPolicyStringValue(draft.Program), null, maximumLength: 32768);
+        if (IsAbsentFirewallProgram(draft.Program))
+        {
+            document.Entries[^1].Configured = new FixtureValue
+            {
+                Kind = SecurityPolicyValueKind.String,
+                Status = SecurityPolicyConfiguredValueStatus.NotConfigured,
+            };
+        }
+
         Add(prefix + ".service", SecurityPolicyValueKind.String, "String",
             new SecurityPolicyStringValue(draft.Service), null, maximumLength: 256);
         FixtureEntry? countEntry = document.Entries.FirstOrDefault(entry => entry.Id == "firewall.rules.enumeration");
@@ -612,8 +624,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             if (change is FirewallRuleCreateChange createRule)
             {
                 if (Family != SecurityPolicyFamily.Firewall || !IsValidFirewallRuleDraft(createRule.Draft) ||
-                    document.Entries.Any(entry => string.Equals(entry.Id, createRule.EntryId, StringComparison.Ordinal)) ||
-                    HasFirewallRuleName(document, createRule.Draft.DisplayName))
+                    document.Entries.Any(entry => string.Equals(entry.Id, createRule.EntryId, StringComparison.Ordinal)))
                 {
                     errors.Add(new SecurityPolicyValidationError(SecurityPolicyValidationErrorCode.ConstraintViolation, change.EntryId));
                 }

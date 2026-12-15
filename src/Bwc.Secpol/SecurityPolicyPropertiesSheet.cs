@@ -1235,7 +1235,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
         catch (KeyNotFoundException)
         {
-            return outcome.EntryId;
+            return SecpolStrings.Get("PolicyEntryNameUnavailable");
         }
     }
 

@@ -18,7 +18,7 @@ public partial class App : Application
         _ = ToolAppStartup.Begin(this, "secpol", "Local Security Policy");
         Log.Info("Security Policy starting.");
 
-        AppIdentity.SetCurrentProcessAppUserModelId("BetterWindowsConfig.Secpol");
+        AppIdentity.SetCurrentProcessAppUserModelId(AppIdentity.SecpolAppUserModelId);
         Log.Info("AppUserModelID: " + (AppIdentity.GetCurrentProcessAppUserModelId() ?? "(none)"));
         _window = new MainWindow();
         _window.Activate();

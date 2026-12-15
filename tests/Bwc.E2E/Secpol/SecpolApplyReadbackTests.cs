@@ -138,7 +138,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyConfiguredValue") == "Forever"
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool maximumFinite = maximumInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -177,7 +177,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
                 && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(0)
                 && !run.DialogToggleValue("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyForever")
+                && run.DialogControlDisabled("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds");
             bool minimumFinite = minimumEditor
                 && run.SetDialogValue("SecpolPropertyDurationSeconds", (998 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
@@ -205,7 +205,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyForever") == lockoutIndefinite
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool lockoutFinite = lockoutInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -279,7 +279,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyConfiguredValue") == "Forever"
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool maximumFinite = maximumInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -321,7 +321,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool lockoutFinite = lockoutInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -494,7 +494,7 @@ public sealed class SecpolApplyReadbackTests
                     (ContainsUnavailable(unsupportedEffective) || ContainsAccessDenial(unsupportedEffective, unsupportedStatus)) &&
                     !string.Equals(unsupportedEffective, "True", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(unsupportedEffective, "False", StringComparison.OrdinalIgnoreCase) &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 cancelNoWrite = opened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                     originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -534,16 +534,16 @@ public sealed class SecpolApplyReadbackTests
             bool firstChoiceVisible = complexityOpened && run.DialogControlVisible("SecpolPropertyBooleanChoice");
             bool firstChoiceEnabled = complexityOpened && run.DialogControlEnabled("SecpolPropertyBooleanChoice");
             bool freshRemoveVisible = complexityOpened && run.DialogControlVisible("SecpolPropertyRemoveOverride");
-            bool freshRemoveDisabled = complexityOpened && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+            bool freshRemoveDisabled = complexityOpened && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool complexityUnselected = complexityOpened &&
                 run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                 run.DialogValue("SecpolPropertyEffectiveValue") == complexityExpectedEffective &&
                 run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                run.DialogControlDisabled("SecpolPropertiesApply") &&
                 firstChoiceVisible && firstChoiceEnabled && freshRemoveVisible && freshRemoveDisabled;
             string complexityConfigured = run.DialogValue("SecpolPropertyConfiguredValue");
             string complexityEffective = run.DialogValue("SecpolPropertyEffectiveValue");
-            bool applyInitiallyDisabled = complexityOpened && !run.DialogButtonEnabled("SecpolPropertiesApply");
+            bool applyInitiallyDisabled = complexityOpened && run.DialogControlDisabled("SecpolPropertiesApply");
             bool cancelNoWrite = complexityOpened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                 run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                 originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -587,9 +587,9 @@ public sealed class SecpolApplyReadbackTests
                 run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
                 !run.DialogControlVisible("SecpolPropertyBooleanValue") &&
                 run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                run.DialogControlDisabled("SecpolPropertiesApply") &&
                 run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool falseAfterRemoval = sameSheetChoiceReady &&
                 run.SetDialogEnum("SecpolPropertyBooleanChoice", "False") &&
                 run.ClickDialogButton("SecpolPropertiesApply") &&
@@ -617,7 +617,7 @@ public sealed class SecpolApplyReadbackTests
             E2EResults.Record(
                 "secpol.account.first-definition.remove-then-false-on-same-sheet",
                 sameSheetChoiceReady && sameSheetFalsePersisted,
-                $"After removal, configured/effective='{removedConfiguredText}'/'{removedEffectiveText}'; choice visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}; Remove visible/disabled={run.DialogControlVisible("SecpolPropertyRemoveOverride")}/{!run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; Apply disabled={sameSheetChoiceReady && !run.DialogButtonEnabled("SecpolPropertiesApply")}; same-sheet false applied={falseAfterRemoval}; configured checkbox visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanValue")}/{run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Remove reenabled={run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; read status={falseAfterRemovalEntry.ReadStatus}, override={falseAfterRemovalEntry.OverridePresent}, value={Describe(falseAfterRemovalEntry.Value)}.");
+                $"After removal, configured/effective='{removedConfiguredText}'/'{removedEffectiveText}'; choice visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}; Remove visible/disabled={run.DialogControlVisible("SecpolPropertyRemoveOverride")}/{run.DialogControlDisabled("SecpolPropertyRemoveOverride")}; Apply disabled={sameSheetChoiceReady && run.DialogControlDisabled("SecpolPropertiesApply")}; same-sheet false applied={falseAfterRemoval}; configured checkbox visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanValue")}/{run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Remove reenabled={run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; read status={falseAfterRemovalEntry.ReadStatus}, override={falseAfterRemovalEntry.OverridePresent}, value={Describe(falseAfterRemovalEntry.Value)}.");
             if (run.WaitForDialog("SecpolPropertiesCancel", TimeSpan.FromMilliseconds(150)))
             {
                 _ = run.ClickDialogButton("SecpolPropertiesCancel");
@@ -650,7 +650,7 @@ public sealed class SecpolApplyReadbackTests
                     (nativeFlags.AccessDenied
                         ? ContainsAccessDenial(run.DialogValue("SecpolPropertyEffectiveValue"), run.DialogStatus)
                         : ContainsUnavailable(run.DialogValue("SecpolPropertyEffectiveValue"))) &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 bool cancelNoWrite = propertiesOpened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                     originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -699,10 +699,10 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
                     run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
                     run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
-                string initialState = $"configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}";
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride");
+                string initialState = $"configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={run.DialogControlDisabled("SecpolPropertiesApply")}";
                 bool cancelNoWrite = initialUnselected &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -740,9 +740,9 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
                     run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
                     run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride") &&
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride") &&
                     HasNoInfAssignment(ReadTemplateText(templatePath), "AllowAdministratorLockout");
 
                 bool falseAfterRemoval = removalRestoresChoice &&
@@ -781,7 +781,7 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                     ContainsAccessDenial(effective, run.DialogStatus) &&
                     !run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 bool cancelNoWrite = deniedAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -814,10 +814,10 @@ public sealed class SecpolApplyReadbackTests
                 bool unknownAndNotEditable = opened &&
                     run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                     effective == "Unknown" &&
-                    !run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertyBooleanChoice") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride");
                 bool cancelNoWrite = unknownAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -902,7 +902,7 @@ public sealed class SecpolApplyReadbackTests
             bool initialState = opened && run.DialogValue("SecpolPropertyIntegerValue").Length == 0 &&
                 run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                 run.DialogValue("SecpolPropertyEffectiveValue") == "Unknown" &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply");
+                run.DialogControlDisabled("SecpolPropertiesApply");
 
             bool blankRejected = opened && run.SetDialogValue("SecpolPropertyIntegerValue", "10") &&
                 run.SetDialogValue("SecpolPropertyIntegerValue", string.Empty) &&
@@ -1008,7 +1008,7 @@ public sealed class SecpolApplyReadbackTests
         bool choiceReady = dialogSeen &&
             run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(3));
         bool removeVisible = choiceReady && run.DialogControlVisible("SecpolPropertyRemoveOverride");
-        bool removeDisabled = removeVisible && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+        bool removeDisabled = removeVisible && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
         steps = $"rows found={rowsFound}; row selected={rowSelected}; Properties invoked={propertiesInvoked}; dialog seen={dialogSeen}; choice visible and enabled={choiceReady}; Remove override visible={removeVisible}; Remove override disabled={removeDisabled}";
         return removeDisabled;
     }
@@ -1038,7 +1038,7 @@ public sealed class SecpolApplyReadbackTests
             run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
             run.DialogValue("SecpolPropertyEffectiveValue") == expectedEffectiveValue &&
             run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-            !run.DialogButtonEnabled("SecpolPropertiesApply");
+            run.DialogControlDisabled("SecpolPropertiesApply");
         string choice = selectedValue ? "True" : "False";
         bool applied = initiallyUnselected && run.SetDialogEnum("SecpolPropertyBooleanChoice", choice) &&
             run.ClickDialogButton("SecpolPropertiesApply") &&

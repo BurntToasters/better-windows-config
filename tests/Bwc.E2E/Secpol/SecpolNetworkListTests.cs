@@ -36,7 +36,7 @@ public sealed class SecpolNetworkListTests
             string[] rows = run.ListRows().ToArray();
             string runtimeDescription = run.ListCellValue("BWC E2E Public Network", 1);
             string status = run.PageStatus;
-            bool propertiesDisabled = !run.PropertiesEnabled;
+            bool propertiesDisabled = run.PropertiesDisabled;
             string[] observedFalseFlags =
             [
                 "NA_NameSetByPolicy=False",
@@ -476,7 +476,7 @@ public sealed class SecpolNetworkListTests
                 localPolicyStatus.Contains(expectedLocalRecords.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
             bool classicCountRemainsUnknown = localPolicyStatus.Contains("classic row count", StringComparison.OrdinalIgnoreCase) &&
                 localPolicyStatus.Contains("unknown", StringComparison.OrdinalIgnoreCase);
-            bool readOnly = !run.PropertiesEnabled && !run.HasEnabledApplyButton();
+            bool readOnly = run.PropertiesDisabled && !run.HasEnabledApplyButton();
             E2EResults.Record("secpol.shipping.network-list-native-read-only-reference",
                 opened && referenceFailure is null && countMatches && sampleMatches && readOnly,
                 $"Opened={opened}; COM error='{referenceFailure?.Message}'; reference count={reference.Count}; UI count={run.NetworkListRowCount()}; sample='{sample?.Name}'/'{sample?.Description}'; rendered='{renderedDescription}'; read-only={readOnly}.");

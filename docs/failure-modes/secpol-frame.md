@@ -323,3 +323,18 @@ Additional E2E cases:
 - **G8. The Export List route passes only one page kind.** The E2E case checks Action and
   toolbar on the root and a populated result page, saves visible rows, cancels both routes,
   verifies file bytes and modal release, and records its run artifact.
+- **F99. File > Exit skips the window settings save.** The app's exit handler called `Window.Close`,
+  which does not raise `AppWindow.Closing`, so the saved size and position were not written on File > Exit.
+  The handler now posts WM_CLOSE to the window, as the Services app does, so the close path saves once.
+  Detection: `SecpolExitThroughFileMenuSavesWindowSize` resizes the window, exits through File > Exit, and
+  checks the saved `WindowWidth` and `WindowHeight` and the size after a restart. Containment:
+  `Bwc.Secpol.App/MainWindow.xaml.cs`, and the shared app id constant in `App.xaml.cs`.
+- **F100. A "disabled" check passes when its control is missing.** The E2E helpers answered a disabled
+  check with the negation of "enabled", so a missing Apply, Remove override or Properties control counted as
+  disabled. `DialogControlDisabled` is true only when the control exists and is disabled, and every negated
+  disabled check in `tests/Bwc.E2E/Secpol` uses it. Detection: the existing checks now fail on a missing control.
+  Existing E2E: none forces a missing control; the change is corrected by inspection of each call.
+- **F101. A policy row without a resource caption shows its raw native ID.** `GetDisplayName` returned the
+  entry ID when no caption resource existed, so the Properties caption showed an identifier such as
+  `firewall.rule...`. The fallback is now the readable string `PolicyEntryNameUnavailable`. Detection: the
+  fallback text is a string resource, not an ID. Existing E2E: none forces a missing caption.

@@ -47,7 +47,7 @@ public sealed class SecpolSoftwareRestrictionTests
             initialEffective = run.ListCellValue("Default security level", 2);
             initialStatus = run.PageStatus;
             bool defaultRowSelected = run.SelectPolicyRow("Default security level", requirePropertiesEnabled: false);
-            bool propertyActionDisabled = defaultRowSelected && !run.PropertiesEnabled;
+            bool propertyActionDisabled = defaultRowSelected && run.PropertiesDisabled;
             bool commandState = run.SoftwareRestrictionCommandVisible("SecpolSoftwareRestrictionCreate") &&
                 run.SoftwareRestrictionCommandEnabled("SecpolSoftwareRestrictionCreate") &&
                 new[] { "SecpolSoftwareRestrictionNewPathRule", "SecpolSoftwareRestrictionNewHashRule", "SecpolSoftwareRestrictionNewZoneRule" }
@@ -189,7 +189,7 @@ public sealed class SecpolSoftwareRestrictionTests
 
             bool vendorRuleSheet = edited && run.SelectPolicyRow("Edited path sample") && run.ClickProperties() &&
                 run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
-            vendorRemovalRefused = vendorRuleSheet && !run.DialogButtonEnabled("SecpolSoftwareRestrictionRemoveRule") &&
+            vendorRemovalRefused = vendorRuleSheet && run.DialogControlDisabled("SecpolSoftwareRestrictionRemoveRule") &&
                 run.SoftwareRestrictionDialogStatus.Contains("unrecognized", StringComparison.OrdinalIgnoreCase);
             E2EResults.Record("secpol.srp.vendor-bearing-rule-removal-refused", vendorRemovalRefused,
                 $"Sheet opened={vendorRuleSheet}; Remove enabled={run.DialogButtonEnabled("SecpolSoftwareRestrictionRemoveRule")}; status='{run.SoftwareRestrictionDialogStatus}'.");

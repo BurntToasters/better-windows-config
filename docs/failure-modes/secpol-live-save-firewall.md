@@ -228,3 +228,10 @@ every difference, the native comparison with its 30 second wait and any repair, 
 writes. The standard E2E result artifact carries each `secpol.live-save.firewall.*` check and the assembly level
 `gpo.real-unchanged` result. The artifact is written only when the authorized Elevated runner executes the case; a build
 or an unelevated pass writes nothing and starts no shipping application.
+
+- **F103. The real-save preflight passes on constants it sets itself.** `LiveWriteBlocked`,
+  `PolicyWriteAttempts` and `ShippingAppLaunches` were literals in the preflight record, so the no-write
+  check compared constants with themselves. Those fields are removed. The no-write check now requires the
+  observed GPO and localhost rule snapshots to be unchanged, and the reason stays as a note. Detection:
+  `secpol.firewall.real-save.preflight-no-policy-write` depends on the GPO and rule digests and the candidate absence. Containment:
+  `FirewallRealSaveReadOnlyPreflight.cs` and its check in `SecpolFirewallRealSaveTests.cs`.

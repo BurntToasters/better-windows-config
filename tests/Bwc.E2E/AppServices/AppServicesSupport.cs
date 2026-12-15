@@ -274,6 +274,7 @@ internal static class AppServicesSupport
 {
     private const int GwOwner = 4;
     private const int GwChild = 5;
+    private const int SwMaximize = 3;
     private const int SwMinimize = 6;
     private const int SwRestore = 9;
     private const uint SwpNoZOrder = 0x0004;
@@ -345,6 +346,8 @@ internal static class AppServicesSupport
     internal static void Minimize(IntPtr hwnd) => ShowWindow(hwnd, SwMinimize);
 
     internal static void Restore(IntPtr hwnd) => ShowWindow(hwnd, SwRestore);
+
+    internal static void Maximize(IntPtr hwnd) => ShowWindow(hwnd, SwMaximize);
 
     /// <summary>Moves and sizes a window in physical pixels.</summary>
     internal static void MoveAndResize(IntPtr hwnd, int x, int y, int width, int height) =>

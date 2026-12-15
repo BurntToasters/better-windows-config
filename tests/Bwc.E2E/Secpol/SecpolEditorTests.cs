@@ -402,19 +402,19 @@ public sealed class SecpolEditorTests
                 && run.WaitForDialogStatus("change was written", DialogTimeout);
             bool settled = readbackFailed && ControlTestSupport.WaitUntil(
                 () => run.DialogButtonEnabled("SecpolPropertiesCancel")
-                    && !run.DialogButtonEnabled("SecpolPropertiesApply")
-                    && !run.DialogControlEnabled("SecpolPropertyIntegerValue")
-                    && !run.DialogControlEnabled("SecpolPropertyRemoveOverride"),
+                    && run.DialogControlDisabled("SecpolPropertiesApply")
+                    && run.DialogControlDisabled("SecpolPropertyIntegerValue")
+                    && run.DialogControlDisabled("SecpolPropertyRemoveOverride"),
                 DialogTimeout);
             string status = run.DialogStatus;
             bool unknownValues = string.Equals(run.DialogValue("SecpolPropertyConfiguredValue"), "Unknown", StringComparison.Ordinal)
                 && string.Equals(run.DialogValue("SecpolPropertyEffectiveValue"), "Unknown", StringComparison.Ordinal);
             bool editorPresent = run.DialogControlVisible("SecpolPropertyIntegerValue");
-            bool editorDisabled = editorPresent && !run.DialogControlEnabled("SecpolPropertyIntegerValue");
+            bool editorDisabled = editorPresent && run.DialogControlDisabled("SecpolPropertyIntegerValue");
             bool removePresent = run.DialogControlVisible("SecpolPropertyRemoveOverride");
-            bool removeDisabled = removePresent && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+            bool removeDisabled = removePresent && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool applyPresent = run.DialogControlVisible("SecpolPropertiesApply");
-            bool applyDisabled = applyPresent && !run.DialogButtonEnabled("SecpolPropertiesApply");
+            bool applyDisabled = applyPresent && run.DialogControlDisabled("SecpolPropertiesApply");
             bool nativeCodePreserved = status.Contains("FixtureReadbackFailed", StringComparison.Ordinal);
             long revision = SecpolPolicyFixture.Revision(fixturePath);
             bool durable = revision == 2
@@ -497,9 +497,9 @@ public sealed class SecpolEditorTests
                 && run.WaitForDialogStatus("change was written", DialogTimeout);
             bool settled = applyReturned && ControlTestSupport.WaitUntil(
                 () => run.DialogButtonEnabled("SecpolPropertiesCancel")
-                    && !run.DialogButtonEnabled("SecpolPropertiesApply")
-                    && !run.DialogControlEnabled("SecpolPropertyIntegerValue")
-                    && !run.DialogControlEnabled("SecpolPropertyRemoveOverride"),
+                    && run.DialogControlDisabled("SecpolPropertiesApply")
+                    && run.DialogControlDisabled("SecpolPropertyIntegerValue")
+                    && run.DialogControlDisabled("SecpolPropertyRemoveOverride"),
                 DialogTimeout);
             string status = run.DialogStatus;
             bool unverified = !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase)
@@ -507,11 +507,11 @@ public sealed class SecpolEditorTests
             bool unknownValues = string.Equals(run.DialogValue("SecpolPropertyConfiguredValue"), "Unknown", StringComparison.Ordinal)
                 && string.Equals(run.DialogValue("SecpolPropertyEffectiveValue"), "Unknown", StringComparison.Ordinal);
             bool editorDisabled = run.DialogControlVisible("SecpolPropertyIntegerValue")
-                && !run.DialogControlEnabled("SecpolPropertyIntegerValue");
+                && run.DialogControlDisabled("SecpolPropertyIntegerValue");
             bool removeDisabled = run.DialogControlVisible("SecpolPropertyRemoveOverride")
-                && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool applyDisabled = run.DialogControlVisible("SecpolPropertiesApply")
-                && !run.DialogButtonEnabled("SecpolPropertiesApply");
+                && run.DialogControlDisabled("SecpolPropertiesApply");
             long revision = SecpolPolicyFixture.Revision(fixturePath);
             bool durable = revision == 2
                 && SecpolPolicyFixture.Integer(fixturePath, "password.minimum-length", "configured", "integer") == 12

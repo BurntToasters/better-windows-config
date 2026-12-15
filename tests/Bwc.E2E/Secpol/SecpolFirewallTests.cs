@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Dialogs;
 using Bwc.E2E.Harness;
@@ -121,7 +122,7 @@ public sealed class SecpolFirewallTests
                     && run.ListCellValue(inboundRow, 2) == "Inbound"
                     && !string.IsNullOrWhiteSpace(run.ListCellValue(inboundRow, 1))
                     && run.ListCellValue(inboundRow, 3) == "Unknown"
-                    && !run.PropertiesEnabled,
+                    && run.PropertiesDisabled,
                 $"Inbound rows=[{string.Join(" | ", inboundRows)}], direction='{run.ListCellValue(inboundRow, 2)}', identity='{run.ListCellValue(inboundRow, 1)}', effective='{run.ListCellValue(inboundRow, 3)}', Properties enabled={run.PropertiesEnabled}.");
 
             bool parentSelected = run.SelectTreeItem("Windows Defender Firewall with Advanced Security - Local Group Policy Object")
@@ -136,7 +137,7 @@ public sealed class SecpolFirewallTests
                     && !outboundRow.Contains("E2E inbound sample", StringComparison.Ordinal)
                     && run.ListCellValue(outboundRow, 2) == "Outbound"
                     && run.ListCellValue(outboundRow, 3) == "Unknown"
-                    && !run.PropertiesEnabled,
+                    && run.PropertiesDisabled,
                 $"Outbound rows=[{string.Join(" | ", outboundRows)}], direction='{run.ListCellValue(outboundRow, 2)}', effective='{run.ListCellValue(outboundRow, 3)}', Properties enabled={run.PropertiesEnabled}.");
         }
 
@@ -213,7 +214,7 @@ public sealed class SecpolFirewallTests
                     && run.ListCellValue(row, 4) == "Unknown"
                     && pageStatus.Contains("ActiveStore", StringComparison.OrdinalIgnoreCase)
                     && pageStatus.Contains("unknown", StringComparison.OrdinalIgnoreCase)
-                    && !run.PropertiesEnabled,
+                    && run.PropertiesDisabled,
                 $"Connection rows=[{string.Join(" | ", rows)}]; headers=[{string.Join(" | ", headers)}]; inbound='{run.ListCellValue(row, 2)}', outbound='{run.ListCellValue(row, 3)}', effective='{run.ListCellValue(row, 4)}'; page status='{pageStatus}'.");
 
             bool detailsOpened = rulesOpened && run.SelectRuleRowContaining("E2E connection sample")
@@ -934,7 +935,7 @@ public sealed class SecpolFirewallTests
             bool exactCustomReadback = created
                 && SecpolPolicyFixture.EnumValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "direction"), "configured") == "outbound"
                 && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "service"), "configured") == "E2EFixtureService"
-                && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "program"), "configured") == "Any"
+                && SecpolPolicyFixture.ValueStatus(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "program"), "configured", "status") == "NotConfigured"
                 && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "protocol"), "configured") == "TCP"
                 && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "local-ports"), "configured").SequenceEqual(["9443"], StringComparer.Ordinal)
                 && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "remote-addresses"), "configured").SequenceEqual(["203.0.113.0/24"], StringComparer.Ordinal)
@@ -952,6 +953,57 @@ public sealed class SecpolFirewallTests
         }
 
         AssertNoFailuresSince(checkStart, "Firewall Program/Custom wizards did not preserve their typed filters.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolFirewall_WizardCreatesRuleWithDuplicateDisplayName()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        string dataRoot = config.DataRootFor("secpol-firewall-duplicate-name");
+        string fixturePath = SecpolPolicyFixture.CreateFirewall(
+            dataRoot,
+            includeDirectionalRules: true,
+            includeEditableRuleDetails: true);
+        const string sharedName = "E2E inbound sample";
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot))
+        {
+            bool inboundReady = run.OpenFirewallOverview()
+                && run.ActivateListRow("Inbound Rules")
+                && run.WaitForPageTitle("Inbound Rules", WaitTimeout);
+            bool wizardOpened = inboundReady && run.ClickFirewallNewRule()
+                && run.WaitForDialog("SecpolFirewallRuleWizardType", WaitTimeout);
+            bool programStep = wizardOpened && run.SetDialogEnum("SecpolFirewallRuleWizardType", "Program")
+                && run.ClickDialogButton("SecpolFirewallWizardNext")
+                && run.WaitForDialog("SecpolFirewallWizardProgram", WaitTimeout);
+            bool detailsEntered = programStep
+                && run.SetDialogValue("SecpolFirewallWizardProgram", @"C:\E2E\Rule.exe")
+                && run.ClickDialogButton("SecpolFirewallWizardNext");
+            bool actionStep = detailsEntered && run.ClickDialogButton("SecpolFirewallWizardNext");
+            bool profileStep = actionStep
+                && run.SetDialogValue("SecpolFirewallWizardProfiles", "Domain")
+                && run.ClickDialogButton("SecpolFirewallWizardNext");
+            bool named = profileStep && run.SetDialogValue("SecpolFirewallWizardName", sharedName);
+            bool created = named && run.ClickDialogButton("SecpolFirewallWizardFinish")
+                && run.WaitForFirewallDialogStatus("Created and verified", WaitTimeout);
+            int sharedNameCount = CountFirewallRulesNamed(fixturePath, sharedName);
+            bool bothRulesStored = created && sharedNameCount == 2 && SecpolPolicyFixture.OperationCount(fixturePath) == 1;
+            E2EResults.Record(
+                "secpol.firewall.wizard-duplicate-display-name-creates-second-rule",
+                inboundReady && wizardOpened && programStep && detailsEntered && actionStep && profileStep && named && bothRulesStored,
+                $"Inbound={inboundReady}; wizard={wizardOpened}; status='{run.FirewallDialogStatus}'; created={created}; rules named '{sharedName}' stored={sharedNameCount}; operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+            WaitForWizardAutoClose(
+                run,
+                "secpol.firewall.duplicate-name-dialog-dismissed",
+                fixturePath,
+                "duplicate display name rule");
+        }
+
+        AssertNoFailuresSince(checkStart, "Firewall wizard refused a second rule with an existing display name.");
     }
 
     [TestMethod]
@@ -1170,6 +1222,17 @@ public sealed class SecpolFirewallTests
             checkId,
             closed && unchanged,
             $"{after}: wizard auto-closed={closed}, fixture unchanged={unchanged}.");
+    }
+
+    /// <summary>Counts the stored Firewall rules whose configured display name equals the given text.</summary>
+    private static int CountFirewallRulesNamed(string path, string displayName)
+    {
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+        return document.RootElement.GetProperty("entries").EnumerateArray().Count(entry =>
+            (entry.GetProperty("id").GetString() ?? string.Empty).StartsWith("firewall.rule.", StringComparison.Ordinal) &&
+            (entry.GetProperty("id").GetString() ?? string.Empty).EndsWith(".display-name", StringComparison.Ordinal) &&
+            entry.GetProperty("configured").TryGetProperty("text", out JsonElement text) &&
+            string.Equals(text.GetString(), displayName, StringComparison.Ordinal));
     }
 
     private static void AssertNoFailuresSince(int start, string message)

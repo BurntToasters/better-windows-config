@@ -199,3 +199,14 @@ The synthetic help texts must not exist in a ship build, and a malformed value m
 Not covered by an E2E check: a live DPI change (section 9), the real system high contrast switch (the harness uses the
 fixed palette), copying with the keyboard on a text selected by the mouse (selection by mouse drag is not driven here; the
 copy of the whole pane text with Ctrl+C on the scroller is checked in `Console_Extended_DescriptionPane`).
+
+## 14. The copied pane text mixes line endings
+
+The text copied from the pane must use CR LF for every line break. Help text with LF or a lone CR was copied with LF
+inside it, while the title and labels had CR LF, so a paste into a CRLF editor showed a mix of line ends.
+
+- Handling: `ConsoleDescriptionPane.AllText` normalizes each line to LF and writes every line with CR LF, the title, the
+  labels and the text alike. The on-screen text is unchanged.
+- Test: none. Ctrl+C copies only from the scroller, which exists only for text taller than the pane. The E2E markup
+  seam that has mixed breaks is short, and the long seam has no line break, so a copy in the E2E run holds no mixed
+  line end to see. A scrollable seam with line breaks needs a seam in `GpeditRootView.E2EFrame.cs`, outside this piece.

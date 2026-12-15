@@ -98,7 +98,8 @@ public static class ConsoleListExport
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
-            return ex is UnauthorizedAccessException ? ConsoleListExportFailure.ReadOnly : ConsoleListExportFailure.CannotWrite;
+            bool readOnly = ex is UnauthorizedAccessException && HasReadOnlyAttribute(path);
+            return readOnly ? ConsoleListExportFailure.ReadOnly : ConsoleListExportFailure.CannotWrite;
         }
     }
 
@@ -165,6 +166,19 @@ public static class ConsoleListExport
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
         {
             return Encoding.GetEncoding("us-ascii", EncoderFallback.ReplacementFallback, DecoderFallback.ReplacementFallback);
+        }
+    }
+
+    /// <summary>True when the file exists with the read-only attribute. A file that cannot be read is not.</summary>
+    private static bool HasReadOnlyAttribute(string path)
+    {
+        try
+        {
+            return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
         }
     }
 

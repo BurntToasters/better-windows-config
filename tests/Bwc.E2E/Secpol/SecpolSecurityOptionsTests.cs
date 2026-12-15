@@ -423,7 +423,7 @@ public sealed class SecpolSecurityOptionsTests
             bool principalSheetRestored = native.IsUserRightsPropertiesWindowEnabled(principalSheetHandle);
             string[] principalRowsAfterCancel = native.DialogListItems("SecpolPropertyPrincipalList").ToArray();
             bool principalNoStaging = principalRowsBeforeNative.SequenceEqual(principalRowsAfterCancel, StringComparer.Ordinal) &&
-                !native.DialogButtonEnabled("SecpolPropertiesApply");
+                native.DialogControlDisabled("SecpolPropertiesApply");
             bool principalSandboxUnchanged = fixture.TemplateSha256() == principalTemplateBefore &&
                 fixture.GptIniSha256() == principalGptIniBefore;
             bool principalNativeOutcomeSafe = principalUnavailable
@@ -490,7 +490,7 @@ public sealed class SecpolSecurityOptionsTests
                 native.DialogStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
             bool daclSheetRestored = native.IsUserRightsPropertiesWindowEnabled(daclSheetHandle);
             bool daclDraftUnchanged = native.DialogValue("SecpolPropertyDaclPreview") == daclPreviewBefore &&
-                !native.DialogButtonEnabled("SecpolPropertiesApply");
+                native.DialogControlDisabled("SecpolPropertiesApply");
             bool daclSandboxUnchanged = fixture.TemplateSha256() == daclTemplateBefore &&
                 fixture.GptIniSha256() == daclGptIniBefore;
             bool daclNativeOutcomeSafe = daclUnavailable
@@ -598,11 +598,11 @@ public sealed class SecpolSecurityOptionsTests
             bool settled = applyReturned && ControlTestSupport.WaitUntil(
                 () => run.DialogButtonEnabled("SecpolPropertiesCancel")
                     && run.DialogControlVisible("SecpolPropertyBooleanValue")
-                    && !run.DialogControlEnabled("SecpolPropertyBooleanValue")
+                    && run.DialogControlDisabled("SecpolPropertyBooleanValue")
                     && run.DialogControlVisible("SecpolPropertyRemoveOverride")
-                    && !run.DialogControlEnabled("SecpolPropertyRemoveOverride")
+                    && run.DialogControlDisabled("SecpolPropertyRemoveOverride")
                     && run.DialogControlVisible("SecpolPropertiesApply")
-                    && !run.DialogButtonEnabled("SecpolPropertiesApply"),
+                    && run.DialogControlDisabled("SecpolPropertiesApply"),
                 DialogTimeout);
             string status = run.DialogStatus;
             bool notVerified = !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
@@ -640,11 +640,11 @@ public sealed class SecpolSecurityOptionsTests
                 && !run.DialogToggleValue("SecpolPropertyBooleanValue")
                 && run.DialogControlEnabled("SecpolPropertyBooleanValue")
                 && run.DialogControlVisible("SecpolPropertiesApply")
-                && !run.DialogButtonEnabled("SecpolPropertiesApply");
+                && run.DialogControlDisabled("SecpolPropertiesApply");
             E2EResults.Record(
                 "secpol.security-options.unverified-readback.same-process-recovery",
                 recovered,
-                $"Reopened={reopened}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; toggle={run.DialogToggleValue("SecpolPropertyBooleanValue")}; editor enabled={run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}.");
+                $"Reopened={reopened}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; toggle={run.DialogToggleValue("SecpolPropertyBooleanValue")}; editor enabled={run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Apply disabled={run.DialogControlDisabled("SecpolPropertiesApply")}.");
             if (reopened)
             {
                 _ = run.ClickDialogButton("SecpolPropertiesCancel");
@@ -660,6 +660,144 @@ public sealed class SecpolSecurityOptionsTests
             noSecondWrite,
             $"Post-apply and post-recovery bytes match={string.Equals(hashAfterApply, SecpolPolicyFixture.Hash(fixturePath), StringComparison.Ordinal)}; revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
         AssertNoFailuresSince(checkStart, "An unverifiable Security Options readback was reported as verified or retried a write.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_UnknownEffectiveValueIsNotPreselected()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        const string caption = "Audit: Audit the use of Backup and Restore privilege";
+        string entryId = SecpolSecurityOptionsFixture.FullPrivilegeAuditingKey.EntryId;
+        string dataRoot = config.DataRootFor("secpol-security-options-unknown-effective");
+        string fixturePath = SecpolPolicyFixture.CreateSecurityOptionsBooleanWithoutOverride(dataRoot, entryId, effectiveKnown: false);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.SandboxEnvironmentVariable] = string.Empty,
+            [SecpolSecurityOptionsFixture.EffectiveFixtureEnvironmentVariable] = string.Empty,
+        };
+        string hashBefore = SecpolPolicyFixture.Hash(fixturePath);
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption);
+            bool loadedWithoutWrite = editorOpened
+                && SecpolPolicyFixture.Hash(fixturePath) == hashBefore
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 0;
+            bool noPreselection = loadedWithoutWrite
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override"
+                && run.DialogValue("SecpolPropertyEffectiveValue") == "Unknown"
+                && !run.DialogToggleValue("SecpolPropertyBooleanValue")
+                && !run.DialogToggleValue("SecpolPropertyDefineSetting")
+                && run.DialogControlDisabled("SecpolPropertiesApply");
+            bool chosen = noPreselection
+                && run.SetDialogToggle("SecpolPropertyBooleanValue", true)
+                && run.DialogButtonEnabled("SecpolPropertiesApply");
+            bool applied = chosen
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
+            bool written = applied
+                && SecpolPolicyFixture.Revision(fixturePath) == 2
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 1
+                && SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean");
+            E2EResults.Record(
+                "secpol.security-options.unknown-effective-not-preselected",
+                editorOpened && loadedWithoutWrite && noPreselection && chosen && applied && written,
+                $"Editor opened={editorOpened}; loaded without write={loadedWithoutWrite}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; no preselected value={noPreselection}; Apply enabled after a choice={chosen}; status='{run.DialogStatus}'; written after the choice={written}.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "A Security Options row with an unknown effective value preselected or wrote a value.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_DefineSettingWritesShownEffectiveValue()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        const string caption = "Audit: Audit the use of Backup and Restore privilege";
+        string entryId = SecpolSecurityOptionsFixture.FullPrivilegeAuditingKey.EntryId;
+        string dataRoot = config.DataRootFor("secpol-security-options-define-setting");
+        string fixturePath = SecpolPolicyFixture.CreateSecurityOptionsBooleanWithoutOverride(dataRoot, entryId, effectiveKnown: true);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.SandboxEnvironmentVariable] = string.Empty,
+            [SecpolSecurityOptionsFixture.EffectiveFixtureEnvironmentVariable] = string.Empty,
+        };
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption);
+            bool showsEffective = editorOpened
+                && run.DialogValue("SecpolPropertyEffectiveValue") == "True"
+                && run.DialogToggleValue("SecpolPropertyBooleanValue")
+                && !run.DialogToggleValue("SecpolPropertyDefineSetting")
+                && run.DialogControlDisabled("SecpolPropertiesApply");
+            bool defined = showsEffective
+                && run.SetDialogToggle("SecpolPropertyDefineSetting", true)
+                && run.DialogButtonEnabled("SecpolPropertiesApply");
+            bool applied = defined
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
+            bool written = applied
+                && SecpolPolicyFixture.Revision(fixturePath) == 2
+                && SecpolPolicyFixture.OperationCount(fixturePath) == 1
+                && SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean");
+            E2EResults.Record(
+                "secpol.security-options.define-setting-writes-shown-value",
+                editorOpened && showsEffective && defined && applied && written,
+                $"Editor opened={editorOpened}; shows effective True with define unchecked={showsEffective}; define ticked enables Apply={defined}; status='{run.DialogStatus}'; revision={SecpolPolicyFixture.Revision(fixturePath)}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}, configured written={written}.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "Defining a Security Options row at its shown effective value did not write that value.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_ApplyReleaseKeepsCommandStates()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        const string caption = "Audit: Audit the use of Backup and Restore privilege";
+        string entryId = SecpolSecurityOptionsFixture.FullPrivilegeAuditingKey.EntryId;
+        string dataRoot = config.DataRootFor("secpol-security-options-apply-release");
+        string fixturePath = SecpolPolicyFixture.CreateSecurityOptionsBoolean(dataRoot, entryId);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.SandboxEnvironmentVariable] = string.Empty,
+            [SecpolSecurityOptionsFixture.EffectiveFixtureEnvironmentVariable] = string.Empty,
+        };
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
+        {
+            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption);
+            bool staged = editorOpened && run.SetDialogToggle("SecpolPropertyBooleanValue", false);
+            bool applied = staged
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
+            bool released = applied && ControlTestSupport.WaitUntil(
+                () => run.DialogControlDisabled("SecpolPropertiesApply")
+                    && run.DialogControlEnabled("SecpolPropertyBooleanValue")
+                    && run.DialogControlEnabled("SecpolPropertyRemoveOverride")
+                    && run.DialogControlEnabled("SecpolPropertiesCancel"),
+                DialogTimeout);
+            E2EResults.Record(
+                "secpol.security-options.apply-release-keeps-command-states",
+                editorOpened && staged && applied && released,
+                $"Editor opened={editorOpened}; staged={staged}; status='{run.DialogStatus}'; after release Apply disabled={run.DialogControlDisabled("SecpolPropertiesApply")}, editor enabled={run.DialogControlEnabled("SecpolPropertyBooleanValue")}, Remove override enabled={run.DialogControlEnabled("SecpolPropertyRemoveOverride")}.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "Security Options command states were lost when the apply released the sheet.");
     }
 
     private static bool OpenSecurityOptionsBooleanEditor(SecpolRun run, string caption)

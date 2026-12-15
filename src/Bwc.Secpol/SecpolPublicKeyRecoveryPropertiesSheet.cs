@@ -72,6 +72,12 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
         LoadOutcome(snapshot, outcome);
     }
 
+    protected override void OnApplyCompleted()
+    {
+        // The sheet re-enables its controls before this callback, so a state set during the apply is refreshed here.
+        UpdateCommandState();
+    }
+
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
         if (pageIndex != PageIndex || !_allowEditing)

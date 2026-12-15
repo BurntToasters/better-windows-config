@@ -115,10 +115,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
             NativeAfterDigest: nativeAfter?.Digest,
             NativeError: nativeError,
             CandidateIdentityAbsent: candidateIdentityAbsent,
-            LiveWriteBlocked: true,
-            LiveWriteBlockReason: LiveWriteBlockReason,
-            PolicyWriteAttempts: 0,
-            ShippingAppLaunches: 0);
+            LiveWriteBlockReason: LiveWriteBlockReason);
         string evidenceArtifact = FirewallRealSaveArtifacts.WriteJson(config, "preflight.json", evidence);
 
         return new Result(
@@ -148,10 +145,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
             NativeAfterDigest: nativeAfter?.Digest ?? "unavailable",
             NativeError: nativeError,
             CandidateIdentityAbsent: candidateIdentityAbsent,
-            LiveWriteBlocked: true,
             LiveWriteBlockReason: LiveWriteBlockReason,
-            PolicyWriteAttempts: 0,
-            ShippingAppLaunches: 0,
             EvidenceArtifact: evidenceArtifact);
     }
 
@@ -415,10 +409,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
         string? NativeAfterDigest,
         string NativeError,
         bool CandidateIdentityAbsent,
-        bool LiveWriteBlocked,
-        string LiveWriteBlockReason,
-        int PolicyWriteAttempts,
-        int ShippingAppLaunches);
+        string LiveWriteBlockReason);
 
     internal sealed record Result(
         bool Elevated,
@@ -447,10 +438,7 @@ internal static class FirewallRealSaveReadOnlyPreflight
         string NativeAfterDigest,
         string NativeError,
         bool CandidateIdentityAbsent,
-        bool LiveWriteBlocked,
         string LiveWriteBlockReason,
-        int PolicyWriteAttempts,
-        int ShippingAppLaunches,
         string EvidenceArtifact);
 }
 

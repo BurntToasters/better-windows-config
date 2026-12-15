@@ -336,6 +336,21 @@ read-only check must avoid.
   direction the wizard was opened with. Detection: the window title is checked on both pages. Containment: only
   the caption and its string change. Existing E2E: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`
   creates an outbound rule but does not read the title. Added: `SecpolFirewall_WizardTitleFollowsRuleDirection`.
+- **F94. The E2E fixture stores the "Any" program as a real value.** A Port or Custom wizard rule with no
+  program sends `Program` = "Any", and the fixture echoed it as configured text, so the readback looked like
+  a stored program. Windows stores no value there (NULL `AppPath`). The fixture now stores an absent program
+  as `NotConfigured`, so the readback shows an unset program. Detection: the Custom wizard case checks that the
+  `program` entry status is `NotConfigured`. Containment: only `AddFirewallRule` in
+  `E2ESecpolFixtureProvider.cs` changes. The engine still passes the literal "Any" on create
+  (`FirewallPolicyProvider.CreateNativeValues`); that is outside this piece and is reported, not changed.
+  Corrected: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`.
+- **F95. The E2E fixture refuses a second rule with an existing display name.** Windows allows two rules with
+  one display name, each with its own internal name. The fixture took the native identity from the display name
+  and refused the create when a rule had that name, so a valid create was reported as a validation refusal. The
+  fixture now gives each created rule a generated native key and no longer checks names; the identity check on
+  the request entry ID stays. Detection: `SecpolFirewall_WizardCreatesRuleWithDuplicateDisplayName` creates a
+  rule named like the sample and reads two entries with that name. Containment: `ValidateChanges`,
+  `HasFirewallRuleName` and the key in `AddFirewallRule` only.
 
 ## Rule authoring acceptance cases written before implementation
 

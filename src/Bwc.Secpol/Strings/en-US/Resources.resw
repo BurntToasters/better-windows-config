@@ -204,6 +204,7 @@
   <data name="PropertiesOk" xml:space="preserve"><value>OK</value></data>
   <data name="PropertiesCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="PropertiesApply" xml:space="preserve"><value>Apply</value></data>
+  <data name="PolicyEntryNameUnavailable" xml:space="preserve"><value>Policy setting name unavailable</value></data>
   <data name="RemoveLocalPolicyOverride" xml:space="preserve"><value>Remove Local Group Policy override</value></data>
   <data name="ConfiguredValueLabel" xml:space="preserve"><value>Configured value:</value></data>
   <data name="LocalGpoOverrideConfiguredValueLabel" xml:space="preserve"><value>Local GPO override:</value></data>

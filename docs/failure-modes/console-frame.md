@@ -286,6 +286,33 @@ nothing behind. No E2E check yet: reaching the failure needs the overwrite confi
 dialog asks before it returns an existing path) and a file the process cannot write, and no driver for that confirmation
 exists in the harness. This section is open for the code piece or the manager to close with a driver or a seam.
 
+## 14. An access denial is reported as read-only (ConsoleListExport)
+
+- A save to a file the user may not write, without the read-only attribute (a denied ACL, a protected folder), says the
+  file is read-only. The user then looks for an attribute that is not set.
+- Handling: `ReadOnly` is returned after a denied write only when the target has the read-only attribute, and
+  `CannotWrite` for every other access denial. The pre-write check that returns `ReadOnly` for a read-only target is
+  unchanged.
+- Test: none. Reaching a denied write needs the overwrite confirmation of the system save dialog, which the harness has no
+  driver for (section 13). The pre-write check is the only read-only path a check could reach, and it is not the changed one.
+
+## 15. A popup is wider than its shown items (ConsoleShell flyout width)
+
+- A menu whose widest item is collapsed stays as wide as that item, so the popup has a gap on the right.
+- Handling: `ApplyFlyoutWidth` measures only items whose visibility is `Visible`, the same check the classic window shell
+  makes in its own `ApplyFlyoutWidth`. Collapsed items keep their minimum width unchanged.
+- Test: none. No check reads the width of a popup, and the difference shows only when a collapsed item is the widest one
+  in a menu, which the harness does not set up with a measured width. The classic shell has the same check, unmeasured.
+
+## 16. Back does nothing once after a removed history entry (ConsoleNavigationHistory)
+
+- A history entry that the owner cannot show is removed. When its two neighbors are equal, the history keeps both, so Back
+  selects the same entry twice and the second press does nothing.
+- Handling: after the removal, an entry equal to the one before it is dropped, and the selected position stays on the
+  same entry. The broken doc comment of `ConsoleOptionsDialog` is repaired in the same piece (a doc comment only).
+- Test: none. The state needs an entry that the tree refuses after it was recorded, and no E2E seam removes one. The
+  doc comment has no behavior to check.
+
 ## Safety
 
 - Every file the tests create is inside the run data root of the test (`BWC_DATA_ROOT` scope `console-<name>`): the

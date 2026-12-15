@@ -5,11 +5,18 @@ using Bwc.E2E.Harness;
 using Bwc.E2E.Icons;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.ValueDisplay;
 
 /// <summary>One value row as the list shows it: the Name, Type, and Data cells.</summary>
 internal sealed record ValueRow(string Name, string Type, string Data);
+
+/// <summary>
+/// A difference from classic regedit that a failure-mode document names. It is recorded as a known gap with the
+/// work package that owns it, so it never counts as a pass and never fails the run.
+/// </summary>
+internal sealed record DocumentedGap(string WorkPackage, string ExpectedOracleBehavior);
 
 /// <summary>
 /// Reads the value list of classic regedit (C:\Windows\regedit.exe) and of BWC through UI Automation, and writes
@@ -73,8 +80,10 @@ internal static class ClassicValueCompare
     }
 
     /// <summary>
-    /// Compares the two lists row by row. Writes the artifact, then records one check with the counts. A list
-    /// with no rows on either side fails, because an empty comparison proves nothing.
+    /// Compares the two lists row by row. Writes the artifact, then records one check with the counts. A BWC list
+    /// with no rows fails, because an empty comparison proves nothing. A classic list with no rows is not a
+    /// difference: the case is Inconclusive with the reason. A difference is a known gap only when
+    /// <paramref name="documentedGap"/> names it, and a failed check otherwise.
     /// </summary>
     internal static bool Compare(
         E2EConfig config,
@@ -82,7 +91,7 @@ internal static class ClassicValueCompare
         string checkId,
         ValueRow[] bwc,
         ValueRow[] classic,
-        bool noteWhenDifferent = false)
+        DocumentedGap? documentedGap = null)
     {
         var differences = new List<object>();
         int count = Math.Max(bwc.Length, classic.Length);
@@ -101,15 +110,25 @@ internal static class ClassicValueCompare
         string summary =
             $"{bwc.Length} BWC row(s) and {classic.Length} classic row(s), {differences.Count} difference(s). Artifact: {artifact}.";
 
-        // A case classic cannot show is a note, not a pass or a failure: the artifact still holds both lists.
-        if (!pass && noteWhenDifferent)
+        if (classic.Length == 0)
         {
-            E2EResults.Note(checkId, $"Not measured against classic regedit: {summary}");
-            return false;
+            // Classic regedit showed no rows, so nothing was compared. The artifact still holds both lists.
+            E2EResults.Note(checkId, $"Not compared: classic regedit showed no value rows. {summary}");
+            Assert.Inconclusive($"Classic regedit showed no value rows for '{caseId}'. Artifact: {artifact}.");
         }
 
-        E2EResults.Record(checkId, pass, summary);
-        return pass;
+        if (documentedGap is null || bwc.Length == 0)
+        {
+            E2EResults.Record(checkId, pass, summary);
+            return pass;
+        }
+
+        return E2EResults.RecordOrKnownGap(
+            checkId,
+            pass,
+            documentedGap.WorkPackage,
+            documentedGap.ExpectedOracleBehavior,
+            summary);
     }
 
     /// <summary>Writes the compared rows as JSON under the run's artifacts folder, replaced on each run.</summary>

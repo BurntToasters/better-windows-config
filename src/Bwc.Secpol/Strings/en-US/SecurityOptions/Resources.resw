@@ -236,6 +236,8 @@
   <data name="SecurityOptions.StatusAdded" xml:space="preserve"><value>Added {0} account(s); skipped {1} duplicate(s).</value></data>
   <data name="SecurityOptions.StatusRemoved" xml:space="preserve"><value>Selected values were removed.</value></data>
   <data name="SecurityOptions.StatusInvalidValue" xml:space="preserve"><value>Enter a valid value for this policy.</value></data>
+  <data name="SecurityOptions.DefineSetting" xml:space="preserve"><value>Define this policy setting</value></data>
+  <data name="SecurityOptions.StatusChooseValue" xml:space="preserve"><value>Choose a value for this policy before applying.</value></data>
   <data name="SecurityOptions.StatusDaclUnavailable" xml:space="preserve"><value>The detached security editor is unavailable.</value></data>
   <data name="SecurityOptions.StatusDaclCancelled" xml:space="preserve"><value>The security edit was cancelled.</value></data>
   <data name="SecurityOptions.StatusDaclFailed" xml:space="preserve"><value>The security editor failed with code {0}.</value></data>

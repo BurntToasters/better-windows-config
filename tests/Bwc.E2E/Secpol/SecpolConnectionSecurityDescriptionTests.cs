@@ -37,11 +37,11 @@ public sealed class SecpolConnectionSecurityDescriptionTests
             bool initialState = opened && run.DialogValue("SecpolConnectionSecurityRuleDescription") == InitialDescription &&
                 descriptionCaption == "Description" && descriptionCaptionVisible &&
                 initialDetails.Contains("Description: E2E connection detail", StringComparison.Ordinal) &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply");
+                run.DialogControlDisabled("SecpolPropertiesApply");
             bool staged = initialState && run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "discarded edit");
             bool undone = staged && run.ClickDialogButton("SecpolConnectionSecurityRuleUndo") &&
                 run.DialogValue("SecpolConnectionSecurityRuleDescription") == InitialDescription &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply");
+                run.DialogControlDisabled("SecpolPropertiesApply");
             bool restaged = undone && run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "cancelled edit");
             bool cancelled = restaged && run.ClickDialogButton("SecpolPropertiesCancel") &&
                 run.WaitForDialogGone("SecpolPropertyStatus", WaitTimeout);
@@ -267,7 +267,7 @@ public sealed class SecpolConnectionSecurityDescriptionTests
             bool freshStatePresented = uncertain.DialogValue("SecpolConnectionSecurityRuleDescription") == uncertainDescription &&
                 uncertain.DialogValue("SecpolConnectionSecurityRuleDetails")
                     .Contains("Description: Readback after an uncertain result", StringComparison.Ordinal) &&
-                !uncertain.DialogButtonEnabled("SecpolPropertiesApply");
+                uncertain.DialogControlDisabled("SecpolPropertiesApply");
             int uncertainOperationCount = SecpolPolicyFixture.OperationCount(uncertainPath);
             string[] uncertainOperationEntryIds = FirstOperationEntryIdsOrEmpty(uncertainPath);
             E2EResults.Record(
@@ -298,7 +298,7 @@ public sealed class SecpolConnectionSecurityDescriptionTests
         using (SecpolRun denied = SecpolRun.Open(deniedPath, deniedRoot))
         {
             bool opened = OpenDescriptionEditor(denied);
-            bool readOnly = opened && !denied.DialogControlEnabled("SecpolConnectionSecurityRuleDescription") &&
+            bool readOnly = opened && denied.DialogControlDisabled("SecpolConnectionSecurityRuleDescription") &&
                 denied.DialogValue("SecpolConnectionSecurityRuleDetails").Contains("Description: Access denied", StringComparison.OrdinalIgnoreCase);
             _ = denied.ClickDialogButton("SecpolPropertiesCancel");
             E2EResults.Record(

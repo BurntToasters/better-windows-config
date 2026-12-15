@@ -190,6 +190,22 @@ The restored rectangle is the last rectangle seen while the window was not maxim
 rectangle, so restoring from the saved state returns to the normal size and then maximizes. A
 minimized window never overwrites the saved rectangle.
 
+### Closed maximized or minimized before a normal rectangle was tracked
+
+The normal rectangle is seeded when tracking starts. A window that is already restored gives its current
+rectangle. A window that is maximized or minimized gives its restore rectangle (`GetWindowPlacement`), or keeps
+the loaded settings when that rectangle is not usable. Earlier builds had no seed: a window closed maximized
+without a move or resize saved the maximized rectangle, and a window closed minimized saved its `-32000,-32000`
+position with the minimized size. A restore then opened at that size.
+
+Rule: the seed never takes the rectangle of a maximized or minimized window, and a minimized window never
+overwrites the normal rectangle.
+
+Check: `AppServicesTests.AppServices_MaximizedCloseWithoutMoveKeepsNormalSize` and
+`AppServicesTests.AppServices_MinimizedCloseWithoutMoveKeepsNormalSize` close the editor in that state on a fresh
+data root, restart it, restore it, and check that the normal size is the size measured before the change and that
+the window is on the work area.
+
 ### DPI change between sessions
 
 The saved rectangle is in physical pixels, the unit `AppWindow.MoveAndResize` uses. A window moved to
@@ -428,7 +444,8 @@ means no E2E check in the suite would fail for it today.
 | AUMID set after the first window | The taskbar splits the pinned shortcut and the running window into two buttons | Not detected for the Registry Editor. The AUMID value is checked only for Local Group Policy Editor (`GpeditSmokeTests`, see gpedit-scaffold.md) |
 | Placement applied after the window is shown | The window appears at the default place and then jumps | Not detected for the Registry Editor. `AppServicesTests.AppServices_OffScreenSavedPlacementIsFitted` checks the final rectangle only |
 | DIP rescale of the default size lost | On a 200 percent display the default window is 1000 by 700 physical pixels | Not detected. No check opens a scaled display without a saved placement |
-| Maximized state lost on restart | A window closed maximized opens restored | Not detected for the Registry Editor. `HubTests.Hub_WindowBounds_RestoresMaximizedNormalRect` covers the Hub only |
+| Maximized state lost on restart | A window closed maximized opens restored | `AppServicesTests.AppServices_MaximizedCloseWithoutMoveKeepsNormalSize` for the Registry Editor. `HubTests.Hub_WindowBounds_RestoresMaximizedNormalRect` covers the Hub only |
+| Normal size lost when closed maximized or minimized before a move | A window closed maximized or minimized opens at the maximized size or at a minimized size | `AppServicesTests.AppServices_MaximizedCloseWithoutMoveKeepsNormalSize` and `AppServicesTests.AppServices_MinimizedCloseWithoutMoveKeepsNormalSize` |
 | Debounce lost, so the file is written on each move or change | More writes than one per burst; no user-visible symptom | Not detected. The save path has no timing check |
 | Save skipped at close | Placement or font is not kept after a restart | `AppServicesTests.AppServices_PlacementSplitAndColumnsPersistAcrossRestart` and `FontPersistenceTests.Font_FaceStyleAndSizePersistAcrossRestart` |
 | Foreground grant lost, so a second launch does not raise the window | The running window stays behind the dialog or Explorer | `RegFileForwardTests.AppServices_SecondLaunchBringsFirstWindowToForeground` and `AppServicesTests.AppServices_SecondLaunchActivatesFirstWindowAndMultipleSwitchOpensAnother` |

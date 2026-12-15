@@ -33,7 +33,7 @@ internal sealed class ConsoleListAutomationPeer :
 
     public RowOrColumnMajor RowOrColumnMajor => RowOrColumnMajor.RowMajor;
 
-    public bool CanSelectMultiple => true;
+    public bool CanSelectMultiple => _list.MultiSelect;
 
     public bool IsSelectionRequired => false;
 
