@@ -102,11 +102,13 @@ internal static class DriverInput
 
     internal static void Key(ushort key) => Chord(Array.Empty<ushort>(), key);
 
-    // Types text as Unicode key events (no layout needed, ampersands and non-ASCII are safe).
-    internal static void TypeText(string text)
+    // Types text as Unicode key events (no layout needed, ampersands and non-ASCII are safe). beforeEach, when given, runs
+    // before each character, so a caller can check the foreground window for every key.
+    internal static void TypeText(string text, Action? beforeEach = null)
     {
         foreach (char ch in text)
         {
+            beforeEach?.Invoke();
             Send(UnicodeRecord(ch, up: false), UnicodeRecord(ch, up: true));
             Thread.Sleep(15);
         }

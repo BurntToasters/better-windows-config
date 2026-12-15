@@ -38,11 +38,13 @@ Terms:
 | MS11 | Signature as raw minisign text, or as the base64 envelope | WR if one form is refused | Accept both | `Manifest_RawAndEnvelope_Both_Accepted` |
 | MS12 | Signature with a BOM, stray CR, extra whitespace, wrong line count | WA if trimmed silently | Reject (minisign rules B11 to B17) | `Manifest_Signature_Format_Rejected` |
 | MS13 | Trusted key list is empty | WA if "no keys" means "accept" | Reject, fail closed (`TrustedKeysInvalid`) | `Empty_Key_List_Rejected` |
-| MS14 | Shipped placeholder public key (no real key yet) | WA if the placeholder verifies anything | Every manifest is refused, `TrustedKeysNotConfigured` (see R1) | `Placeholder_Key_Fails_Closed` |
+| MS14 | Shipped placeholder public key (no real key yet) | WA if the placeholder verifies anything | Every manifest is refused, `TrustedKeysNotConfigured` (see R1) | None: no automated test (`TrustedKeys.IsPlaceholder` is false, so the placeholder branch cannot run) |
 | MS15 | Key rotation: the second trusted key signed | WR | Accept, return the trusted comment | `Rotation_Second_Key_Accepted` |
 | MS16 | Key rotation: a key not in the list signed | WA | Reject | `Rotation_Unlisted_Key_Rejected` |
 | MS17 | One malformed key in the list, a valid key signed | WA if the bad key is skipped | Reject the whole call (fail closed) | `Malformed_Key_Fails_Closed` |
 | MS18 | Two trusted keys share a key id, the second signed | WR if only the first is tried | Accept | `Key_Id_Collision_Still_Accepts` |
+| MS19 | The manifest bytes change after signing (its `notesUrl` edited, the signature kept), served to `--check` | WA | Reject `ManifestSignatureInvalid`, before the body is parsed (the pipeline, not only the verifier) | `Manifest_Changed_After_Signing_Is_Signature_Invalid` |
+| MS20 | The manifest URL returns HTTP 404 | Stuck or unclear error | Reject `ManifestDownload` with the status (MS6 is the same for the signature URL) | `Manifest_Not_Found_Reports_ManifestDownload` |
 
 ## B. Manifest content
 
@@ -181,7 +183,7 @@ Terms:
 | HL8 | Installer switch that is `/S`, `/D`, lowercase, has a space or quote, or has a value that breaks the rules in section O | Overriding the silent or directory switches, or a broken raw command line | Refuse `InstallerArgumentRejected`; allowed switches pass | `Installer_Arg_Validation` |
 | HL9 | Command line for the elevated helper | The install dir must not come from an argument | Exactly `<helper folder>\BwcUpdate.exe --apply-elevated <staging folder>`, started with the runas verb. The installer's command line is built by `--apply-elevated` (EA18 in `update-elevation.md`) | `Elevated_Helper_Command_Exact` |
 | HL14 | Caller passes `/RELAUNCH` or `/PARENTPID` as an installer switch | Two values for one switch, or a PARENTPID that is not the helper | Still refused by the argument check of `--apply`. Switches are not forwarded: the elevated helper writes `/S /RELAUNCH /PARENTPID=<its pid> /D=<its folder>` itself, once each | `Installer_Arg_Validation`, `Elevated_Installer_Command_Line_Exact` |
-| HL10 | Installer exit code | Helper waits and reports the wrong thing | Removed: the helper does not wait for the installer (N1). The installer's own result is its duty | `Apply_Starts_Installer_And_Returns` |
+| HL10 | Installer exit code | Helper waits and reports the wrong thing | Removed: the helper does not wait for the installer (N1). The installer's own result is its duty | None: no automated test (`Apply_Starts_Elevated_Helper_Not_Installer` (N1) checks the start only) |
 | HL11 | Installer does not exit | Hang in the helper | Removed: the helper has exited. The installer's time limit is its duty | `Doc` |
 | HL12 | Hub executable missing for a refusal relaunch | Crash | Reported as `HubMissing`, no exception, exit 6 | `Hub_Missing_Reported` |
 | HL13 | Hub relaunch | Wrong executable or folder | Path is `<install dir>\BetterWindowsConfig.exe`, working folder is the install dir | `Hub_Relaunch_Uses_Install_Dir` |
@@ -254,6 +256,8 @@ staging folder. `--download` runs the same manifest checks, then reuses or downl
 | M9 | Helper killed (no cleanup possible) and a folder without `receipt.json` remains | Partial installer kept | Folders without `receipt.json` are removed by the Hub's cleanup, never folders with one | `Discard_Incomplete_Removes_Folders_Without_Receipt` |
 | M10 | Time limits | The Hub kills a helper that is still working | Hub limits match the helper: check 3 minutes (two 60 s manifest reads, margin); download 32 minutes (manifest pair plus the 30 minute installer limit). The helper's own limits are unchanged | `Doc` (hub.md) |
 | M11 | `--download` with a reused folder whose receipt names another version | Wrong receipt reused | Not reused; the folder is pruned once it is older than 24 hours (S13) | `Download_Ignores_Receipt_Of_Other_Version` |
+| M12 | `--download` finds a staged receipt that this reader cannot use, for example a lone surrogate escape (`\ud800`) in a value or in a name | The receipt makes the download fail as `Unexpected`, so the user gets no update | The receipt is unusable: its folder is not reused, the installer is downloaded into a new folder, and the download succeeds (U3) | `Download_Receipt_Lone_Surrogate_Is_Unusable` |
+| M13 | Pruning the old staging folders fails (the staging root cannot be listed) after a verified download | The prune exception turns a good download into `Unexpected` | The failure is logged, and the download succeeds with its own folder. Pruning is housekeeping and never decides the result | `Download_Prune_Failure_Does_Not_Fail_Download` |
 
 ## N. Apply hand-off
 
@@ -264,7 +268,7 @@ installer starts relaunches the Hub with a result argument (`--update-result <Up
 | ID | Case | Risk | Required result | Test |
 |----|------|------|-----------------|------|
 | N1 | Every check passes | Helper stays alive holding locks | The elevated helper is started with the runas verb. The helper exits 0 with `elevatedHelperStarted: true` and `installerStarted: false`; it does not wait, does not start the installer, and does not start the Hub | `Apply_Starts_Elevated_Helper_Not_Installer` |
-| N2 | The installer cannot be started (Win32 error) | Silent failure | Refuse `InstallerFailed` with the error type; Hub relaunched with the code | `Installer_Start_Failure_Relaunches_Hub` |
+| N2 | The installer cannot be started (Win32 error) | Silent failure | Refuse `InstallerFailed` with the error type; Hub relaunched with the code | `Elevated_Installer_Start_Failure_Relaunches_Hub` |
 | N3 | Refusal before the installer starts (path, receipt, architecture, downgrade, same version, install folder, switch) | The user sees nothing | Hub relaunched with `--update-result <failure>` | `Refusal_Relaunches_Hub_With_Message` |
 | N4 | The installer file cannot be opened for verification | Hub left with nothing (was exit 3 with no relaunch) | Same as N3: Hub relaunched with the code | `Open_Failure_Relaunches_Hub` |
 | N5 | Processes still running after the wait | Hub relaunch races the single-instance gate | `ProcessesStillRunning`; installer not started; Hub relaunched with the code (no second wait) | `Apply_Still_Running_Refused` |
@@ -325,7 +329,7 @@ Documented in `docs/contracts/update-cli.md`.
 
 | ID | Case | Risk | Required result | Test |
 |----|------|------|-----------------|------|
-| R1 | Shipped placeholder key list | Every manifest accepted or a misleading error | Refused with `TrustedKeysNotConfigured` (the Hub says updates are not configured) | `Placeholder_Key_Fails_Closed` |
+| R1 | Shipped placeholder key list | Every manifest accepted or a misleading error | Refused with `TrustedKeysNotConfigured` (the Hub says updates are not configured) | None: no automated test (see MS14) |
 | R2 | Key list is not the placeholder and is malformed | Reported as "not configured" | Refused with `TrustedKeysInvalid`, a distinct message in the Hub | `Malformed_Key_List_Reports_TrustedKeysInvalid` |
 | R3 | Signature URL with a query string | `.minisig` appended after the query, so the signature is not found | The `.minisig` suffix goes before the query: `path.minisig?query` | `Signature_Url_Inserts_Before_Query` |
 | R4 | Signature URL with no query | Wrong suffix | `path.minisig` | `Signature_Url_Without_Query` |

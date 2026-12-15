@@ -101,6 +101,10 @@ code in `ScmException`.
   policy with both `POLICY_LOOKUP_NAMES` and `POLICY_CREATE_ACCOUNT` so it can grant only the
   requested `SeServiceLogonRight` for a SID that does not yet have an LSA account object. It does
   not enable privileges or change the caller's token.
+- **C9. A local-machine account prefix fails the SID lookup.** An account typed as `.\user` makes
+  `LookupAccountNameW` fail because `.` is not a name it resolves. `ResolveAccountSid` rewrites a
+  leading `.\` to the local machine name before the lookup. The account name kept for the service
+  write and any message stays the spelling the user typed.
 
 ## D. Native read-only checks
 
@@ -112,3 +116,14 @@ a dependent query and verifies that an access-denied result remains local to tha
 status again. It also checks the original error code for a nonexistent service. It does not control
 or reconfigure a service, register a fixture, or require elevation. The test report is retained under
 the requested SCM test-results directory.
+
+- **D1. A comparison passes with no service checked.** The optional-description test skips each named
+  service that is absent from the host. When none of them exists, the test must fail rather than pass
+  with zero assertions.
+- **D2. The CIM comparison races a service state change.** A service that starts, stops, or is
+  created between the `Win32_Service` read and a single native snapshot makes the name comparison
+  fail or pass by timing. The test takes a native snapshot before and after the CIM read, compares
+  only services whose native state did not change between them, and fails when none remain.
+- **D3. A test category implies a filter that does not exist.** `E2EOnly` is attached to read-only
+  tests, but this project's runner selects tests only by the Elevated and ReleaseGate categories. The
+  label misleads a reader into thinking these tests run only in the E2E flavor.

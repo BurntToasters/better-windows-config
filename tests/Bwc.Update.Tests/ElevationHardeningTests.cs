@@ -403,15 +403,55 @@ public sealed class ElevationHardeningTests
             ["__COMPAT_LAYER"] = "RunAsInvoker",
             ["TEMP"] = @"C:\Users\x\AppData\Local\Temp",
             ["TMP"] = @"C:\Users\x\AppData\Local\Temp",
-            ["PATH"] = @"C:\Windows",
+            ["BWC_KEEP"] = "1",
         };
 
         ChildEnvironment.ForInstaller(environment, @"C:\Program Files\App.upd\abc\tmp");
 
-        CollectionAssert.AreEquivalent(new[] { "TEMP", "TMP", "PATH" }, environment.Keys.ToArray());
+        // The system names are set from Windows by HE6 (see Elevated_Installer_Environment_Uses_System_Values).
+        Assert.IsFalse(environment.Keys.Any(ChildEnvironment.IsRuntimeVariable), "no runtime variable is left");
+        Assert.IsFalse(environment.ContainsKey("__COMPAT_LAYER"));
         Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TEMP"]);
         Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TMP"]);
-        Assert.AreEqual(@"C:\Windows", environment["PATH"]);
+        Assert.AreEqual("1", environment["BWC_KEEP"]);
+    }
+
+    // HE6: the system names a medium process planted are replaced by values from Windows, in the installer's block too.
+    [TestMethod]
+    public void Elevated_Installer_Environment_Uses_System_Values()
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["DOTNET_STARTUP_HOOKS"] = @"C:\evil.dll",
+            ["coreclr_profiler"] = "{x}",
+            ["COMPlus_Y"] = "1",
+            ["COREHOST_TRACE"] = "1",
+            ["__COMPAT_LAYER"] = "RunAsInvoker",
+            ["TEMP"] = @"C:\Users\x\AppData\Local\Temp",
+            ["TMP"] = @"C:\Users\x\AppData\Local\Temp",
+            ["SystemRoot"] = @"C:\Users\x\evil",
+            ["windir"] = @"C:\Users\x\evil",
+            ["SystemDrive"] = "Z:",
+            ["PATH"] = @"C:\Users\x\bin",
+            ["PATHEXT"] = ".EVIL",
+            ["ComSpec"] = @"C:\Users\x\cmd.exe",
+        };
+
+        ChildEnvironment.ForInstaller(environment, @"C:\Program Files\App.upd\abc\tmp");
+
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        CollectionAssert.AreEquivalent(
+            new[] { "TEMP", "TMP", "SystemRoot", "windir", "SystemDrive", "PATH", "PATHEXT", "ComSpec" },
+            environment.Keys.ToArray());
+        Assert.AreEqual(windows, environment["SystemRoot"]);
+        Assert.AreEqual(windows, environment["windir"]);
+        Assert.AreEqual(Path.GetPathRoot(windows)!.TrimEnd('\\'), environment["SystemDrive"]);
+        Assert.AreEqual(Path.Combine(system, "cmd.exe"), environment["ComSpec"]);
+        Assert.AreEqual($@"{system};{windows};{system}\Wbem;{system}\WindowsPowerShell\v1.0", environment["PATH"]);
+        Assert.AreEqual(".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC", environment["PATHEXT"]);
+        Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TEMP"]);
+        Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TMP"]);
     }
 
     [TestMethod]

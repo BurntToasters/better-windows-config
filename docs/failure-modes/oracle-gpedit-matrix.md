@@ -370,3 +370,16 @@ The self test (`gpedit selftest`, no classic needed) checks: the pure decision f
 on the real plan (no problem), the soft rule (a Disabled or Not Configured step on a soft decimal policy keeps the Enabled state, and both clear a policy
 with no soft element), that the soft case has no clear step, types its `below` value and has no plan problem, that group B types exactly the ranged
 number steps, and that the four E cases with a clear step carry their clear steps.
+
+## 22. The case reset closes a console that the user opened
+
+`CaseReset` and `StrayMmc` close mmc.exe before every case, in the watchdog and in the `finally` of each case. The first version closed
+every mmc.exe that started after the run began, so a console the user opened during a long run was closed too (audit finding O1).
+
+| Risk | Guard |
+| --- | --- |
+| A console the user opened is closed | A process is closed only when the session manifest (`GpeditContext.StartedProcesses`) holds it with the same pid, the process name `mmc` and the same start time in UTC ticks. `StrayMmc.MayClose` is that decision, and the self test checks it with no process. |
+| A reused pid is closed | The start time is part of the match. An mmc.exe that reuses a recorded pid has another start time and is left alone. |
+| A manifest entry with no usable pid or start time closes some other process | An entry with pid 0, or with start time 0, is unusable. `StrayMmc.Close` refuses before it looks up or kills any process, and the case fails with a message that names the manifest. The self test checks this on a context with such an entry and no process. |
+| The watchdog or the `finally` of a case throws and ends the run | Both catch the refusal and log it. The case itself fails at its start, where the refusal is an ordinary case failure. |
+| A console that was not started by the session is needed by the run | It is not closed. The case fails on its own terms, as it does when a console cannot be reached. |

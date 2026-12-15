@@ -180,6 +180,54 @@ public sealed class RegFileWriterTests
         Assert.IsTrue(text.Contains("\"Name\"=\"value\"", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public void UnpairedSurrogateIsWrittenAsHexOne()
+    {
+        // 'a', an unpaired high surrogate U+D800, 'b', and the terminator.
+        byte[] data = { 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00, 0x00, 0x00 };
+        var document = new RegFileDocument(
+            RegFileFormat.V5,
+            new[]
+            {
+                new RegFileKey(
+                    @"HKEY_CURRENT_USER\Software\Bwc\Surrogate",
+                    new[] { new RegFileValue("Text", 1, data) }),
+            });
+
+        using var stream = new MemoryStream();
+        RegFileWriter.WriteV5(document, stream);
+        byte[] bytes = stream.ToArray();
+
+        Assert.AreEqual(
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\Bwc\\Surrogate]\r\n"
+            + "\"Text\"=hex(1):61,00,00,d8,62,00,00,00\r\n\r\n",
+            Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2));
+
+        RegFileDocument parsed = RegFileReader.Parse(new MemoryStream(bytes));
+        CollectionAssert.AreEqual(data, parsed.Keys[0].Values[0].Data);
+    }
+
+    [TestMethod]
+    public void StreamWriterMatchesDocumentWriterForUnpairedSurrogate()
+    {
+        byte[] data = { 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00, 0x00, 0x00 };
+        var key = new RegFileKey(
+            @"HKEY_CURRENT_USER\Software\Bwc\Surrogate",
+            new[] { new RegFileValue("Text", 1, data) });
+        var document = new RegFileDocument(RegFileFormat.V5, new[] { key });
+
+        using var whole = new MemoryStream();
+        RegFileWriter.WriteV5(document, whole);
+
+        using var streamed = new MemoryStream();
+        var writer = new RegFileStreamWriter(streamed, RegFileFormat.V5);
+        writer.WriteKey(key);
+        writer.Finish();
+
+        CollectionAssert.AreEqual(whole.ToArray(), streamed.ToArray());
+    }
+
     private static string WriteV5Text(RegFileDocument document)
     {
         using var stream = new MemoryStream();

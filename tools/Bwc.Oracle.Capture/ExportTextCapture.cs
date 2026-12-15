@@ -67,10 +67,16 @@ internal static class ExportTextCapture
     private static extern IntPtr SendMessageBuffer(IntPtr hWnd, uint msg, IntPtr wParam, StringBuilder lParam);
 
     // Expands the file type combo and selects the named item through its UI Automation provider. Nothing is typed, no
-    // foreground change and no SendInput. Throws when the combo or the item cannot be reached.
-    private static void SelectListItemByAutomation(IntPtr combo, string itemName)
+    // foreground change and no SendInput. The combo and the item must belong to the owned process (ownedPid), so a
+    // same-named item of another program is never selected. Throws when the combo or the item cannot be reached.
+    private static void SelectListItemByAutomation(IntPtr combo, string itemName, int ownedPid)
     {
         AutomationElement comboElement = AutomationElement.FromHandle(combo);
+        if (comboElement.Current.ProcessId != ownedPid)
+        {
+            throw new InvalidOperationException("export-text: the file type combo is not a window of the owned regedit process, so nothing was selected.");
+        }
+
         if (comboElement.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object expand))
         {
             ((ExpandCollapsePattern)expand).Expand();
@@ -84,7 +90,8 @@ internal static class ExportTextCapture
                 TreeScope.Descendants,
                 new AndCondition(
                     new PropertyCondition(AutomationElement.NameProperty, itemName),
-                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem)));
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+                    new PropertyCondition(AutomationElement.ProcessIdProperty, ownedPid)));
             if (item is null)
             {
                 Thread.Sleep(200);
@@ -160,7 +167,7 @@ internal static class ExportTextCapture
         // CBN_SELCHANGE, and arrow keys posted to the combo, did not change the format classic saves with.
         int startSelection = w.Send(typeCombo, CbGetCurSel, IntPtr.Zero, IntPtr.Zero).ToInt32();
         Console.WriteLine($"export-text: selection before the change {startSelection}");
-        SelectListItemByAutomation(typeCombo, filters[textIndex]);
+        SelectListItemByAutomation(typeCombo, filters[textIndex], w.ProcessId);
         Thread.Sleep(600);
         Console.WriteLine(
             $"export-text: dialog {dlg:X} open {Win32Ext.IsWindow(dlg)}; dialogs now " +
@@ -192,6 +199,13 @@ internal static class ExportTextCapture
         var dialogsBeforeSave = new HashSet<IntPtr>(RegeditWindow.TopLevel(w.ProcessId, RegeditWindow.DialogClass));
         Dictionary<IntPtr, string> known = WindowsOf(w.ProcessId);
         Log("windows before OK: " + string.Join(" | ", known.Values));
+
+        // The target is read again right before the post, since the dialog may have closed or been replaced after the search.
+        Win32.GetWindowThreadProcessId(dlg, out uint dlgProcess);
+        if (!Win32Ext.IsWindow(dlg) || !MayPostOk(w.ProcessId, dlgProcess, RegeditWindow.ClassOf(dlg), Win32Ext.GetWindow(dlg, Wm.GW_OWNER), Win32.GetParent(dlg), w.Main))
+        {
+            throw new InvalidOperationException($"export-text: window {dlg:X} is not the Export dialog of the owned regedit process, so IDOK was not posted.");
+        }
 
         // Check 3: poll for up to 120 s after OK, logging every window of the process that appears, changes or goes.
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -910,6 +924,14 @@ internal static class ExportTextCapture
             CollectStatics(w, child, parts);
         }
     }
+
+    // Whether a window may take IDOK: it belongs to the owned process, it is a dialog, and the main window owns or parents it
+    // (the same test OwnedDialogs applies when the dialog is found).
+    internal static bool MayPostOk(int ownedPid, uint targetPid, string targetClass, IntPtr owner, IntPtr parent, IntPtr mainWindow) =>
+        targetPid == (uint)ownedPid
+        && string.Equals(targetClass, RegeditWindow.DialogClass, StringComparison.Ordinal)
+        && mainWindow != IntPtr.Zero
+        && (owner == mainWindow || parent == mainWindow);
 
     // Every top-level window of the process, visible or not, with class, caption, visibility, enabled state and owner.
     private static Dictionary<IntPtr, string> WindowsOf(int pid)

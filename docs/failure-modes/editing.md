@@ -83,6 +83,17 @@ create empty entries. The dialog shows a warning that empty strings will be save
 block the save, matching the classic behavior. An entirely empty editor maps to an empty list and
 encodes the double NUL terminator through the codec.
 
+### Odd trailing byte in a multi-string
+
+A `REG_MULTI_SZ` whose byte count is odd has a stray final byte that the codec ignores. The
+terminator must be decided on the even-length prefix. If the stray byte takes part in that check,
+a list that ends in a double NUL is not seen as double-terminated when the stray byte is not zero,
+so the decode adds an empty string and the save writes it back. Every string before the stray byte
+must be kept, and only the terminator is decided on the prefix. Saving the unchanged strings returns
+the original bytes, and saving edited strings keeps the stray byte after the new terminator. Check:
+`MultiStringWithOddTrailingByteKeepsEveryString` and `EncodeMultiStringKeepsTheOddByteAfterAnEdit`
+in `tests/Bwc.Registry.Tests/RegistryValueCodecTests.cs`.
+
 ## Registry operations
 
 ### Access denied
@@ -154,6 +165,27 @@ ignored.
 closed the window with the title bar button. The completion source is completed exactly once, the
 owner is re-enabled exactly once, and the closed handler is detached by the window lifetime. A
 failed activation closes the window and restores the owner. No nested message loop is created.
+
+## Display and path building
+
+### Long data in the Data column
+
+`RegistryValueDisplay.FormatData` cuts the value to the characters the result can show before it
+formats it. The Data column never shows more than `maxChars`, so the formatter reads only the first
+`maxChars + 1` characters' worth of the value: one extra character tells a value that fits from one
+that must be cut. Formatting the whole value for every row made a value of several hundred megabytes
+allocate a text several times its size for each visible row. The visible text is unchanged: the
+whole text when it fits, otherwise the first `maxChars - 3` characters and `...`. Check:
+`FormatDataDoesNotFormatPastTheBudget` in `tests/Bwc.Registry.Tests/RegistryValueDisplayTests.cs`,
+which measures the bytes allocated for a 32 MB binary value.
+
+### Building a child path
+
+`RegistryPath.Append` and `AppendEnumeratedName` build the child by passing the current instance as
+the parent. Rebuilding the whole parent chain for each new component cost time and memory that grew
+with the square of the depth on every step of a deep tree walk. The child's `Parent`, `Components`,
+equality, hash, and string form are the same as before. Check: `AppendAndParentWalkThePath` and the
+equality tests in `tests/Bwc.Registry.Tests/RegistryPathTests.cs`.
 
 ## Test isolation
 

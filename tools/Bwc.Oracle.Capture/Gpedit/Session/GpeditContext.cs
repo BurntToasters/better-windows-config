@@ -22,6 +22,9 @@ internal sealed class GpeditContext : IMmcContext
 
     internal CancellationToken Token { get; }
 
+    // The mmc.exe processes this session started, as the manifest records them. A case reset closes only these.
+    internal IReadOnlyList<StartedProcess> StartedProcesses => manifest.Processes;
+
     CancellationToken IMmcContext.Token => Token;
 
     internal void Log(string message) => Console.WriteLine($"{Name}: {message}");

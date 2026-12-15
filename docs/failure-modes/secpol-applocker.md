@@ -56,6 +56,12 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
 - **AL14. A sandbox path reaches the live local GPO.** Ship uses only the fixed system policy source;
   E2E writes require an explicit `SandboxGpoStorePolicy` strictly below the run data root. Tests never
   import, refresh or otherwise change live AppLocker policy or service state.
+- **AL15. The native setter reports an error, or the rollback fails, after the requested XML is already live.**
+  The apply reads the live XML again before it returns. When that read shows the requested XML, the write reached
+  the local policy, so the result reports `wrote: true` on every early return: the reread before rollback is
+  missing, the rollback write throws an AppLocker error, and the rollback throws a GPO store error. Reporting
+  `wrote: false` there tells the caller that nothing changed when the local policy did change. Test:
+  `AppLockerPolicyStoreNativeTests`.
 
 ## E2E acceptance written before product code
 

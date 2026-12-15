@@ -190,3 +190,23 @@ Its execution status is tracked in the [Services parity audit](../parity/service
 - **F11. Shipping metadata hides an E2E string from the isolation check.** The ship-flavor check
   searches the compiled assembly as UTF-8 and UTF-16LE, which covers ordinary strings and .NET's
   UTF-16 user-string metadata.
+
+## G. Configuration round trips and dependents
+
+- **G1. A configuration change is accepted but not read back.** Start mode, delayed automatic start,
+  and recovery action count, delays, and reset period are each changed and then read back equal. The
+  shared contract runs these on the fake and on the owned real service. A change that writes another
+  value, or a case that never reads it back, passes without evidence. Each case restores the original
+  value in a `finally` block, because the real fixture refuses to delete a service whose start mode
+  changed.
+- **G2. A configuration change clears a field it was not asked to change.** A start-mode change keeps
+  the description, display name, binary path, dependencies, and desktop bit. An account change with no
+  password keeps the desktop bit when the desktop option is omitted and does not treat the omitted
+  password as an empty one. The account case runs only on the fake, because the owned real service
+  cannot change account safely in this fixture; its name says so.
+- **G3. A dependent query returns only direct dependents.** `GetDependents` returns every direct and
+  indirect dependent, as the native `EnumDependentServices` call does for all service states. A
+  dependency chain that drops its last link yields an incomplete stop plan or Services page tree.
+- **G4. A dependent query repeats a service or loops.** A service reachable through two dependency
+  paths appears once. A dependency cycle terminates and never returns the queried service itself. The
+  list places each dependent before the services it depends on.

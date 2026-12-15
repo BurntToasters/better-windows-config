@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Bwc.Gpo.Store;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -127,8 +129,26 @@ public sealed class GpoAccessTests
     {
         using var fx = new SandboxGpoFixture();
         fx.MakeFolder(fx.GpoRoot);
-        fx.MakeFolder(Path.Combine(fx.GpoRoot, GpoFileNames.MachineFolder));
+        var machine = Path.Combine(fx.GpoRoot, GpoFileNames.MachineFolder);
+        fx.MakeFolder(machine);
         Assert.IsTrue(GpoAccess.CanWriteFolder(fx.GpoRoot));
+
+        var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.CreateFiles, AccessControlType.Deny);
+        var security = new DirectoryInfo(machine).GetAccessControl();
+        security.AddAccessRule(deny);
+        new DirectoryInfo(machine).SetAccessControl(security);
+        try
+        {
+            Assert.IsFalse(GpoAccess.CanWriteGpoFolder(fx.GpoRoot), "a denied Machine folder makes the GPO folder read-only");
+            var result = GpoAccess.Check(fx.Policy, new GpoAccessProbes { IsElevated = () => true, EditionId = () => "Enterprise" });
+            CollectionAssert.Contains(result.Reasons.ToArray(), GpoReadOnlyReason.NoWriteAccess);
+        }
+        finally
+        {
+            var restore = new DirectoryInfo(machine).GetAccessControl();
+            restore.RemoveAccessRule(deny);
+            new DirectoryInfo(machine).SetAccessControl(restore);
+        }
     }
 
     [TestMethod]

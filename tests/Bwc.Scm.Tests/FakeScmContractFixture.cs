@@ -22,6 +22,12 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         DependentServiceName = ServiceName(RunId, 6);
         HungServiceName = ServiceName(RunId, 7);
         SlowServiceName = ServiceName(RunId, 8);
+        ChainRootServiceName = ServiceName(RunId, 10);
+        ChainMiddleServiceName = ServiceName(RunId, 11);
+        ChainLeafServiceName = ServiceName(RunId, 12);
+        DiamondServiceName = ServiceName(RunId, 13);
+        CycleAServiceName = ServiceName(RunId, 14);
+        CycleBServiceName = ServiceName(RunId, 15);
         MissingServiceName = ServiceName(RunId, 999);
         RemoteServiceName = ServiceName(RunId, 900);
 
@@ -105,6 +111,18 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
 
     internal string SlowServiceName { get; }
 
+    internal string ChainRootServiceName { get; }
+
+    internal string ChainMiddleServiceName { get; }
+
+    internal string ChainLeafServiceName { get; }
+
+    internal string DiamondServiceName { get; }
+
+    internal string CycleAServiceName { get; }
+
+    internal string CycleBServiceName { get; }
+
     internal string OtherRunServiceName { get; }
 
     internal string RemoteComputerName => "remote-fixture";
@@ -182,6 +200,12 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         string dependent = ServiceName(runId, 6);
         string hung = ServiceName(runId, 7);
         string slow = ServiceName(runId, 8);
+        string chainRoot = ServiceName(runId, 10);
+        string chainMiddle = ServiceName(runId, 11);
+        string chainLeaf = ServiceName(runId, 12);
+        string diamond = ServiceName(runId, 13);
+        string cycleA = ServiceName(runId, 14);
+        string cycleB = ServiceName(runId, 15);
         string otherRun = ServiceName("20261201T000000Z-01234567", 1);
         string remote = ServiceName(runId, 900);
 
@@ -197,6 +221,12 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
             BuildServiceSeed(slow, "Stopped", "Manual", ["Stop"], [], startMs: 5000, waitHintMs: 1000),
             BuildServiceSeed("FixtureDependency", "Stopped", "Manual", ["Stop"], []),
             BuildServiceSeed(otherRun, "Stopped", "Manual", ["Stop"], []),
+            BuildServiceSeed(chainRoot, "Stopped", "Manual", ["Stop"], []),
+            BuildServiceSeed(chainMiddle, "Stopped", "Manual", ["Stop"], [chainRoot]),
+            BuildServiceSeed(chainLeaf, "Stopped", "Manual", ["Stop"], [chainMiddle]),
+            BuildServiceSeed(diamond, "Stopped", "Manual", ["Stop"], [chainRoot, chainMiddle]),
+            BuildServiceSeed(cycleA, "Stopped", "Manual", ["Stop"], [cycleB]),
+            BuildServiceSeed(cycleB, "Stopped", "Manual", ["Stop"], [cycleA]),
         };
         object[] remoteServices = [BuildServiceSeed(remote, "Stopped", "Manual", ["Stop"], [])];
 

@@ -29,19 +29,27 @@ public static partial class StagingCleanup
     /// </summary>
     public static void Prune(string root, string keepFolder)
     {
-        if (!IsPlainRoot(root))
+        try
         {
-            return;
-        }
-
-        var keep = Path.GetFullPath(keepFolder);
-        var now = DateTime.UtcNow;
-        foreach (var folder in StagingFolders(root))
-        {
-            if (!string.Equals(Path.GetFullPath(folder), keep, StringComparison.OrdinalIgnoreCase) && IsOlder(folder, now))
+            if (!IsPlainRoot(root))
             {
-                Remove(folder);
+                return;
             }
+
+            var keep = Path.GetFullPath(keepFolder);
+            var now = DateTime.UtcNow;
+            foreach (var folder in StagingFolders(root))
+            {
+                if (!string.Equals(Path.GetFullPath(folder), keep, StringComparison.OrdinalIgnoreCase) && IsOlder(folder, now))
+                {
+                    Remove(folder);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // Pruning is housekeeping. The download that asked for it has already been verified, so it still succeeds (U3).
+            Log.Warn($"could not prune old staging folders: {ex.GetType().Name}");
         }
     }
 

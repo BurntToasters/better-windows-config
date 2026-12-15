@@ -207,9 +207,11 @@ internal sealed partial class PolicyDialog
         DriverInput.RequireForeground(dialog, driver.Pid);
         ProbeUia.Focus(grid);
         Thread.Sleep(150);
+        DriverInput.RequireForeground(dialog, driver.Pid);
         DriverInput.Chord(new[] { DriverInput.VkControl }, DriverInput.VkHome);
         for (int i = 0; i < row; i++)
         {
+            DriverInput.RequireForeground(dialog, driver.Pid);
             DriverInput.Key(DriverInput.VkDown);
         }
     }
@@ -222,12 +224,16 @@ internal sealed partial class PolicyDialog
         SelectGridRow(dialog, grid, row);
         for (int i = 0; i < column; i++)
         {
+            DriverInput.RequireForeground(dialog, driver.Pid);
             DriverInput.Key(DriverInput.VkRight);
         }
 
+        DriverInput.RequireForeground(dialog, driver.Pid);
         DriverInput.Key(DriverInput.VkF2);
+        DriverInput.RequireForeground(dialog, driver.Pid);
         DriverInput.Chord(new[] { DriverInput.VkControl }, DriverInput.VkA);
-        DriverInput.TypeText(text);
+        DriverInput.TypeText(text, () => DriverInput.RequireForeground(dialog, driver.Pid));
+        DriverInput.RequireForeground(dialog, driver.Pid);
         DriverInput.Key(ProbeInput.VkReturn);
         Thread.Sleep(300);
         return "keyboard";
@@ -367,6 +373,7 @@ internal sealed partial class PolicyDialog
 
         // The old route: the row is made the current row with the keyboard and selected with Shift+Space.
         SelectGridRow(dialog, grid, target);
+        DriverInput.RequireForeground(dialog, driver.Pid);
         DriverInput.Chord(new[] { DriverInput.VkShift }, DriverInput.VkSpace);
         return "keyboard";
     }

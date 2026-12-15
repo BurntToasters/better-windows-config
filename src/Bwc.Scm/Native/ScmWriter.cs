@@ -634,11 +634,12 @@ internal static class ScmWriter
 
     private static NativeSidBuffer ResolveAccountSid(string accountName)
     {
+        string lookupName = ScmAccountNames.ResolveLookupName(accountName, Environment.MachineName);
         uint sidBytes = 0;
         uint domainCharacters = 0;
         bool succeeded = ScmNativeMethods.LookupAccountNameW(
             null,
-            accountName,
+            lookupName,
             IntPtr.Zero,
             ref sidBytes,
             null,
@@ -658,7 +659,7 @@ internal static class ScmWriter
             var domain = new StringBuilder(checked((int)domainCapacity));
             bool resolved = ScmNativeMethods.LookupAccountNameW(
                 null,
-                accountName,
+                lookupName,
                 sid.Handle,
                 ref sidBytes,
                 domain,

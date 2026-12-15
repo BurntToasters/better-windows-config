@@ -116,6 +116,13 @@ and [security extension GUID assignments](https://learn.microsoft.com/en-us/open
   item when it ends with `\` so the item retains its trailing character and the next Registry
   Values assignment stays independent. Leave non-final items and all other ordinary value bytes
   unchanged.
+- **F31. The "never" value `-1` in MaximumPasswordAge or LockoutDuration is read as malformed.** The literal `-1`
+  is a forever value for these two native System Access names only: it reads as the forever value and is written
+  back as `-1`, so a template written with `-1` stays editable. Every other key still refuses `-1`, and
+  `4294967295` stays an ordinary integer, not forever. Test: `SecurityTemplateForeverTests`.
+- **F32. A forever value is written to a key that does not accept it, or an existing `0` is read as forever.** A
+  forever value given to any other key is an `ArgumentException` before the template changes. An existing `0` for
+  these two keys still reads as the integer 0 and is never converted to forever.
 
 ## Supported boundary
 

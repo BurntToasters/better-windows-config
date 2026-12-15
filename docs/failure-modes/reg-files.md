@@ -79,6 +79,13 @@ Data that cannot be written in quoted form is written as `hex(1):` instead, with
   rule. Recorded as unverified against classic regedit.
 - A `REG_SZ` with an embedded NUL keeps the classic truncation: the text stops at the first NUL. The
   golden `EmbeddedNul` exports as `"abc"`, so this is classic behavior and is not changed.
+- A `REG_SZ` with an unpaired UTF-16 surrogate, up to the first NUL. Quoted text cannot hold it: the
+  UTF-16 and ANSI encoders would replace it with U+FFFD or `?`, so the export would lose the bytes.
+  The writer checks the raw code units before it chooses the quoted form, so the value is written as
+  `hex(1):` and round-trips byte for byte in the v5 format. REGEDIT4 converts `hex(1)` to ANSI, so
+  the unpaired surrogate becomes `?` there, as any character outside the code page does. Check:
+  `UnpairedSurrogateIsWrittenAsHexOne` and `StreamWriterMatchesDocumentWriterForUnpairedSurrogate`
+  in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
 - A value name containing a NUL, a line feed, or a carriage return has no quoted form and no `hex`
   form. The exporter refuses it with `ExportValueName` (Win32 123) and the writer refuses to write
   it. The NUL rule is the existing one in `export.md` section 7.
@@ -184,6 +191,19 @@ throws from the lenient entry points, with `RegFileParseException.Refusal` set t
 - a comma at end of line without a continuation
 - a continuation at end of file
 - a `dword:` with the wrong number of digits
+
+A quoted value name or quoted string data with no closing quote on its line is the one malformed
+value that can hide the lines after it. A lenient entry point reports one problem at the line where
+the string starts and writes no value for it. It then skips forward to the first quote that closes
+the string, honoring the escapes in section 5, and skips the rest of that line, because its meaning
+is unknown. With no closing quote in the rest of the file, it skips to the end of the file. A line
+inside the open string, such as `[-HKEY_CURRENT_USER\...]` or `@=dword:00000001`, is therefore never
+read as a key section or a value. A string with an unknown escape and no closing quote on its line
+is handled the same way. The strict entry points still throw at the end of the line, as before.
+Check: `UnterminatedStringSkipsToItsClosingQuote`, `UnterminatedNameSkipsToItsClosingQuote`, and
+`UnterminatedStringWithoutClosingQuoteSkipsToEndOfFile` in
+`tests/Bwc.Registry.Tests/RegFileLenientReaderTests.cs`, and `UnterminatedStringThrowsWhenStrict` in
+`tests/Bwc.Registry.Tests/RegFileReaderTests.cs`.
 
 Argument problems (a null stream or path) raise `ArgumentNullException`. File system failures
 from `ParseFile` and `ParseFileLenient` propagate as the original I/O exception and are not wrapped

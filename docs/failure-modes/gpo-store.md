@@ -69,6 +69,7 @@ one named place so the correction touches one spot:
 | B8 | A backup folder that is a reparse point | Delete only the link (non-recursive), never its target. |
 | B9 | Backup root missing | Created by the writer through the write policy. |
 | B10 | Backup root inside the GPO root, or the reverse | The sandbox policy refuses a backup root inside the GPO root (the folder must hold only what classic writes). The system policy cannot overlap. |
+| B11 | The prune after a save would delete the backup that this save has just made, because the clock went back or the folder name sorts among the oldest (a future-dated folder left by another tool or a clock change) | The writer never prunes the folder it created last in this writer's `BackupFiles`. The current folder counts toward `keep` and older folders are removed around it, so the save's backup always remains. Test: `GpoStoreWriterTests.PruneBackups_NeverRemovesTheBackupJustMade`. |
 
 ## C. gpt.ini
 
@@ -206,6 +207,7 @@ holder is free), so no process can lose a lock to a delete.
 | I7 | The folder is missing | The nearest existing ancestor is checked. |
 | I8 | The token cannot be duplicated or the descriptor cannot be read | Treated as no write access, with no exception. |
 | I9 | The test process is elevated | The `GpoAccessTests` case that expects `NotElevated` is inconclusive. |
+| I10 | This user is denied write on the existing `Machine` or `User` folder, while the GPO root itself allows it | `NoWriteAccess`: the check reads the existing Machine and User folders too, so a deny there is found. Test: `GpoAccessTests.CanWriteFolder_ChecksTheExistingMachineAndUserFolders`, which adds and then removes the deny entry in a `finally`. |
 
 ## K. Protected data root (AF5, PD-1 and GPO-1)
 
@@ -265,3 +267,14 @@ and no console tree). The store must refuse them as it refuses any malformed fil
 | L3 | `Save` of the refused side, whatever the edit does | The exception comes from the first read of `session.Pol`; no backup folder, no lock file left, no gpt.ini or comment file, no refresh. |
 | L4 | The set of refused starts in the captures changes | The test fails unless group D has exactly these six `startRefused` cases. |
 | L5 | `D/File_TrailingBytes` and `D/File_LargeValueName` | Open and edit normally (see gpo-pol.md, 1.7). |
+
+## M. Advanced audit CSV (`audit.csv`)
+
+The file is the MS-GPAC UTF-8 CSV (`AdvancedAuditPolicyDocument`). Its first column is the machine name, which is
+copied from the file on every row edit.
+
+| ID | Case | Intended behavior |
+| --- | --- | --- |
+| M1 | The machine name holds a non-ASCII letter (for example `Zoé`) and an advanced-audit row is changed | The name is written as the same UTF-8 text and reads back unchanged. The reader accepts any character of 0x20 or more, so the writer refuses only control characters (`char.IsControl`). Before this, `FormatField` refused every character above 0x7E, which blocked every advanced-audit change. Test: `AdvancedAuditPolicyDocumentTests.SetSystem_KeepsANonAsciiMachineName`. |
+| M2 | The machine name starts with `#` or `;`, so an unquoted row would be read as a comment and dropped from the key index | The field is quoted, so the row is read as data and the key stays editable. Test: `AdvancedAuditPolicyDocumentTests.SetSystem_QuotesAMachineNameThatStartsWithACommentCharacter`. |
+| M3 | The file is not UTF-8 (UTF-16, or malformed bytes) | Refused on read (`AdvancedAuditPolicyFormatException`), as before. The writer never converts the encoding. |

@@ -298,6 +298,18 @@ public sealed class RegFileReaderTests
     }
 
     [TestMethod]
+    public void UnterminatedStringThrowsWhenStrict()
+    {
+        RegFileParseException error = ParseV5Error(
+            "[HKEY_CURRENT_USER\\Software\\Test]\r\n"
+            + "\"Name\"=\"open\r\n"
+            + "\"Good\"=\"yes\"\r\n");
+
+        Assert.AreEqual(4, error.Line);
+        Assert.AreEqual("The string value is missing its closing quote.", error.Detail);
+    }
+
+    [TestMethod]
     public void BadHexDigitReportsTheValueLine()
     {
         RegFileParseException error = ParseV5ValueError("\"Value\"=hex:0g\r\n");

@@ -203,6 +203,19 @@ public sealed class RegistryValueDisplayTests
     }
 
     [TestMethod]
+    public void FormatDataDoesNotFormatPastTheBudget()
+    {
+        var value = new RegistryValueInfo("Large", 3, new byte[32 * 1024 * 1024]);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        string formatted = RegistryValueDisplay.FormatData(value, 16);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual("00 00 00 00 0...", formatted);
+        Assert.IsTrue(allocated < 1024 * 1024, $"FormatData allocated {allocated} bytes.");
+    }
+
+    [TestMethod]
     public void MultiStringDisplayIsProvisional()
     {
         // Provisional: classic regedit's exact REG_MULTI_SZ Data-column rendering is not in

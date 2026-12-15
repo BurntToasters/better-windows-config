@@ -42,9 +42,16 @@ internal static class Program
                 return 2;
         }
 
+        // An elevated mode takes its system names from Windows, not from the caller's environment (HE6).
+        var elevated = ProcessIdentity.IsElevatedOrHighIntegrity();
+        if (elevated)
+        {
+            ChildEnvironment.SetSystemValuesInProcess();
+        }
+
         // An elevated process never opens the file log: its folder comes from BWC_DATA_ROOT, which a caller can aim at
         // a junction.
-        if (UpdateLogging.ShouldInitialize(parsed.Mode, ProcessIdentity.IsElevatedOrHighIntegrity()))
+        if (UpdateLogging.ShouldInitialize(parsed.Mode, elevated))
         {
             Log.Initialize(ToolId);
         }

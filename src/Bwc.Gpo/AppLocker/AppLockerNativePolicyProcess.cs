@@ -4,6 +4,25 @@ using System.Text;
 
 namespace Bwc.Gpo.AppLocker;
 
+/// <summary>The two native local-policy calls the store makes. Tests replace them with a fake.</summary>
+internal interface IAppLockerNativeLocal
+{
+    string ReadLocal(CancellationToken cancellationToken);
+
+    void SetLocal(string policyXmlPath, CancellationToken cancellationToken);
+}
+
+/// <summary>The shipping native calls: the inbox AppLocker cmdlets run in a child PowerShell process.</summary>
+internal sealed class AppLockerNativeLocalProcess : IAppLockerNativeLocal
+{
+    public static readonly AppLockerNativeLocalProcess Instance = new();
+
+    public string ReadLocal(CancellationToken cancellationToken) => AppLockerNativePolicyProcess.ReadLocal(cancellationToken);
+
+    public void SetLocal(string policyXmlPath, CancellationToken cancellationToken) =>
+        AppLockerNativePolicyProcess.SetLocal(policyXmlPath, cancellationToken);
+}
+
 internal static class AppLockerNativePolicyProcess
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);

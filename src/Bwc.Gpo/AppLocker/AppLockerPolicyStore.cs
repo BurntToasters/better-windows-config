@@ -23,11 +23,18 @@ public sealed class AppLockerPolicyStore
     private readonly GpoStoreOptions _options;
     private readonly GpoFileWriter _writer;
     private readonly bool _isSandbox;
+    private readonly IAppLockerNativeLocal _native;
 
     public AppLockerPolicyStore(IGpoStorePolicy policy, GpoStoreOptions? options = null)
+        : this(policy, options, AppLockerNativeLocalProcess.Instance)
+    {
+    }
+
+    internal AppLockerPolicyStore(IGpoStorePolicy policy, GpoStoreOptions? options, IAppLockerNativeLocal native)
     {
         _policy = policy ?? throw new ArgumentNullException(nameof(policy));
         _options = options ?? new GpoStoreOptions();
+        _native = native ?? throw new ArgumentNullException(nameof(native));
         _writer = new GpoFileWriter(_policy, _options.WriteObserver)
         {
             RetryCount = _options.WriteRetryCount,
@@ -195,7 +202,7 @@ public sealed class AppLockerPolicyStore
 
     private AppLockerPolicySnapshot ReadNativeLocal(CancellationToken cancellationToken)
     {
-        string xml = AppLockerNativePolicyProcess.ReadLocal(cancellationToken);
+        string xml = _native.ReadLocal(cancellationToken);
         _ = ParsePolicy(xml, "ReadLocal");
         return Snapshot(xml, exists: true, DateTimeOffset.UtcNow);
     }
@@ -302,7 +309,7 @@ public sealed class AppLockerPolicyStore
             backupFolder = _writer.BackupFiles([polPath, gptPath]);
             _writer.WriteAtomic(stagePath, new UTF8Encoding(false).GetBytes(desiredXml));
             cancellationToken.ThrowIfCancellationRequested();
-            AppLockerNativePolicyProcess.SetLocal(stagePath, CancellationToken.None);
+            _native.SetLocal(stagePath, CancellationToken.None);
             setReturned = true;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -353,7 +360,7 @@ public sealed class AppLockerPolicyStore
             {
                 return Result(
                     AppLockerPolicyApplyStatus.PartialFailure,
-                    wrote: false,
+                    wrote: true,
                     readbackVerified: false,
                     snapshot: null,
                     operations,
@@ -397,7 +404,7 @@ public sealed class AppLockerPolicyStore
             {
                 return Result(
                     AppLockerPolicyApplyStatus.PartialFailure,
-                    wrote: false,
+                    wrote: true,
                     readbackVerified: false,
                     TryReadNativeAfterFailure(),
                     operations,
@@ -408,7 +415,7 @@ public sealed class AppLockerPolicyStore
             {
                 return Result(
                     AppLockerPolicyApplyStatus.PartialFailure,
-                    wrote: false,
+                    wrote: true,
                     readbackVerified: false,
                     TryReadNativeAfterFailure(),
                     operations,
@@ -466,7 +473,7 @@ public sealed class AppLockerPolicyStore
         try
         {
             _writer.WriteAtomic(stagePath, new UTF8Encoding(false).GetBytes(xml));
-            AppLockerNativePolicyProcess.SetLocal(stagePath, CancellationToken.None);
+            _native.SetLocal(stagePath, CancellationToken.None);
         }
         finally
         {

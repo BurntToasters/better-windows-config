@@ -410,7 +410,7 @@ internal sealed class ProbeCommand
             {
                 string access = item.Current.AccessKey ?? string.Empty;
                 char key = access.Length > 0 ? access[^1] : name.FirstOrDefault(char.IsLetter);
-                ProbeInput.AltKey(char.ToUpperInvariant(key));
+                ProbeInput.AltKey(main, pid, char.ToUpperInvariant(key));
                 via = "Alt+" + char.ToUpperInvariant(key);
             }
         }
@@ -448,14 +448,13 @@ internal sealed class ProbeCommand
 
         for (int i = 0; i < 4 && ProbeWindows.PopupMenus(pid).Count > 0; i++)
         {
-            ProbeInput.Foreground(main);
-            ProbeInput.Key(ProbeInput.VkEscape);
+            ProbeInput.Key(main, pid, ProbeInput.VkEscape);
             Thread.Sleep(250);
         }
 
         if (via.StartsWith("Alt+", StringComparison.Ordinal))
         {
-            ProbeInput.Key(ProbeInput.VkEscape);
+            ProbeInput.Key(main, pid, ProbeInput.VkEscape);
         }
 
         node["closed"] = ProbeWindows.PopupMenus(pid).Count == 0;
@@ -843,7 +842,7 @@ internal sealed class ProbeCommand
         ProbeUia.Focus(row);
         Thread.Sleep(300);
         notes.Add("focus before Enter: " + ProbeUia.NameOf(AutomationElement.FocusedElement ?? row));
-        ProbeInput.Key(ProbeInput.VkReturn);
+        ProbeInput.Key(main, Pid, ProbeInput.VkReturn);
         method += "+Enter";
         WinInfo? dialog = ProbeUia.Wait(() => ProbeWindows.Dialogs(Pid, main).FirstOrDefault(w => !known.Contains(w.Hwnd)), TimeSpan.FromSeconds(10));
         if (dialog is null)
@@ -929,7 +928,7 @@ internal sealed class ProbeCommand
                 break;
             }
 
-            ProbeInput.Key(ProbeInput.VkTab);
+            ProbeInput.Key(dialog, Pid, ProbeInput.VkTab);
             Thread.Sleep(100);
         }
 
@@ -988,8 +987,7 @@ internal sealed class ProbeCommand
 
         if (!invoked)
         {
-            ProbeInput.Foreground(dialog);
-            ProbeInput.Key(ProbeInput.VkEscape);
+            ProbeInput.Key(dialog, Pid, ProbeInput.VkEscape);
         }
 
         if (!WaitClosed(dialog, TimeSpan.FromSeconds(10)))

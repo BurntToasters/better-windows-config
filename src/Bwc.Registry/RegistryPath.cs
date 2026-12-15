@@ -17,14 +17,12 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
     private readonly string[] _components;
     private readonly int _hashCode;
 
-    private RegistryPath(RegistryRoot root, string[] components)
+    private RegistryPath(RegistryRoot root, string[] components, RegistryPath? parent)
     {
         Root = root;
         _components = components;
         Components = components.Length == 0 ? EmptyComponents : Array.AsReadOnly(components);
-        Parent = components.Length == 0
-            ? null
-            : new RegistryPath(root, components[..^1]);
+        Parent = parent;
 
         var hash = new HashCode();
         hash.Add((int)root);
@@ -105,7 +103,20 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
         string[] next = new string[_components.Length + 1];
         Array.Copy(_components, next, _components.Length);
         next[^1] = component;
-        return new RegistryPath(Root, next);
+        return new RegistryPath(Root, next, this);
+    }
+
+    // Builds a path with its whole parent chain, one prefix at a time from the root down.
+    private static RegistryPath Build(RegistryRoot root, string[] components)
+    {
+        RegistryPath path = new(root, Array.Empty<string>(), null);
+
+        for (int depth = 1; depth <= components.Length; depth += 1)
+        {
+            path = new RegistryPath(root, components[..depth], path);
+        }
+
+        return path;
     }
 
     public bool IsDescendantOf(RegistryPath other)
@@ -242,7 +253,7 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
             components[componentIndex] = component;
         }
 
-        result = new RegistryPath(root, components);
+        result = Build(root, components);
         return true;
     }
 

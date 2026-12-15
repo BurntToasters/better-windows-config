@@ -122,10 +122,10 @@ public static class RegFileWriter
         {
             case 1:
                 string text = RegistryValueCodec.DecodeString(value.Data);
-                if (text.IndexOfAny(LineBreakCharacters) >= 0)
+                if (text.IndexOfAny(LineBreakCharacters) >= 0 || HasUnpairedSurrogate(text))
                 {
-                    // Quoted form cannot hold a line feed or carriage return, and regedit has no escape
-                    // for them. The raw bytes go out as hex(1) so the value round-trips.
+                    // Quoted form cannot hold a line feed, a carriage return, or an unpaired surrogate, and
+                    // regedit has no escape for them. The raw bytes go out as hex(1) so the value round-trips.
                     AppendHexData(builder, lineStart, value, format);
                     return;
                 }
@@ -253,4 +253,27 @@ public static class RegFileWriter
     internal static readonly char[] UnwritableNameCharacters = { '\0', '\r', '\n' };
 
     private static readonly char[] LineBreakCharacters = { '\r', '\n' };
+
+    private static bool HasUnpairedSurrogate(string text)
+    {
+        for (int index = 0; index < text.Length; index += 1)
+        {
+            if (char.IsLowSurrogate(text[index]))
+            {
+                return true;
+            }
+
+            if (char.IsHighSurrogate(text[index]))
+            {
+                if (index + 1 == text.Length || !char.IsLowSurrogate(text[index + 1]))
+                {
+                    return true;
+                }
+
+                index += 1;
+            }
+        }
+
+        return false;
+    }
 }

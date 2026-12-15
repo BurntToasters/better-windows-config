@@ -236,11 +236,11 @@ internal sealed class MatrixRunner
         using var watchdog = new System.Threading.Timer(_ =>
         {
             Console.WriteLine($"[{c.FullId}] taking too long, closing classic");
-            StrayMmc.Close(startedLocal);
+            CloseStrays(ctx);
         }, null, TimeSpan.FromSeconds((c.EstimatedSeconds * 4) + 180 + (cold ? ColdStartSeconds : 0)), Timeout.InfiniteTimeSpan);
         try
         {
-            StrayMmc.Close(startedLocal);
+            StrayMmc.Close(ctx);
             CaseReset.Reset(ctx.Paths, c.Start);
             if (File.Exists(resultPath))
             {
@@ -297,11 +297,25 @@ internal sealed class MatrixRunner
         }
         finally
         {
-            StrayMmc.Close(startedLocal);
+            CloseStrays(ctx);
         }
 
         seconds = (DateTime.UtcNow - began).TotalSeconds;
         return outcome;
+    }
+
+    // Runs from the watchdog timer and from a finally, where a throw would end the run. A refused close is logged here; the
+    // start of each case reports the same refusal as that case's failure.
+    private static void CloseStrays(GpeditContext ctx)
+    {
+        try
+        {
+            StrayMmc.Close(ctx);
+        }
+        catch (InvalidOperationException ex)
+        {
+            ctx.Log(ex.Message);
+        }
     }
 
     private static CaseOutcome Failure(string message, int optionalFailures) =>

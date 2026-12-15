@@ -23,12 +23,21 @@ public static class RegistryValueCodec
 
     /// <summary>
     /// Decodes every complete UTF-16LE code unit, including NUL characters and any stored
-    /// terminator. An odd trailing byte is ignored.
+    /// terminator. An odd trailing byte is ignored. An unpaired surrogate is kept as it is, not
+    /// replaced, so the caller can tell that the data cannot be written as text.
     /// </summary>
     public static string DecodeStringRaw(ReadOnlySpan<byte> data)
     {
         int length = data.Length - (data.Length % 2);
-        return Encoding.Unicode.GetString(data[..length]);
+        var units = new char[length / 2];
+
+        for (int index = 0; index < units.Length; index += 1)
+        {
+            int offset = index * 2;
+            units[index] = (char)(data[offset] | (data[offset + 1] << 8));
+        }
+
+        return new string(units);
     }
 
     /// <summary>Encodes text as UTF-16LE with one terminating NUL.</summary>
@@ -105,8 +114,10 @@ public static class RegistryValueCodec
     /// </summary>
     public static MultiStringDecodeResult DecodeMultiString(ReadOnlySpan<byte> data)
     {
-        bool hasDoubleNullTerminator = HasDoubleNullTerminator(data);
-        string text = DecodeStringRaw(data);
+        // A stray odd byte is not part of any code unit, so the terminator is decided on the prefix.
+        int length = data.Length - (data.Length % 2);
+        bool hasDoubleNullTerminator = HasDoubleNullTerminator(data[..length]);
+        string text = DecodeStringRaw(data[..length]);
 
         if (text.Length == 0)
         {

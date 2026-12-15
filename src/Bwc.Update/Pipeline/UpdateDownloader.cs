@@ -326,7 +326,7 @@ internal sealed class UpdateDownloader : IDisposable
         {
             if (_caller.IsCancellationRequested)
             {
-                return Outcome<T>.Fail(UpdateFailure.Canceled, "update check was canceled");
+                return Outcome<T>.Fail(UpdateFailure.Canceled, "update was canceled");
             }
 
             if (_overall.IsCancellationRequested)
@@ -334,7 +334,7 @@ internal sealed class UpdateDownloader : IDisposable
                 return Outcome<T>.Fail(UpdateFailure.Timeout, "download exceeded its overall time limit");
             }
 
-            return Outcome<T>.Fail(UpdateFailure.Timeout, "download stalled: no data arrived within the stall limit");
+            return Outcome<T>.Fail(UpdateFailure.Timeout, $"download stalled: no data arrived for {_stall.TotalSeconds:0} seconds");
         }
 
         public void Dispose()

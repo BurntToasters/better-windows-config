@@ -33,7 +33,19 @@ internal static class StrictJson
             return Outcome<JsonDocument>.Fail(UpdateFailure.ManifestInvalid, "document is not strict JSON");
         }
 
-        if (HasDuplicateName(document.RootElement))
+        bool repeated;
+        try
+        {
+            repeated = HasDuplicateName(document.RootElement);
+        }
+        catch (InvalidOperationException)
+        {
+            // A lone surrogate escape (for example \ud800) is not text, so the whole document is refused.
+            document.Dispose();
+            return Outcome<JsonDocument>.Fail(UpdateFailure.ManifestInvalid, "document holds text that is not valid UTF-16");
+        }
+
+        if (repeated)
         {
             document.Dispose();
             return Outcome<JsonDocument>.Fail(UpdateFailure.ManifestInvalid, "document repeats a property name");
@@ -66,6 +78,9 @@ internal static class StrictJson
                     }
                 }
 
+                return false;
+            case JsonValueKind.String:
+                _ = element.GetString();
                 return false;
             default:
                 return false;
