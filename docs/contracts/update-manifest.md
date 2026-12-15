@@ -140,8 +140,10 @@ Exit codes: `0` ready, `1` refused, `2` usage. The architecture is the running p
 ## Download command
 
 ```
-BwcUpdate.exe --download --manifest-url <https url> --signature-url <https url> --channel stable|beta --current-version <semver>
+BwcUpdate.exe --download --manifest-url <https url> --signature-url <https url> --channel stable|beta --current-version <semver> [--staging-id <32 lowercase hex>]
 ```
+
+`--staging-id` names the new staging folder, so the Hub can remove exactly that folder after it cancels the helper.
 
 The download runs the same manifest verification as the check, then makes sure a verified installer is
 staged under `%TEMP%\BWC-Update\<32 lowercase hex>\`:
@@ -152,17 +154,18 @@ staged under `%TEMP%\BWC-Update\<32 lowercase hex>\`:
 2. Otherwise a new folder is created, the installer is streamed to `installer.exe` with a 30 minute
    overall limit and a per-read stall limit, and it is verified (size, SHA-256, minisign signature, signed
    `version:`, `arch:`, `product:bwc`, and the manifest's `channel:`). The receipt is written only after every check passes.
-3. Every other staging folder is then removed.
+3. Every other staging folder that is older than 24 hours is then removed. A younger one may belong to a download
+   that is still running.
 
 Progress goes to stdout as one line per few megabytes, before the result line:
 `{"progress":{"received":<bytes>,"total":<bytes>}}`. The result is the last line, one JSON object:
 `{"ok":true|false,"failure":"<UpdateFailure>","detail":"...","version":"...","notesUrl":"...","stagingFolder":"<folder>"}`.
 `stagingFolder` is set only when `ok` is true. A killed or canceled helper leaves no staging folder that
 has a receipt. The Hub removes only the folder of the helper it canceled or that timed out
-(`StagingCleanup.DiscardOperation`), and the next successful download removes any other folder
-(step 3 above).
+(`StagingCleanup.DiscardOperation`), and a later successful download removes any other folder
+that is older than 24 hours (step 3 above).
 
-Exit codes: `0` staged, `1` refused, `2` usage.
+Exit codes: `0` staged, `1` refused, `2` usage, `7` unexpected.
 
 ## Receipt (`receipt.json`)
 
@@ -258,14 +261,15 @@ running, `5` the elevated helper did not start, `6` refused and the Hub did not 
   release key, never with a test key.
 - The installer must write the `BetterWindowsConfig.exe` and `BwcUpdate.exe` names unchanged, and the install is per machine
   (Program Files). The uninstaller should remove `<install dir>.upd`, where the elevated helper leaves its last installer copy.
-- The helper no longer copies the install folder. The installer replaces files in place, so it must:
-  1. Start the BWC applications it finds running, by calling
+- The helper no longer copies the install folder. The installer stages the new version in `<install folder>.new` and
+  runs the `BwcUpdate.exe` of that folder for steps 1 and 2, so the installed copy is not locked by the installer. It must:
+  1. Wait for the elevated helper to exit, with `BwcUpdate.exe --wait-pid <helper pid> --timeout-seconds <n>` (the
+     pid is the `/PARENTPID` value, the elevated helper), because the helper's own `BwcUpdate.exe` is a locked file until
+     it exits.
+  2. Close the BWC applications it finds running, by calling
      `BwcUpdate.exe --close-running --install-dir "<install folder>" --exclude-pid <pid>` (see
      `update-cli.md`).
-  2. Wait for the elevated helper to exit, with `BwcUpdate.exe --wait-pid <helper pid> --timeout-seconds <n>` (the
-     pid is the `/PARENTPID` value, the elevated helper), because the helper's own `BwcUpdate.exe` is a locked file until
-     it exits. The installer should run its own copy of that file (for example from `$PLUGINSDIR`).
-  3. Replace the files. On success, start the Hub with `BwcUpdate.exe --launch-hub` from the install folder (never
+  3. Replace the files, then set the app id of each Start menu shortcut with `BwcUpdate.exe --set-aumid`. On success, start the Hub with `BwcUpdate.exe --launch-hub` from the install folder (never
      `Exec`, which would start an elevated Hub); `/RELAUNCH` asks for it. On failure, call
      `--launch-hub --update-result InstallerFailed`, so the user sees the reason (N16).
   4. Give up after its own time limit (30 minutes) and say so; the helper is not waiting for it.

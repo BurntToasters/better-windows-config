@@ -145,3 +145,43 @@ installer coverage must include previous layouts, upgrades and rollback, elevate
 edits must restore with independent proof, and a manual shipping walkthrough must be recorded.
 ARM64 cross-publishing, native ARM64, Windows 10 and domain-joined coverage remain separate
 items in the audit. Workers do not commit; the manager owns accepted checkpoints.
+
+## 0.4.1 additions (fix and polish)
+
+0.4.1 fixes the findings in [the 0.4.1 audit](../audits/0.4.1.md). The rules above still apply.
+Pieces in one batch never share a project. The manager owns the version files, the contracts, this
+file, the audit, every shared `Resources.resw`, and all GUI test runs. Workers write GUI tests but do
+not build or run `tests/Bwc.E2E`.
+
+| Piece | Batch | Area | Owns |
+| --- | --- | --- | --- |
+| P01 | 1 | Core | `src/Bwc.Core/`, `tests/Bwc.Core.Tests/`, `docs/failure-modes/core.md` |
+| P02 | 1 | Release scripts | `scripts/release-*.js`, `scripts/run-release*.js`, `scripts/lib/{release-context,release-policy,github-release,update-manifest}.js`, `scripts/sign-update-manifest.js`, `scripts/assemble-bundle.js`, `scripts/build-installer.js`, `scripts/*-selftest.js` for release, `docs/failure-modes/{release,build-scripts}.md` |
+| P03 | 1 | Elevated runner and E2E check scripts | `scripts/elevated-runner/`, `scripts/e2e/`, `docs/elevated-runner.md` |
+| P04 | 1 | Gate scripts | `scripts/test-all.js`, `scripts/test-e2e.js`, `scripts/run-app.js`, `scripts/run-restricted.ps1`, `docs/failure-modes/quality-gate.md` |
+| P05 | 1 | Guards and hooks | `scripts/check-*.js`, `scripts/strip-coauthor-trailers.js`, `scripts/install-git-hooks.js`, `scripts/validate-no-em-dash.js`, `scripts/lint-comments.mjs`, `.githooks/`, `.gitignore`, `.gitattributes` |
+| P06 | 1 | Installer | `installer/`, `tests/Bwc.E2E/Installer/`, `scripts/test-installer-e2e.js`, `docs/installer.md`, `docs/failure-modes/{installer,installer-e2e,publish-flavor-isolation}.md` |
+| P07 | 1 | Docs | `README.md`, `CHANGELOG.md`, `todo.md`, `.env.example`, `docs/build-setup.md`, `docs/RELEASE.md`, `docs/failure-modes/{hub,app-services,minisign,favorites,tree-list,policy-writer,list}.md` |
+| P08 | 2 | Registry engine, part 1 | `src/Bwc.Registry/RegFile/`, `RegistryValueCodec.cs`, `RegistryValueDisplay.cs`, `RegistryPath.cs`, `tests/Bwc.Registry.Tests/`, `docs/failure-modes/{reg-files,editing}.md` |
+| P09 | 2 | SCM engine | `src/Bwc.Scm/`, `tests/Bwc.Scm.Tests/`, `tests/Bwc.E2E/Services/RealScmSandbox.cs`, `docs/failure-modes/{scm-engine,scm-native}.md` |
+| P10 | 2 | Updater | `src/Bwc.Update/`, `tests/Bwc.Update.Tests/`, `docs/failure-modes/{update-elevation,update-verifier}.md` |
+| P11 | 2 | GPO engine | `src/Bwc.Gpo/`, `tests/Bwc.Gpo.Tests/`, `docs/failure-modes/{gpo-store,secpol-applocker}.md` |
+| P12 | 2 | Oracle capture tool | `tools/Bwc.Oracle.Capture/` |
+| P13 | 3 | Policy engine | `src/Bwc.Policy/`, `tests/Bwc.Policy.Tests/`, `docs/failure-modes/{policy-state,policy-admx,template-store,policy-filter}.md` |
+| P14 | 3 | Security policy engine, template group | `src/Bwc.SecurityPolicy/{AccountPolicies,SecurityOptions,AdvancedAudit,UserRights}/`, `tests/Bwc.E2E/Secpol/SecpolApplyReadbackTests.cs`, `docs/failure-modes/secpol-account-policies.md` |
+| P15 | 3 | Shared dialogs | `src/Bwc.UI/Dialogs/`, `tests/Bwc.E2E/Dialogs/`, `docs/failure-modes/{classic-dialog,classic-property-sheet,messages}.md` |
+| P16 | 3 | Hub | `src/Bwc.Hub/`, `tests/Bwc.E2E/Hub/` |
+| P17 | 3 | Registry engine, part 2 | the rest of `src/Bwc.Registry/` (not the P08 files, not `NativeMethods.txt`), `tests/Bwc.Registry.Tests/`, `tests/Bwc.Registry.Shipping.Tests/`, `docs/failure-modes/{registry-reader,registry-store,permissions,find}.md` |
+| P18 | 4 | Menu keyboard | `src/Bwc.UI/Menu/`, `tests/Bwc.E2E/Menus/`, `docs/failure-modes/menus.md` |
+| P19 | 4 | Security policy engine, firewall group | `src/Bwc.SecurityPolicy/{Firewall,SoftwareRestriction,PublicKey}/` |
+| P20 | 4 | Services | `src/Bwc.Services/`, `src/Bwc.Services.App/` (not `App.xaml`), `tests/Bwc.E2E/Services/` (not `RealScmSandbox.cs`), `docs/failure-modes/{services-recovery,services-logon}.md` |
+| P21 | 4 | Registry Editor, part 1 | `src/Bwc.Regedit/CommandLine/`, `Controllers/{KeyCommands,ValueCommands,FindController,ImportExportCommands}.cs`, `tests/Bwc.E2E/{CommandLine,ImportExport,Editing}/` |
+| P22 | 4 | Group Policy editor | `src/Bwc.Gpedit.Editor/`, `src/Bwc.Gpedit/`, `tests/Bwc.E2E/Gpedit/`, `docs/failure-modes/{gpedit-dialog,gpedit-options}.md` |
+| P24 | 4 | Security policy view, rule sheets | `src/Bwc.Secpol/AppLockerRulePropertiesSheet.cs`, `SoftwareRestrictionRulePropertiesSheet.cs`, `tests/Bwc.E2E/Secpol/{SecpolAppLockerTests,SecpolSoftwareRestrictionTests,SecpolRun.AppLocker}.cs` |
+| P23 | 5 | Hex, tree and list controls | `src/Bwc.UI/{Hex,Tree,List}/`, `tests/Bwc.E2E/{Hex,Tree,Theme}/`, `tests/Bwc.E2E/List/ListRenameFocusTests.cs`, `docs/failure-modes/hex-editor.md` |
+| P25 | 5 | Security policy view, firewall | `src/Bwc.Secpol/FirewallRuleWizard.cs`, `FirewallRulePropertiesSheet.cs`, `ConnectionSecurityRulePropertiesDialog.cs`, `SecpolRootView.Firewall.cs`, `tests/Bwc.E2E/Secpol/SecpolFirewall*.cs`, `docs/failure-modes/secpol-firewall.md` |
+| P27 | 5 | Registry Editor, part 2 | `src/Bwc.Regedit/` except the P21 files, `src/Bwc.Regedit.App/` (not `App.xaml`), `tests/Bwc.E2E/{Navigation,Favorites}/`, `tests/Bwc.E2E/List/ListKeyIdentityTests.cs` |
+| P26 | 5 | E2E harness | `tests/Bwc.E2E/Harness/`, `tests/Bwc.E2E/SmokeTests.cs`, `tests/Bwc.E2E/Hub/InstallEvidence.cs`, `docs/failure-modes/e2e-harness.md` |
+| P28 | 6 | Shell and console frame | `src/Bwc.UI/{Shell,Console}/`, `tests/Bwc.E2E/{AppServices,Console}/`, `docs/failure-modes/{app-services,console-frame,console-list,console-extended}.md` |
+| P29 | 6 | Security policy view, option sheets and fixture | the rest of `src/Bwc.Secpol/`, `src/Bwc.Secpol.App/` (not `App.xaml`), the rest of `tests/Bwc.E2E/Secpol/` |
+| P30 | 6 | E2E suites | `tests/Bwc.E2E/{ValueDisplay,Icons,Shell,Print}/`, `tests/Bwc.E2E/CommandLine/CommandLineTests.cs` |

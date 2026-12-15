@@ -55,7 +55,7 @@ the owning package records the observed behavior as a golden before implementing
   own case-insensitive names. Sorting uses the linguistic order described next. Find matching
   is described under Find.
 - Display order of keys and values is linguistic, not registry enumeration order. The M1
-  screenshot (`docs/parity/oracle/regedit-100dpi.png`) shows the subkey `Ünïcødé Key ✓` between
+  screenshot (`docs/parity/oracle/regedit-100dpi.png`, a local capture that Git ignores) shows the subkey `Ünïcødé Key ✓` between
   `Strings` and `ValueNames`, which ordinal order would put last. So regedit sorts with the
   user-locale case-insensitive comparison (`CompareStringEx` with `NORM_IGNORECASE`, as
   `lstrcmpiW` does). Values are shown with `(Default)` first and the rest in the same order.

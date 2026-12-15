@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE (planned for the 0.4.0 release):** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.0/BetterWindowsConfig-0.4.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.0/BetterWindowsConfig-0.4.0-win-arm64-setup.exe) | | |
+| **Setup EXE (planned for the 0.4.0 release):** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-arm64-setup.exe) | | |
 
 0.4.0 is in development. The published 0.3.0 installers remain available from the [0.3.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.3.0).
 
@@ -18,6 +18,10 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.4.1:`
+
+This version is in development. It fixes the defects found by a [full audit of 0.4.0](docs/audits/0.4.1.md).
 
 ## Changes in `v0.4.0:`
 
