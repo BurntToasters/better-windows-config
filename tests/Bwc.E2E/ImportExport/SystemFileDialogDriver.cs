@@ -392,12 +392,15 @@ internal sealed class SystemFileDialogDriver : IDisposable
         [CallerFilePath] string callerFile = "",
         [CallerLineNumber] int callerLine = 0)
     {
+        // The search box can exist before the file name box. The lowest edit is only a fallback for a dialog whose
+        // file name box cannot be identified.
         AutomationElement? edit = null;
         _ = ControlTestSupport.WaitUntil(
-            () => (edit = FindFileNameEdit(dialog)) is not null,
+            () => (edit = FindFileNameEdit(dialog, identifiedOnly: true)) is not null,
             UiTimeout,
             callerFile: callerFile,
             callerLine: callerLine);
+        edit ??= FindFileNameEdit(dialog);
 
         if (edit is null)
         {
@@ -405,9 +408,27 @@ internal sealed class SystemFileDialogDriver : IDisposable
             return false;
         }
 
-        if (!ClickElement(dialog, edit) || !EnsureForeground(dialog))
+        bool focused = false;
+        for (var attempt = 0; attempt < 3 && !focused; attempt++)
         {
-            notes = "fileNameEdit could not be clicked or the dialog could not be focused.";
+            edit = attempt == 0 ? edit : FindFileNameEdit(dialog) ?? edit;
+            if (!ClickElement(dialog, edit) || !EnsureForeground(dialog))
+            {
+                notes = "fileNameEdit could not be clicked or the dialog could not be focused.";
+                return false;
+            }
+
+            AutomationElement target = edit;
+            focused = ControlTestSupport.WaitUntil(
+                () => ControlTestSupport.HasKeyboardFocus(target),
+                TimeSpan.FromSeconds(1),
+                callerFile: callerFile,
+                callerLine: callerLine);
+        }
+
+        if (!focused)
+        {
+            notes = $"fileNameEdit '{SafeId(edit)}' was clicked three times and did not take the keyboard focus. Nothing was typed.";
             return false;
         }
 
@@ -1461,7 +1482,7 @@ internal sealed class SystemFileDialogDriver : IDisposable
         }
     }
 
-    private AutomationElement? FindFileNameEdit(IntPtr dialog)
+    private AutomationElement? FindFileNameEdit(IntPtr dialog, bool identifiedOnly = false)
     {
         AutomationElement? window = WindowElement(dialog);
         if (window is null)
@@ -1472,7 +1493,7 @@ internal sealed class SystemFileDialogDriver : IDisposable
         try
         {
             AutomationElement[] edits = window.FindAllDescendants(cf => cf.ByControlType(ControlType.Edit));
-            return ChooseFileNameEdit(edits);
+            return ChooseFileNameEdit(edits, identifiedOnly);
         }
         catch (Exception)
         {
@@ -1480,7 +1501,7 @@ internal sealed class SystemFileDialogDriver : IDisposable
         }
     }
 
-    private static AutomationElement? ChooseFileNameEdit(AutomationElement[] edits)
+    private static AutomationElement? ChooseFileNameEdit(AutomationElement[] edits, bool identifiedOnly)
     {
         AutomationElement? bottomMost = null;
         double bottomMostTop = double.MinValue;
@@ -1505,7 +1526,7 @@ internal sealed class SystemFileDialogDriver : IDisposable
             }
         }
 
-        return bottomMost;
+        return identifiedOnly ? null : bottomMost;
     }
 
     private static bool IsUsableEdit(AutomationElement edit)

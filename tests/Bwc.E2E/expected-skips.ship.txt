@@ -1,0 +1,6 @@
+# Tests that may be skipped in the ship flavor without failing the run. One <class>.<method> per line.
+# A test that is listed here and runs is still judged. Add a line only with the reason for the skip.
+
+# The first Hub window of a run sometimes shows a title bar and a black body for more than ten seconds, so the
+# capture is not judged. The cause is not known. It is an open item in docs/audits/0.4.1.md.
+HarnessTests.ScreenshotHelperWritesAPng

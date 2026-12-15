@@ -901,7 +901,7 @@ internal static class ControlTestSupport
         }
     }
 
-    private static bool HasKeyboardFocus(AutomationElement? element)
+    internal static bool HasKeyboardFocus(AutomationElement? element)
     {
         if (element is null)
         {

@@ -873,6 +873,18 @@ one runs hands its work to the running instance and exits, so the test saw an ea
 | The sweep removes or skips keys silently, so a key that is stuck in use is never seen | `SandboxRegistry.SweepStale` returns a `SweepResult` with the count removed and each matching key left in place with its reason (unreadable timestamp, in use, or not opened). `SandboxRegistry.DescribeSweep` turns it into the note `sandbox.sweep`. Keys that do not match a run id are not reported, because they are not the sweep's candidates. |
 | A foreground that never comes back records one failed check per re-assert attempt, so one fault looks like several | `ForegroundGuard.Ensure` makes up to three re-assert attempts and records the failed `checkId` once, after the last attempt. A target that becomes foreground on a later attempt records nothing. |
 
+## 59. The path is typed into the search box of the file dialog
+
+`FileDialogStringTests.FileDialogs_ExportDefaultExtensionIsREG` failed once in a full e2e run. The screenshot showed
+the whole path in the search box of the Save dialog, and the file name box still held its default name. The driver
+takes the lowest edit when no edit looks like the file name box. While the dialog is still building its controls, the
+search box can be the only edit, so the fallback chose it.
+
+| Failure | Guard |
+| --- | --- |
+| The search box exists before the file name box and is taken for it | `TrySetFileName` waits for an edit that is identified as the file name box. The lowest edit is used only when that wait ends without one. |
+| The dialog moves its controls between the lookup and the click, so the click lands on another control | The edit must report keyboard focus before any key is sent. If it does not, the edit is looked up and clicked again, three times at most, and then the step fails with a note and nothing typed. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
