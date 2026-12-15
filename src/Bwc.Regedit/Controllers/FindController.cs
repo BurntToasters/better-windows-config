@@ -715,7 +715,7 @@ internal sealed class FindController
             ClassicMessageIcon.Error,
             ClassicMessageButtons.Ok));
 
-    private static void CloseQuietly(Window window)
+    private static void CloseQuietly(ModalDialogWindow window)
     {
         try
         {

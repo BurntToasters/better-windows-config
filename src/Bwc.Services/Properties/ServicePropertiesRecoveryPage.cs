@@ -130,9 +130,9 @@ internal sealed class ServicePropertiesRecoveryPage
         _restartDelay.TextChanged += (_, _) => OnChanged();
         _runOnNonCrash.Checked += (_, _) => OnChanged();
         _runOnNonCrash.Unchecked += (_, _) => OnChanged();
-        _computerOptions.Click += async (_, _) => await EditComputerOptionsAsync();
+        _computerOptions.Click += async (_, _) => await RunGuardedAsync(EditComputerOptionsAsync, "recovery options");
         _program.TextChanged += (_, _) => OnChanged();
-        _browse.Click += async (_, _) => await BrowseProgramAsync();
+        _browse.Click += async (_, _) => await RunGuardedAsync(BrowseProgramAsync, "program browse");
         _parameters.TextChanged += (_, _) => OnChanged();
         _appendFailureCount.Checked += (_, _) => OnChanged();
         _appendFailureCount.Unchecked += (_, _) => OnChanged();
@@ -204,6 +204,11 @@ internal sealed class ServicePropertiesRecoveryPage
         {
             await Task.Run(() => _sheet.ServiceManager.ChangeRecoveryConfiguration(_data.Service.ServiceName, change!));
         }
+        catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
+        {
+            await _sheet.ReloadAfterPartialUpdateAsync(exception);
+            return false;
+        }
         catch (ScmException exception)
         {
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesData.ErrorText(exception), "ServicesPropertiesErrorText");
@@ -212,7 +217,7 @@ internal sealed class ServicePropertiesRecoveryPage
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             Bwc.Core.Log.Warn($"Services recovery configuration failed ({exception.GetType().Name}).");
-            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"), "ServicesPropertiesErrorText");
+            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("RecoveryApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
 
@@ -225,6 +230,63 @@ internal sealed class ServicePropertiesRecoveryPage
         _initialSignature = Signature();
         _sheet.OnRecoveryChanged();
         return true;
+    }
+
+    /// <summary>Replaces the page values with the configuration the service holds after a partly applied write.</summary>
+    internal void Reload(ServicePropertiesData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.RecoveryConfiguration is not { } configuration)
+        {
+            return;
+        }
+
+        _configuration = configuration;
+        for (int index = 0; index < ActionCount; index++)
+        {
+            ServiceRecoveryAction? existing = ActionAtSlot(index);
+            _actions[index].Items.Clear();
+            _choices[index] = CreateChoices(existing?.Kind);
+            foreach (ActionChoice choice in _choices[index])
+            {
+                _actions[index].Items.Add(ServicePropertiesStrings.Get(choice.ResourceKey));
+            }
+
+            ServiceRecoveryActionKind selected = existing?.Kind ?? ServiceRecoveryActionKind.None;
+            _actions[index].SelectedIndex = Array.FindIndex(_choices[index], choice => choice.Kind == selected);
+        }
+
+        _resetPeriod.Text = DaysFor(configuration.ResetPeriod).ToString(CultureInfo.InvariantCulture);
+        _initialRestartDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RestartService));
+        _restartDelay.Text = _initialRestartDelayMinutes.ToString(CultureInfo.InvariantCulture);
+        _computerDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RebootComputer));
+        _initialComputerDelayMinutes = _computerDelayMinutes;
+        var parts = SplitCommand(configuration.Command);
+        _program.Text = parts.Program;
+        _parameters.Text = parts.Parameters;
+        _appendFailureCount.IsChecked = parts.Append;
+        _runOnNonCrash.IsChecked = configuration.RunActionsOnNonCrashFailures;
+        _computerMessage = configuration.RebootMessage ?? string.Empty;
+        _sendComputerMessage = configuration.RebootMessage is not null;
+        _initialResetDays = DaysFor(configuration.ResetPeriod);
+        _initialCommand = configuration.Command;
+        _initialRebootMessage = configuration.RebootMessage;
+        _initialSignature = Signature();
+        OnChanged();
+    }
+
+    private async Task RunGuardedAsync(Func<Task> action, string name)
+    {
+        // An exception that escapes an async event handler would end the app, so it is logged and shown here.
+        try
+        {
+            await action();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Bwc.Core.Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
+            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("PageActionFailed"), "ServicesPropertiesErrorText");
+        }
     }
 
     private async Task EditComputerOptionsAsync()
@@ -303,7 +365,10 @@ internal sealed class ServicePropertiesRecoveryPage
 
         bool restartDelayChanged = restartMinutes != _initialRestartDelayMinutes;
         bool computerDelayChanged = _computerDelayMinutes != _initialComputerDelayMinutes;
-        int actionCount = Math.Max(original.Actions.Count, lastChangedActionSlot + 1);
+        // Windows repeats the last stored action for every later failure, so all shown slots are written once any changed.
+        // A service with no actions gets three Take No Action entries, which carry the reset period.
+        bool actionsChanged = lastChangedActionSlot >= 0 || original.Actions.Count == 0;
+        int actionCount = actionsChanged ? Math.Max(original.Actions.Count, ActionCount) : original.Actions.Count;
         var actions = new List<ServiceRecoveryAction>(actionCount);
         for (int index = 0; index < actionCount; index++)
         {

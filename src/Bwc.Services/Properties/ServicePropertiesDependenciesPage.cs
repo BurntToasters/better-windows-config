@@ -132,7 +132,7 @@ internal sealed class ServicePropertiesDependenciesPage
         try
         {
             IReadOnlyList<ServiceRecord> records = _serviceManager.GetDependents(_data.Service.ServiceName);
-            var roots = records
+            var roots = DirectDependentsOf(_data.Service.ServiceName, records)
                 .Select(record => CreateNode(record.ServiceName, record.DisplayName, LoadDependentsAsync))
                 .ToArray();
             return new DirectNodeResult(roots, null);
@@ -180,11 +180,46 @@ internal sealed class ServicePropertiesDependenciesPage
         }
 
         IReadOnlyList<ServiceRecord> records = await Task.Run(
-            () => _serviceManager.GetDependents(serviceName, cancellationToken),
+            () => DirectDependentsOf(serviceName, _serviceManager.GetDependents(serviceName, cancellationToken), cancellationToken),
             cancellationToken);
         return records
             .Select(record => CreateNode(record.ServiceName, record.DisplayName, LoadDependentsAsync))
             .ToArray();
+    }
+
+    /// <summary>
+    /// The engine returns direct and indirect dependents. A level shows only the services whose own dependency
+    /// list names its parent, compared without regard to case, so an indirect dependent appears under the one
+    /// that names it.
+    /// </summary>
+    private IReadOnlyList<ServiceRecord> DirectDependentsOf(
+        string parentName,
+        IReadOnlyList<ServiceRecord> records,
+        CancellationToken cancellationToken = default)
+    {
+        var direct = new List<ServiceRecord>(records.Count);
+        foreach (ServiceRecord record in records)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            bool namesParent;
+            try
+            {
+                namesParent = _serviceManager.GetConfiguration(record.ServiceName, cancellationToken).Dependencies
+                    .Any(name => string.Equals(name, parentName, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (ScmException)
+            {
+                // Some services refuse a configuration read. The dependent is listed, not hidden, and the rest stay.
+                namesParent = true;
+            }
+
+            if (namesParent)
+            {
+                direct.Add(record);
+            }
+        }
+
+        return direct;
     }
 
     private TreeNode CreateNode(string serviceName, string displayName, TreeNodeLoader loader)

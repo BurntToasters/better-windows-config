@@ -1105,7 +1105,7 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
     private const string AnyFilterValue = "Any";
 
     private static readonly ImmutableHashSet<string> NullMeansAnyFilterProperties = ImmutableHashSet.Create(
-        StringComparer.OrdinalIgnoreCase, "LocalAddress", "RemoteAddress", "LocalPort", "RemotePort", "ServiceName");
+        StringComparer.OrdinalIgnoreCase, "LocalAddress", "RemoteAddress", "LocalPort", "RemotePort", "ServiceName", "AppPath");
 
     private void AddAssociatedFilterField(
         string prefix,
@@ -1180,7 +1180,7 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
         ImmutableArray<SecurityPolicyEntryReadOutcome>.Builder entries)
     {
         AddMappedEnum(entries, prefix + ".mode", rule, "Mode", "ReadLocalConnectionSecurityRules",
-            (1, "transport"), (2, "tunnel"));
+            (0, "none"), (2, "tunnel"), (3, "transport"));
         AddNativeProfileSelection(entries, prefix + ".profiles", rule, "Profiles");
         AddNativeInteger(entries, prefix + ".tunnel-type", rule, "TunnelType", "ReadLocalConnectionSecurityRules");
         AddNativeBoolean(entries, prefix + ".require-authorization", rule, "RequireAuthorization", "ReadLocalConnectionSecurityRules");
@@ -2545,10 +2545,13 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
 
             if (TryParseRuleIdentityEntryId(change.EntryId, out string deletedIdentity, out _))
             {
-                if (change is not SecurityPolicyRemoveValueChange ||
+                // Absence is proven only by a read rule enumeration; a failed one carries no rule entries at all.
+                bool enumerated = snapshot.Entries.Any(entry =>
+                    entry.EntryId == "firewall.rules.enumeration" && entry.Status == SecurityPolicyEntryReadStatus.Read);
+                if (change is not SecurityPolicyRemoveValueChange || !enumerated ||
                     snapshot.Entries.Any(entry => entry.EntryId == GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, deletedIdentity)))
                 {
-                    mismatches.Add("rule expected=removed observed=present");
+                    mismatches.Add(enumerated ? "rule expected=removed observed=present" : "rule expected=removed observed=unverified");
                 }
 
                 continue;
@@ -2598,7 +2601,7 @@ public sealed class FirewallPolicyProvider : ISecurityPolicyProvider
         }
 
         return actual is SecurityPolicyStringListValue actualList && expected is SecurityPolicyStringListValue expectedList
-            ? actualList.Values.SequenceEqual(expectedList.Values, StringComparer.Ordinal)
+            ? new HashSet<string>(actualList.Values, StringComparer.OrdinalIgnoreCase).SetEquals(expectedList.Values)
             : Equals(actual, expected);
     }
 

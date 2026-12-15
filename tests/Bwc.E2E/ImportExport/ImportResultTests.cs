@@ -2,6 +2,8 @@ using System.Text;
 using Bwc.E2E.AppServices;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
+using FlaUI.Core.AutomationElements;
+using FlaUI.UIA3;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using static Bwc.E2E.Harness.RunFolders;
 using Microsoft.Win32;
@@ -79,6 +81,10 @@ public sealed class ImportResultTests
                 "importresult.denied.partialText",
                 outcome.ResultShown && outcome.ResultText.Contains(PartialText, StringComparison.Ordinal),
                 $"result dialog shown={outcome.ResultShown}, text={Shorten(outcome.ResultText)}.");
+            E2EResults.Record(
+                "importresult.denied.icon",
+                outcome.IconName == "Error",
+                $"DialogIcon name='{outcome.IconName}', expected 'Error' for a partial import.");
 
             bool before = sandbox.ReadString("Import\\Before", "Value") == "before";
             bool after = sandbox.ReadString("Import\\After", "Value") == "after";
@@ -133,6 +139,10 @@ public sealed class ImportResultTests
                 outcome.ResultShown && outcome.ResultText.Contains(SuccessText, StringComparison.Ordinal),
                 $"result dialog shown={outcome.ResultShown}, text={Shorten(outcome.ResultText)}.");
             E2EResults.Record(
+                "importresult.malformed.icon",
+                outcome.IconName == "Information",
+                $"DialogIcon name='{outcome.IconName}', expected 'Information' for a successful import.");
+            E2EResults.Record(
                 "importresult.malformed.noPartialText",
                 outcome.ResultShown && !outcome.ResultText.Contains(PartialText, StringComparison.Ordinal),
                 "a skipped line does not show string 132.");
@@ -177,6 +187,10 @@ public sealed class ImportResultTests
                 "importresult.refused.text",
                 outcome.ResultShown && outcome.ResultText.Contains(NotRegistryText, StringComparison.Ordinal),
                 $"result dialog shown={outcome.ResultShown}, text={Shorten(outcome.ResultText)}.");
+            E2EResults.Record(
+                "importresult.refused.icon",
+                outcome.IconName == "Error",
+                $"DialogIcon name='{outcome.IconName}', expected 'Error' for a refused file.");
 
             bool written = sandbox.Exists("Import\\Refused");
             E2EResults.Record(
@@ -193,7 +207,7 @@ public sealed class ImportResultTests
         FailIfNeeded(checkStart);
     }
 
-    private sealed record Outcome(bool ConfirmShown, bool ResultShown, string ResultText);
+    private sealed record Outcome(bool ConfirmShown, bool ResultShown, string ResultText, string IconName);
 
     /// <summary>
     /// Opens the window on the file, answers Yes to the confirmation, reads the result dialog, and dismisses it
@@ -212,7 +226,7 @@ public sealed class ImportResultTests
         if (confirm == IntPtr.Zero)
         {
             app.Close();
-            return new Outcome(false, false, string.Empty);
+            return new Outcome(false, false, string.Empty, string.Empty);
         }
 
         AppServicesSupport.ClickButton(app, confirm, "Yes");
@@ -230,16 +244,25 @@ public sealed class ImportResultTests
         if (result == IntPtr.Zero)
         {
             app.Close();
-            return new Outcome(true, false, string.Empty);
+            return new Outcome(true, false, string.Empty, string.Empty);
         }
 
         string text = AppServicesSupport.WaitForDialogText(
             result,
             value => value.Any(char.IsLetterOrDigit),
             DialogTimeout);
+        string icon = IconNameOf(result);
         _ = AppServicesSupport.DismissMessage(result, DialogTimeout);
         app.Close();
-        return new Outcome(true, true, text);
+        return new Outcome(true, true, text, icon);
+    }
+
+    /// <summary>The automation name of the message box DialogIcon: Information, Warning, Error or Question.</summary>
+    private static string IconNameOf(IntPtr dialog)
+    {
+        using var automation = new UIA3Automation();
+        AutomationElement? icon = automation.FromHandle(dialog).FindFirstDescendant(cf => cf.ByAutomationId("DialogIcon"));
+        return icon?.Name ?? string.Empty;
     }
 
     /// <summary>

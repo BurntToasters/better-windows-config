@@ -598,7 +598,7 @@ public sealed class PolicySettingDialog : ClassicDialog
         PolicyRef target = _order[_index];
         PolicyState state = SelectedState;
         string comment = NormalizeLineBreaks(_comment.Text);
-        bool stateIntent = state != _baseState || _optionsDirty;
+        bool stateIntent = state != _baseState || (_optionsDirty && state == PolicyState.Enabled);
         bool commentIntent = !string.Equals(comment, _baseComment, StringComparison.Ordinal);
 
         // Only a comment changed: the state is not applied again, so its values and its order in the file stay as they are.
@@ -683,43 +683,63 @@ public sealed class PolicySettingDialog : ClassicDialog
             return false;
         }
 
-        _snapshot = ReadSnapshot(target);
-        _stateKnown = _snapshot is not null;
-        // Keep the state the user just applied as the dialog baseline. The reader can classify an Enabled policy with every
-        // boolean unchecked as Disabled, but that must not disable the option controls before the user can change one.
-        _baseState = _stateKnown ? state : PolicyState.NotConfigured;
-        _baseComment = comment;
-        _options?.Rebase(_snapshot);
-        _optionsBaseline = _options?.Fingerprint() ?? string.Empty;
-        _optionsDirty = false;
-        _externalDirty = false;
-        _recoveryDirty = false;
-        if (!_stateKnown)
+        if (edit is null)
         {
-            _loading = true;
-            try
-            {
-                _notConfigured.IsChecked = false;
-                _enabled.IsChecked = false;
-                _disabled.IsChecked = false;
-            }
-            finally
-            {
-                _loading = false;
-            }
-
-            _notConfigured.IsEnabled = false;
-            _enabled.IsEnabled = false;
-            _disabled.IsEnabled = false;
-            _comment.IsReadOnly = true;
-            _options?.SetEnabled(false);
-            _readOnlyNotice.Text = string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(target.Side));
-            AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
-            _readOnlyNotice.Visibility = Visibility.Visible;
+            // Only the comment was saved. The state and the options keep the baseline the dialog opened with, so a change that
+            // another editor made to them is still a conflict on the next save (docs/failure-modes/gpedit-dialog.md, W22).
+            _baseComment = comment;
+            _recoveryDirty = false;
         }
+        else
+        {
+            _snapshot = ReadSnapshot(target);
+            _stateKnown = _snapshot is not null;
+            // Keep the state the user just applied as the dialog baseline. The reader can classify an Enabled policy with every
+            // boolean unchecked as Disabled, but that must not disable the option controls before the user can change one.
+            _baseState = _stateKnown ? state : PolicyState.NotConfigured;
+            _baseComment = comment;
+            _options?.Rebase(_snapshot);
+            _optionsBaseline = _options?.Fingerprint() ?? string.Empty;
+            _optionsDirty = false;
+            _externalDirty = false;
+            _recoveryDirty = false;
+            if (!_stateKnown)
+            {
+                _loading = true;
+                try
+                {
+                    _notConfigured.IsChecked = false;
+                    _enabled.IsChecked = false;
+                    _disabled.IsChecked = false;
+                }
+                finally
+                {
+                    _loading = false;
+                }
+
+                _notConfigured.IsEnabled = false;
+                _enabled.IsEnabled = false;
+                _disabled.IsEnabled = false;
+                _comment.IsReadOnly = true;
+                _options?.SetEnabled(false);
+                _readOnlyNotice.Text = string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(target.Side));
+                AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
+                _readOnlyNotice.Visibility = Visibility.Visible;
+            }
+        }
+
         _applyCount++;
         UpdateButtons();
-        Applied?.Invoke(this, target);
+        try
+        {
+            Applied?.Invoke(this, target);
+        }
+        catch (Exception handlerFailure) when (handlerFailure is not OutOfMemoryException)
+        {
+            // The save is finished and the files are on disk, so a failing handler does not make it a failed save.
+            UiDiagnostics.Warn?.Invoke($"The policy list could not be refreshed after saving '{target.Policy.FullName}': {handlerFailure.Message}");
+        }
+
         if (outcome.RefreshFailure is not null)
         {
             // The files are on disk and the change is applied; only the policy refresh failed. The message is a notice.

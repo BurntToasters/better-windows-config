@@ -281,6 +281,11 @@ option edit.
   Apply; the dirty readout is 1; its boolean case applies the all-unchecked defaults, checks one box, applies again and reopens
   with the enabled state and value; `Gpedit_Options_Defaults` selects Enabled and applies without touching the pane and the
   reopened controls show the defaults.
+- Piece P22 (0.4.1), rows W22 and W23 of `gpedit-dialog.md`: the option baseline is the snapshot the dialog opened with (or the
+  last state Apply). A comment-only Apply updates only the comment baseline, so an option change another program saved meanwhile
+  is still a conflict on the next option Apply (W22). The options matter only in Enabled: an option touched in Enabled does not
+  keep Apply enabled after the user chooses Not Configured or Disabled, when the state and the comment are the saved ones (W23).
+  No E2E check of W23 exists yet.
 
 ## 13. Validation messages and focus
 

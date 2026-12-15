@@ -591,7 +591,30 @@ public sealed class EditingTests
         bool textOk = string.Equals(text, expectedText, StringComparison.Ordinal);
         bool boxInWindow = bounds.Width > 0 && bounds.Height > 0 && windowBounds.Contains(bounds);
         bool boxInRow = !row.IsEmpty && row.Top <= centerY && centerY < row.Bottom && bounds.Left >= row.Left - 1;
-        InkExtent ink = MeasureInkInside(session.MainHwnd, bounds);
+        InkExtent ink;
+        try
+        {
+            ink = MeasureInkInside(session.MainHwnd, bounds);
+        }
+        catch (WindowCapture.NotJudgedException ex)
+        {
+            // A capture that is not judged is never a pass. A visible window fails this check, as DialogContrast does.
+            // The edit and delete steps run in every case, so the caller does not stop here.
+            if (Win32.IsVisible(session.MainHwnd))
+            {
+                E2EResults.Record(
+                    checkId,
+                    false,
+                    "the geometry capture was not judged while the window was visible: " + ex.Message);
+            }
+            else
+            {
+                E2EResults.Note(checkId, "the geometry capture was not judged and the window is not visible: " + ex.Message);
+            }
+
+            return false;
+        }
+
         bool inkVisible = ink.Count >= MinimumInkPixels;
         bool startsAtText = inkVisible && ink.Left >= bounds.Left && ink.Left - bounds.Left <= MaximumTextInset;
         bool notClipped = inkVisible && ink.Right < bounds.Right - 2;
@@ -680,7 +703,7 @@ public sealed class EditingTests
         }
         catch (WindowCapture.NotJudgedException)
         {
-            // Covered by another process: the ink is not judged, so the test is inconclusive. It is never a fail.
+            // Covered by another process: the ink is not judged. The caller records the check, so it is never a pass.
             throw;
         }
         catch (Exception)

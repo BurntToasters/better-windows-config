@@ -241,6 +241,10 @@ public sealed class GpeditSaveTests
         SortedDictionary<string, string> saved = sandbox.Sandbox.PolicyFileHashes();
         string[] changed = saved.Where(pair => seeded[pair.Key] != pair.Value).Select(pair => pair.Key).ToArray();
         checks.Record("onDisk", changed.Length >= 3, $"OK wrote files: [{string.Join(", ", changed)}].");
+        checks.Record(
+            "machineRecord",
+            GpeditSandbox.HasDisabledFlagRecord(sandbox.Sandbox.ReadRecords(GpoSide.Machine), "MachineFlag"),
+            "the policy file holds the record of the Disabled machine flag (**del.MachineFlag, REG_SZ, data ' ').");
         checks.Record("listAfterOk", ShellRun.WaitUntil(() => ListShowsSaved(run), TimeSpan.FromSeconds(5)), $"the list shows the saved state: [{string.Join("|", CellsOf(run))}].");
         ReopenShowsSaved(run, checks, "afterOk");
 
@@ -306,6 +310,10 @@ public sealed class GpeditSaveTests
         checks.Record("moved", ShellRun.WaitUntil(() => dialog.Caption() != first, TimeSpan.FromSeconds(10)), $"Next moves to another policy (caption '{dialog.Caption()}').");
         checks.Record("noMessage", dialog.Find("DialogMessage", 0.3) is null, "no message box appears.");
         checks.Record("pendingSaved", ShellRun.WaitUntil(() => !seeded.SequenceEqual(sandbox.Sandbox.PolicyFileHashes()), TimeSpan.FromSeconds(8)), "the pending change was written before the dialog moved.");
+        checks.Record(
+            "pendingRecord",
+            GpeditSandbox.HasDisabledFlagRecord(sandbox.Sandbox.ReadRecords(GpoSide.Machine), "MachineFlag"),
+            "the policy file holds the record of the Disabled machine flag that was pending (**del.MachineFlag, REG_SZ, data ' ').");
         checks.Record("listShowsIt", run.StateOf(MachineFlag) == "Disabled", $"the list shows '{run.StateOf(MachineFlag)}' for the policy left behind.");
         _ = dialog.Invoke(GpeditDialog.Previous);
         checks.Record("back", ShellRun.WaitUntil(() => dialog.Caption() == first, TimeSpan.FromSeconds(10)), $"Previous returns (caption '{dialog.Caption()}').");

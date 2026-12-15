@@ -20,6 +20,7 @@ public sealed class GpeditConflictTests
     private const string Oracle = "BWC Oracle";
     private const string PlainTextBox = "textBoxPlain text:";
     private const string PlainTextKey = @"Software\Policies\BWC-Oracle\Elements\Text";
+    private const string PlainTextPolicyId = "Pol_Text_Plain";
 
     [TestMethod]
     [TestCategory("Gpedit")]
@@ -33,6 +34,7 @@ public sealed class GpeditConflictTests
         RunCommentCase(checks, "comment-b-first", firstIsA: false);
         RunStateOptionsCase(checks, "options-a-first", firstIsA: true);
         RunStateOptionsCase(checks, "options-b-first", firstIsA: false);
+        RunOptionsAfterCommentCase(checks, "options-after-comment-apply");
 
         checks.AssertAllPassed();
     }
@@ -163,6 +165,78 @@ public sealed class GpeditConflictTests
         _ = reopened.WaitClosed();
     }
 
+    /// <summary>
+    /// Another editor changes an option, this dialog saves a comment only, and then this dialog changes the same option. The
+    /// comment Apply must keep the option the dialog opened with as its baseline, so the option Apply reports the conflict
+    /// and keeps the other editor's option (docs/failure-modes/gpedit-dialog.md, W22).
+    /// </summary>
+    private static void RunOptionsAfterCommentCase(GpeditChecks checks, string id)
+    {
+        GpeditSandbox sandbox = GpeditSandbox.Create("gpedit-conflict-" + id);
+        sandbox.SeedStandard();
+        sandbox.DialogEnabled = true;
+        using GpeditRun run = GpeditRun.Open("gpedit-conflict-" + id, sandbox);
+        run.GoTo(Root, Computer, Admin, Oracle, "Elements", "Texts");
+        using GpeditDialog? dialog = GpeditDialog.Open(run, "Plain text setting");
+        checks.Record(id + ".dialogOpened", dialog is not null, "the setting dialog opened on the shared state and options baseline.");
+        if (dialog is null)
+        {
+            return;
+        }
+
+        const string comment = "comment saved before the option conflict";
+        const string otherOption = "option from the other editor";
+        const string pendingOption = "option from this editor";
+        SaveFirstOption(sandbox, otherOption);
+        string? afterOther = ReadPlainText(sandbox);
+        checks.Record(id + ".firstSaved", afterOther == otherOption, $"option after the other editor's save: '{afterOther}'.");
+
+        _ = dialog.SetComment(comment);
+        _ = dialog.Invoke(GpeditDialog.Apply);
+        string? storedComment = ReadComment(sandbox);
+        checks.Record(id + ".commentSaved", storedComment == comment, $"stored comment after the comment-only Apply='{storedComment}'.");
+
+        SortedDictionary<string, string> beforeConflict = sandbox.PolicyFileHashes();
+        _ = dialog.Select(GpeditDialog.Enabled);
+        _ = dialog.TypeInto(PlainTextBox, pendingOption);
+        _ = dialog.Invoke(GpeditDialog.Apply);
+        AutomationElement? conflict = dialog.Find("DialogSaveConflict", 4);
+        checks.Record(id + ".conflictReported", conflict is not null, $"state/options conflict message='{ShellRun.SafeName(conflict)}'.");
+        DismissConflict(dialog, conflict);
+
+        bool retained = dialog.IsEnabled(GpeditDialog.Apply)
+            && dialog.IsSelected(GpeditDialog.Enabled)
+            && dialog.TextOf(PlainTextBox) == pendingOption
+            && dialog.Read("Dirty") == "1";
+        string dirtyReadout = dialog.Read("Dirty");
+        string? afterConflict = ReadPlainText(sandbox);
+        bool unchanged = beforeConflict.SequenceEqual(sandbox.PolicyFileHashes());
+        checks.Record(id + ".pendingRetained", retained, $"Apply={dialog.IsEnabled(GpeditDialog.Apply)}, stateEnabled={dialog.IsSelected(GpeditDialog.Enabled)}, option='{dialog.TextOf(PlainTextBox)}', dirty={dirtyReadout}.");
+        checks.Record(id + ".firstValuePreserved", afterConflict == otherOption && unchanged, $"stored option after conflict='{afterConflict}', files unchanged={unchanged}.");
+
+        _ = dialog.Invoke(GpeditDialog.Cancel);
+        _ = dialog.WaitClosed();
+
+        using GpeditDialog? reopened = GpeditDialog.Open(run, "Plain text setting");
+        string shownAfterReopen = reopened?.TextOf(PlainTextBox) ?? string.Empty;
+        checks.Record(id + ".reopenShowsCurrent", shownAfterReopen == otherOption, $"option shown after reopen='{shownAfterReopen}'.");
+        if (reopened is null)
+        {
+            checks.Record(id + ".retrySaved", false, "the setting dialog did not reopen.");
+            return;
+        }
+
+        _ = reopened.Select(GpeditDialog.Enabled);
+        _ = reopened.TypeInto(PlainTextBox, pendingOption);
+        _ = reopened.Invoke(GpeditDialog.Apply);
+        AutomationElement? retryConflict = reopened.Find("DialogSaveConflict", 4);
+        string? storedAfterRetry = ReadPlainText(sandbox);
+        checks.Record(id + ".retrySaved", retryConflict is null && storedAfterRetry == pendingOption, $"retry conflict='{ShellRun.SafeName(retryConflict)}', stored option after retry='{storedAfterRetry}'.");
+        DismissConflict(reopened, retryConflict);
+        _ = reopened.Invoke(GpeditDialog.Cancel);
+        _ = reopened.WaitClosed();
+    }
+
     private static void DismissConflict(GpeditDialog dialog, AutomationElement? conflict)
     {
         if (conflict is null)
@@ -193,4 +267,7 @@ public sealed class GpeditConflictTests
         var record = sandbox.Store.Open().Machine.Pol?.GetValue(PlainTextKey, "PlainText");
         return record is null ? null : Encoding.Unicode.GetString(record.Data.ToArray()).TrimEnd('\0');
     }
+
+    private static string? ReadComment(GpeditSandbox sandbox) =>
+        sandbox.Store.Open().Machine.Comments?.GetComment(GpeditSandbox.Namespace, PlainTextPolicyId);
 }

@@ -47,6 +47,12 @@ public sealed class MenuTests
 
     private const string SummaryFileName = "measurements.json";
 
+    // Virtual-key codes for keys that RawKeyboard has no constant for (Tab, E, F and F6).
+    private const ushort KeyTab = 0x09;
+    private const ushort KeyE = 0x45;
+    private const ushort KeyF = 0x46;
+    private const ushort KeyF6 = 0x75;
+
     // Pixel thresholds. Contrast is the sum of the three channel differences. A separator row has most of
     // its sampled pixels different from the band background; the fraction is that share.
     private const int LineContrast = 6;
@@ -320,6 +326,150 @@ public sealed class MenuTests
         Remember("underline.bar", $"longest new dark horizontal run after Alt={run} px.");
 
         SendRaw("ESCAPE");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Menus")]
+    public void Menus_AltStateClearedAfterDeactivation()
+    {
+        var config = GuiGate.Config;
+        var checks = new Checks("menus.altState");
+        using var other = OpenClassic(config, "menus-alt-state-classic");
+        using var session = OpenBwc(config, "menus-alt-state-bwc");
+
+        // Alt is held in the app and Tab moves to the classic window, as Alt+Tab does. The switch takes effect
+        // when Alt is released, so the app never receives that key-up and its Alt state is left behind.
+        RawKeyboard.WithHeld(RawKeyboard.Alt, () => RawKeyboard.Tap(KeyTab));
+        bool deactivated = WaitUntil(() => !Win32.IsForeground(session.MainHwnd), MenuTimeout);
+        checks.Record("deactivated", deactivated, "Alt+Tab with Alt held did not move the focus away from the app.");
+
+        _ = ControlTestSupport.EnsureForeground(session);
+        SendRaw("f");
+        Thread.Sleep(PopupSettle);
+        int items = FlyoutItems(session).Length;
+        checks.Record(
+            "noMenu",
+            items == 0,
+            $"After the app was activated again, a plain F showed {items} menu items; expected none.");
+        Remember("altState", $"deactivated={deactivated}, flyout items after a plain F={items}.");
+        CloseBwcMenus(session);
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Menus")]
+    public void Menus_LetterAfterRightRunsItemOfNewMenu()
+    {
+        var config = GuiGate.Config;
+        var checks = new Checks("menus.arrow");
+        using var session = OpenBwc(config, "menus-arrow");
+
+        // Alt+F opens File from the keyboard. Right moves to Edit and opens its flyout. Edit is not the start menu of
+        // this test, because its first item is the New submenu and Right would open that. N is the access key of New.
+        session.Window.Click();
+        RawKeyboard.WithHeld(RawKeyboard.Alt, () => RawKeyboard.Tap(KeyF));
+        bool fileOpen = WaitUntil(() => StateOf(TopLevelNamed(session, "File")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("fileOpen", fileOpen, $"Alt+F File ExpandCollapseState={StateOf(TopLevelNamed(session, "File"))?.ToString() ?? "(missing)"}.");
+
+        SendRaw("RIGHT");
+        bool editOpen = WaitUntil(() => StateOf(TopLevelNamed(session, "Edit")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("editOpen", editOpen, $"Right from File: Edit ExpandCollapseState={StateOf(TopLevelNamed(session, "Edit"))?.ToString() ?? "(missing)"}.");
+
+        SendRaw("n");
+        bool newExpanded = WaitUntil(() => StateOf(FindMenuItem(session, "New")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("letterInNewMenu", newExpanded, "With Edit open after Right, N did not expand New.");
+        Remember("arrow", $"fileOpen={fileOpen}, editOpen={editOpen}, newExpanded={newExpanded}.");
+        CloseBwcMenus(session);
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Menus")]
+    public void Menus_EscapeInSubmenuKeepsParentPopup()
+    {
+        var config = GuiGate.Config;
+        var checks = new Checks("menus.escape");
+        using var session = OpenBwc(config, "menus-escape");
+
+        // Alt+E opens Edit from the keyboard, N expands New, and Escape closes only New.
+        session.Window.Click();
+        RawKeyboard.WithHeld(RawKeyboard.Alt, () => RawKeyboard.Tap(KeyE));
+        bool editOpen = WaitUntil(() => StateOf(TopLevelNamed(session, "Edit")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("editOpen", editOpen, "Alt+E did not expand Edit.");
+
+        SendRaw("n");
+        bool submenuOpen = WaitUntil(() => StateOf(FindMenuItem(session, "New")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("submenuOpen", submenuOpen, $"With Edit open, N expanded New: state={StateOf(FindMenuItem(session, "New"))?.ToString() ?? "(missing)"}.");
+
+        SendRaw("ESCAPE");
+        bool submenuClosed = WaitUntil(() => StateOf(FindMenuItem(session, "New")) == ExpandCollapseState.Collapsed, MenuTimeout);
+        checks.Record("submenuClosed", submenuClosed, "Escape did not collapse the New submenu.");
+        bool parentOpen = StateOf(TopLevelNamed(session, "Edit")) == ExpandCollapseState.Expanded;
+        checks.Record("parentOpen", parentOpen, "Escape in New also closed the Edit popup; it should stay open.");
+
+        SendRaw("n");
+        bool reopened = WaitUntil(() => StateOf(FindMenuItem(session, "New")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("letterAfterEscape", reopened, "After Escape, N did not expand New in the open Edit popup.");
+        Remember("escape", $"submenuClosed={submenuClosed}, parentOpen={parentOpen}, reopened={reopened}.");
+        CloseBwcMenus(session);
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Menus")]
+    public void Menus_TabOrF6FromBarGoesIdle()
+    {
+        var config = GuiGate.Config;
+        var checks = new Checks("menus.barExit");
+        using var session = OpenBwc(config, "menus-bar-exit");
+        var keys = new (string Name, ushort Key)[] { ("Tab", KeyTab), ("F6", KeyF6) };
+        foreach ((string name, ushort key) in keys)
+        {
+            // Alt alone activates the bar and focuses File. Tab or F6 then moves the focus out of the bar.
+            _ = ControlTestSupport.EnsureForeground(session);
+            RawKeyboard.Tap(RawKeyboard.Alt);
+            bool barActive = WaitUntil(() => HasKeyboardFocus(TopLevelNamed(session, "File")), MenuTimeout);
+            checks.Record($"{name}.barActive", barActive, $"Alt alone did not focus the File item before {name}.");
+
+            RawKeyboard.Tap(key);
+            Thread.Sleep(PopupSettle);
+            SendRaw("f");
+            Thread.Sleep(PopupSettle);
+            int items = FlyoutItems(session).Length;
+            checks.Record(
+                $"{name}.noMenu",
+                items == 0,
+                $"After Alt, {name} and a plain F, {items} menu items are showing; expected none.");
+            Remember($"barExit.{name}", $"barActive={barActive}, flyout items after a plain F={items}.");
+            CloseBwcMenus(session);
+        }
+
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Menus")]
+    public void Menus_AltGrDoesNotActivateMenuBar()
+    {
+        var config = GuiGate.Config;
+        var checks = new Checks("menus.altGr");
+        using var session = OpenBwc(config, "menus-altgr");
+
+        // AltGr is sent as Ctrl+Alt. Alt is tapped while Ctrl is held, and the menu bar must not start.
+        _ = ControlTestSupport.EnsureForeground(session);
+        RawKeyboard.WithHeld(RawKeyboard.Control, () => RawKeyboard.Tap(RawKeyboard.Alt));
+        Thread.Sleep(PopupSettle);
+        bool barFocused = HasKeyboardFocus(TopLevelNamed(session, "File"));
+        SendRaw("f");
+        Thread.Sleep(PopupSettle);
+        int items = FlyoutItems(session).Length;
+        checks.Record(
+            "ctrlAlt",
+            !barFocused && items == 0,
+            $"After Ctrl+Alt, File had focus={barFocused} and a plain F showed {items} menu items; expected neither.");
+        Remember("altGr", $"barFocused={barFocused}, flyout items after a plain F={items}.");
+        CloseBwcMenus(session);
         checks.AssertAllPassed();
     }
 
@@ -974,6 +1124,12 @@ public sealed class MenuTests
     private static AutomationElement? FindMenuItem(AppSession session, string name)
     {
         return ProcessMenuItems(session)
+            .FirstOrDefault(e => string.Equals(SafeName(e), name, StringComparison.Ordinal));
+    }
+
+    private static AutomationElement? TopLevelNamed(AppSession session, string name)
+    {
+        return TopLevelItems(session)
             .FirstOrDefault(e => string.Equals(SafeName(e), name, StringComparison.Ordinal));
     }
 

@@ -2,6 +2,7 @@ using System.Drawing;
 using Bwc.E2E.ConsoleFrame;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
+using Bwc.Gpo.Store;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.WindowsAPI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -459,6 +460,8 @@ public sealed class GpeditDialogTests
             SortedDictionary<string, string> after = sandbox.PolicyFileHashes();
             saved = after;
             checks.Record("filesChanged", !before.SequenceEqual(after), $"before={Describe(before)}; after={Describe(after)}.");
+            bool disabledRecord = GpeditSandbox.HasDisabledFlagRecord(sandbox.ReadRecords(GpoSide.Machine), "MachineFlag");
+            checks.Record("machineFlagRecord", disabledRecord, "the policy file holds the record of the Disabled machine flag (**del.MachineFlag, REG_SZ, data ' ').");
             run.Measure("hashesBefore", before);
             run.Measure("hashesAfter", after);
             run.WriteArtifacts("gpedit-dialog-save.png");

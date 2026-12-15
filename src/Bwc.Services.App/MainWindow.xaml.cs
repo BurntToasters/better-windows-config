@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Bwc.Core;
 using Bwc.Services;
 using Bwc.UI.Shell;
@@ -11,6 +12,7 @@ namespace Bwc.Services.App;
 public sealed partial class MainWindow : Window
 {
     private const string ToolId = "services";
+    private const uint WmClose = 0x0010;
 
     private readonly SettingsStore<ServicesSettings> _settingsStore;
     private readonly ToolWindowPlacement _placement;
@@ -43,9 +45,21 @@ public sealed partial class MainWindow : Window
         Closed += OnClosed;
     }
 
-    private void OnExitRequested(object? sender, EventArgs args) => Close();
+    private void OnExitRequested(object? sender, EventArgs args) => RequestClose();
 
     private void OnRootWindowTitleChanged(object? sender, EventArgs args) => Title = RootView.WindowTitle;
+
+    /// <summary>
+    /// Closes the window the way its close button does: a WM_CLOSE to the window, so AppWindow.Closing runs and saves
+    /// the window settings once. Window.Close skips that event, so a close through it would lose the saved bounds.
+    /// </summary>
+    private void RequestClose()
+    {
+        if (!PostMessageW(WindowNative.GetWindowHandle(this), WmClose, 0, 0))
+        {
+            Log.Warn("Services close request could not be posted to the window.");
+        }
+    }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args) => SaveSettings();
 
@@ -77,6 +91,13 @@ public sealed partial class MainWindow : Window
         _placement.Dispose();
         _caption.Dispose();
     }
+
+#pragma warning disable SYSLIB1054 // A single user32 call does not justify LibraryImport plumbing.
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
+#pragma warning restore SYSLIB1054
 
     private bool ApplySavedPlacement(ServicesSettings settings)
     {

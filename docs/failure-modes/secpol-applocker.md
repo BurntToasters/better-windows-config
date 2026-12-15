@@ -62,6 +62,15 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
   missing, the rollback write throws an AppLocker error, and the rollback throws a GPO store error. Reporting
   `wrote: false` there tells the caller that nothing changed when the local policy did change. Test:
   `AppLockerPolicyStoreNativeTests`.
+- **AL16. OK on the rule sheet is treated as Cancel, so staged edits are lost.** OK runs the same path
+  as Apply. The sheet closes when the apply succeeded or when nothing changed. A refused or failed apply,
+  including invalid input, keeps the sheet open with its message and its staged edits. Cancel drops the
+  edits, and a second OK while an apply runs does nothing. Tests:
+  `SecpolAppLocker_OkAppliesEditAndClosesSheet` and `SecpolAppLocker_OkWithInvalidInputKeepsSheetOpen`.
+- **AL17. Add Exception overwrites the primary condition.** The exception is entered in its own prompt,
+  validated with the same rules as the primary condition, and staged in the exception list. The primary
+  condition fields keep their values, and Apply writes the primary condition and every staged exception.
+  Test: `SecpolAppLocker_AddExceptionKeepsPrimaryConditionAndStoresException`.
 
 ## E2E acceptance written before product code
 

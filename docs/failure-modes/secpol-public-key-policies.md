@@ -166,6 +166,13 @@
   row to be selectable and selected before opening Properties. If readiness times out, retain the
   observed row names and page status and report the single blocked UI prerequisite instead of
   comparing six controls from a sheet that never opened.
+- **P39. A failed EFS recovery-policy save reports a write when nothing was written.** The result took
+  `wrote` from `save?.Wrote ?? changed`. `save` is never assigned when `Save` throws, and `changed` is set
+  inside the edit callback before the store commits, so a save that failed before any file was written
+  returned `wrote: true` and PartialFailure. The result now takes `wrote` from
+  `error is GpoStoreException { WrittenFiles.Count: > 0 }`, the same test the Software Restriction save
+  uses, so a save that failed with no file written is reported as not written. Existing E2E: none; the
+  Public Key provider test seeds fixtures and does not force a save failure.
 
 ## Acceptance cases
 

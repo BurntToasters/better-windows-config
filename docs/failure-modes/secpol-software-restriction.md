@@ -125,3 +125,30 @@ The 2026-12-03 focused replay added these failure cases before further SRP edits
   source-separation E2E must use a bounded condition wait for both fixed settings, every seeded supported rule, the
   certificate thumbprint, the unsupported rule, and the distinct configured/effective values before taking one row
   snapshot. Do not use a fixed sleep, and keep the separate absent-policy/create path unchanged.
+- **F32. OK on a rule sheet is treated as Cancel, so staged edits are lost.** OK runs the same path as
+  Apply. The sheet closes when the apply succeeded or when nothing changed. A refused or failed apply,
+  including invalid input, keeps the sheet open with its message and its staged edits. Test:
+  `SecpolSoftwareRestriction_OkStoresEditAndClosesSheet`.
+- **F33. Applying a new rule again at another level creates a second rule.** The sheet remembers the rule
+  it created. When a later Apply names another level, one change set removes the remembered rule and writes
+  the new one, so exactly one rule exists, at the new level. Test:
+  `SecpolSoftwareRestriction_CreateThenChangeLevelLeavesOneRule`.
+- **F34. A Registry.pol save that wrote some files and then failed is reported as nothing written.** The
+  save failure path set `wrote` to false for every exception. It now takes `wrote` from
+  `error is GpoStoreException { WrittenFiles.Count: > 0 }`, the test `AccountPolicyProvider` uses, reports
+  PartialFailure when files were written, and rereads the local store so the page shows what is on disk.
+  Existing E2E: none; no Software Restriction E2E forces a store failure between file writes.
+- **F35. A finished Registry.pol write is hidden by a cancel during its readback.** The readback after a
+  saved edit, and the reread after a failed save of F34, used the caller's token, so a cancel that arrived
+  after the write threw before the result was built. Both rereads use `CancellationToken.None`. Cancel is
+  still honored before the save starts. Existing E2E: none.
+- **F36. A save failure that wrote nothing has the partial-failure status.** `StatusFor` returned
+  PartialFailure on both sides of its `wrote` test. A failure that wrote nothing now returns
+  ValidationRefused, the status `PublicKeyPolicyProvider.Failed` gives the same case; access denied still
+  returns AccessDenied. The Model enum has no separate failed status, so this is the value the sibling
+  provider uses. Existing E2E: none.
+- **F37. A malformed Registry.pol rule key with a lower-case layout segment disappears from the page.** The
+  key classifier tested the segment with a case-sensitive pattern (`Paths`, `Hashes`, `UrlZones`) in its
+  fallback branch, so a key such as `...\Paths` written as `paths` matched neither branch and was skipped
+  with no unsupported row. Registry key names are case-insensitive. The fallback now compares with
+  `OrdinalIgnoreCase` and reports Unsupported and read-only, as F5 and F6 require. Existing E2E: none.

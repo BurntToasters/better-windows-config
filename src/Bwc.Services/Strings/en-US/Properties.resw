@@ -50,6 +50,10 @@
   <data name="ActionFailed" xml:space="preserve"><value>The service operation could not be completed.</value></data>
   <data name="InvalidStartupSelection" xml:space="preserve"><value>Select a valid service startup type.</value></data>
   <data name="ConfigurationApplyFailed" xml:space="preserve"><value>The startup type could not be changed.</value></data>
+  <data name="LogOnApplyFailed" xml:space="preserve"><value>The logon account could not be changed.</value></data>
+  <data name="RecoveryApplyFailed" xml:space="preserve"><value>The recovery settings could not be changed.</value></data>
+  <data name="PartialUpdateReloaded" xml:space="preserve"><value>Some of the changes were saved before the error, and the rest were not. The page now shows the values the service holds.</value></data>
+  <data name="PageActionFailed" xml:space="preserve"><value>The page action could not be completed.</value></data>
   <data name="LogOnAs" xml:space="preserve"><value>Log on as:</value></data>
   <data name="LogOnLocalSystem" xml:space="preserve"><value>&amp;Local System account</value></data>
   <data name="LogOnThisAccount" xml:space="preserve"><value>&amp;This account:</value></data>

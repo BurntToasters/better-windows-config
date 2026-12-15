@@ -268,9 +268,43 @@ read-only check must avoid.
   is the value the wizard drafts and compares. A non-null value is read unchanged. A property that is absent
   from the instance, or whose value has the wrong type, still reads as unknown or failed exactly as before.
   Detection: the create reread compares the drafted `Any` with the observed configured `Any`. Containment:
-  only the firewall family and only these five fields change; the program, package, protocol, icmp-type,
+  only the firewall family and only these five fields change; the package, protocol, icmp-type,
   interface, and security filter fields keep their null handling, and connection security rules, which share
-  the read helpers, keep theirs.
+  the read helpers, keep theirs. The program field (`AppPath`) follows F84.
+- **F84. A rule for any program fails its reread on a NULL `AppPath`.** The NetSecurity application filter
+  reports Any as a present `AppPath` property with a NULL value; 88 of 576 application filters on the
+  reference host do. The create reread of a Port or Custom rule with Program `Any` therefore compared
+  `program` with an unknown entry and reported `ReadbackMismatch` for a rule that exists. The firewall read
+  maps a present NULL `AppPath` to the configured `Any`, under the rule of F83; a missing property or a
+  non-string value keeps its current result. Detection: the create reread compares the drafted `Any` with
+  the observed `Any`. Containment: only the firewall `program` field changes. Existing E2E: none reads a NULL
+  `AppPath` from CIM. `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters` uses a fixture that
+  stores the text `Any`, so it does not cover the NULL case.
+- **F85. A NULL `Protocol` is read as Any.** The protocol-port filter reports Any as the text `Any`. Of the
+  first 400 rules on the reference host, read through their associated port filters, 17 filters reported
+  `Any` and none reported a NULL protocol. The protocol field therefore keeps its text read, and a NULL
+  protocol stays Unknown. The class metadata allows NULL for `Protocol`, but no observed state needs it.
+  Existing E2E: none; the port-wizard test drafts `TCP`, not `Any`.
+- **F86. Connection-security Mode uses the wrong native values.** `NetSecurity.IPsecMode` in the installed
+  `NetIPsecRule` CDXML is None 0, Tunnel 2 and Transport 3. The provider maps 0 to `none`, 2 to `tunnel`
+  and 3 to `transport`; a value outside the map keeps its Unsupported read with the native number. The
+  provider has no label-to-native direction for Mode, because connection-security mutations are refused,
+  so the map is read-only. Existing E2E: `SecpolFirewall_ConnectionSecurityRowsShowConfiguredDetailsAndUnknownEffectiveValues`
+  checks the `Mode: Tunnel` label from a fixture that stores `tunnel`; none reads a native Mode number.
+- **F87. A string-list field is compared in Windows order and case.** Windows may return the members of an
+  address, port or interface list in another order or case, so an ordinal sequence compare reported a
+  mismatch for the same set. The readback compares each string-list field as a set with case-insensitive
+  members. Scalar fields keep their exact comparison, `profiles` keeps the set rule of F80, and the
+  integer `interface-types` field is a scalar and stays exact. Containment: a missing or extra member still
+  mismatches. Existing E2E: none; the port-wizard and Program/Custom wizard tests read fixtures that keep the
+  drafted order.
+- **F88. A rule delete is confirmed by a failed rule read.** The delete check treated a snapshot without rule
+  entries as proof of removal. A failed rule enumeration (`firewall.rules.enumeration` Failed, which the rule
+  read and the session failure both produce) has no rule entries, so a failed re-read was reported as removed.
+  The delete check now accepts absence only when that enumeration entry is Read; otherwise it reports
+  `ReadbackMismatch` with `observed=unverified` and the apply is PartialFailure. Existing E2E:
+  `SecpolFirewall_EnableDisableAndDeleteTargetOneSelectedRule` covers a successful delete readback only; none
+  forces a failed re-read.
 
 ## Rule authoring acceptance cases written before implementation
 

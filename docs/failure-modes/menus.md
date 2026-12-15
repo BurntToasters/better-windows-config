@@ -381,3 +381,78 @@ Standard tab). The exact owner of the late dismissal inside XAML was not isolate
   tree, so it waits for the tree focus and only clicks (then waits two seconds) when the focus is somewhere else.
 - Detector: `Console_Shell_MenuKeyboard` (`altFOpensFile`) run five times in a row with the filter
   `Console_Shell|Console_Extended` and once inside the full suite.
+
+## 0.4.1: keyboard state and key routing (piece P18)
+
+Scope: the state of `ClassicMenuKeyboard` (the Alt flags, the mode, the open item) and how it routes Alt, Escape, Tab,
+F6 and the letters. The router is shared by the Registry Editor, the Hub, the Services shell and the Local Group Policy
+Editor, so the fix is in the shared code.
+
+### Alt state survives deactivation
+
+Failure mode: the Alt flag stays set when the window loses activation during an Alt chord (Alt+Tab, another app or a
+dialog). The Alt key-up goes to the window that gained the focus, so the router never clears the flag. A later plain
+letter then opens a menu, and the next letter runs a command: in Services, "as" ran Action > Start.
+
+Rule: a deactivation of the top-level window (WM_ACTIVATE with the low word of wParam equal to WA_INACTIVE) clears the
+Alt flag, the Alt chord flag and the flag that suppresses the next system character. The Alt branch checks the real key
+state (GetKeyState with VK_MENU) first and drops the flag when Alt is not down. An Alt key-up that had no key-down in
+this window does nothing.
+
+Detector: `Menus_AltStateClearedAfterDeactivation` (tests/Bwc.E2E/Menus). It holds Alt, moves the focus to another
+window of the test with Alt+Tab, releases Alt, activates the app again and types a plain letter: no menu opens.
+
+### A letter runs an item of the closed menu
+
+Failure mode: the stored index names the bar item that was last focused or opened by the keyboard. Right, Left or a
+pointer hover can open another top-level menu, so the stored index names the closed one, and a letter searched and ran
+an item of that menu.
+
+Rule: the open top-level item is read from the UI Automation expand state of the bar items before a letter is matched
+or a popup is closed. The stored index is only the focus index.
+
+Detector: `Menus_LetterAfterRightRunsItemOfNewMenu` (tests/Bwc.E2E/Menus). Alt+F opens File from the keyboard, Right
+opens Edit, and N expands Edit > New.
+
+### Escape in a submenu leaves the menu mode
+
+Failure mode: Escape in an open submenu switched the router to bar mode, although only the submenu closed and the
+parent popup was still open. The next letter then went to the bar, not to the popup.
+
+Rule: Escape while a submenu of the open popup is expanded is passed on, so XAML closes the submenu, and the router
+stays in popup mode. Escape in a top-level popup still returns to the bar, and Escape on the bar still deactivates.
+
+Detector: `Menus_EscapeInSubmenuKeepsParentPopup` (tests/Bwc.E2E/Menus). Alt+E, N, Escape: Edit stays open and N
+expands New again.
+
+### Tab or F6 from the bar leaves the menu mode on
+
+Failure mode: Tab and F6 from the menu bar moved the focus out of the bar, but the router stayed in bar mode, so a
+plain letter opened a menu.
+
+Rule: on Tab or F6 in bar mode the router goes idle and hides the mnemonic underlines. It does not restore the saved
+focus, and the key does its normal work. XAML handles Tab before a window message exists, so the router also goes idle
+when the focus has left the bar items and no popup is open.
+
+Detector: `Menus_TabOrF6FromBarGoesIdle` (tests/Bwc.E2E/Menus). Alt tap, then Tab, then Alt tap, then F6, each followed
+by a plain letter: no menu opens.
+
+### AltGr is taken as Alt
+
+Failure mode: AltGr arrives as Ctrl+Alt. The Alt key-down set the Alt flag, so the Alt key-up toggled the menu bar, and a
+letter that follows opened a menu.
+
+Rule: an Alt key-down while Ctrl is down does not set the Alt flag, and a key with Ctrl down is not an Alt chord.
+
+Detector: `Menus_AltGrDoesNotActivateMenuBar` (tests/Bwc.E2E/Menus). Ctrl+Alt tap, then a plain letter: no menu opens.
+
+### Deactivation by minimize and the suppressed system character
+
+Failure mode: the deactivation test compared the whole wParam with 0, so a deactivation by minimize (the high word is
+set) kept the Alt state. Separately, the flag that suppresses the next WM_SYSCHAR was also set for a WM_KEYDOWN, which
+has no WM_SYSCHAR after it, so the flag stayed set for the next system character.
+
+Rule: the low word of wParam is compared with WA_INACTIVE. The suppress flag is set only for WM_SYSKEYDOWN.
+
+Detector: none in the E2E suite. The harness sends keys only, and a minimize needs ShowWindow. Checked by code review
+of `ClassicMenuKeyboard.Handle`.

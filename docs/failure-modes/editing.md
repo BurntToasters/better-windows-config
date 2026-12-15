@@ -63,11 +63,25 @@ the codec.
 
 A raw registry string can contain an embedded NUL. The classic Data column stops at the first NUL.
 The text editor therefore cannot represent the bytes after that NUL. Editing such a value would
-silently discard the hidden tail, but the current command set only creates new values and renames
-existing ones, so no existing string is rewritten by this batch. New text is encoded as UTF-16LE
+silently discard the hidden tail, so Modify writes nothing when the text in the editor is unchanged
+(see the next section). New text is encoded as UTF-16LE
 with exactly one terminator, including for the empty string. Embedded NUL characters pasted into
 the editor are written as part of the UTF-16 data; the display layer still shows text only up to
 the first NUL.
+
+### Modify with no change on a string with an embedded NUL
+
+Failure mode: Modify opens a String or Expandable String whose data holds an embedded NUL. The editor shows the text
+up to the NUL. OK with no edit then wrote that shorter text back, so the bytes after the NUL were lost although the
+user changed nothing. Guard: `EditStringValueAsync` in `src/Bwc.Regedit/Controllers/ValueCommands.cs` compares the
+accepted text with the text the editor opened with, and returns without a write when they are equal. The same path
+serves REG_SZ and REG_EXPAND_SZ. The multi-string editor needs no change: its strings cannot hold a NUL, and an
+unchanged value encodes back to its original bytes.
+
+Check: `Editing_ModifyWithoutChangeKeepsEmbeddedNulBytes` in `tests/Bwc.E2E/Editing/ValueNulTests.cs`. It seeds
+`Keep` NUL `Hidden` as REG_SZ and `Path` NUL `Tail` as REG_EXPAND_SZ under the run sandbox, opens Modify on each,
+presses OK, and compares the raw bytes with the seeded bytes. The raw bytes are read with `RegGetValue`, because the
+managed string read stops at the NUL.
 
 ### Binary odd length and non-hex input
 
@@ -151,6 +165,14 @@ renamed key selects the new path, a deleted key selects its parent, and a new ke
 Values are reloaded from the reader and the new or edited row is selected by display name. If the
 path cannot resolve, Computer is selected and no stale node is shown.
 
+### New key rename on a moved selection
+
+Failure mode: New Key creates the key and starts the tree rename on a later dispatcher turn. If the user moves the
+selection before that turn, the rename box opens on the node that is now selected, which is not the new key.
+Guard: the deferred rename runs only when the selected tree node is the created key, compared by its display path.
+Otherwise no box opens and the new key keeps its default name. Check: none. No E2E check moves the selection inside
+that turn, so this row is not detected today.
+
 ### Dialog reentrancy
 
 `RegeditRootView` tracks whether one modal is active. A second command while a modal is open logs
@@ -158,6 +180,14 @@ and returns without creating another window. The base class also guards `ShowAsy
 instance cannot be shown twice. Because the owner is disabled, a menu or list click cannot start
 a second command through the normal path, but a keyboard command that was already queued is still
 ignored.
+
+### Progress window closed through the base Close
+
+Failure mode: `CloseQuietly` in `FindController` and `ImportExportCommands` took a `Window`, so the call bound to the
+base `Window.Close`, which skips the owner restore of `ModalDialogWindow`. The owner could stay disabled after a
+cancelled or failed search or export. Guard: the parameter is typed `ModalDialogWindow`, so the call binds to
+`ModalDialogWindow.Close`, which enables the owner and activates it first. Check: none at run time. The type is
+checked at build time, and no E2E check cancels a progress window and then reads the owner state.
 
 ### Dialog cleanup
 
@@ -204,3 +234,12 @@ Editing tests create a fresh `BWC_DATA_ROOT` scope and seed only
 `__COMPAT_LAYER=RunAsInvoker`, navigate through the live tree, and exercise the real dialog
 windows. Every test removes its run subtree and its data root scope in a finally block and disposes
 the process session, which closes or kills the application. No test targets HKLM or a user hive.
+
+### Rename geometry capture that cannot be judged
+
+Failure mode: the rename geometry check (`editing.newkey.geometry`, `editing.newvalue.geometry`) reads the pixels
+of the rename box through `WindowCapture`. A capture that is not judged throws `NotJudgedException`, which is
+inconclusive, so the whole edit and delete test ended and its later checks never ran. Guard: `RecordRenameGeometry`
+catches it. While the main window is visible the geometry check fails with the reason, as `DialogContrast.Check`
+does. When the window is not visible the check is noted and not failed. In every case the edit and delete steps
+still run. Check: `Editing_CreatesRenamesAndDeletesRegistryObjects` in `tests/Bwc.E2E/Editing/EditingTests.cs`.

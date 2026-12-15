@@ -77,6 +77,47 @@ public sealed class CommandLineMessageTests
 
     [TestMethod]
     [TestCategory("ImportExport")]
+    public void CommandLine_SwitchFollowedBySwitchReportsStringFortyThree()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        try
+        {
+            Seed(sandbox);
+
+            // The next switch is not a file name. Without the check, "/e /m" exports the whole registry to C:\m and
+            // exits 0, so the exit code and the text both fail.
+            foreach (string switchName in new[] { "/s", "/e", "/a" })
+            {
+                CommandResult result = Run(config, sandbox, switchName, "/m");
+                string expectedLine = "BwcRegedit: " + MissingFilenameText;
+                bool textFound = result.StandardError.Split('\n').Any(line => line.Trim() == expectedLine);
+                E2EResults.Record(
+                    "commandline.switchfilename." + switchName.TrimStart('/'),
+                    result.Exited && result.ExitCode == 2 && textFound,
+                    $"{switchName} /m: exited={result.Exited}, exit={result.ExitCode} (expected 2), " +
+                        $"string 43 on stderr={textFound}, stderr='{result.StandardError.Trim()}'.");
+            }
+
+            string probe = sandbox.ReadString(string.Empty, ProbeValue) ?? string.Empty;
+            E2EResults.Record(
+                "commandline.switchfilename.unchanged",
+                probe == ProbeValue,
+                $"sandbox value after the refused switches='{probe}', expected '{ProbeValue}'.");
+
+            FailIfNeeded(checkStart);
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("ImportExport")]
     public void CommandLine_BinaryHiveRefusedWithStringOneTwentyThree()
     {
         int checkStart = E2EResults.CheckCount;

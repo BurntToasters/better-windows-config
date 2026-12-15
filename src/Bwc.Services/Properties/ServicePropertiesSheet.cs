@@ -108,6 +108,11 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             _general.UpdateConfiguration(current with { StartMode = choice.Mode, DelayedStart = choice.DelayedStart });
             return true;
         }
+        catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
+        {
+            await ReloadAfterPartialUpdateAsync(exception);
+            return false;
+        }
         catch (ScmException exception)
         {
             await ShowPropertiesMessageAsync(ServicePropertiesData.ErrorText(exception), "ServicesPropertiesErrorText");
@@ -119,6 +124,21 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             await ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Reads the service again and shows its saved values on every page, because a partly applied write
+    /// saved some of the requested changes. The message then says which changes were not saved.
+    /// </summary>
+    internal async Task ReloadAfterPartialUpdateAsync(ScmException exception)
+    {
+        ServicePropertiesData data = await ServicePropertiesData.ReadAsync(_target);
+        _general.Reload(data);
+        _logOn.Reload(data);
+        _recovery.Reload(data);
+        await ShowPropertiesMessageAsync(
+            ServicePropertiesStrings.Get("PartialUpdateReloaded") + " " + ServicePropertiesData.ErrorText(exception),
+            "ServicesPropertiesErrorText");
     }
 
     protected override void OnCommand(int id, string automationId)
@@ -149,6 +169,15 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
                 base.OnCommand(id, automationId);
                 return;
         }
+    }
+
+    protected override void OnApplyCompleted()
+    {
+        // A reload during Apply can change enabled states while every page is held disabled, and the release
+        // restores the states from before. Set them again once the pages are released.
+        _general.ApplyStatus(_general.Status);
+        _logOn.RefreshEnablement();
+        base.OnApplyCompleted();
     }
 
     protected override void OnActivePageChanged(int pageIndex)

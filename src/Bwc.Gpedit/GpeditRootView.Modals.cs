@@ -15,10 +15,13 @@ public sealed partial class GpeditRootView
     /// <summary>Whether an entrypoint may reserve the modal owner.</summary>
     private bool ModalCommandsAllowed => !_closed && !_modalSlot.IsReserved && (!IsEditorHost || _model is not null);
 
-    /// <summary>Reserves the owner for one policy, filter, template, frame or Help dialog.</summary>
-    private bool TryReserveModal()
+    /// <summary>
+    /// Reserves the owner for one policy, filter, template, frame or Help dialog. Help passes <paramref name="requireModel"/>
+    /// false, so F1 gives the same Help before the first model load as after it.
+    /// </summary>
+    private bool TryReserveModal(bool requireModel = true)
     {
-        return _modalSlot.TryReserve(() => !_closed && (!IsEditorHost || _model is not null));
+        return _modalSlot.TryReserve(() => !_closed && (!requireModel || !IsEditorHost || _model is not null));
     }
 
     /// <summary>Releases one dialog's reservation and starts any reload queued behind it.</summary>

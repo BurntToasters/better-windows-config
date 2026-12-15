@@ -101,21 +101,32 @@ internal sealed class KeyCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(parent.DisplayOf(created));
-        BeginTreeRenameSoon();
+        string createdDisplay = parent.DisplayOf(created);
+        await _context.RefreshTreeAsync(createdDisplay);
+        BeginTreeRenameSoon(createdDisplay);
     }
 
     /// <summary>
     /// Starts the inline editor on the next dispatcher turn. A command invoked from a menu flyout can
-    /// otherwise lose the rename box to the focus restoration the closing flyout performs.
+    /// otherwise lose the rename box to the focus restoration the closing flyout performs. The box opens only
+    /// when the created key is still the selected node, so a selection moved in the meantime is left alone.
     /// </summary>
-    private void BeginTreeRenameSoon()
+    private void BeginTreeRenameSoon(string createdDisplayPath)
     {
-        if (!_context.Shell.DispatcherQueue.TryEnqueue(
-                DispatcherQueuePriority.Low,
-                _context.Shell.TreeContent.BeginRenameSelected))
+        void BeginIfCreatedKeySelected()
         {
-            _context.Shell.TreeContent.BeginRenameSelected();
+            if (string.Equals(
+                    _context.Shell.TreeContent.SelectedNode?.RegistryPath,
+                    createdDisplayPath,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                _context.Shell.TreeContent.BeginRenameSelected();
+            }
+        }
+
+        if (!_context.Shell.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, BeginIfCreatedKeySelected))
+        {
+            BeginIfCreatedKeySelected();
         }
     }
 

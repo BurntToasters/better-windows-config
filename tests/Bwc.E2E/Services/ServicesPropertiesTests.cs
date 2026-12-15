@@ -553,9 +553,13 @@ public sealed class ServicesPropertiesTests
             bool mismatchApply = driver.Invoke("ServicesPropertySheetApply");
             bool mismatchMessage = WaitForOwnedForegroundMessage(driver, "ServicesPropertiesErrorText", TimeSpan.FromSeconds(5));
             int writesAfterMismatch = sandbox.JournalOperations().Count(operation => operation == "ChangeServiceConfig");
-            bool applyRemainsDirty = driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == true;
             string mismatchDismissal = mismatchMessage ? string.Empty : DescribeOwnedPopupAttempt(driver, "ServicesPropertiesErrorText");
             bool mismatchDismissed = mismatchMessage && DismissNestedMessage(driver, "ServicesPropertiesErrorText", out mismatchDismissal);
+
+            // The apply still runs while its message is open, and Apply is off during an apply. It is on again after it.
+            bool applyRemainsDirty = WaitUntil(
+                () => driver.WaitForElement("ServicesPropertySheetApply")?.IsEnabled == true,
+                TimeSpan.FromSeconds(5));
 
             bool passwordReentered = TypePassword(driver, "ServicesLogOnPassword", password, out string passwordReentryEvidence);
             bool confirmationEntered = TypePassword(driver, "ServicesLogOnConfirmPassword", password, out string confirmationInputEvidence);
@@ -892,6 +896,184 @@ public sealed class ServicesPropertiesTests
             $"Short action array seed and sanitized fake journal: {evidence}.");
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
         Assert.AreEqual(0, failures.Count, $"Services Properties Recovery preservation failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesProperties_RecoveryChangedFirstSlotWritesThreeShownActions()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "properties-recovery-changed-short-array",
+            new ServicesFixture("Recovery Changed Fixture"));
+        WritePropertiesSeed(sandbox, recovery: new
+        {
+            actions = new[]
+            {
+                new { kind = "RestartService", delayMs = 45_321 },
+                new { kind = "RunCommand", delayMs = 90_654 },
+            },
+            resetPeriodMs = 1_234_567,
+            command = "preserved-recovery-command.exe",
+            rebootMessage = (string?)null,
+            runActionsOnNonCrashFailures = false,
+        });
+
+        using (ServicesRun run = ServicesRun.Open("properties-recovery-changed-short-array", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool opened = OpenProperties(run, driver, "Recovery Changed Fixture");
+            bool pageSelected = opened && SelectPropertyPage(driver, 2);
+            bool firstSlotChanged = pageSelected && Choose(driver, "ServicesRecoveryFirstAction", "Take No Action");
+            bool applied = firstSlotChanged && driver.Invoke("ServicesPropertySheetApply");
+            bool writeRecorded = WaitUntil(
+                () => sandbox.JournalOperations().Count(operation => operation == "ChangeServiceFailureActions") == 1,
+                TimeSpan.FromSeconds(5));
+
+            string journalLines = string.Join(",", File.ReadAllLines(sandbox.JournalPath).Where(line => !string.IsNullOrWhiteSpace(line)));
+            using JsonDocument journal = JsonDocument.Parse("[" + journalLines + "]");
+            JsonElement[] writes = journal.RootElement.EnumerateArray()
+                .Where(entry => entry.GetProperty("operation").GetString() == "ChangeServiceFailureActions")
+                .ToArray();
+            JsonElement? projection = writes.Length == 1 && writes[0].TryGetProperty("recoveryProjection", out JsonElement recovery)
+                ? recovery
+                : null;
+            var projectedActions = projection?.GetProperty("actions").EnumerateArray()
+                .Select(action => (Kind: action.GetProperty("kind").GetString(), Delay: action.GetProperty("delayMilliseconds").GetInt64()))
+                .ToArray() ?? [];
+            bool threeShownActionsWritten = projectedActions.SequenceEqual(
+            [
+                ("None", 0L),
+                ("RunCommand", 90_654L),
+                ("RunCommand", 90_654L),
+            ]);
+            bool otherValuesPreserved = projection?.GetProperty("resetPeriodMilliseconds").GetInt64() == 1_234_567L
+                && projection?.GetProperty("runActionsOnNonCrashFailures").GetBoolean() == false;
+            bool closed = applied && driver.Invoke("ServicesPropertySheetCancel") && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "services.properties.recovery-changed-slot-writes-three-actions",
+                pageSelected && firstSlotChanged && applied && writeRecorded && writes.Length == 1
+                    && threeShownActionsWritten && otherValuesPreserved && closed,
+                $"First slot changed={firstSlotChanged}; the write holds the three shown actions with the last action's delay={threeShownActionsWritten} (count={projectedActions.Length}); reset period and flag preserved={otherValuesPreserved}; writes={writes.Length}; sheet closed={closed}.");
+        }
+
+        string evidence = sandbox.PublishEvidence("properties-recovery-changed-short-array");
+        E2EResults.Record(
+            "services.properties.recovery-changed-slot-evidence",
+            Directory.Exists(evidence),
+            $"Short action array seed and sanitized fake journal: {evidence}.");
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services Properties Recovery changed-slot write failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesProperties_RecoveryPeriodOnlyWritesThreeNoActions()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "properties-recovery-period-no-actions",
+            new ServicesFixture("Recovery Period Fixture"));
+        WritePropertiesSeed(sandbox, recovery: new
+        {
+            actions = Array.Empty<object>(),
+            resetPeriodMs = 86_400_000,
+            command = (string?)null,
+            rebootMessage = (string?)null,
+            runActionsOnNonCrashFailures = false,
+        });
+
+        using (ServicesRun run = ServicesRun.Open("properties-recovery-period-no-actions", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool opened = OpenProperties(run, driver, "Recovery Period Fixture");
+            bool pageSelected = opened && SelectPropertyPage(driver, 2);
+            bool periodChanged = pageSelected && driver.SetText("ServicesRecoveryResetPeriod.Text", "120");
+            bool applied = periodChanged && driver.Invoke("ServicesPropertySheetApply");
+            bool writeRecorded = WaitUntil(
+                () => sandbox.JournalOperations().Count(operation => operation == "ChangeServiceFailureActions") == 1,
+                TimeSpan.FromSeconds(5));
+            bool noApplyError = driver.WaitForElement("ServicesPropertiesErrorText", TimeSpan.FromMilliseconds(500)) is null;
+
+            string journalLines = string.Join(",", File.ReadAllLines(sandbox.JournalPath).Where(line => !string.IsNullOrWhiteSpace(line)));
+            using JsonDocument journal = JsonDocument.Parse("[" + journalLines + "]");
+            JsonElement[] writes = journal.RootElement.EnumerateArray()
+                .Where(entry => entry.GetProperty("operation").GetString() == "ChangeServiceFailureActions")
+                .ToArray();
+            JsonElement? projection = writes.Length == 1 && writes[0].TryGetProperty("recoveryProjection", out JsonElement recovery)
+                ? recovery
+                : null;
+            var projectedActions = projection?.GetProperty("actions").EnumerateArray()
+                .Select(action => (Kind: action.GetProperty("kind").GetString(), Delay: action.GetProperty("delayMilliseconds").GetInt64()))
+                .ToArray() ?? [];
+            bool threeNoActionsWritten = projectedActions.SequenceEqual(
+            [
+                ("None", 0L),
+                ("None", 0L),
+                ("None", 0L),
+            ]);
+            bool periodWritten = projection?.GetProperty("resetPeriodMilliseconds").GetInt64() == 120L * 86_400_000L;
+            E2EResults.Record(
+                "services.properties.recovery-period-only-writes-three-actions",
+                pageSelected && periodChanged && applied && writeRecorded && noApplyError && writes.Length == 1
+                    && threeNoActionsWritten && periodWritten,
+                $"Period changed={periodChanged}; no apply error={noApplyError}; three Take No Action entries written={threeNoActionsWritten} (count={projectedActions.Length}); period written={periodWritten}; writes={writes.Length}.");
+            _ = driver.Invoke("ServicesPropertySheetCancel");
+        }
+
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services Properties Recovery period write failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesProperties_DependentsRootListsDirectDependentsOnly()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "properties-dependents-direct-root",
+            new ServicesFixture("Dependency Root"),
+            new ServicesFixture("Direct Dependency"),
+            new ServicesFixture("Deep Dependency"),
+            new ServicesFixture("Direct Dependent"),
+            new ServicesFixture("Dependent Leaf"));
+        WritePropertiesSeed(sandbox, dependencyFactory: (seed, index) => index switch
+        {
+            0 => [seed.ServiceNames[1]],
+            1 => [seed.ServiceNames[2]],
+            3 => [seed.ServiceNames[0]],
+            4 => [seed.ServiceNames[3]],
+            _ => [],
+        });
+
+        using (ServicesRun run = ServicesRun.Open("properties-dependents-direct-root", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool opened = OpenProperties(run, driver, "Dependency Root");
+            bool pageSelected = opened && SelectPropertyPage(driver, 3);
+            AutomationElement? dependents = driver.WaitForElement("ServicesDependenciesDependents");
+            bool directAtRoot = pageSelected && dependents is not null && WaitUntil(
+                () => FindTreeItem(dependents, "Direct Dependent") is not null,
+                TimeSpan.FromSeconds(5));
+            bool indirectHiddenAtRoot = directAtRoot && FindTreeItem(dependents, "Dependent Leaf") is null;
+            AutomationElement? directNode = FindTreeItem(dependents, "Direct Dependent");
+            bool indirectUnderParent = indirectHiddenAtRoot && ExpandTreeItem(directNode)
+                && WaitUntil(() => FindTreeItem(dependents, "Dependent Leaf") is not null, TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "services.properties.dependents-root-direct-only",
+                directAtRoot && indirectHiddenAtRoot && indirectUnderParent,
+                $"Direct dependent at root={directAtRoot}; indirect dependent absent at root={indirectHiddenAtRoot}; indirect dependent listed under its parent after expansion={indirectUnderParent}.");
+            _ = driver.Invoke("ServicesPropertySheetCancel");
+        }
+
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services Properties Dependents failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
     }
 
     [TestMethod]

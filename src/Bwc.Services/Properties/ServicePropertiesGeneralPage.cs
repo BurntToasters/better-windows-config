@@ -134,6 +134,20 @@ internal sealed class ServicePropertiesGeneralPage
         }
     }
 
+    /// <summary>Replaces the startup type and status with the values the service holds after a partly applied write.</summary>
+    internal void Reload(ServicePropertiesData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        _data = data;
+        if (data.Configuration is { } configuration)
+        {
+            UpdateConfiguration(configuration);
+        }
+
+        ApplyStatus(data.Status, data.StatusError);
+        _sheet.OnStartupTypeChanged();
+    }
+
     internal void ApplyStatus(ServiceStatusRecord? status, ScmException? error = null)
     {
         if (status is not null)

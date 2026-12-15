@@ -62,7 +62,7 @@ public static class RegeditCommandLine
 
             if (IsSwitch(argument, "/s"))
             {
-                if (operation == Operation.None && index + 1 >= arguments.Count)
+                if (operation == Operation.None && !HasFilenameAfter(arguments, index))
                 {
                     return MissingFilenameError(out exitCode);
                 }
@@ -80,7 +80,7 @@ public static class RegeditCommandLine
 
             if (IsSwitch(argument, "/e") || IsSwitch(argument, "/a"))
             {
-                if (operation == Operation.None && index + 1 >= arguments.Count)
+                if (operation == Operation.None && !HasFilenameAfter(arguments, index))
                 {
                     return MissingFilenameError(out exitCode);
                 }
@@ -335,6 +335,10 @@ public static class RegeditCommandLine
         ArgumentNullException.ThrowIfNull(arguments);
         return arguments.Any(argument => IsSwitch(argument ?? string.Empty, "/m"));
     }
+
+    /// <summary>True when the argument after the switch at <paramref name="index"/> is a file name, not a switch.</summary>
+    private static bool HasFilenameAfter(IReadOnlyList<string> arguments, int index) =>
+        index + 1 < arguments.Count && !LooksLikeSwitch(arguments[index + 1] ?? string.Empty);
 
     private static bool IsSwitch(string argument, string expected) =>
         string.Equals(argument, expected, StringComparison.OrdinalIgnoreCase);
