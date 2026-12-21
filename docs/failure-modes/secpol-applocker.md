@@ -71,6 +71,12 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
   validated with the same rules as the primary condition, and staged in the exception list. The primary
   condition fields keep their values, and Apply writes the primary condition and every staged exception.
   Test: `SecpolAppLocker_AddExceptionKeepsPrimaryConditionAndStoresException`.
+- **AL18. A rollback that is refused after the requested XML is live reports nothing written.** When the
+  reread before rollback no longer shows the requested XML, the rollback is refused and no overwrite is
+  attempted. The requested XML had already reached the local policy, so the refused result reports
+  `wrote: true`, the same rule AL15 applies to the other early returns. The refusal keeps its status and
+  error: Failed when the original XML is back, PartialFailure otherwise. Test:
+  `AppLockerPolicyStoreNativeTests`.
 
 ## E2E acceptance written before product code
 

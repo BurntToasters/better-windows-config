@@ -36,11 +36,12 @@ internal sealed class HexEditorAutomationPeer : FrameworkElementAutomationPeer, 
     {
     }
 
+    /// <summary>A row or column outside the grid gives null: no item was found, as the grid contract wants.</summary>
     public IRawElementProviderSimple GetItem(int row, int column)
     {
         if (row < 0 || row >= _editor.RowCount || column < 0 || column >= ColumnCount)
         {
-            return ProviderFromPeer(this);
+            return null!;
         }
 
         return ProviderFromPeer(new HexCellAutomationPeer(this, row, column, CellText(row, column)));

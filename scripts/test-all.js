@@ -24,6 +24,8 @@ const SCRIPT = "scripts/test-all.js";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE_DIR = path.join(ROOT, "artifacts", "gate");
 const ARTIFACT = path.join(GATE_DIR, "result.json");
+// A passing full run also writes this copy. A stable release presents it when its gate is a quick run.
+const E2E_PROOF_ARTIFACT = path.join(GATE_DIR, "e2e-proof.json");
 const LOG_DIR = path.join(GATE_DIR, "logs");
 const E2E_RESULT_DIR = path.join(ROOT, "artifacts", "e2e");
 const ARTIFACT_SCHEMA = 2;
@@ -61,7 +63,8 @@ function printHelp() {
   node ${SCRIPT} [--rid win-x64|win-arm64|all] [--quick [--release-gate]] [--self-test] [--help]
 
 Runs the quality gate steps in order and writes artifacts/gate/result.json
-(schema 2). Each step's full stdout and stderr goes to
+(schema 2). A full run (without --quick) that passes also writes artifacts/gate/e2e-proof.json,
+the GUI E2E proof a stable release needs. Each step's full stdout and stderr goes to
 artifacts/gate/logs/<NN>-<step-name>.log; logs from earlier runs are removed first.
 The default RID comes from process.arch, never PROCESSOR_ARCHITECTURE.
 
@@ -1024,9 +1027,18 @@ function summarizeRids(plan, results, quick) {
   });
 }
 
+/** Only a full run that passed is GUI E2E proof. A quick run skips GUI E2E, so it never writes the proof. */
+export function writesE2eProof(artifact) {
+  return !artifact.quick && artifact.pass === true;
+}
+
 function writeArtifact(artifact) {
   fs.mkdirSync(GATE_DIR, { recursive: true });
-  fs.writeFileSync(ARTIFACT, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+  const text = `${JSON.stringify(artifact, null, 2)}\n`;
+  fs.writeFileSync(ARTIFACT, text, "utf8");
+  if (writesE2eProof(artifact)) {
+    fs.writeFileSync(E2E_PROOF_ARTIFACT, text, "utf8");
+  }
 }
 
 // Exercises the environment rule and the skipped-count parser without starting a step.
@@ -1070,6 +1082,14 @@ function runSelfTest() {
     "the quick gate runs the regedit-strings and oracle self-tests",
     names.includes("regedit-strings-selftest") && names.includes("oracle-selftest"),
     "a step is missing from the plan",
+  );
+  check(
+    "only a passing full run writes the E2E proof; a quick run and a failed run never do",
+    writesE2eProof({ quick: false, pass: true }) &&
+      !writesE2eProof({ quick: true, pass: true }) &&
+      !writesE2eProof({ quick: true, releaseGate: true, pass: true }) &&
+      !writesE2eProof({ quick: false, pass: false }),
+    "the E2E proof decision is wrong",
   );
   check(
     "a dotnet test summary gives its skipped count",
@@ -1128,6 +1148,8 @@ async function main(argv = process.argv.slice(2)) {
   try {
     // Remove the previous outputs first, so a run that stops early cannot leave a passing artifact behind.
     fs.rmSync(ARTIFACT, { force: true });
+    // A full run replaces the proof, so a stale one cannot outlive it. A quick run leaves the proof alone.
+    if (!options.quick) fs.rmSync(E2E_PROOF_ARTIFACT, { force: true });
     fs.rmSync(LOG_DIR, { recursive: true, force: true });
     fs.mkdirSync(LOG_DIR, { recursive: true });
   } catch (error) {
@@ -1242,6 +1264,7 @@ async function main(argv = process.argv.slice(2)) {
     `test-all: ${pass ? "PASS" : "FAIL"} (${results.length}/${plan.steps.length} steps, ${durationMs} ms)`,
   );
   console.log("artifact: artifacts/gate/result.json");
+  if (writesE2eProof(artifact)) console.log("proof: artifacts/gate/e2e-proof.json");
   console.log("logs: artifacts/gate/logs/");
   return pass ? 0 : 1;
 }

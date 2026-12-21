@@ -35,10 +35,11 @@ internal static class HubTools
 
     /// <summary>
     /// The icon of a tool is decoded from its icon file (<see cref="ToolCatalog.Tool.IconFile"/>) beside the exe.
-    /// When that file is missing, the icon comes from the shell thumbnail of the exe. Returns null when the
+    /// When that file is missing, the icon comes from the shell thumbnail of the exe. The size is in DIP, and the
+    /// thumbnail is requested in physical pixels: the size times the window scale. Returns null when the
     /// executable is missing or no icon is available.
     /// </summary>
-    public static async Task<ImageSource?> LoadIconAsync(ToolCatalog.Tool tool, int size)
+    public static async Task<ImageSource?> LoadIconAsync(ToolCatalog.Tool tool, int size, double scale)
     {
         string path = ExePath(tool);
         if (!File.Exists(path))
@@ -64,9 +65,10 @@ internal static class HubTools
             }
 
             StorageFile file = await StorageFile.GetFileFromPathAsync(path);
+            uint pixels = (uint)Math.Ceiling(size * scale);
             using StorageItemThumbnail thumbnail = await file.GetThumbnailAsync(
                 ThumbnailMode.SingleItem,
-                (uint)size,
+                pixels,
                 ThumbnailOptions.ResizeThumbnail);
             var bitmap = new BitmapImage
             {

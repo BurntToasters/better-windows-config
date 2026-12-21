@@ -832,9 +832,9 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
                 }
             }, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
         {
-            return Result(changes, SecurityPolicyApplyStatus.Cancelled, false);
+            return CancelledSaveResult(changes, expectedLocal, error);
         }
         catch (SoftwareRestrictionStaleWriteException)
         {
@@ -1291,6 +1291,26 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
             .Add("ScopeFlags", new(operation, null, code))
             .Add("DefaultLevelFlags", new(operation, null, code))
             .Add("AuthenticodeEnabled", new(operation, null, code)));
+
+    /// <summary>
+    /// A cancel caught after the save began. The store does not report which files it wrote, so the local revision
+    /// decides: a changed Registry.pol means the write reached disk and gets the partial-write result of F34.
+    /// </summary>
+    private SecurityPolicyApplyResult CancelledSaveResult(
+        SecurityPolicyChangeSet changes,
+        string expectedLocal,
+        OperationCanceledException error)
+    {
+        SecurityPolicyFamilySnapshot afterCancel = ReadSnapshot(CancellationToken.None);
+        if (string.Equals(LocalRevision(afterCancel), expectedLocal, StringComparison.Ordinal))
+        {
+            return Result(changes, SecurityPolicyApplyStatus.Cancelled, false);
+        }
+
+        SecurityPolicyException wrapped = Translate(error, "SaveLocalRegistryPol", changes.Changes[0].EntryId);
+        return new SecurityPolicyApplyResult(Family, changes.Target, StatusFor(wrapped, true), true,
+            Error: wrapped, RefreshedSnapshots: ImmutableArray.Create(afterCancel));
+    }
 
     private static SecurityPolicyException PolicyError(string operation, string? entryId, string code, string message, Exception? inner = null) =>
         new(SecurityPolicyFamily.SoftwareRestriction, operation, entryId,

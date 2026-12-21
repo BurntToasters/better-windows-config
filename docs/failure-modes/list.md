@@ -157,8 +157,9 @@ the divider, and checks that the width grew to fit the longest seeded name.
   `RowCount` as the number of rows and `ColumnCount` as the number of columns.
 - The row and column counts go stale after a `SetRows` call. The counts are read from the live
   list on each call.
-- `GetColumnHeaders` returns an empty array. The header titles have a peer with the HeaderItem
-  control type, and the array holds them in column order.
+- `GetColumnHeaders` returns one item per column, in column order. Each item is the peer of that
+  column's header title, which reports the HeaderItem control type; a column with no title gives the
+  list's own provider.
 - A row exposes the wrong control type. Rows stay DataItem with SelectionItem, ScrollItem, and
   GridItem.
 - The automation ids used by tests change: `ListControl`, `ListHeader`, `ListBody`, `ListRow_N`,
@@ -380,8 +381,9 @@ Tests: `tests/Bwc.Registry.Tests/RegistryValueNulNameTests.cs` (reader, writer, 
 
 Failure mode: a face change in View > Font changed the size of the rows already on screen but not
 their family, so the cells kept the old face until the list was rebuilt. `DetailsRowElement` compared
-only the size. The cells now compare the face name too and set the family with the size. Test: none.
-No E2E check reads the family of a cell; `FontPersistenceTests` checks the saved choice after a restart.
+only the size. The cells now compare the face name too and set the family with the size. Test: not
+testable here. The face is chosen in the font dialog, and UI Automation does not expose the family of a
+text cell, so no E2E check reads it; `FontPersistenceTests` checks the saved choice after a restart.
 
 ### GetItem for a row with no container
 

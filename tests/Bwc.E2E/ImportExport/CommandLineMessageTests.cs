@@ -118,6 +118,59 @@ public sealed class CommandLineMessageTests
 
     [TestMethod]
     [TestCategory("ImportExport")]
+    public void CommandLine_SilentImportAcceptsDashedRegFileName()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string tempDir = Path.Combine(config.ArtifactsDir, "command-line", config.RunId, "dashed-file");
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            Seed(sandbox);
+
+            // The file is named with a leading dash and is passed as typed, relative to the working folder that holds it.
+            const string fileName = "-x.reg";
+            const string valueName = "Dashed";
+            string file = Path.Combine(tempDir, fileName);
+            string text = "Windows Registry Editor Version 5.00\r\n\r\n"
+                + "[HKEY_CURRENT_USER\\" + sandbox.RunRootPath + "]\r\n"
+                + "\"" + valueName + "\"=\"imported\"\r\n";
+            byte[] body = Encoding.Unicode.GetBytes(text);
+            File.WriteAllBytes(file, Encoding.Unicode.GetPreamble().Concat(body).ToArray());
+            E2EGuards.RequireImportFileInsideSandbox(file, sandbox, "commandline.dashed.target");
+
+            CommandResult result = RunIn(config, sandbox, tempDir, "/s", fileName);
+            E2EResults.Record(
+                "commandline.dashed.exit",
+                result.Exited && result.ExitCode == 0,
+                $"exited={result.Exited}, exit={result.ExitCode} (expected 0), stderr='{result.StandardError.Trim()}'.");
+
+            string imported = sandbox.ReadString(string.Empty, valueName) ?? string.Empty;
+            E2EResults.Record(
+                "commandline.dashed.value",
+                imported == "imported",
+                $"sandbox value '{valueName}'='{imported}', expected 'imported'.");
+
+            bool quiet = !result.StandardError.Contains(MissingFilenameText, StringComparison.Ordinal)
+                && !result.StandardError.Contains("Usage:", StringComparison.Ordinal);
+            E2EResults.Record(
+                "commandline.dashed.quiet",
+                quiet,
+                $"no string 43 and no usage line on stderr={quiet}, stderr='{result.StandardError.Trim()}'.");
+
+            FailIfNeeded(checkStart);
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("ImportExport")]
     public void CommandLine_BinaryHiveRefusedWithStringOneTwentyThree()
     {
         int checkStart = E2EResults.CheckCount;
@@ -166,12 +219,15 @@ public sealed class CommandLineMessageTests
         sandbox.SetString(string.Empty, ProbeValue, ProbeValue);
     }
 
-    private static CommandResult Run(E2EConfig config, SandboxRegistry sandbox, params string[] arguments)
+    private static CommandResult Run(E2EConfig config, SandboxRegistry sandbox, params string[] arguments) =>
+        RunIn(config, sandbox, config.PublishDir, arguments);
+
+    private static CommandResult RunIn(E2EConfig config, SandboxRegistry sandbox, string workingDirectory, params string[] arguments)
     {
         var startInfo = new ProcessStartInfo(config.RegeditExePath)
         {
             UseShellExecute = false,
-            WorkingDirectory = config.PublishDir,
+            WorkingDirectory = workingDirectory,
             CreateNoWindow = true,
             RedirectStandardError = true,
             RedirectStandardOutput = true,

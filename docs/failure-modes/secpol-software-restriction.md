@@ -152,3 +152,12 @@ The 2026-12-03 focused replay added these failure cases before further SRP edits
   fallback branch, so a key such as `...\Paths` written as `paths` matched neither branch and was skipped
   with no unsupported row. Registry key names are case-insensitive. The fallback now compares with
   `OrdinalIgnoreCase` and reports Unsupported and read-only, as F5 and F6 require. Existing E2E: none.
+- **F38. A save cancelled after a Registry.pol file was written is reported as nothing written.** The cancel
+  catch in `ApplyCore` returned Cancelled with `wrote: false` for every `OperationCanceledException`.
+  `GpoStore.Save` throws that only before its first write, but a cancellation raised after a write, for
+  example from the refresh step, reaches this catch with the file already on disk and no written-file list.
+  The catch now rereads the local Registry.pol with `CancellationToken.None` and compares its revision hash
+  with the hash before the save. A changed hash reports `wrote: true` with the F34 result shape:
+  PartialFailure, the wrapped error, and the reread snapshot. An unchanged hash keeps Cancelled with
+  `wrote: false`. Test: none in a non-GUI project; the E2E case belongs in `SecpolSoftwareRestrictionTests`
+  and is pending for the manager. Existing E2E: none.

@@ -65,7 +65,7 @@ The preflight checks this, and a dirty tree is refused.
 
 ### 3. Build, gate, sign, and upload the draft
 
-Run the GUI E2E suite locally on interactive desktop machines before releasing (`node scripts/test-all.js --rid all` on ARM64, or `--rid win-x64` on x64). Then on the Windows release VM, run:
+Run the GUI E2E suite locally on interactive desktop machines before releasing (`node scripts/test-all.js --rid all` on ARM64, or `--rid win-x64` on x64). A full run that passes writes `artifacts/gate/e2e-proof.json`, the GUI E2E proof for that commit. A stable release needs it, because the release VM's quick gate skips GUI E2E. Copy that file to the release machine at the same path (`artifacts/gate/e2e-proof.json`), from a checkout of the release commit. A beta release does not need it. Then on the Windows release VM, run:
 
 ```powershell
 npm run release:win
@@ -86,7 +86,7 @@ This runs, in order:
    - Builds and test projects, run once: `build-arm64`, `build-x64`, `test-core`, `test-gpo`, `test-policy`,
      `test-registry-e2e`, `test-registry-shipping`, `test-update`, `test-update-e2e`, `test-scm`, and `test-scm-e2e`.
    - `test-policy-release-gate`, last. It runs the tests tagged `ReleaseGate` in `tests/Bwc.Policy.Tests` and fails while a capture case still awaits a recapture. `qualityGateProof` refuses `gate-release-step-not-run` when it is missing or did not pass.
-4. A release session that records the gate with `mode: "quick"`, both rids, and `e2e: "skipped"` (or `mode: "full"` and `e2e: "passed"` if a full gate result is present).
+4. A release session that records the gate. A beta quick gate records `mode: "quick"`, both rids, and `e2e: "skipped"`. A stable quick gate also needs `artifacts/gate/e2e-proof.json` for HEAD. The session is refused with `gate-e2e-not-run` when the proof is missing, from another commit, from a quick run, or lacks a passing `e2e-ship` and `e2e-flavor` for `win-x64` or `win-arm64`. The session it writes records `mode: "quick"`, `e2e: "passed"`, `e2eRids` (for example `["win-x64"]`), and `e2eSource: "artifacts/gate/e2e-proof.json"`. A full gate records `mode: "full"` and `e2e: "passed"` and needs no proof file. Failure reasons are Q17 to Q22 in [failure-modes/release.md](failure-modes/release.md).
 5. A clean `artifacts/release/<version>/` folder, then `npm run release:win:continue`.
 
 The continuation starts with the same gate (policy, preflight, session verify). It then builds both
@@ -657,7 +657,7 @@ A dry run that finds a refusal still prints the plan and exits 1.
 | `draft-published` | `--discard-draft` found a published release for the tag. A published release is never deleted, and no local file is removed. Exit 1. |
 | `discard-draft-combined` | `--discard-draft` was given with `--replace-assets` or another upload-only flag (`--commit`, `--trusted-key`, `--allow-detached`, `--skip-preflight`, `--skip-session`, `--allow-test-key`, `--max-age-hours`). Nothing is contacted or removed. Exit 1. |
 | `local-remove-failed` | `--discard-draft` deleted the draft, but a local file (the upload inventory or draft-result.json) could not be removed. The message names the file. Exit 1. |
-| `gate-missing`, `gate-failed`, `gate-commit-mismatch`, `gate-dirty-tree`, `gate-quick`, `gate-rid-missing`, `gate-e2e-not-run`, `gate-release-step-not-run` | `release-session.js create` found no passing quality gate for HEAD: none, a failed step, another commit, a dirty tree, missing `quick` boolean, a full run missing a rid or E2E step, or a missing/failed `test-policy-release-gate` step. The gate is required by default. Exit 1, no session written. |
+| `gate-missing`, `gate-failed`, `gate-commit-mismatch`, `gate-dirty-tree`, `gate-quick`, `gate-rid-missing`, `gate-e2e-not-run`, `gate-release-step-not-run` | `release-session.js create` found no passing quality gate for HEAD: none, a failed step, another commit, a dirty tree, missing `quick` boolean, a full run missing a rid or E2E step, a stable quick gate whose `artifacts/gate/e2e-proof.json` is missing, from another commit, dirty, from a quick run, or without a passing E2E pair, or a missing/failed `test-policy-release-gate` step. The gate is required by default. Exit 1, no session written. |
 | `missing-quality-gate` | `release-session.js verify` (and the draft, verify, and publish checks) found a session with no recorded gate. Exit 1. |
 | `asset-incomplete` | A draft asset is not in the `uploaded` state. Pass `--replace-assets` to delete and re-upload it. Exit 1. |
 | `asset-url-malformed` | A manifest installer URL has a malformed percent escape. Exit 1. |

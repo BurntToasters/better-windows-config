@@ -100,6 +100,14 @@ public static class RegFileWriter
                 nameof(key));
         }
 
+        if (HasUnpairedSurrogate(path))
+        {
+            // A lone surrogate has no escape in a key path, and U+FFFD would name a different key.
+            throw new ArgumentException(
+                "The key path contains an unpaired UTF-16 surrogate, which a .reg file cannot hold.",
+                nameof(key));
+        }
+
         builder.Append(path);
         builder.Append(']');
         builder.Append(RegFileEncoding.Crlf);
@@ -160,6 +168,14 @@ public static class RegFileWriter
         {
             throw new ArgumentException(
                 "A value name contains a NUL, line feed, or carriage return, which a .reg file cannot hold.",
+                nameof(name));
+        }
+
+        if (HasUnpairedSurrogate(name))
+        {
+            // A lone surrogate has no escape in a value name, and U+FFFD would name a different value.
+            throw new ArgumentException(
+                "A value name contains an unpaired UTF-16 surrogate, which a .reg file cannot hold.",
                 nameof(name));
         }
 
@@ -254,7 +270,7 @@ public static class RegFileWriter
 
     private static readonly char[] LineBreakCharacters = { '\r', '\n' };
 
-    private static bool HasUnpairedSurrogate(string text)
+    internal static bool HasUnpairedSurrogate(string text)
     {
         for (int index = 0; index < text.Length; index += 1)
         {

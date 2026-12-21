@@ -170,8 +170,9 @@ path cannot resolve, Computer is selected and no stale node is shown.
 Failure mode: New Key creates the key and starts the tree rename on a later dispatcher turn. If the user moves the
 selection before that turn, the rename box opens on the node that is now selected, which is not the new key.
 Guard: the deferred rename runs only when the selected tree node is the created key, compared by its display path.
-Otherwise no box opens and the new key keeps its default name. Check: none. No E2E check moves the selection inside
-that turn, so this row is not detected today.
+Otherwise no box opens and the new key keeps its default name. Check: `editing.newkey.onitem` in
+`EditingTests` (the box centre lies on the new key's tree item, which is selected). No E2E check moves the selection
+inside that turn, so the refusal on another node is not detected today.
 
 ### Dialog reentrancy
 

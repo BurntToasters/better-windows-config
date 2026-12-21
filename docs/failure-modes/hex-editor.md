@@ -262,8 +262,10 @@ range. Test: `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys` (check `hexfix.d
 
 Failure mode: Cut deleted the selection even when the copy to the clipboard failed, for example when
 another process held the clipboard, so the bytes were lost and nothing was copied. Cut now deletes
-only after the copy succeeds, and the selection stays when the copy fails. Test: none. No E2E check
-can hold the clipboard from another process, so the failed copy is not forced.
+only after the copy succeeds, and the selection stays when the copy fails. Test: `hexcut.blocked` and
+`hexcut.free` in `HexCutTests`. The test process holds the clipboard open with `OpenClipboard`, so the
+editor's copy fails and the help text reports `Clipboard=unavailable`; the bytes must then equal the
+original on OK. A second dialog with the clipboard free proves that Cut still removes and copies.
 
 ### Insert-mode paste of a block
 
@@ -295,9 +297,10 @@ down. Test: `hexfix.insertkey` in `HexEditingFixes_TypeBackspaceAndPasteUseRealK
 
 ### Hex grid GetItem for a missing cell
 
-Failure mode: `HexAutomationPeers` returns the peer itself from `GetItem` for a row or column that
-does not exist, where the grid contract wants null. The details list was fixed in 0.4.1
-(`list.md`, section 12); the hex peer is not changed in this piece. Test: none.
+Failure mode: `HexEditorAutomationPeer.GetItem` returned the grid peer itself for a row or column that
+does not exist, where the grid contract wants null, so a client read the grid as a cell. It returns
+null now, as `DetailsListAutomationPeer.GetItem` does (`list.md`, section 12). A row in range still
+returns a cell, realized or not. Test: none; no E2E check calls `GetItem` with an out of range index.
 
 ## Double-click on a selected value row
 

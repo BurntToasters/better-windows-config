@@ -9,7 +9,9 @@ import path from "node:path";
 import { EXIT, describeError, exitCodeForErrors, parseArguments, printRefusals, repoRootFrom, writeJson } from "./lib/cli.js";
 import {
   currentCommit,
+  e2eProof,
   qualityGateProof,
+  readE2eProof,
   readQualityGateResult,
   runPreflight,
   sessionPath,
@@ -41,6 +43,7 @@ Options:
   --require-gate          Accepted for compatibility. create always requires a passing gate for HEAD
                           (artifacts/gate/result.json, clean tree) and records its E2E state.
                           verify refuses a session with no recorded gate (missing-quality-gate).
+                          A stable quick gate also needs artifacts/gate/e2e-proof.json for HEAD (gate-e2e-not-run).
   --json                  Print one JSON line.
   --help                  Show this help.
 
@@ -152,11 +155,24 @@ async function create(options) {
   }
 
   // A session is never written without a passing gate for HEAD. --require-gate is accepted, not needed.
-  const gate = qualityGateProof(readQualityGateResult(options.root), currentCommit(options.root));
+  const head = currentCommit(options.root);
+  const gate = qualityGateProof(readQualityGateResult(options.root), head);
   if (!gate.ok) {
     console.error(`${SCRIPT}: REFUSED [${gate.reason}]: ${gate.detail}`);
     console.error("release-session: no session was written.");
     return EXIT.REFUSED;
+  }
+
+  // A stable quick gate skipped GUI E2E on the release VM, so it also needs the E2E proof for HEAD.
+  let qualityGate = gate.record;
+  if (result.release.channel === "stable" && gate.record.mode === "quick") {
+    const proof = e2eProof(readE2eProof(options.root), head);
+    if (!proof.ok) {
+      console.error(`${SCRIPT}: REFUSED [${proof.reason}]: ${proof.detail}`);
+      console.error("release-session: no session was written.");
+      return EXIT.REFUSED;
+    }
+    qualityGate = { ...gate.record, e2e: "passed", e2eRids: proof.record.rids, e2eSource: proof.record.source };
   }
 
   const session = {
@@ -170,7 +186,7 @@ async function create(options) {
     packageVersion: result.release.packageVersion,
     changelogHeading: result.changelog?.heading ?? null,
     trustedKey: sessionKeySummary(result.trusted.key),
-    qualityGate: gate.record,
+    qualityGate,
     startedUtc: new Date().toISOString(),
     maxAgeHours: options.maxAgeHours,
   };

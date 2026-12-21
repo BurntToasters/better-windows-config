@@ -39,11 +39,23 @@ public sealed class AppLockerPolicyStoreNativeTests
         /// <summary>Per read number after the latest SetLocal call (1 based): the read fails.</summary>
         public Dictionary<int, Exception> FailReadAfterSet { get; } = [];
 
+        /// <summary>Per read number after the latest SetLocal call (1 based): another writer replaces the live XML first.</summary>
+        public Dictionary<int, string> ExternalEditOnRead { get; } = [];
+
         public string ReadLocal(CancellationToken cancellationToken)
         {
-            if (_sets > 0 && FailReadAfterSet.TryGetValue(++_readsSinceSet, out var failure))
+            if (_sets > 0)
             {
-                throw failure;
+                int read = ++_readsSinceSet;
+                if (ExternalEditOnRead.TryGetValue(read, out var external))
+                {
+                    Live = external;
+                }
+
+                if (FailReadAfterSet.TryGetValue(read, out var failure))
+                {
+                    throw failure;
+                }
             }
 
             return Live;
@@ -104,6 +116,23 @@ public sealed class AppLockerPolicyStoreNativeTests
 
         Assert.AreEqual(AppLockerPolicyApplyStatus.PartialFailure, result.Status);
         Assert.IsTrue(result.Wrote, "the rollback did not run, so the requested XML is still the live policy");
+    }
+
+    [TestMethod]
+    public void SetterErrorAndRollbackRefusedAfterExternalEdit_WithTheNewXmlLive_ReportsWrote()
+    {
+        using var fx = new SandboxGpoFixture();
+        const string externalXml = "<AppLockerPolicy Version=\"1\"><RuleCollection Type=\"Dll\" EnforcementMode=\"Enabled\" /></AppLockerPolicy>";
+        var native = new FakeNative(LiveXml);
+        native.FailAfterApply[1] = SetterError("SetLocal");
+        native.ExternalEditOnRead[2] = externalXml;
+        var store = new AppLockerPolicyStore(SystemPolicy(fx), null, native);
+
+        var result = store.Apply(Change(store));
+
+        Assert.AreEqual(externalXml, native.Live, "the other writer replaced the requested XML before the rollback was refused");
+        Assert.AreEqual(AppLockerPolicyApplyStatus.PartialFailure, result.Status);
+        Assert.IsTrue(result.Wrote, "the requested XML was live before the refused rollback, so the write reached the local policy");
     }
 
     [TestMethod]

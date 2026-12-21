@@ -23,7 +23,8 @@ file leaves the default window icon and does not stop startup.
 
 `ToolCatalog.Tools` (in `Bwc.Core`) is the registry: id, display name, executable name, and
 description. The Hub keeps no second list. The tool icon is not stored in the registry. It is read
-at run time from the tool executable's own icon through the shell thumbnail API at 32 DIP. When the
+at run time from the tool's icon file beside the exe. When that file is missing, the shell thumbnail API of
+the exe supplies the icon at the row icon size, 16 DIP scaled to the window. When the
 executable is missing or the shell returns nothing, the row shows no icon and the name and
 description still show.
 
@@ -39,6 +40,7 @@ decoded in logical pixels and the bitmap follows the window's scale.
 | ID | Failure | What the user sees | Detection (check id) |
 |----|---------|--------------------|----------------------|
 | IC1 | The icon is decoded at 16 physical pixels, so it is scaled up above 100 percent | Soft tool icons at 125, 150 and 200 percent | Code review: `HubTools.LoadIconAsync` sets `DecodePixelType.Logical` on each `BitmapImage` it creates |
+| IC2 | The shell thumbnail fallback asks for 16 physical pixels, so the fallback icon is scaled up above 100 percent | Soft fallback icons for tools with no icon file, at 125, 150 and 200 percent | Code review: `HubTools.LoadIconAsync` requests the thumbnail at the row size times the window scale, in physical pixels |
 
 ## Menu bar and keyboard
 

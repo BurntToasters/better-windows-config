@@ -64,6 +64,7 @@ import * as releasePublish from "./release-publish.js";
 import { publishedReleaseMismatch } from "./release-publish.js";
 import { probeWritableFolder } from "./release-preflight.js";
 import { runClient, verdictOf } from "./updater-client-live.js";
+import { parsePackageVersion } from "./sync-version-helpers.js";
 
 const SCRIPT = "scripts/release-selftest.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
@@ -1469,20 +1470,20 @@ function git(temp, args) {
 }
 
 /** Writes the minimal repository the release tooling reads. TrustedKeys.cs embeds the given keys. */
-function writeRepository(temp, { placeholder = false, embedded = [] } = {}) {
-  writeText(path.join(temp, "package.json"), `${JSON.stringify({ name: "release-selftest", version: VERSION }, null, 2)}\n`);
+function writeRepository(temp, { placeholder = false, embedded = [], version = VERSION } = {}) {
+  writeText(path.join(temp, "package.json"), `${JSON.stringify({ name: "release-selftest", version }, null, 2)}\n`);
   writeText(
     path.join(temp, "Directory.Build.props"),
-    `<Project>\n  <PropertyGroup>\n    <Version>${VERSION}</Version>\n    <FileVersion>0.1.0.1</FileVersion>\n  </PropertyGroup>\n</Project>\n`,
+    `<Project>\n  <PropertyGroup>\n    <Version>${version}</Version>\n    <FileVersion>${parsePackageVersion(version).fileVersion}</FileVersion>\n  </PropertyGroup>\n</Project>\n`,
   );
   writeText(
     path.join(temp, "CHANGELOG.md"),
     [
       "# ⬇️ Downloads",
       "",
-      `[x64](https://github.com/example/bwc/releases/download/v${VERSION}/BetterWindowsConfig-${VERSION}-win-x64-setup.exe)`,
+      `[x64](https://github.com/example/bwc/releases/download/v${version}/BetterWindowsConfig-${version}-win-x64-setup.exe)`,
       "",
-      `## Changes in \`v${VERSION}:\``,
+      `## Changes in \`v${version}:\``,
       "",
       "- **Testing:** Release tooling self-test.",
       "",
@@ -1508,6 +1509,7 @@ function writeRepository(temp, { placeholder = false, embedded = [] } = {}) {
 }
 
 const GATE_PATH = path.join("artifacts", "gate", "result.json");
+const E2E_PROOF_PATH = path.join("artifacts", "gate", "e2e-proof.json");
 
 /** The result of one e2e step of a full gate, shaped like a test-all.js step entry. */
 function e2eGateStep(name, rid, flavor, overrides = {}) {
@@ -1538,10 +1540,13 @@ function fullGateRids(rids = ["win-arm64", "win-x64"]) {
   };
 }
 
-/** Writes artifacts/gate/result.json. Fields not given describe a passing full gate for both rids on HEAD. */
-function writeGate(repo, fields = {}) {
+/**
+ * Writes artifacts/gate/result.json, or the given file. Fields not given describe a passing full gate for both rids
+ * on HEAD.
+ */
+function writeGate(repo, fields = {}, file = GATE_PATH) {
   const head = git(repo, ["rev-parse", "HEAD"]);
-  writeJson(path.join(repo, GATE_PATH), {
+  writeJson(path.join(repo, file), {
     schema: 1,
     rid: "all",
     quick: false,
@@ -1964,6 +1969,84 @@ function runReadinessCliCases(temp, fixture, cases) {
   expectRefusal("preflight --require-trusted-key reports the missing GPG key in the same run", result, ["key-id-missing"], cases);
   const plain = run("scripts/release-preflight.js", ["--root", repo, "--version", VERSION, "--channel", "beta", "--trusted-key", path.join(fixture.keys, "a.pub")]);
   expectPass("preflight without --require-trusted-key keeps the existing checks only", plain, cases, "no readiness checks");
+}
+
+const STABLE_VERSION = "0.1.0";
+
+/**
+ * Stable session cases for a quick gate. The release needs artifacts/gate/e2e-proof.json for HEAD (Q17 to Q22 in
+ * docs/failure-modes/release.md). A full gate needs no proof file.
+ */
+async function runStableE2eProofCases(temp, fixture, cases) {
+  const repo = path.join(temp, "stable-repo");
+  fs.mkdirSync(repo, { recursive: true });
+  git(repo, ["init", "-q", "-b", "main"]);
+  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText], version: STABLE_VERSION });
+  commitAll(repo, "stable fixture");
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const session = path.join(repo, "artifacts", "release", "session.json");
+  const common = ["--root", repo, "--version", STABLE_VERSION, "--channel", "stable", "--trusted-key", path.join(fixture.keys, "a.pub")];
+  const create = (extra = []) => run("scripts/release-session.js", ["create", ...common, ...extra]);
+  const skippedRids = fullGateRids().rids.map((entry) => ({ ...entry, status: "skipped" }));
+  writeGate(repo, {
+    quick: true,
+    releaseGate: true,
+    rid: "all",
+    rids: skippedRids,
+    steps: [{ name: "validate", rid: null, pass: true, exitCode: 0, e2eResult: null }, releaseGateStep()],
+  });
+
+  expectRefusal("stable quick gate without an E2E proof is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  expectCheck("a refused stable session writes no session file", !fs.existsSync(session), "", cases);
+  writeGate(repo, { git: { commit: "f".repeat(40), dirty: false } }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof for another commit is refused (gate-commit-mismatch)", create(), ["gate-commit-mismatch"], cases);
+  writeGate(repo, { git: { commit: head, dirty: true } }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof recorded on a dirty tree is refused (gate-dirty-tree)", create(), ["gate-dirty-tree"], cases);
+  writeGate(repo, { quick: true, rids: skippedRids }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof that is itself a quick run is refused, even with passing steps (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const failedE2e = fullGateRids(["win-x64"]);
+  failedE2e.steps.find((step) => step.name === "e2e-ship").pass = false;
+  writeGate(repo, failedE2e, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a failed e2e-ship step is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const missingE2e = fullGateRids(["win-x64"]);
+  missingE2e.steps = missingE2e.steps.filter((step) => step.name !== "e2e-flavor");
+  writeGate(repo, missingE2e, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a missing e2e-flavor step is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const failedOther = fullGateRids(["win-x64"]);
+  failedOther.steps.find((step) => step.name === "validate").pass = false;
+  writeGate(repo, failedOther, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a failed non-E2E step is refused (gate-failed)", create(), ["gate-failed"], cases);
+  expectCheck("no refused stable session writes a session file", !fs.existsSync(session), "", cases);
+
+  writeGate(repo, fullGateRids(["win-x64"]), E2E_PROOF_PATH);
+  expectPass("a stable quick gate with a valid x64-only E2E proof creates a session", create(), cases, "e2e proof recorded");
+  const recorded = JSON.parse(fs.readFileSync(session, "utf8")).qualityGate;
+  expectCheck(
+    "the recorded stable quick gate has mode quick, e2e passed, e2eRids win-x64 and the proof source",
+    recorded?.mode === "quick" &&
+      recorded?.e2e === "passed" &&
+      JSON.stringify(recorded?.e2eRids) === '["win-x64"]' &&
+      recorded?.e2eSource === "artifacts/gate/e2e-proof.json",
+    JSON.stringify(recorded),
+    cases,
+  );
+  expectPass(
+    "session verify accepts the stable quick gate with its E2E proof",
+    run("scripts/release-session.js", ["verify", ...common]),
+    cases,
+    "gate present",
+  );
+
+  fs.rmSync(path.join(repo, E2E_PROOF_PATH), { force: true });
+  writeGate(repo);
+  expectPass("a stable full gate needs no E2E proof file", create(["--force"]), cases, "full gate recorded");
+  const recordedFull = JSON.parse(fs.readFileSync(session, "utf8")).qualityGate;
+  expectCheck(
+    "the recorded stable full gate is mode full with e2e passed and no e2eSource",
+    recordedFull?.mode === "full" && recordedFull?.e2e === "passed" && recordedFull?.e2eSource === undefined,
+    JSON.stringify(recordedFull),
+    cases,
+  );
 }
 
 /** Session and gate cases. Every session refusal is listed in docs/failure-modes/release.md. */
@@ -3042,6 +3125,7 @@ async function main() {
     await runHardeningCases(temp, fixture, cases);
     await runPolicyCases(temp, fixture, cases);
     await runSessionGateCases(temp, fixture, cases);
+    await runStableE2eProofCases(temp, fixture, cases);
     runDetachedBranchCases(temp, cases);
     runGateProofAndUrlCases(cases);
     runPublishReuseCases(temp, cases);

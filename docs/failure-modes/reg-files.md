@@ -116,6 +116,26 @@ Value names may contain an embedded NUL in the model, but the writer emits `\0` 
 cannot open a value whose name contains a NUL through the wide-string API, so such a document is
 syntactically expressible but not applicable to the registry.
 
+A value name or a key path with an unpaired UTF-16 surrogate has no hex form and no escape in the
+.reg format. Writing it with U+FFFD would name a different value or key, so it is never written
+changed. The exporter refuses such a value name with `ExportValueName` (Win32 123), as it refuses a
+NUL name, and the writer throws `ArgumentException` for it. A subkey whose name has one is skipped
+with its whole subtree, reported as `KeySkipped` on that key's path, and the rest of the export is
+written. A start key whose path has one is refused with `ExportKeyName` (Win32 123) before any
+section is written. The writer throws `ArgumentException` for a key path with one, so a document
+built in code cannot emit U+FFFD for it. Check: `ExportRefusesUnpairedSurrogateValueName`,
+`ExportSkipsSubtreeWithUnpairedSurrogateKeyName`, and `ExportRefusesStartKeyWithUnpairedSurrogate` in
+`tests/Bwc.Registry.Tests/RegFileSurrogateExportTests.cs`, and `WriterRefusesUnpairedSurrogateInNameOrPath`
+in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
+
+REGEDIT4 converts hex(1), hex(2), and hex(7) data to the code page, and a character outside it
+becomes `?`. On the reference machine, code page 1252, a check mark in `hex(2):` data is written as
+`3f`. Classic regedit's output for the same character is not captured, so this is a known limit
+pending a classic capture, not a verified rule. The writer keeps the `?`; there is no behavior
+change. The same encoder turns a quoted string and a key or value name into `?`, as the golden in
+section 1 shows. Check: `Regedit4HexDataWritesUnrepresentableCharacterAsQuestionMark` in
+`tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
+
 ## 7. Line wrapping
 
 Binary, multi-string, expand-string, none, qword, and unknown-type data is written as
@@ -150,7 +170,7 @@ The number inside `hex(...)` is hexadecimal, not decimal. `hex(a)` is type 10, `
 zeros. The reader accepts either case.
 
 `hex:` with no parentheses means type 3 (`REG_BINARY`). A four-byte type 4 value is written as
-`dword:XXXXXXXX` with exactly eight lowercase hex digits. A type 4 value of any other length is
+`dword:` with exactly eight lowercase hex digits. A type 4 value of any other length is
 written as `hex(4):`, so a three-byte DWORD survives the round trip as three bytes. Type 11 is
 always written as `hex(b):` and its bytes are dumped in the stored little-endian order; the
 writer does not swap them. Type 2 is written as `hex(2):` in both formats, matching the goldens,

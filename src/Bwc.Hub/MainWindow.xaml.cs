@@ -247,7 +247,7 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(item, tool.DisplayName);
 
         _rows[tool.Id] = new RowParts(item, content, name, description, status, icon);
-        LoadIconAsync(tool, icon).Forget("Hub tool icon load");
+        LoadIconAsync(tool, icon, WindowScale()).Forget("Hub tool icon load");
         return item;
     }
 
@@ -266,9 +266,9 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private static async Task LoadIconAsync(ToolCatalog.Tool tool, Image icon)
+    private static async Task LoadIconAsync(ToolCatalog.Tool tool, Image icon, double scale)
     {
-        ImageSource? source = await HubTools.LoadIconAsync(tool, (int)IconDip);
+        ImageSource? source = await HubTools.LoadIconAsync(tool, (int)IconDip, scale);
         if (source is not null)
         {
             icon.Source = source;

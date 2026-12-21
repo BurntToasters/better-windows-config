@@ -373,7 +373,7 @@ public sealed class AppLockerPolicyStore
                 bool unchanged = XmlEquivalent(beforeRollback.XmlPolicy, current.XmlPolicy);
                 return Result(
                     unchanged ? AppLockerPolicyApplyStatus.Failed : AppLockerPolicyApplyStatus.PartialFailure,
-                    wrote: false,
+                    wrote: true,
                     readbackVerified: unchanged,
                     beforeRollback,
                     operations,

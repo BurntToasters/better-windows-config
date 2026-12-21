@@ -430,11 +430,19 @@ used), as before. E2E: the same test checks that the exit code is 2 and the expo
 ### 18.4 A switch taken as the filename
 
 Failure mode: `/e /m` takes the next switch as the file name, so `/m` becomes the export target `C:\m` and the whole
-registry is exported there. Guard: when the argument where a filename is expected starts with `/` or `-`,
-`RegeditCommandLine` reports string 43 and exits 2 before any file is opened. A quoted or relative path still works.
-As in classic regedit, a file path that starts with a slash is not accepted. E2E:
-`CommandLine_SwitchFollowedBySwitchReportsStringFortyThree` runs `/s`, `/e` and `/a` each followed by `/m`, and checks
-the exit code is 2, string 43 is on standard error, and the sandbox value is unchanged.
+registry is exported there. Guard: when the argument where a filename is expected starts with `/` or `-` and is not a
+file (18.5), `RegeditCommandLine` reports string 43 and exits 2 before any file is opened. A quoted or relative path
+still works. E2E: `CommandLine_SwitchFollowedBySwitchReportsStringFortyThree` runs `/s`, `/e` and `/a` each followed by
+`/m`, and checks the exit code is 2, string 43 is on standard error, and the sandbox value is unchanged.
+
+### 18.5 A file name with a leading dash taken as a switch
+
+Failure mode: `BwcRegedit.exe /s -x.reg` takes `-x.reg` for a switch, prints string 43 with the usage line, and exits 2
+without importing the file. Guard: where a filename is expected, an argument is a file when it ends in `.reg`
+(case-insensitive) or names an existing file, even if it starts with `/` or `-`. Other `/` and `-` arguments stay
+switches. A file that does not exist and does not end in `.reg` is still a switch. E2E:
+`CommandLine_SilentImportAcceptsDashedRegFileName` runs `/s -x.reg` from the folder that holds `-x.reg`, and checks exit
+0, the sandbox value written, and that standard error has neither string 43 nor the usage line.
 
 ## 19. Binary registry file on the silent import (MSG-062, MSG-071, F2a)
 
