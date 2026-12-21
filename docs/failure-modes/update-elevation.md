@@ -249,7 +249,7 @@ testable unelevated. Tests give the principals in the request (`ProtectedAcl`). 
 | HI1 | The installer comment lacks `product:bwc`, or names another product | A signed installer of another product, made with the same key, is accepted | Refuse `InstallerCommentMismatch` | `Installer_Product_Missing_Rejected`, `Installer_Product_Wrong_Rejected` |
 | HI2 | The installer comment lacks `channel:`, or it differs from the channel of the manifest and receipt | A beta installer replayed on the stable channel | Refuse `InstallerCommentMismatch` | `Installer_Channel_Missing_Rejected`, `Installer_Channel_Mismatch_Rejected` |
 | HI3 | Release signing | The scripts do not write the new fields | `scripts/assemble-bundle.js` signs `version:<v> arch:<rid> product:bwc channel:<c>`. The validator in `scripts/lib/update-manifest.js` requires both fields and the channel match. The 0.1.1 verifier reads only `version`, `arch`, and `file`, and ignores other keys, so a bundle signed this way is still readable by 0.1.1 | `release-selftest`, `release-assets-selftest` |
-| HI4 | The elevated helper | The new fields are checked only on the medium side | The copy is verified with the same expectation (channel from the receipt, product `bwc`) after the copy | `Elevated_Comment_Mismatch_Refused`, `Elevated_Channel_Mismatch_Refused` |
+| HI4 | The elevated helper | The new fields are checked only on the medium side | The copy is verified with the same expectation (channel from the receipt, product `bwc`) after the copy | `Elevated_Comment_Mismatch_Refused`. The channel case of the elevated copy has no test of its own: it is covered only by reading |
 
 ### HB. Ship and E2E code (review finding 9)
 

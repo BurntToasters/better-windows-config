@@ -4,8 +4,6 @@
 | :--- | :--- | :--- |
 | **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.1/BetterWindowsConfig-0.4.1-win-arm64-setup.exe) | | |
 
-0.4.1 is in development. The published 0.4.0 release is on the [0.4.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.4.0), and the published 0.3.0 installers remain available from the [0.3.0 release page](https://github.com/BurntToasters/better-windows-config/releases/tag/v0.3.0).
-
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
 > [!IMPORTANT]
@@ -21,19 +19,19 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 
 ## Changes in `v0.4.1:`
 
-This version is in development. It fixes the defects found by a [full audit of 0.4.0](docs/audits/0.4.1.md).
+This version fixes the defects found by a [full audit of 0.4.0](docs/audits/0.4.1.md).
 
 - **Dialogs:** Escape on a Yes or No question no longer answers Yes, so Escape on a delete confirmation deletes nothing. A held Enter key no longer accepts the editor it just opened. Messages that are not errors no longer show the error icon.
 - **Menus:** Alt+Tab no longer leaves the menu bar armed, where the next two letters could run a command. Letters now run items of the menu that is open, Tab and F6 leave the bar, and AltGr characters no longer open menus.
-- **Registry Editor:** A `.reg` file that holds a string with no closing quote no longer runs the lines inside that string. Modify leaves a string with an embedded NUL unchanged when you change nothing. The tree refreshes after every change, also when you navigate meanwhile. Focus stays where you put it after a rename.
+- **Registry Editor:** A `.reg` file that holds a string with no closing quote no longer runs the lines inside that string. Modify leaves a string with an embedded NUL unchanged when you change nothing. The tree refreshes after every change, also when you navigate meanwhile. Focus stays where you put it after a rename. `regedit /s` imports a file whose name starts with a dash, such as `-x.reg`. An export never writes a changed name for a key or value whose name holds a broken Unicode character. The message for a hive name that is taken no longer names `HKEY_LOCAL_MACHINE` for a hive under `HKEY_USERS`.
 - **Hex editor:** Typing after you delete the last byte appends instead of overwriting the byte before it. Cut keeps the bytes when the copy fails. A paste with an odd number of digits is refused instead of losing a digit. Large pastes in insert mode are fast.
 - **Services:** The Recovery page writes all three actions it shows. Changing only the reset period works on a service with no actions. Dependencies lists indirect dependents under the service they belong to. Messages name the change that failed, and say when part of it was saved.
-- **Local Security Policy, rules:** OK and Enter on the AppLocker and Software Restriction rule sheets save the edits. Adding an AppLocker exception no longer overwrites the main condition. Enter on Cancel in the firewall rule wizard closes it. A firewall rule for any program is no longer reported as failed after Windows created it.
+- **Local Security Policy, rules:** OK and Enter on the AppLocker and Software Restriction rule sheets save the edits. Adding an AppLocker exception no longer overwrites the main condition. Enter on Cancel in the firewall rule wizard closes it. A firewall rule for any program is no longer reported as failed after Windows created it. A cancelled Software Restriction save and a refused AppLocker rollback now report that the policy was changed.
 - **Local Security Policy, settings:** "Password never expires" and "lock out until an administrator unlocks" are written in the form Windows accepts. A security option with an unknown value shows no invented value, and a setting can be defined at the value it already has.
 - **Local Group Policy Editor:** Applying only a comment no longer hides a change that another editor made. Editing one row of a policy list keeps the order of the rows.
-- **Hub and all tools:** File > Exit saves the window size and position. A window closed while maximized or minimized opens at its earlier normal size. A settings file that cannot be read is no longer replaced by defaults.
+- **Hub and all tools:** File > Exit saves the window size and position. A window closed while maximized or minimized opens at its earlier normal size. A settings file that cannot be read is no longer replaced by defaults. Tool icons in the Hub are sharp on displays scaled above 100 percent.
 - **Updater and installer:** The elevated installer uses the system paths of Windows instead of those of the user. A failed upgrade always restores the previous version.
-- **Internal:** The test gate fails on a skipped test that is not on a reviewed list, and on an app that crashes when it closes. The developer capture tool closes only windows it started.
+- **Internal:** A stable release made from the quick release gate needs the GUI E2E proof of a full gate run for the same commit. The test gate fails on a skipped test that is not on a reviewed list, and on an app that crashes when it closes. The developer capture tool closes only windows it started.
 
 ## Changes in `v0.4.0:`
 
