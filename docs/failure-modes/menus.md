@@ -454,5 +454,42 @@ has no WM_SYSCHAR after it, so the flag stayed set for the next system character
 
 Rule: the low word of wParam is compared with WA_INACTIVE. The suppress flag is set only for WM_SYSKEYDOWN.
 
-Detector: none in the E2E suite. The harness sends keys only, and a minimize needs ShowWindow. Checked by code review
-of `ClassicMenuKeyboard.Handle`.
+Detector: `Menus_MinimizeClearsAltState` (tests/Bwc.E2E/Menus), check ids `menus.minimize.barActive`,
+`menus.minimize.minimized`, `menus.minimize.restored` and `menus.minimize.noMenu`. An Alt tap focuses File, then
+ShowWindow sets SW_MINIMIZE and SW_RESTORE, then a plain F must open no menu. The suppress-flag half has no E2E
+detector; it is checked by code review of `ClassicMenuKeyboard.Handle`.
+
+Before the fix, the minimize kept the bar focused, so the plain F opened File (`menus.minimize.noMenu` fails).
+
+## 0.4.1: access keys unique within a menu
+
+Scope: the access keys of the items in each top-level menu of the five applications (Hub, Registry Editor, Local Group
+Policy Editor, Services, Local Security Policy). A key that two items of one menu share is reached by one item only.
+
+### Two Hub tools share a mnemonic
+
+Failure mode: the Hub Tools menu gave each tool without an ampersand its first letter or digit, with no record of the keys
+of the other tools. Two tools whose names start with L both got L (audit B4), so the letter reached only the first of
+them and the second could not be reached by its key.
+
+Rule: `WithMnemonic` records each key it picks in a set shared by the whole menu. It takes the first word initial that no
+earlier tool uses, then any letter that no earlier tool uses. A name with no free letter gets no key.
+
+Detector: `Menus_AccessKeysUniqueInEveryTopMenu` (tests/Bwc.E2E/Menus), check ids
+`menus.accessKeys.hub.Tools.unique` and `menus.accessKeys.hub.Tools.keysRead`.
+
+### Services Action commands share an access key
+
+Failure mode: `ServicesCommands.resw` gave Stop and Restart the same key T (`S&top`, `Restar&t`), so the T of the Action
+menu reached only one of them (audit V6).
+
+Rule: each Action command has its own key: `St&op` (O), `Resu&me` (M) and `R&estart` (E). Start, Pause, Refresh and All
+Tasks keep S, P, R and T.
+
+Detector: `Menus_AccessKeysUniqueInEveryTopMenu` (tests/Bwc.E2E/Menus), check ids
+`menus.accessKeys.services.Action.unique` and `menus.accessKeys.services.Action.keysRead`. Before the fix the Action
+menu holds two items with T, so `unique` fails.
+
+The test opens every top-level menu of each application, reads the access key of each item (UI Automation AccessKey,
+the letter after the last plus sign), and fails on any key that two items of one menu share. `keysRead` fails when a
+menu shows no access key at all, so an unreadable property cannot pass as unique. The bar itself is not checked.

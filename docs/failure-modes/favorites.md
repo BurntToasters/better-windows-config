@@ -49,7 +49,12 @@ and the menu is refreshed from disk, which keeps the view honest even after a pa
 
 Failure mode: `Remove` threw at the first real write failure, so the favorites after it were neither removed nor named to
 the user. Guard: `Remove` tries every selected name, logs each failed name with its Win32 error, reloads the list, and
-returns the names that failed. The controller lists those names in one error dialog. E2E: none yet.
+returns the names that failed. The controller lists those names in one error dialog. E2E:
+`Favorites_MultiRemoveContinuesPastAFailure` in `tests/Bwc.E2E/Favorites/FavoritesMultiRemoveTests.cs` (checks `favfail.*`).
+Registry values have no per-value ACL, so one favorite cannot be made to fail alone with the existing seams. The test denies
+SetValue on the sandbox Favorites key, so every selected favorite fails. It proves each name is attempted and listed in the
+error dialog, and that none is removed. Before the fix the first failure threw, so the list was never shown. It does not prove
+that a favorite after a failing one is still removed.
 
 ## Paths and navigation
 

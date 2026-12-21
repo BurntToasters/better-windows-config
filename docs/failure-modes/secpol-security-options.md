@@ -232,6 +232,15 @@ UI/provider corrections:
   `SecpolSecurityOptions_ApplyReleaseKeepsCommandStates` applies a change and checks Apply and Remove override
   after the release. Containment: `OnApplyCompleted` in `SecpolSecurityOptionsPropertiesSheet.cs` and
   `SecpolPublicKeyRecoveryPropertiesSheet.cs` only.
+- **F99. A save refused with access denied shows the store exception name instead of the typed error.**
+  `SecurityOptionsPolicyProvider` wrapped a `GpoStoreException` with Win32 error 5 as a provider error whose code
+  was the type name, so the status ended with `(error GpoStoreException)`. `StoreError` and `NativeCode` now map a
+  `GpoStoreException` with a nonzero Win32 error to that typed code, so the status carries the store message with
+  `Win32 5` and ends with `(5)`. Detection: `secpol.security-options.save-access-denied-shows-typed-error` (the sandbox
+  template directory denies file creation; the status must hold `Win32 5` and `(5)`, must not hold
+  `GpoStoreException`) and `secpol.security-options.save-access-denied-no-write` (template bytes and hash
+  unchanged after the refused save). Containment: `StoreError`, `NativeCode` and `StatusForError` in
+  `SecurityOptionsPolicyProvider.cs`.
 
 ## Required proof
 

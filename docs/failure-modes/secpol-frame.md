@@ -337,4 +337,7 @@ Additional E2E cases:
 - **F101. A policy row without a resource caption shows its raw native ID.** `GetDisplayName` returned the
   entry ID when no caption resource existed, so the Properties caption showed an identifier such as
   `firewall.rule...`. The fallback is now the readable string `PolicyEntryNameUnavailable`. Detection: the
-  fallback text is a string resource, not an ID. Existing E2E: none forces a missing caption.
+  fallback text is a string resource, not an ID. Existing E2E: `secpol.frame.caption-fallback-not-raw-id`
+  (`SecpolCaptionFallbackTests`) adds a password policy entry with no caption to the fixture (the list shows it as
+  `Unavailable`) and checks that the
+  Properties title is the fallback text and does not contain the raw ID.

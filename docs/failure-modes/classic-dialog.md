@@ -342,7 +342,9 @@ Its access key still moves focus or changes the state of a control the user cann
 Guard: a control takes part in the tab order and in access keys only when the control and its surface are visible
 and the control is enabled (`ClassicDialogSurface.TakesPart`). `ClassicDialog.TryMnemonic` consumes the access key of
 a control that does not take part, with no action, as it does for a disabled button, so the key does not reach the
-owner's menu. Not yet an E2E check (open item): the firewall wizard has no Tab check for its collapsed pages.
+owner's menu. E2E: `classic-dialog.focus.tab-skips-collapsed` (Tab from the edit lands on the visible check box and
+skips the collapsed `&Hidden` one) and `classic-dialog.focus.collapsed-access-key-inert` (Alt+H leaves the collapsed
+check box unchecked). The firewall wizard's own collapsed pages have no check yet (open item).
 
 ### 3.13 AltGr characters trigger access keys
 
@@ -351,7 +353,8 @@ On a keyboard layout with AltGr, the AltGr key is reported as Ctrl and Alt toget
 (X6).
 
 Guard: `ClassicDialog.OnRootKeyDown` runs the access-key path only when Ctrl is not down. A plain Alt+letter still
-takes its mnemonic. Not yet an E2E check (open item).
+takes its mnemonic. E2E: `classic-dialog.focus.altgr-access-key-ignored` (Ctrl+Alt+G leaves the `&Gamma` check box
+unchanged) and `classic-dialog.focus.alt-access-key-works` (Alt+G still toggles it).
 
 ### 3.14 Column list cannot take Tab focus
 
@@ -360,7 +363,8 @@ grid has none, so Tab skipped the resource list and the list could not be reache
 
 Guard: `ClassicColumnList` implements `IClassicFocusHost` with the inner list as its focus target, the same way
 the spin box and the grid do. The list keeps its tab stop, and focus inside the list counts as focus on the
-control. Not yet an E2E check (open item).
+control. E2E: `classic-dialog.focus.tab-reaches-column-list` (Tab from the `&Gamma` check box focuses the column list's
+inner list, which carries the column list's automation id).
 
 ## 4. Placement and sizing
 

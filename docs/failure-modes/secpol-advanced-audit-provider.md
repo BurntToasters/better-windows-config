@@ -91,3 +91,9 @@ and [LocalFree](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-w
   verify every unrelated row and the other global ACL byte-for-byte. Include stale, invalid,
   rollback and denied outcomes in the JSON artifact; do not run live policy writes.
 
+- **F21. A write that committed with a failed readback returned the pre-write snapshot.** The provider returned
+  `current.Snapshot` on the error paths after a write, so the sheet could keep showing the old configured value. It
+  now returns no snapshot after a write, and the caller rereads the store. Detection: not testable here. The
+  difference appears only when the store readback fails after a committed write. The E2E readback seam
+  (`BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE`) belongs to the generic fixture, which does not run this
+  provider. Containment: the `snapshot: null` returns in `AdvancedAuditPolicyProvider.cs`.

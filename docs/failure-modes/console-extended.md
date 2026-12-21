@@ -207,6 +207,8 @@ inside it, while the title and labels had CR LF, so a paste into a CRLF editor s
 
 - Handling: `ConsoleDescriptionPane.AllText` normalizes each line to LF and writes every line with CR LF, the title, the
   labels and the text alike. The on-screen text is unchanged.
-- Test: none. Ctrl+C copies only from the scroller, which exists only for text taller than the pane. The E2E markup
-  seam that has mixed breaks is short, and the long seam has no line break, so a copy in the E2E run holds no mixed
-  line end to see. A scrollable seam with line breaks needs a seam in `GpeditRootView.E2EFrame.cs`, outside this piece.
+- Test: `Console_Extended_CopyLineEnds` (ConsoleExtendedTests), checks `console.extended.copy.focus`, `.clipboard`,
+  `.noBareLf`, `.noBareCr` and `.markupLines`. The markup seam is short, so the scroller is not a Tab stop; the test gives
+  it the focus with UI Automation, then Ctrl+C copies the whole pane. Before the fix the Description text went through
+  `Normalize` and `AppendLine`, so its inner breaks were LF and the copy had bare LF (`noBareLf` and `markupLines` fail).
+  The title and labels already had CR LF.

@@ -885,6 +885,17 @@ search box can be the only edit, so the fallback chose it.
 | The search box exists before the file name box and is taken for it | `TrySetFileName` waits for an edit that is identified as the file name box. The lowest edit is used only when that wait ends without one. |
 | The dialog moves its controls between the lookup and the click, so the click lands on another control | The edit must report keyboard focus before any key is sent. If it does not, the edit is looked up and clicked again, three times at most, and then the step fails with a note and nothing typed. |
 
+## 60. A window that stays black is recorded with its state
+
+The first Hub window of a ship run sometimes shows its title bar and a pure black body for more than ten seconds,
+while its controls already exist for UI Automation (`docs/audits/0.4.1.md`, "Open after 0.4.1"). The unsettled note
+alone cannot tell a hidden, cloaked, minimized or background window from one that is shown and not painted.
+
+| Failure | Guard |
+| --- | --- |
+| An unpainted capture gives no window state, so the cause cannot be narrowed | When a capture ends unpainted, `WindowCapture` records the note `harness.capture.unpainted-state` with the target window handle, `IsIconic`, `IsWindowVisible`, the DWM cloak value (`DWMWA_CLOAKED`), the window and client rectangles, and the foreground window with its process id. A call that fails is written as failed in the note; the verdict does not change. |
+| A diagnostic step changes the window in a normal run and hides the fault | Nothing is changed unless `BWC_E2E_NUDGE_UNPAINTED=1`. Only then, after the unpainted note, the harness tries in order: wait 10 s, move the mouse over the window, set the window to the foreground, resize it by 20 pixels, minimize and restore. After each step it copies the area again and records `harness.capture.unpainted-nudge` with the step, the black share and the copy file. The capture stays not judged. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run

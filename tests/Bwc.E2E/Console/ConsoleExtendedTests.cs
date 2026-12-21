@@ -428,6 +428,56 @@ public sealed class ConsoleExtendedTests
 
     // ---- helpers ----------------------------------------------------------------------------------
 
+    // ---- copied pane text uses CR LF only (failure mode 14) --------------------------------------
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
+    public void Console_Extended_CopyLineEnds()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new ShellChecks("copy", "extended");
+
+        // The markup seam: a title, a Requirements section and a Description whose text holds CR LF, CR and LF.
+        using ExtendedRun run = ExtendedRun.Open("copy-markup", 8, Help("markup"));
+        run.SelectFirstRow();
+
+        // Ctrl+C copies the whole pane only when the scroller has the keyboard focus, so the test focuses it first.
+        AutomationElement? scroller = run.Find(ExtendedRun.ScrollId);
+        scroller?.Focus();
+        checks.Record(
+            "focus",
+            ShellRun.WaitUntil(() => run.Shell.FocusedId() == ExtendedRun.ScrollId),
+            $"focused id='{run.Shell.FocusedId()}' after the scroller was focused.");
+
+        _ = ClipboardProbe.Clear();
+        run.Shell.Chord(RawKeyboard.Control, 0x43);
+        ClipboardProbe.Reading reading = ClipboardProbe.Read();
+        bool copied = ShellRun.WaitUntil(
+            () =>
+            {
+                reading = ClipboardProbe.Read();
+                return reading.State == ClipboardProbe.ClipboardState.Text && reading.Text.Contains("line four", StringComparison.Ordinal);
+            },
+            TimeSpan.FromSeconds(5));
+        string text = reading.Text;
+        string withoutCrLf = text.Replace("\r\n", string.Empty, StringComparison.Ordinal);
+        checks.Record(
+            "clipboard",
+            copied,
+            $"clipboard state={reading.State}, length={text.Length}, prefix='{ClipboardProbe.Prefix(text)}'.");
+        checks.Record("noBareLf", !withoutCrLf.Contains('\n'), "every LF in the copied text is the LF of a CR LF.");
+        checks.Record("noBareCr", !withoutCrLf.Contains('\r'), "no CR in the copied text is left without its LF.");
+        // AllText trims the trailing line break of the whole text, so the last markup line ends the copy.
+        string escaped = text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+        checks.Record(
+            "markupLines",
+            text.Contains("Tom & Jerry <b>x</b>\r\nline two\r\nline three\r\nline four", StringComparison.Ordinal),
+            $"copied text (CR as \\r, LF as \\n)='{escaped}'; expected the four markup lines joined by CR LF.");
+        run.WriteArtifacts("console-extended-copy-lines.png");
+        checks.AssertAllPassed();
+    }
+
     private static Dictionary<string, string> Help(string kind) =>
         new(StringComparer.Ordinal) { ["BWC_E2E_CONSOLE_HELP"] = kind };
 
