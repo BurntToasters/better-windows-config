@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Bwc.E2E.AppServices;
 using Bwc.E2E.Controls;
+using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -108,7 +109,7 @@ public sealed class ExitWindowSettingsTests
         FailIfNeeded();
     }
 
-    /// <summary>Opens File with its accelerator and clicks Exit. Returns false when the Exit item never shows.</summary>
+    /// <summary>Opens File with its accelerator and invokes Exit. Returns false when the Exit item never shows.</summary>
     private static bool ExitThroughFileMenu(AppSession session)
     {
         ControlTestSupport.SendKeys(session, FileAccelerator);
@@ -118,7 +119,9 @@ public sealed class ExitWindowSettingsTests
             return false;
         }
 
-        session.Find("MenuCommand_" + CommandFileExit)?.Click();
+        // A mouse click this soon after the menu opens can be ignored (e2e-harness.md, section 63).
+        using var driver = new EditingDriver(session);
+        driver.OpenMenu(CommandFileExit);
         return true;
     }
 

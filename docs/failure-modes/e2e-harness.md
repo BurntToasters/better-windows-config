@@ -921,6 +921,18 @@ on the screen, and the next right click on the same row worked.
 | The wait hides a menu that needs two clicks | Only the lookup repeats. The driver still sends one right click, and a click that opens no menu fails the check. |
 | The row never comes back | The wait ends, the note `context-menu.first-click` says that the target was not found, and the check fails. |
 
+## 63. A click right after a menu opens is ignored
+
+`SecpolExitThroughFileMenuSavesWindowSize` failed in the gate run of 2026-12-22: File was open, the test clicked Exit,
+and the menu stayed open. A diagnostic repeated the open and the click 120 times. In all 15 misses the test had found
+the item within 63 ms of Alt+F and the click ended within 190 ms. All 105 clicks after a later find worked. The item
+did not move, its popup window was already under the pointer, and a second click at the same point worked each time.
+A user does not click that fast, and the product menu code has no timer. The cause inside the popup is not traced.
+
+| Failure | Guard |
+| --- | --- |
+| A test clicks a menu item as soon as automation shows it, and the click is lost | The two exit tests (Registry Editor and Security Policy) run Exit with the Invoke pattern through `EditingDriver.OpenMenu`, as the other menu tests do. Invoke runs the same command as a click (`menus.md`, Invoke through automation). |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
