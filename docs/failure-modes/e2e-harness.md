@@ -909,6 +909,18 @@ first synthetic input of a later test turned the display on. Proof from 2026-12-
 | A call fails and the run still looks normal | The note `harness.display` says what was done, or names the call that failed with its Win32 code. A black window then still fails: `HarnessTests.ScreenshotHelperWritesAPng` is not in the expected skips, so an unjudged capture there fails the run. |
 | The guard is not proven, because the display was on anyway | Check by hand: leave the machine without input until the display is off, then run `node scripts/test-e2e.js --rid <rid> --flavor ship --filter "FullyQualifiedName~HarnessTests"`. All tests must pass with none skipped. |
 
+## 62. The right-click target is not in the automation tree yet
+
+`ContextMenuDriver.RightClickForMenu` read its target row once. In the gate run of 2026-12-22 the read came right
+after a dialog closed and returned no row, so no click was sent and `contextmenu.value.rename` failed. The rows were
+on the screen, and the next right click on the same row worked.
+
+| Failure | Guard |
+| --- | --- |
+| The one read of the target returns nothing, and no click is sent | The driver waits up to five seconds for the target. A late target is recorded in the note `context-menu.target-late`. |
+| The wait hides a menu that needs two clicks | Only the lookup repeats. The driver still sends one right click, and a click that opens no menu fails the check. |
+| The row never comes back | The wait ends, the note `context-menu.first-click` says that the target was not found, and the check fails. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
