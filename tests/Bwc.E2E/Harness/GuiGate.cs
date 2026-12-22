@@ -58,6 +58,7 @@ public sealed class GuiGate
         }
 
         AcquireGate();
+        DisplayWake.Begin();
 
         // After the gate, so another run cannot change the machine state these read or sweep while this run holds it.
         // Read-only baselines of the real GPO folder and SCM configuration.

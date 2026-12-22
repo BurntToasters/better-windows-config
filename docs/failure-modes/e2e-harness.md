@@ -887,14 +887,27 @@ search box can be the only edit, so the fallback chose it.
 
 ## 60. A window that stays black is recorded with its state
 
-The first Hub window of a ship run sometimes shows its title bar and a pure black body for more than ten seconds,
-while its controls already exist for UI Automation (`docs/audits/0.4.1.md`, "Open after 0.4.1"). The unsettled note
-alone cannot tell a hidden, cloaked, minimized or background window from one that is shown and not painted.
+The first Hub window of a run sometimes showed its title bar and a pure black body for more than ten seconds, while
+its controls already existed for UI Automation. The cause is in section 61. The unsettled note alone cannot tell a
+hidden, cloaked, minimized or background window from one that is shown and not painted.
 
 | Failure | Guard |
 | --- | --- |
 | An unpainted capture gives no window state, so the cause cannot be narrowed | When a capture ends unpainted, `WindowCapture` records the note `harness.capture.unpainted-state` with the target window handle, `IsIconic`, `IsWindowVisible`, the DWM cloak value (`DWMWA_CLOAKED`), the window and client rectangles, and the foreground window with its process id. A call that fails is written as failed in the note; the verdict does not change. |
-| A diagnostic step changes the window in a normal run and hides the fault | Nothing is changed unless `BWC_E2E_NUDGE_UNPAINTED=1`. Only then, after the unpainted note, the harness tries in order: wait 10 s, move the mouse over the window, set the window to the foreground, resize it by 20 pixels, minimize and restore. After each step it copies the area again and records `harness.capture.unpainted-nudge` with the step, the black share and the copy file. The capture stays not judged. |
+
+## 61. The display is asleep when the first window opens
+
+Windows turns the display off after a time without input (5 minutes on the test machine). A publish before the suite
+is often longer than that. WinUI does not draw while the display is off, so the first window stayed black until the
+first synthetic input of a later test turned the display on. Proof from 2026-12-22: the display went off at 01:40:49
+(Kernel-Power event 566), a run of `HarnessTests` started at 01:40:59, and its Hub capture stayed black.
+
+| Failure | Guard |
+| --- | --- |
+| The display is off when the run starts, so captures are black | `DisplayWake.Begin` runs in `GuiGate.AssemblyInit` after the gate is held. It sends one mouse move of one pixel and one move back through `SendInput`, which turns the display on, and waits two seconds. |
+| The display turns off during a long step without input | `DisplayWake.Begin` holds a `PowerRequestDisplayRequired` request for the test host. Windows drops it when the process ends, so the power plan of the machine does not change. |
+| A call fails and the run still looks normal | The note `harness.display` says what was done, or names the call that failed with its Win32 code. A black window then still fails: `HarnessTests.ScreenshotHelperWritesAPng` is not in the expected skips, so an unjudged capture there fails the run. |
+| The guard is not proven, because the display was on anyway | Check by hand: leave the machine without input until the display is off, then run `node scripts/test-e2e.js --rid <rid> --flavor ship --filter "FullyQualifiedName~HarnessTests"`. All tests must pass with none skipped. |
 
 ## Verification artifact
 
