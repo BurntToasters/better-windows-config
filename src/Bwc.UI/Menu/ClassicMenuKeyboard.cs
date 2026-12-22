@@ -39,6 +39,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
 {
     private const nuint HookId = 0x42555755; // 'BWUU'
     private const ushort WaInactive = 0; // The low word of WM_ACTIVATE wParam when the window is deactivated.
+    private const nuint SizeMinimized = 1; // The wParam of WM_SIZE when the window is minimized (SIZE_MINIMIZED).
     private const int VkTab = 0x09;
     private const int VkF6 = 0x75;
 
@@ -318,11 +319,18 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                 // it, so a descendant WM_ACTIVATE does not clear the state.
                 if ((ushort)wParam == WaInactive && hWnd == _top)
                 {
-                    ClearAltState();
-                    if (_mode != Mode.Idle)
-                    {
-                        Deactivate();
-                    }
+                    EndMenuOnDeactivation();
+                }
+
+                return false;
+
+            case Win32.WM_SIZE:
+                // A minimize that is restored at once can send no WM_ACTIVATE with WA_INACTIVE. The top-level window
+                // then gets WM_SIZE with SIZE_MINIMIZED, which ends the Alt state and menu mode the same way. The
+                // message is not consumed.
+                if (wParam == SizeMinimized && hWnd == _top)
+                {
+                    EndMenuOnDeactivation();
                 }
 
                 return false;
@@ -361,6 +369,19 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         _altDown = false;
         _altChord = false;
         _suppressSysChar = false;
+    }
+
+    /// <summary>
+    /// Clears the Alt state, and leaves menu mode when it is on. Shared by a deactivation (WM_ACTIVATE, WA_INACTIVE)
+    /// and a minimize (WM_SIZE, SIZE_MINIMIZED), which both take the focus away from the bar.
+    /// </summary>
+    private void EndMenuOnDeactivation()
+    {
+        ClearAltState();
+        if (_mode != Mode.Idle)
+        {
+            Deactivate();
+        }
     }
 
     private void Toggle()

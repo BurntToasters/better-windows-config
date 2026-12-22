@@ -448,18 +448,31 @@ Detector: `Menus_AltGrDoesNotActivateMenuBar` (tests/Bwc.E2E/Menus). Ctrl+Alt ta
 
 ### Deactivation by minimize and the suppressed system character
 
-Failure mode: the deactivation test compared the whole wParam with 0, so a deactivation by minimize (the high word is
-set) kept the Alt state. Separately, the flag that suppresses the next WM_SYSCHAR was also set for a WM_KEYDOWN, which
-has no WM_SYSCHAR after it, so the flag stayed set for the next system character.
+Failure mode: the deactivation test compared the whole wParam with 0, so a deactivation by minimize (the high word
+is set) kept the Alt state. Separately, the flag that suppresses the next WM_SYSCHAR was also set for a WM_KEYDOWN,
+which has no WM_SYSCHAR after it, so the flag stayed set for the next system character.
 
-Rule: the low word of wParam is compared with WA_INACTIVE. The suppress flag is set only for WM_SYSKEYDOWN.
+A minimize that is restored at once can send no WM_ACTIVATE with WA_INACTIVE to the top-level window. The window
+then gets only WM_SIZE with SIZE_MINIMIZED (wParam 1), then WM_SIZE with SIZE_RESTORED (wParam 0), then WM_ACTIVATE
+active, as a trace of the hook showed. The bar stayed in menu mode, so a plain F after the restore opened File
+through `TryMnemonic`. A slower restore sends WM_ACTIVATE inactive first, so the outcome depends on timing.
 
-Detector: `Menus_MinimizeClearsAltState` (tests/Bwc.E2E/Menus), check ids `menus.minimize.barActive`,
-`menus.minimize.minimized`, `menus.minimize.restored` and `menus.minimize.noMenu`. An Alt tap focuses File, then
-ShowWindow sets SW_MINIMIZE and SW_RESTORE, then a plain F must open no menu. The suppress-flag half has no E2E
-detector; it is checked by code review of `ClassicMenuKeyboard.Handle`.
+Rule: the low word of wParam is compared with WA_INACTIVE. The suppress flag is set only for WM_SYSKEYDOWN. WM_SIZE
+with SIZE_MINIMIZED on the top-level window ends the Alt state and menu mode, as a deactivation does. That WM_SIZE
+is not consumed.
 
-Before the fix, the minimize kept the bar focused, so the plain F opened File (`menus.minimize.noMenu` fails).
+Detector: `Menus_MinimizeClearsAltState` (tests/Bwc.E2E/Menus) runs the same steps twice in one session. Alt alone
+focuses File, ShowWindow sets SW_MINIMIZE and SW_RESTORE, then a plain F must open no menu. The first pass restores
+as soon as the window is minimized, so the restore can come before the deactivation message. Its check ids are
+`menus.minimize.barActive`, `menus.minimize.minimized`, `menus.minimize.restored` and `menus.minimize.noMenu`. The
+second pass waits until the window is no longer foreground before the restore, so the deactivation path is
+exercised. Its check ids are `menus.minimize.deactivated.barActive`, `menus.minimize.deactivated.minimized`,
+`menus.minimize.deactivated.inactive`, `menus.minimize.deactivated.restored` and
+`menus.minimize.deactivated.noMenu`. The suppress-flag half has no E2E detector; it is checked by code review of
+`ClassicMenuKeyboard.Handle`.
+
+Before the fix, the fast restore kept the bar focused, so the plain F opened File and `menus.minimize.noMenu` fails
+in the first pass.
 
 ## 0.4.1: access keys unique within a menu
 

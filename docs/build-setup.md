@@ -108,6 +108,7 @@ Each run removes the previous run's outputs first, then writes:
 |---|---|
 | `artifacts/gate/result.json` | Gate result, schema 2 (fields below) |
 | `artifacts/gate/logs/<NN>-<step>.log` | Full stdout and stderr of one step, with a header (step, RID, command, start time) and a footer (exit code, duration, pass) |
+| `artifacts/gate/e2e-proof.json` | Copy of a passing full gate result. A stable release from a quick gate needs it for the same commit. A full run deletes the old copy at its start; a quick run never changes it. |
 
 Schema 2 fields of `result.json`:
 

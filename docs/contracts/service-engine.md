@@ -45,7 +45,8 @@ in the JSON-lines file selected by `BWC_E2E_SCM_JOURNAL`. A malformed seed opens
 deny-all fake. Ship excludes both seams. The fake-backed GUI tests record the order of service
 operations, including a restart across several dependents. On failure or cancellation, the UI
 reports that some services may remain stopped. The elevated test fixture verifies ownership
-before cleanup. Its live contract run is pending. The shipping GUI comparison matched all 298
+before cleanup. The live contract tests passed
+in an elevated run on Windows 11 x64 on 2026-12-21 (7 of 7). The shipping GUI comparison matched all 298
 service rows on the x64 development machine and verified unchanged service configuration hashes
 after opening General, Log On, Recovery and Dependencies for Windows Event Log and closing
 Properties with Cancel. All 799 service configuration hashes matched.

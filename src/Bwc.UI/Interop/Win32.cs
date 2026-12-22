@@ -9,6 +9,7 @@ internal static unsafe partial class Win32
     public const uint GW_HWNDNEXT = 2;
 
     public const uint WM_ACTIVATE = 0x0006;
+    public const uint WM_SIZE = 0x0005;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_KEYDOWN = 0x0100;

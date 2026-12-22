@@ -484,21 +484,45 @@ public sealed class MenuTests
         var checks = new Checks("menus.minimize");
         using var session = OpenBwc(config, "menus-minimize");
 
-        // Alt alone enters the Alt state of the bar and focuses File.
+        // The first pass restores as soon as the window is minimized, so the restore can come before the deactivation
+        // message. The second pass waits for the deactivation first. Both passes must clear the Alt state.
+        MinimizeAndRestoreWithAltState(session, checks, waitForInactive: false);
+        CloseBwcMenus(session);
+        MinimizeAndRestoreWithAltState(session, checks, waitForInactive: true);
+        CloseBwcMenus(session);
+        checks.AssertAllPassed();
+    }
+
+    /// <summary>
+    /// Alt alone focuses File, the window is minimized and restored, and a plain F must open no menu. With
+    /// waitForInactive, the restore waits until the window is no longer foreground. The check ids of that pass
+    /// carry the "deactivated." prefix.
+    /// </summary>
+    private static void MinimizeAndRestoreWithAltState(AppSession session, Checks checks, bool waitForInactive)
+    {
+        string id = waitForInactive ? "deactivated." : string.Empty;
         _ = ControlTestSupport.EnsureForeground(session);
+
+        // Alt alone enters the Alt state of the bar and focuses File.
         RawKeyboard.Tap(RawKeyboard.Alt);
         bool barActive = WaitUntil(() => HasKeyboardFocus(TopLevelNamed(session, "File")), MenuTimeout);
-        checks.Record("barActive", barActive, "Alt alone did not focus the File item, so the Alt state was not entered.");
+        checks.Record($"{id}barActive", barActive, "Alt alone did not focus the File item, so the Alt state was not entered.");
 
         // A minimize deactivates the top-level window. Its WM_ACTIVATE wParam carries the minimized flag in the high
         // word, so only the low word says that the window went inactive.
         _ = Win32.ShowWindow(session.MainHwnd, SwMinimize);
         bool minimized = WaitUntil(() => IsIconic(session.MainHwnd), MenuTimeout);
-        checks.Record("minimized", minimized, "ShowWindow with SW_MINIMIZE did not minimize the window.");
+        checks.Record($"{id}minimized", minimized, "ShowWindow with SW_MINIMIZE did not minimize the window.");
+
+        if (waitForInactive)
+        {
+            bool inactive = WaitUntil(() => !Win32.IsForeground(session.MainHwnd), MenuTimeout);
+            checks.Record($"{id}inactive", inactive, "The minimized window was still the foreground window.");
+        }
 
         _ = Win32.ShowWindow(session.MainHwnd, Win32.SwRestore);
         bool restored = WaitUntil(() => !IsIconic(session.MainHwnd), MenuTimeout);
-        checks.Record("restored", restored, "ShowWindow with SW_RESTORE did not restore the window.");
+        checks.Record($"{id}restored", restored, "ShowWindow with SW_RESTORE did not restore the window.");
         _ = ControlTestSupport.EnsureForeground(session);
 
         // With the Alt state gone, a plain F is an ordinary letter and no top-level menu opens.
@@ -506,12 +530,12 @@ public sealed class MenuTests
         Thread.Sleep(PopupSettle);
         int items = FlyoutItems(session).Length;
         checks.Record(
-            "noMenu",
+            $"{id}noMenu",
             items == 0,
             $"After minimize and restore, a plain F showed {items} menu items; expected none.");
-        Remember("minimize", $"barActive={barActive}, minimized={minimized}, restored={restored}, flyout items={items}.");
-        CloseBwcMenus(session);
-        checks.AssertAllPassed();
+        Remember(
+            waitForInactive ? "minimize.deactivated" : "minimize",
+            $"barActive={barActive}, minimized={minimized}, restored={restored}, flyout items={items}.");
     }
 
     [TestMethod]

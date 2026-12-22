@@ -45,10 +45,10 @@ Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "N
 
 - The black Hub window: if the first Hub start shows a title bar and a black body, record the time, the
   foreground window, and whether a resize or a minimize and restore paints it.
-- An elevated run of `node scripts/elevated-runner/run.js` after the 0.4.1 runner changes. It also covers
-  the real service contract tests and the AppLocker and Group Policy interop cases.
 - The GUI remote registry tests with the RemoteRegistry service started (14 tests, see
   `tests/Bwc.E2E/expected-skips.e2e.txt`).
+- Classic Registry Editor: a REGEDIT4 export of `hex(1)` data with a character that the ANSI code page does
+  not have. BWC writes `?` for it.
 - One classic capture with the changed `tools/Bwc.Oracle.Capture`, on a desktop with another `mmc.exe` open.
 - Classic Registry Editor: a multi-line string and a hex continuation in a .reg file, short root names in
   sections, and Find on "Straße". Classic Group Policy: the bytes of an edited list row and multiText order.
@@ -60,5 +60,3 @@ Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "N
 - Local Security Policy: AppLocker under PowerShell Constrained Language Mode and its 30 second limit, and
   the form in which Windows returns firewall addresses.
 - `File.Replace` errors 1176 and 1177 in the policy file writer.
-- Decision: should a stable release need a GUI E2E result? Today `scripts/lib/release-policy.js` accepts a
-  quick gate without one.

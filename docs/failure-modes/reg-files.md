@@ -112,9 +112,9 @@ The writer follows the golden behavior deliberately: it decodes with `DecodeStri
 at the first NUL. The model does not preserve bytes past that NUL for type 1 export. A caller
 that needs a lossless copy must use the registry APIs, not a `.reg` file.
 
-Value names may contain an embedded NUL in the model, but the writer emits `\0` for it. Windows
-cannot open a value whose name contains a NUL through the wide-string API, so such a document is
-syntactically expressible but not applicable to the registry.
+Value names may contain an embedded NUL in the model, but the format cannot hold one. The exporter
+refuses it with `ExportValueName` and the writer throws (section 5). Windows also cannot open such a
+value through the wide-string API.
 
 A value name or a key path with an unpaired UTF-16 surrogate has no hex form and no escape in the
 .reg format. Writing it with U+FFFD would name a different value or key, so it is never written
