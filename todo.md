@@ -37,7 +37,6 @@ candidate notes when one is done, then remove its line here.
   properties batch passed on 2026-12-14, and the earlier `c4d582e` crash attribution to the
   December 9 updates is withdrawn. Details:
   [0.4.0 audit](docs/audits/0.4.0.md#2026-12-14-classic-comparison).
-- The Local Security Policy icon at Start menu and taskbar sizes. The tool uses the shared `bwc.ico` until a dedicated icon is approved. Record the approved icon with the release candidate.
 
 ## Added by the 0.4.1 audit
 

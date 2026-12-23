@@ -123,7 +123,7 @@ or a build first.
   - `Registry Editor (BWC)` runs `BwcRegedit.exe`.
   - `Local Group Policy Editor (BWC)` runs `BwcGpedit.exe` and shows the gpedit icon (`resources/bwc-gpo.ico`, embedded in the exe).
   - `Services (BWC)` runs `BwcServices.exe` and shows the Services icon (`resources/bwc-services.ico`, embedded in the exe).
-  - `Local Security Policy (BWC)` runs `BwcSecpol.exe`.
+  - `Local Security Policy (BWC)` runs `BwcSecpol.exe` and shows the Local Security Policy icon (`resources/bwc-secpol.ico`, embedded in the exe).
   The shortcuts carry the AppUserModelIDs the apps set at startup (`BetterWindowsConfig.Hub`,
   `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, `BetterWindowsConfig.Services`, and `BetterWindowsConfig.Secpol`). Failing to write the AppUserModelID is a logged warning. Failing to
   write a shortcut is an error: the install rolls back. The AppUserModelID script is written into

@@ -80,7 +80,7 @@ Version 0.3.0 added **Services**, with `services.msc` as its reference.
     </td>
   </tr>
   <tr>
-    <td width="96" align="center" valign="top"><img src="resources/bwc.png" alt="Local Security Policy icon" width="64" /></td>
+    <td width="96" align="center" valign="top"><img src="resources/bwc-secpol.png" alt="Local Security Policy icon" width="64" /></td>
     <td valign="top">
       <b>Local Security Policy</b> (since 0.4.0)<br />
       Re-implements classic <code>secpol.msc</code>, showing Local Group Policy overrides and effective
