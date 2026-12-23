@@ -43,8 +43,6 @@ candidate notes when one is done, then remove its line here.
 
 Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "Not fixed in 0.4.1" list.
 
-- The GUI remote registry tests with the RemoteRegistry service started (14 tests, see
-  `tests/Bwc.E2E/expected-skips.e2e.txt`).
 - Classic Registry Editor: a REGEDIT4 export of `hex(1)` data with a character that the ANSI code page does
   not have. BWC writes `?` for it.
 - One classic capture with the changed `tools/Bwc.Oracle.Capture`, on a desktop with another `mmc.exe` open.
