@@ -243,8 +243,8 @@ described in [elevated-runner.md](elevated-runner.md).
 ## App icons
 
 Each app has a 1024x1024 PNG source in `resources/` and a generated `.ico` beside it.
-The Hub uses `bwc.ico`, and Local Security Policy shares it until a dedicated icon is approved. The Registry Editor uses `bwc-regedit.ico`, the Local Group Policy Editor uses
-`bwc-gpo.ico`, and Services uses `bwc-services.ico`; each exe embeds its icon (the installer shortcuts read it from the exe) and its window loads it. `npm run icons:normalize` rebuilds every `.ico` with ImageMagick (`magick` on PATH or
+The Hub uses `bwc.ico`. The Registry Editor uses `bwc-regedit.ico`, the Local Group Policy Editor uses
+`bwc-gpo.ico`, Services uses `bwc-services.ico`, and Local Security Policy uses `bwc-secpol.ico`; each exe embeds its icon (the installer shortcuts read it from the exe) and its window loads it. `npm run icons:normalize` rebuilds every `.ico` with ImageMagick (`magick` on PATH or
 under `C:\Program Files\ImageMagick-*`; nothing is downloaded). Each `.ico` holds 256, 128, 96, 72,
 64, 48, 40, 32, 24, 20, and 16 px images. `npm run icons:normalize -- --check` fails when an `.ico` is
 missing a size or older than its source. Run the normalize command again, then commit the `.ico`.

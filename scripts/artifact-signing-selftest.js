@@ -446,7 +446,7 @@ function checkToolLists() {
     problems.push(`package.json run:secpol is ${JSON.stringify(packageJson.scripts?.["run:secpol"])}, expected node scripts/run-app.js secpol`);
   }
   if (!REQUIRED_PUBLISH_FILES.includes("bwc.ico")) {
-    problems.push("bwc.ico is not a required publish asset for the Hub's Secpol row icon");
+    problems.push("bwc.ico is not a required publish asset for the Hub window icon");
   }
   const rowCount = (catalogSource.match(/\bnew\(/g) ?? []).length;
   if (rowCount !== catalogRows.length) {

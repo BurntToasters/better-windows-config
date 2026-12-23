@@ -79,7 +79,7 @@ const TOOL_ROWS = [
     exe: "BwcSecpol.exe",
     assembly: "BwcSecpol.dll",
     sourceManifest: "src/Bwc.Secpol.App/app.manifest",
-    icon: { png: "resources/bwc.png", ico: "resources/bwc.ico" },
+    icon: { png: "resources/bwc-secpol.png", ico: "resources/bwc-secpol.ico" },
     executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
     flavorIsolated: true,
   },

@@ -48,7 +48,7 @@ public sealed class ToolCatalogTests
         Assert.AreEqual("Local Security Policy", tool.DisplayName);
         Assert.AreEqual("BwcSecpol.exe", tool.ExeName);
         Assert.AreEqual("View and edit local security policy.", tool.Description);
-        Assert.AreEqual("bwc.ico", tool.IconFile);
+        Assert.AreEqual("bwc-secpol.ico", tool.IconFile);
         Assert.AreEqual("BetterWindowsConfig.Secpol", AppIdentity.SecpolAppUserModelId);
     }
 

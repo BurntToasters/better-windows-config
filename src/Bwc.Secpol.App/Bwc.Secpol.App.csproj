@@ -5,8 +5,12 @@
     <RootNamespace>Bwc.Secpol.App</RootNamespace>
     <AssemblyName>BwcSecpol</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\..\resources\bwc.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\resources\bwc-secpol.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\resources\bwc-secpol.ico" Link="bwc-secpol.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(BwcFlavor)' == 'E2E'">
     <ApplicationManifest>app.e2e.manifest</ApplicationManifest>

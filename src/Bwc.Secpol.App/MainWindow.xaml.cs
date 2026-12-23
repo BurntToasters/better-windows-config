@@ -29,7 +29,7 @@ public sealed partial class MainWindow : Window
 
         _caption = BwcCaption.Attach(WindowNative.GetWindowHandle(this));
         Title = RootView.WindowTitle;
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc.ico"));
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc-secpol.ico"));
 
         _placement = new ToolWindowPlacement(AppWindow);
         if (!ApplySavedPlacement(settings))

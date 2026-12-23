@@ -493,7 +493,7 @@ function printSigningPlan({ signing, publishDir, publishPresent, names }) {
 
 /**
  * Files the installer cannot work without. BwcUpdate.exe is the one the installer runs for the close
- * step; bwc.ico is read by the Hub for its Secpol row.
+ * step; bwc.ico is the window icon of the Hub.
  */
 export const REQUIRED_PUBLISH_FILES = Object.freeze([...BWC_ROOT_APPS.map((name) => `${name}.exe`), "bwc.ico"]);
 
