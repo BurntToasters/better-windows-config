@@ -306,6 +306,11 @@ try {
     if (-not (Test-Path -LiteralPath $AssemblyPath -PathType Leaf)) {
         throw "The E2E provider assembly was not found. Build with -p:BwcFlavor=E2E first: $AssemblyPath"
     }
+    $assembly = [Reflection.Assembly]::LoadFrom($resolvedAssemblyPath)
+    $metadata = $assembly.GetCustomAttributesData() | Where-Object { $_.AttributeType.FullName -eq "System.Reflection.AssemblyMetadataAttribute" }
+    $flavorMetadata = $metadata | Where-Object { $_.ConstructorArguments.Count -ge 2 -and $_.ConstructorArguments[0].Value -eq "BwcFlavor" } | Select-Object -First 1
+    if ($null -eq $flavorMetadata) { throw "The assembly has no explicit BwcFlavor metadata; it cannot count as E2E proof." }
+    if ([string]$flavorMetadata.ConstructorArguments[1].Value -ne "E2E") { throw "Sandbox mode requires the BwcFlavor=E2E assembly." }
 
     Assert-NoReparseArtifactPath $RepositoryRoot $ArtifactRoot
     [void][System.IO.Directory]::CreateDirectory($ArtifactRoot)

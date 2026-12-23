@@ -614,7 +614,10 @@ public sealed partial class SecpolRootView
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"Firewall rule wizard could not be opened ({error.GetType().Name}: {error.Message}).");
-            Shell.StatusText = SecpolStrings.Get("PropertiesOpenFailed");
+            if (!_closed && ReferenceEquals(_currentNode, pageNode))
+            {
+                Shell.StatusText = SecpolStrings.Get("PropertiesOpenFailed");
+            }
         }
         finally
         {
@@ -677,6 +680,11 @@ public sealed partial class SecpolRootView
                 snapshot.Revision,
                 changes);
             SecurityPolicyApplyResult result = await provider.ApplyAsync(changeSet, CancellationToken.None);
+            if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
+            {
+                return;
+            }
+
             if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
             {
                 Shell.StatusText = SecpolStrings.Get("FirewallRuleStaleStatus");
@@ -692,13 +700,21 @@ public sealed partial class SecpolRootView
             SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
                 ? await provider.ReadAsync(new SecurityPolicyReadRequest(SecurityPolicyFamily.Firewall), CancellationToken.None)
                 : result.RefreshedSnapshots[^1];
+            if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
+            {
+                return;
+            }
+
             _currentSnapshot = refreshed;
             RenderSnapshotForNode(pageNode, refreshed);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"Firewall rule command failed with {error.GetType().Name}.");
-            Shell.StatusText = SecpolStrings.Get("FirewallRuleReadbackFailedStatus");
+            if (!_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider))
+            {
+                Shell.StatusText = SecpolStrings.Get("FirewallRuleReadbackFailedStatus");
+            }
         }
         finally
         {

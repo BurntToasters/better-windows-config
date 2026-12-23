@@ -85,15 +85,33 @@ internal sealed class FakeScmBackend : IScmBackend
         cancellationToken.ThrowIfCancellationRequested();
         return Execute("EnumDependentServices", serviceName, cancellationToken, () =>
         {
-            _ = RequireService(serviceName);
-            return _services.Values
-                .Where(service => service.Dependencies.Contains(serviceName, StringComparer.OrdinalIgnoreCase))
-                .Select(service => service.ToRecord(_clock))
-                .OrderBy(service => service.DisplayName, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(service => service.ServiceName, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            FakeScmService root = RequireService(serviceName);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root.Name };
+            var ordered = new List<FakeScmService>();
+            AppendDependentsFirst(root.Name, visited, ordered);
+            return ordered.Select(service => service.ToRecord(_clock)).ToArray();
         });
     }
+
+    // Like EnumDependentServices with all states: direct and indirect dependents, each once. A service
+    // is appended after its own dependents, so a dependent precedes the services it depends on. The
+    // visited set stops a diamond from repeating a service and a dependency cycle from looping.
+    private void AppendDependentsFirst(string name, HashSet<string> visited, List<FakeScmService> ordered)
+    {
+        foreach (FakeScmService dependent in DirectDependents(name))
+        {
+            if (visited.Add(dependent.Name))
+            {
+                AppendDependentsFirst(dependent.Name, visited, ordered);
+                ordered.Add(dependent);
+            }
+        }
+    }
+
+    private IEnumerable<FakeScmService> DirectDependents(string name) => _services.Values
+        .Where(service => service.Dependencies.Contains(name, StringComparer.OrdinalIgnoreCase))
+        .OrderBy(service => service.DisplayName, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(service => service.Name, StringComparer.OrdinalIgnoreCase);
 
     public void Start(
         ServiceManager.WriteTicket ticket,

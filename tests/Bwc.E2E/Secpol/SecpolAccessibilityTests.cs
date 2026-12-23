@@ -230,7 +230,7 @@ public sealed class SecpolAccessibilityTests
             propertiesOpened && valuesPopulated,
             $"Configured='{configuredValue}', effective='{effectiveValue}', integer editor='{editorValue}'.");
 
-        bool applyDisabled = propertiesOpened && !run.DialogButtonEnabled("SecpolPropertiesApply");
+        bool applyDisabled = propertiesOpened && run.DialogControlDisabled("SecpolPropertiesApply");
         E2EResults.Record("secpol.accessibility.properties-idle-state", applyDisabled,
             $"Apply enabled before edits={run.DialogButtonEnabled("SecpolPropertiesApply")}; optional status='{dialogStatusName}'.");
 
@@ -609,7 +609,7 @@ public sealed class SecpolAccessibilityTests
 
     private static bool WriteMeasurements(E2EConfig config, Dictionary<string, object?> measurements, out string path, out string error)
     {
-        path = Path.Combine(config.ArtifactsDir, "secpol-accessibility", "measurements.json");
+        path = Path.Combine(config.ArtifactsDir, "secpol-accessibility", $"measurements-{config.RunId}.json");
         error = string.Empty;
         try
         {

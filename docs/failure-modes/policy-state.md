@@ -125,6 +125,10 @@ Configured ignore the edit's element values.
 Items of a list can sit in different keys. The unchecked delete instruction takes the place of the value, so the record
 keeps its position (`C/Booleans_ReverseOrder` step 2 keeps Zeta before Alpha). Lists of the other side stay.
 
+A boolean with a value name whose `trueValue` or `falseValue` is a `longDecimal` writes REG_QWORD (8 bytes) and reads its
+record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBackFromTheEightByteRecord`). Without a
+`longDecimal` literal the record is read up to 4 bytes, as before.
+
 ### 3.2 decimal (DWORD) and longDecimal (QWORD)
 
 - Writes DWORD, or QWORD for longDecimal. With `storeAsText` both write REG_SZ holding the invariant decimal digits
@@ -238,7 +242,7 @@ member of `PolicyRules`.
 | Edit | Non-additive list | Additive list |
 |---|---|---|
 | Enabled with entries | clear the values of the key, `**delvals.` at the front, then the entries in order. When the values already equal the entries only `**delvals.` is ensured (`[Rule: ListReplaceWritesDelvals]`) | set the entries; values that are not entries stay; remove the entries in `ListValue.Removed` that still hold the data; remove a `**delvals.` of the key (`[Rule: AdditiveListKeepsOtherValues]`, `[Rule: AdditiveListRemovesDelvals]`) |
-| Enabled with no entries | remove the values and the `**delvals.`; nothing is written (`[Rule: EnabledEmptyListWritesDelvals]`, false) | remove the `Removed` entries and a `**delvals.`; nothing else |
+| Enabled with no entries | refused as `Required`; nothing is written (section 3.6, D8; `[Rule: EnabledEmptyListWritesDelvals]` stays false and its branch is not reached) | the same: refused as `Required`, nothing is written, `Removed` entries included (section 3.6, D8) |
 | Disabled | remove every value of the key, write `**delvals.` (`[Rule: DisabledListWritesDelvals]`, true) | the same: the policy cannot tell its own values from foreign ones, so it clears the key like the non-additive list |
 | Not Configured | remove every value and the `**delvals.` of the key (`[Rule: NotConfiguredClearsWholeListKey]`) | the same |
 
@@ -268,7 +272,7 @@ Failure modes and the chosen behavior:
    dialog fills with the entries the user deleted.
 9. **Additive removal is conservative.** An entry in `Removed` is removed only when the key holds a string value of that
    name (the entry's stored name, or its data when it has none) with the same data, and the name is not also an entry of the
-   new list. A value whose data differs (someone else changed it) stays. For an implicit list with `valuePrefix` present,
+   new list (compared ordinally, item 15). A value whose data differs (someone else changed it) stays. For an implicit list with `valuePrefix` present,
    including an empty prefix, the UI reports an old row as kept only when its old name and data still match a final row's
    generated name and data (`PolicyRules.ListEntryName`). Deleting or reordering a row can shift later generated names; if
    removal only compared data, a shifted row could leave its old value name behind. Duplicate data is evaluated per generated
@@ -284,6 +288,21 @@ Failure modes and the chosen behavior:
     `Item2=bravo` and `Item3=charlie`, or stale `Item3=charlie` survives because the writer protects desired names. Deleting
     the first row and reordering have the same risk. The writer's conditional data check still preserves a concurrently
     changed old value. Reapplying the final list after a successful apply must be stable.
+13. **An edited row of a prefixed additive list keeps its place (L1).** In `Item1`, `Item2`, `Item3`, changing the data of
+    `Item2` writes the new data at `Item2`. The rows before and after it keep their records and their order, and the
+    record order after a `Registry.pol` round trip is the same as before the edit. Moving the row to the end of the key
+    would renumber the rows behind it. The writer passes `inPlace` for the rows of an additive list. Test:
+    `AdditiveValuePrefix_EditingTheMiddleRow_KeepsTheRowOrderAfterRegistryPolRoundtrip`.
+14. **Removing a middle row of an unprefixed additive list (L1).** The name of a row is its data, so removing `bravo` from
+    `alpha`, `bravo`, `charlie` leaves `alpha` and `charlie` in that order, also after a round trip. A changed row has a
+    new name, so it is appended, and the rows before it keep their order. Test:
+    `Additive_RemovingTheMiddleRow_KeepsTheOtherRowsInOrderAfterRegistryPolRoundtrip`.
+15. **A case-only change of an additive entry (L2).** The name is the data, so changing `Alpha` to `alpha` must remove the
+    record `Alpha` and append `alpha`. Names of removed entries are compared ordinally with the names of the new entries,
+    so the removed `Alpha` is not kept for the new `alpha`. Removals run before the writes in one apply, so the old
+    spelling is gone before the new one is appended and only the new record remains. A record whose name differs from its
+    data is not an entry of a plain list, so a leftover `Alpha` would read the policy as Not Configured. Test:
+    `Additive_CaseOnlyEditOfAnEntry_ReplacesTheOldSpelling`.
 
 ### 7.2 Changed expectations
 

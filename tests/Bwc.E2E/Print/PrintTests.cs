@@ -291,9 +291,11 @@ public sealed class PrintTests
             if (!hasDefaultPrinter && alive)
             {
                 // Without a default printer the print command has no dialog to show. That is the only
-                // case where the absence of a dialog is not a failure, so it is logged as a note.
-                E2EResults.Note(prefix + ".dialog", "skipped, no default printer: " + note);
-                return false;
+                // case where the absence of a dialog is not a failure, so the test is Inconclusive with the reason.
+                string reason = "no print dialog, no default printer: " + note;
+                E2EResults.Note(prefix + ".dialog", reason);
+                FailIfNeeded();
+                Assert.Inconclusive(reason);
             }
 
             E2EResults.Record(prefix + ".dialog", false, note);
@@ -350,14 +352,13 @@ public sealed class PrintTests
         bool alive = session.Find(ControlTestSupport.TreeControl) is not null;
         string detail = $"method={method}, cancelled={cancelled}, gone={gone}, hwnd=0x{dialog.Hwnd.ToInt64():X}.";
 
-        if (!cancelled && gone && enabledAgain && alive && !HasDefaultPrinter())
+        // The Windows 11 system PrintDialog host closes itself when the machine has no default printer, before a cancel
+        // input can reach it. There is no cancel path to exercise, so the test is Inconclusive with the reason.
+        bool closedWithoutPrinter = !cancelled && gone && enabledAgain && alive && !HasDefaultPrinter();
+        string reason = "skipped, no default printer: the system dialog host closed without a cancel input. " + detail;
+        if (closedWithoutPrinter)
         {
-            // The Windows 11 system PrintDialog host closes itself when the machine has no default
-            // printer, before a cancel input can reach it. There is no cancel path to exercise, so
-            // the environment is recorded as a note instead of a failed check.
-            E2EResults.Note(
-                prefix + ".cancel",
-                "skipped, no default printer: the system dialog host closed without a cancel input. " + detail);
+            E2EResults.Note(prefix + ".cancel", reason);
         }
         else
         {
@@ -368,6 +369,12 @@ public sealed class PrintTests
             prefix + ".reenabled",
             enabledAgain && alive,
             $"mainEnabledAfter={enabledAgain}, treePresent={alive}.");
+
+        if (closedWithoutPrinter)
+        {
+            FailIfNeeded();
+            Assert.Inconclusive(reason);
+        }
     }
 
     private static bool TryOpenFileMenu(EditingDriver driver)

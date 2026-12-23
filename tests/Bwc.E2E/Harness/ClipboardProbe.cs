@@ -99,11 +99,17 @@ internal static class ClipboardProbe
     }
 
     /// <summary>
-    /// Records a copy result. Matching text is a pass. Text that differs, or no text at all, is a known
-    /// gap for UF7 with the observed clipboard. A clipboard that cannot be read is a failed check,
-    /// because that is an environment problem rather than a product difference.
+    /// Records a copy result. Matching text is a pass. Text that differs, or no text at all, is a failed check.
+    /// Only a copy that was measured on the classic Registry Editor (<paramref name="measuredOnClassic"/>) may be
+    /// a known gap for UF7 with the observed clipboard, because the classic oracle is the reference. A clipboard
+    /// that cannot be read is a failed check, because that is an environment problem rather than a product difference.
     /// </summary>
-    internal static void RecordCopy(string checkId, Reading reading, string expected, string oracleBehavior)
+    internal static void RecordCopy(
+        string checkId,
+        Reading reading,
+        string expected,
+        string oracleBehavior,
+        bool measuredOnClassic = false)
     {
         if (reading.State == ClipboardState.Unavailable)
         {
@@ -115,12 +121,14 @@ internal static class ClipboardProbe
             ? "clipboard has no Unicode text after Ctrl+C"
             : $"clipboard length={reading.Text.Length}, prefix='{Prefix(reading.Text)}'";
         bool matches = reading.State == ClipboardState.Text && Normalize(reading.Text) == expected;
-        E2EResults.RecordOrKnownGap(
-            checkId,
-            matches,
-            "UF7",
-            oracleBehavior,
-            $"{observed}; expected length={expected.Length}, expected prefix='{Prefix(expected)}'.");
+        string detail = $"{observed}; expected length={expected.Length}, expected prefix='{Prefix(expected)}'.";
+        if (measuredOnClassic)
+        {
+            E2EResults.RecordOrKnownGap(checkId, matches, "UF7", oracleBehavior, detail);
+            return;
+        }
+
+        E2EResults.Record(checkId, matches, matches ? "Clipboard text matches the expected copy." : detail);
     }
 
     /// <summary>Trailing line breaks are not part of the copied bytes, so they are ignored.</summary>

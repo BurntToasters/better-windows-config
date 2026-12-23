@@ -4,7 +4,7 @@
  * Steps are sequential; the first failure stops the run so later steps cannot
  * hide the cause. The full mode adds the ship publish and E2E steps.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -24,6 +24,8 @@ const SCRIPT = "scripts/test-all.js";
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const GATE_DIR = path.join(ROOT, "artifacts", "gate");
 const ARTIFACT = path.join(GATE_DIR, "result.json");
+// A passing full run also writes this copy. A stable release presents it when its gate is a quick run.
+const E2E_PROOF_ARTIFACT = path.join(GATE_DIR, "e2e-proof.json");
 const LOG_DIR = path.join(GATE_DIR, "logs");
 const E2E_RESULT_DIR = path.join(ROOT, "artifacts", "e2e");
 const ARTIFACT_SCHEMA = 2;
@@ -58,16 +60,18 @@ function hostPlatform() {
 
 function printHelp() {
   console.log(`Usage:
-  node ${SCRIPT} [--rid win-x64|win-arm64|all] [--quick [--release-gate]] [--help]
+  node ${SCRIPT} [--rid win-x64|win-arm64|all] [--quick [--release-gate]] [--self-test] [--help]
 
 Runs the quality gate steps in order and writes artifacts/gate/result.json
-(schema 2). Each step's full stdout and stderr goes to
+(schema 2). A full run (without --quick) that passes also writes artifacts/gate/e2e-proof.json,
+the GUI E2E proof a stable release needs. Each step's full stdout and stderr goes to
 artifacts/gate/logs/<NN>-<step-name>.log; logs from earlier runs are removed first.
 The default RID comes from process.arch, never PROCESSOR_ARCHITECTURE.
 
 Steps: sync-version, sync-version-selftest, registry-writer, registry-writer-selftest, policy-writer,
-policy-writer-selftest, scm-writer, scm-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings, tracked-paths-selftest,
-tracked-paths, oracle-json-selftest, oracle-json, e2e-timing-selftest, changelog-version, comment-lint, release-selftest,
+policy-writer-selftest, scm-writer, scm-writer-selftest, no-em-dash, no-em-dash-selftest, regedit-strings,
+regedit-strings-selftest, tracked-paths-selftest,
+tracked-paths, oracle-json-selftest, oracle-json, oracle-selftest, e2e-timing-selftest, changelog-version, comment-lint, release-selftest,
 release-flow-selftest,
 release-assets-selftest, embed-key-selftest, signing-selftest, build-arm64, build-x64,
 test-core, test-gpo, test-policy, test-registry-e2e, test-registry-shipping, test-update,
@@ -77,6 +81,9 @@ policy-writer is the static guard for the local group policy writer
 writer guards, the em dash validator, and scripts/check-tracked-paths.js, so a guard that
 stops detecting fails the gate. tracked-paths fails on an absolute user-profile path in a
 tracked text file. oracle-json fails on a tracked docs/parity JSON file that does not parse.
+regedit-strings-selftest runs scripts/check-regedit-strings-selftest.js and oracle-selftest runs
+scripts/oracle-selftest.js. Each dotnet test step prints its skipped count in the summary. A step that
+times out ends its whole process tree.
 e2e-timing-selftest runs the --self-test of scripts/e2e-timing-report.js, the ranking and the
 check id comparison of E2E result files.
 test-update-e2e runs tests/Bwc.Update.Tests with -p:BwcFlavor=E2E, so the
@@ -103,6 +110,7 @@ Options:
   --quick         Run both architecture builds and all test projects, but
                   skip the publish, flavor, E2E and release gate steps.
   --release-gate  With --quick: also run test-policy-release-gate last.
+  --self-test     Check the step environment rule and the dotnet skipped-count parser. Runs no step.
   --help          Show this help.
 
 Exit codes: 0 every step passed, 1 a step failed, 2 argument error.`);
@@ -130,6 +138,10 @@ function parseArgs(argv) {
       options.releaseGate = true;
       continue;
     }
+    if (arg === "--self-test") {
+      options.selfTest = true;
+      continue;
+    }
     if (arg === "--rid") {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith("--")) {
@@ -150,7 +162,7 @@ function parseArgs(argv) {
     throw new Error(`unrecognized argument: ${arg}`);
   }
 
-  if (options.help) return options;
+  if (options.help || options.selfTest) return options;
   if (options.releaseGate && !options.quick) {
     throw new Error(
       "--release-gate is only used with --quick (a full gate already runs test-policy-release-gate)",
@@ -254,10 +266,12 @@ function sharedSteps(testPlatform) {
     nodeStep("no-em-dash", "scripts/validate-no-em-dash.js", ["--root", ROOT]),
     nodeStep("no-em-dash-selftest", "scripts/validate-no-em-dash.js", ["--self-test"]),
     nodeStep("regedit-strings", "scripts/check-regedit-strings.js", []),
+    nodeStep("regedit-strings-selftest", "scripts/check-regedit-strings-selftest.js", []),
     nodeStep("tracked-paths-selftest", "scripts/check-tracked-paths.js", ["--self-test"]),
     nodeStep("tracked-paths", "scripts/check-tracked-paths.js", []),
     nodeStep("oracle-json-selftest", "scripts/check-oracle-json.js", ["--self-test"]),
     nodeStep("oracle-json", "scripts/check-oracle-json.js", []),
+    nodeStep("oracle-selftest", "scripts/oracle-selftest.js", []),
     nodeStep("e2e-timing-selftest", "scripts/e2e-timing-report.js", ["--self-test"]),
     nodeStep("changelog-version", "scripts/validate-changelog-version.js", []),
     nodeStep("comment-lint", "scripts/lint-comments.mjs", []),
@@ -521,23 +535,133 @@ export function sshScmReleaseStep(options, name, env = process.env) {
     (env.SSH_CONNECTION?.trim() || env.SSH_CLIENT?.trim()));
 }
 
-function spawnOptions(scmResult) {
+// Variables a shell may leave set that would point a step at another run's publish folder, RID, flavor or
+// data. A step that needs one of them sets it through its own `env`.
+const STEP_DROPPED_ENV = new Set([
+  "BWC_PUBLISH_DIR",
+  "BWC_RID",
+  "BWC_FLAVOR",
+  "BWC_RUN_ID",
+  "BWC_RUN_SCOPE",
+  "BWC_DATA_ROOT",
+]);
+// A step's output held in memory is capped at MAX_BUFFER, and the pipes are cut this long after the step exits.
+const STEP_DRAIN_MS = 10 * 1000;
+
+function stepEnvironment(source = process.env, { scmResult, stepEnv = {} } = {}) {
+  const env = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (!STEP_DROPPED_ENV.has(key.toUpperCase())) {
+      env[key] = value;
+    }
+  }
   return {
-    cwd: ROOT,
-    encoding: "utf8",
-    shell: false,
-    windowsHide: true,
-    maxBuffer: MAX_BUFFER,
-    timeout: STEP_TIMEOUT_MS,
-    env: {
-      ...process.env,
-      BWC_SSH_SCM_RESULT: scmResult ?? "",
-      // A lingering build server can hold the child's output pipe open after the command
-      // itself finishes, which makes spawnSync look hung. Disable node reuse for the gate.
-      MSBUILDDISABLENODEREUSE: "1",
-      DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: "1",
-    },
+    ...env,
+    BWC_SSH_SCM_RESULT: scmResult ?? "",
+    // A lingering build server can hold the child's output pipe open after the command
+    // itself finishes, which makes the step look hung. Disable node reuse for the gate.
+    MSBUILDDISABLENODEREUSE: "1",
+    DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER: "1",
+    ...stepEnv,
   };
+}
+
+function spawnOptions(step, scmResult) {
+  return { cwd: ROOT, env: stepEnvironment(process.env, { scmResult, stepEnv: step.env }) };
+}
+
+// The count on the last "skipped: N" line of the Microsoft.Testing.Platform summary, or of the VSTest one.
+function parseDotnetSkipped(output) {
+  const text = stripAnsi(output);
+  const platform = [...text.matchAll(/^\s*skipped:\s*(\d+)\s*$/gim)];
+  if (platform.length > 0) {
+    return Number(platform[platform.length - 1][1]);
+  }
+  const vstest = [...text.matchAll(/\bSkipped:\s*(\d+),\s*Total:/gi)];
+  return vstest.length > 0 ? Number(vstest[vstest.length - 1][1]) : null;
+}
+
+// Ends the process tree of a step's direct child. On Windows taskkill /T reaches the processes the child
+// started (test hosts, build nodes). The direct kill is the fallback when taskkill does not succeed.
+function killStepTree(child) {
+  if (process.platform === "win32" && child.pid) {
+    const killed = spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+      windowsHide: true,
+      timeout: PROBE_TIMEOUT_MS,
+      stdio: "ignore",
+    });
+    if (!killed.error && killed.status === 0) {
+      return;
+    }
+  }
+  child.kill();
+}
+
+// Runs one step as an asynchronous child, so a timeout can end the whole tree. A timeout is reported as
+// ETIMEDOUT, which runStep maps to its summary.
+function runChild(executable, args, { cwd, env, timeoutMs }) {
+  return new Promise((resolve) => {
+    const chunks = { stdout: [], stderr: [] };
+    let size = 0;
+    let timedOut = false;
+    let overflow = false;
+    let settled = false;
+    let timer = null;
+    let drainTimer = null;
+    let child;
+    try {
+      child = spawn(executable, args, {
+        cwd,
+        env,
+        shell: false,
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (error) {
+      resolve({ status: null, stdout: "", stderr: "", error });
+      return;
+    }
+
+    const finish = (status, error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(drainTimer);
+      let outcomeError = error ?? null;
+      if (timedOut) {
+        outcomeError = Object.assign(new Error(`timed out after ${timeoutMs} ms`), { code: "ETIMEDOUT" });
+      } else if (overflow) {
+        outcomeError = Object.assign(new Error("step output exceeded the buffer limit"), { code: "ENOBUFS" });
+      }
+      resolve({
+        status: timedOut || overflow ? null : status,
+        stdout: Buffer.concat(chunks.stdout).toString("utf8"),
+        stderr: Buffer.concat(chunks.stderr).toString("utf8"),
+        error: outcomeError,
+      });
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      killStepTree(child);
+    }, timeoutMs);
+    const collect = (name) => (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BUFFER) {
+        overflow = true;
+        killStepTree(child);
+        return;
+      }
+      chunks[name].push(chunk);
+    };
+    child.stdout.on("data", collect("stdout"));
+    child.stderr.on("data", collect("stderr"));
+    child.on("error", (error) => finish(null, error));
+    child.on("close", (code) => finish(code, null));
+    // An app or a build server the step started can inherit the pipes, so 'close' may never come.
+    child.on("exit", (code) => {
+      drainTimer = setTimeout(() => finish(code, null), STEP_DRAIN_MS);
+    });
+  });
 }
 
 function printTail(output) {
@@ -692,7 +816,7 @@ function readE2eResult(filePath) {
   return result;
 }
 
-function executeStep(step, { needDeelevate = false, scmResult } = {}) {
+async function executeStep(step, { needDeelevate = false, scmResult } = {}) {
   if (step.run) {
     return step.run();
   }
@@ -727,7 +851,7 @@ function executeStep(step, { needDeelevate = false, scmResult } = {}) {
 
     const restricted = runRestrictedSync(resolved, step.args, {
       cwd: ROOT,
-      env: spawnOptions(scmResult).env,
+      env: spawnOptions(step, scmResult).env,
       timeoutMs: STEP_TIMEOUT_MS,
     });
     if (!restricted.ok) {
@@ -761,19 +885,20 @@ function executeStep(step, { needDeelevate = false, scmResult } = {}) {
     };
   }
 
-  let result = spawnSync(step.executable, step.args, spawnOptions(scmResult));
+  const runOptions = { ...spawnOptions(step, scmResult), timeoutMs: STEP_TIMEOUT_MS };
+  let result = await runChild(step.executable, step.args, runOptions);
   if (
     result.error &&
     result.error.code === "ENOENT" &&
     step.executable === "dotnet" &&
     fs.existsSync(DOTNET_FALLBACK)
   ) {
-    result = spawnSync(DOTNET_FALLBACK, step.args, spawnOptions(scmResult));
+    result = await runChild(DOTNET_FALLBACK, step.args, runOptions);
   }
   return {
     status: typeof result.status === "number" ? result.status : null,
-    stdout: String(result.stdout ?? ""),
-    stderr: String(result.stderr ?? ""),
+    stdout: result.stdout,
+    stderr: result.stderr,
     error: result.error ?? null,
     summary: null,
     launch: null,
@@ -784,7 +909,7 @@ function withTrailingNewline(text) {
   return text.length === 0 || text.endsWith("\n") ? text : `${text}\n`;
 }
 
-function runStep(step, number, context = {}) {
+async function runStep(step, number, context = {}) {
   const startedMs = Date.now();
   const startedUtc = new Date(startedMs).toISOString();
   const logPath = path.join(
@@ -795,7 +920,7 @@ function runStep(step, number, context = {}) {
   let outcome;
   try {
     const scmResult = context.sshScm ? path.join(LOG_DIR, `scm-${randomUUID()}.txt`) : undefined;
-    outcome = executeStep(step, { ...context, scmResult });
+    outcome = await executeStep(step, { ...context, scmResult });
     if (scmResult) {
       const coverage = fs.existsSync(scmResult) ? fs.readFileSync(scmResult, "utf8") : "";
       fs.rmSync(scmResult, { force: true });
@@ -826,6 +951,7 @@ function runStep(step, number, context = {}) {
   const output = [stripAnsi(outcome.stdout), stripAnsi(outcome.stderr)]
     .filter((part) => part.length > 0)
     .join("\n");
+  const skipped = step.executable === "dotnet" && step.args[0] === "test" ? parseDotnetSkipped(output) : null;
 
   let summary = outcome.summary;
   if (!summary && outcome.error) {
@@ -880,6 +1006,7 @@ function runStep(step, number, context = {}) {
     summary: logError === null ? summary : `could not write log: ${logError}`,
     log: toRepoPath(logPath),
     e2eResult: step.e2eResultPath ? readE2eResult(step.e2eResultPath) : null,
+    skipped,
     output,
   };
 }
@@ -900,12 +1027,81 @@ function summarizeRids(plan, results, quick) {
   });
 }
 
-function writeArtifact(artifact) {
-  fs.mkdirSync(GATE_DIR, { recursive: true });
-  fs.writeFileSync(ARTIFACT, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+/** Only a full run that passed is GUI E2E proof. A quick run skips GUI E2E, so it never writes the proof. */
+export function writesE2eProof(artifact) {
+  return !artifact.quick && artifact.pass === true;
 }
 
-function main(argv = process.argv.slice(2)) {
+function writeArtifact(artifact) {
+  fs.mkdirSync(GATE_DIR, { recursive: true });
+  const text = `${JSON.stringify(artifact, null, 2)}\n`;
+  fs.writeFileSync(ARTIFACT, text, "utf8");
+  if (writesE2eProof(artifact)) {
+    fs.writeFileSync(E2E_PROOF_ARTIFACT, text, "utf8");
+  }
+}
+
+// Exercises the environment rule and the skipped-count parser without starting a step.
+function runSelfTest() {
+  const failures = [];
+  let cases = 0;
+  const check = (name, condition, detail) => {
+    cases += 1;
+    if (!condition) failures.push(`${name}: ${detail}`);
+  };
+  const source = {
+    PATH: "C:\\bin",
+    BWC_PUBLISH_DIR: "publish/win-x64-e2e",
+    bwc_rid: "win-x64",
+    BWC_FLAVOR: "e2e",
+    BWC_RUN_ID: "20261214T000000Z-abcd",
+    BWC_RUN_SCOPE: "full",
+    BWC_DATA_ROOT: "C:\\data",
+    BWC_E2E_KEEP_DATA: "1",
+  };
+  const env = stepEnvironment(source, { scmResult: "scm.txt" });
+  const leaked = Object.keys(env).filter((key) => STEP_DROPPED_ENV.has(key.toUpperCase()));
+  check(
+    "a step environment drops the publish, RID, flavor, run and data variables in any letter case",
+    leaked.length === 0,
+    `kept ${leaked.join(", ")}`,
+  );
+  check(
+    "a step environment keeps the other variables and the gate's own",
+    env.PATH === "C:\\bin" && env.BWC_E2E_KEEP_DATA === "1" && env.BWC_SSH_SCM_RESULT === "scm.txt" && env.MSBUILDDISABLENODEREUSE === "1",
+    JSON.stringify(env),
+  );
+  const onPurpose = stepEnvironment(source, { stepEnv: { BWC_PUBLISH_DIR: "publish/win-x64" } });
+  check(
+    "a step that sets one of the variables on purpose keeps its own value",
+    onPurpose.BWC_PUBLISH_DIR === "publish/win-x64" && onPurpose.BWC_RID === undefined,
+    JSON.stringify(onPurpose),
+  );
+  const names = buildPlan({ rid: "win-x64", quick: true, releaseGate: false }).steps.map((step) => step.name);
+  check(
+    "the quick gate runs the regedit-strings and oracle self-tests",
+    names.includes("regedit-strings-selftest") && names.includes("oracle-selftest"),
+    "a step is missing from the plan",
+  );
+  check(
+    "only a passing full run writes the E2E proof; a quick run and a failed run never do",
+    writesE2eProof({ quick: false, pass: true }) &&
+      !writesE2eProof({ quick: true, pass: true }) &&
+      !writesE2eProof({ quick: true, releaseGate: true, pass: true }) &&
+      !writesE2eProof({ quick: false, pass: false }),
+    "the E2E proof decision is wrong",
+  );
+  check(
+    "a dotnet test summary gives its skipped count",
+    parseDotnetSkipped("  total: 3\n  skipped: 2\n") === 2 &&
+      parseDotnetSkipped("Passed!  - Failed: 0, Passed: 3, Skipped: 1, Total: 4") === 1 &&
+      parseDotnetSkipped("Build succeeded.") === null,
+    "parser disagrees with the summary formats",
+  );
+  return { failures, cases };
+}
+
+async function main(argv = process.argv.slice(2)) {
   let options;
   try {
     options = parseArgs(argv);
@@ -918,6 +1114,19 @@ function main(argv = process.argv.slice(2)) {
   if (options.help) {
     printHelp();
     return 0;
+  }
+
+  if (options.selfTest) {
+    const { failures, cases } = runSelfTest();
+    for (const failure of failures) {
+      console.error(`FAIL ${failure}`);
+    }
+    if (failures.length === 0) {
+      console.log(`test-all: self-test passed (${cases} cases)`);
+      return 0;
+    }
+    console.error(`test-all: self-test failed (${failures.length} case(s))`);
+    return 1;
   }
 
   const plan = buildPlan(options);
@@ -939,6 +1148,8 @@ function main(argv = process.argv.slice(2)) {
   try {
     // Remove the previous outputs first, so a run that stops early cannot leave a passing artifact behind.
     fs.rmSync(ARTIFACT, { force: true });
+    // A full run replaces the proof, so a stale one cannot outlive it. A quick run leaves the proof alone.
+    if (!options.quick) fs.rmSync(E2E_PROOF_ARTIFACT, { force: true });
     fs.rmSync(LOG_DIR, { recursive: true, force: true });
     fs.mkdirSync(LOG_DIR, { recursive: true });
   } catch (error) {
@@ -969,7 +1180,7 @@ function main(argv = process.argv.slice(2)) {
 
   for (let index = 0; index < plan.steps.length; index += 1) {
     const sshScm = sshScmReleaseStep(options, plan.steps[index].name);
-    const result = runStep(plan.steps[index], index + 1, { needDeelevate, sshScm });
+    const result = await runStep(plan.steps[index], index + 1, { needDeelevate, sshScm });
     if (sshScm && result.pass) console.log(`  ${result.summary}`);
     results.push(result);
     const label = result.rid ? `${result.name} (${result.rid})` : result.name;
@@ -1032,6 +1243,7 @@ function main(argv = process.argv.slice(2)) {
       summary: result.summary,
       log: result.log,
       e2eResult: result.e2eResult,
+      skipped: result.skipped,
     })),
   };
 
@@ -1044,10 +1256,15 @@ function main(argv = process.argv.slice(2)) {
     return 1;
   }
 
+  for (const result of results.filter((entry) => entry.skipped !== null)) {
+    const label = result.rid ? `${result.name} (${result.rid})` : result.name;
+    console.log(`skipped: ${label} ${result.skipped} skipped test(s)`);
+  }
   console.log(
     `test-all: ${pass ? "PASS" : "FAIL"} (${results.length}/${plan.steps.length} steps, ${durationMs} ms)`,
   );
   console.log("artifact: artifacts/gate/result.json");
+  if (writesE2eProof(artifact)) console.log("proof: artifacts/gate/e2e-proof.json");
   console.log("logs: artifacts/gate/logs/");
   return pass ? 0 : 1;
 }
@@ -1055,5 +1272,5 @@ function main(argv = process.argv.slice(2)) {
 export { buildPlan, executeStep, parseArgs };
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = main();
+  process.exitCode = await main();
 }

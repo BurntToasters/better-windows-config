@@ -573,7 +573,9 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
                 return true;
             }
 
-            if (parts.Length >= 2 && parts[1] is "Paths" or "Hashes" or "UrlZones")
+            if (parts.Length >= 2 && (parts[1].Equals("Paths", StringComparison.OrdinalIgnoreCase) ||
+                parts[1].Equals("Hashes", StringComparison.OrdinalIgnoreCase) ||
+                parts[1].Equals("UrlZones", StringComparison.OrdinalIgnoreCase)))
             {
                 kind = SoftwareRestrictionRuleKind.Unsupported;
                 return true;
@@ -830,9 +832,9 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
                 }
             }, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException error) when (cancellationToken.IsCancellationRequested)
         {
-            return Result(changes, SecurityPolicyApplyStatus.Cancelled, false);
+            return CancelledSaveResult(changes, expectedLocal, error);
         }
         catch (SoftwareRestrictionStaleWriteException)
         {
@@ -842,10 +844,14 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             SecurityPolicyException wrapped = Translate(error, "SaveLocalRegistryPol", changes.Changes[0].EntryId);
-            return new SecurityPolicyApplyResult(Family, changes.Target, StatusFor(wrapped, false), false, Error: wrapped);
+            bool wroteBeforeFailure = error is GpoStoreException { WrittenFiles.Count: > 0 };
+            SecurityPolicyFamilySnapshot afterFailure = ReadSnapshot(CancellationToken.None);
+            return new SecurityPolicyApplyResult(Family, changes.Target, StatusFor(wrapped, wroteBeforeFailure), wroteBeforeFailure,
+                Error: wrapped, RefreshedSnapshots: ImmutableArray.Create(afterFailure));
         }
 
-        SecurityPolicyFamilySnapshot refreshed = ReadSnapshot(cancellationToken);
+        // The readback uses no token so that a cancel after the finished write cannot hide its result.
+        SecurityPolicyFamilySnapshot refreshed = ReadSnapshot(CancellationToken.None);
         bool verified = ChangesMatch(changes, refreshed);
         SecurityPolicyApplyStatus status = !saved.Wrote ? SecurityPolicyApplyStatus.NoOp :
             saved.RefreshFailure is not null || !verified ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.Complete;
@@ -1286,6 +1292,26 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
             .Add("DefaultLevelFlags", new(operation, null, code))
             .Add("AuthenticodeEnabled", new(operation, null, code)));
 
+    /// <summary>
+    /// A cancel caught after the save began. The store does not report which files it wrote, so the local revision
+    /// decides: a changed Registry.pol means the write reached disk and gets the partial-write result of F34.
+    /// </summary>
+    private SecurityPolicyApplyResult CancelledSaveResult(
+        SecurityPolicyChangeSet changes,
+        string expectedLocal,
+        OperationCanceledException error)
+    {
+        SecurityPolicyFamilySnapshot afterCancel = ReadSnapshot(CancellationToken.None);
+        if (string.Equals(LocalRevision(afterCancel), expectedLocal, StringComparison.Ordinal))
+        {
+            return Result(changes, SecurityPolicyApplyStatus.Cancelled, false);
+        }
+
+        SecurityPolicyException wrapped = Translate(error, "SaveLocalRegistryPol", changes.Changes[0].EntryId);
+        return new SecurityPolicyApplyResult(Family, changes.Target, StatusFor(wrapped, true), true,
+            Error: wrapped, RefreshedSnapshots: ImmutableArray.Create(afterCancel));
+    }
+
     private static SecurityPolicyException PolicyError(string operation, string? entryId, string code, string message, Exception? inner = null) =>
         new(SecurityPolicyFamily.SoftwareRestriction, operation, entryId,
             new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Provider, code), message, inner);
@@ -1300,7 +1326,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
     }
 
     private static SecurityPolicyApplyStatus StatusFor(SecurityPolicyException error, bool wrote) =>
-        error.NativeErrorCode?.Code == "5" ? SecurityPolicyApplyStatus.AccessDenied : wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.PartialFailure;
+        error.NativeErrorCode?.Code == "5" ? SecurityPolicyApplyStatus.AccessDenied : wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.ValidationRefused;
 
     private static SecurityPolicyApplyResult Refused(SecurityPolicyChangeSet changes, string? entryId, string code, string message) =>
         new(SecurityPolicyFamily.SoftwareRestriction, changes.Target, SecurityPolicyApplyStatus.ValidationRefused, false,

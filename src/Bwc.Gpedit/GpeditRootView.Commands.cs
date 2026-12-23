@@ -84,7 +84,7 @@ public sealed partial class GpeditRootView
     /// <summary>Help: counts the request in the E2E flavor and shows the About box in the ship flavor.</summary>
     private void RunHelp()
     {
-        if (!TryReserveModal())
+        if (!TryReserveModal(requireModel: false))
         {
             return;
         }

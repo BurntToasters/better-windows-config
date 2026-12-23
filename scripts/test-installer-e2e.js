@@ -162,11 +162,16 @@ const REQUIRED_PROOF_CHECKS = [
   "old03.uninstall.shortcuts",
   "old03.uninstall.userData",
   "upfail.filesRestored",
+  "upfail.heldFileInPlace",
+  "upfail.rolledBack",
   "latefail.registrationRestored",
   "latefail.shortcutsRestored",
+  "latefailsub.filesRestored",
+  "latefailsub.userFileKept",
   "serialize.payloadMatchesB",
   "serialize.complete",
   "upstale.staleFileGone",
+  "uninstallBackup.oldRemoved",
 ];
 const LICENSE_FILE = path.join(REPO_ROOT, "LICENSE");
 const ICON_FILE = path.join(REPO_ROOT, "resources", "bwc.ico");

@@ -64,6 +64,10 @@ The file name is the source ADMX file name with a lowercase `.admx` extension. T
 `TemplateImport.Check` and `Import` return a list of problems and refuse when it is not empty. Each problem has a
 code, the path and a detail.
 
+Importing is stricter than loading. A load keeps a template whose file has a dangling reference and reports the
+failure (policy-admx.md, section 35). An import refuses any load failure of the files it would copy (C16, C18), so a
+dangling reference never reaches the store.
+
 | ID | Case | Risk | Problem code |
 | --- | --- | --- | --- |
 | C1 | The path is empty, has invalid characters or does not exist | A crash | `SourceMissing` |
@@ -88,6 +92,7 @@ code, the path and a detail.
 | C20 | The source folder holds hundreds of other templates | A slow check | Cancellable. The loader runs in parallel and checks the token once per file. |
 | C21 | The store is not usable (A3, A5, A6, A7) | The import writes into an untrusted folder | `StoreUnavailable` with the status, before any copy. |
 | C22 | The ADML changes between the load and the copy, or the pair does not load from the store after the copy | A template that loads from the source and not from the store | After the copy the sources are loaded again. When the template is missing or has a failure on its ADMX or ADML, the copy is removed again and the result is `VerifyFailed`. |
+| C23 | A stale ADML of a nearer culture is already in the store (for example `de` for a `de-DE` import, and the import wrote the en-US ADML) | The loader picks the nearer ADML, so the store serves text that is not the one the import copied | `VerifyFailed` (L4). The verify step requires the ADML the loader used to be the ADML the import wrote (`IsSame(file.AdmlPath, admlPath)`); the copy is rolled back as in C22. Test `Import_AStaleNearerCultureAdmlThatTheLoaderPicksIsRefused`. |
 
 ## D. Copy
 
@@ -128,6 +133,7 @@ code, the path and a detail.
 | F2 | Sandbox rules (current user in place of Administrators) | The tests and E2E need a writable store | `ForCurrentUser()` creates the folder for real and the test reads the ACL back: inheritance off, current user and SYSTEM full control, no other entry. |
 | F3 | The ACL class is linked from the update project | A copy that drifts | Linked by `<Compile Include ... Link>` in `Bwc.Gpo.csproj` (once per dependency chain), not copied, so the rules stay one source. |
 | F4 | A parent folder that exists and is writable by users | A swap of the store folder | Detected by the owner and DACL check of the store folder (A3). A swapped folder is owned by the swapper. |
+| F5 | A test expects the ship rules to be refused and treats a product success as proof of an elevated process | The refusal test passes without checking the refusal (L5) | The test decides elevation first with `WindowsPrincipal.IsInRole(Administrator)`. When it is not elevated, a store the product accepts fails the test. When it is elevated, the test is Inconclusive. Tests: `TemplateStoreAclTests`, `TemplateImportTests` and `Blind/FilterStoreBlindTests` (A9). |
 
 ## H. Protected data root (AF5, PD-1 and STORE-1)
 

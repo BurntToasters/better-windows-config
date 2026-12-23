@@ -211,15 +211,15 @@ The ARM64 installer runs on an x64 host, or the x64 installer runs on ARM64.
 Replacing a running EXE fails.
 
 - Intended: the new payload is staged first (see "Staging the new payload"). The close step then
-  runs the `BwcUpdate.exe` in `<install folder>.new`, which is the version being installed and has
-  its .NET runtime beside it. It is run as
+  runs the `BwcUpdate.exe` in `<install folder>.new`, which is the version being installed. It is a
+  standalone NativeAOT exe, so it needs no .NET runtime beside it. It is run as
   `BwcUpdate.exe --close-running --install-dir "<folder>" [--exclude-pid <pid>] --timeout-seconds 30`.
   No PowerShell and no WOW64 path are involved, so a 32-bit installer reaches 64-bit and
   ARM64 processes. The helper posts `WM_CLOSE` to visible windows and waits up to 30 seconds.
-- The helper is not extracted to `$PLUGINSDIR`. A lone copy there has no runtime beside it and
-  cannot start, which made every install over an existing one fail.
-- An update is detected by `<folder>\BwcUpdate.exe` existing. A first install has nothing to
-  close, and the step is skipped.
+- The helper is not extracted to `$PLUGINSDIR`. The close step runs the staged copy, which is the
+  version being installed.
+- An earlier install is detected by `<folder>\installed-files.txt` existing (the manifest that
+  `BwcCheckInstDir` accepts). A first install has nothing to close, and the step is skipped.
 - `/PARENTPID=<n>` (passed by the updater) runs first: `BwcUpdate.exe --wait-pid <n>` waits up to
   30 seconds for the updater to exit, so no file is replaced while it still runs. Exit `3` is
   handled like the close step's exit `3`. Then `--exclude-pid <n>` keeps the updater out of the
@@ -277,12 +277,12 @@ After the close step succeeds, the installer swaps the files in three steps.
 
 1. Move every file that the previous manifest lists into `<install folder>.old`, keeping its
    relative path. The previous manifest moves too. A line that is empty, absolute, contains `..`,
-   or contains `/` or `:` is skipped with a log line. A missing previous manifest moves nothing.
+   or contains `/` or `:` is skipped with a log line. A missing previous manifest moves nothing. A folder
+   that the move empties is removed, except the install folder itself.
 2. Move each new file from `<install folder>.new` into the install folder, creating its folder
    first. Any existing file with the same name is removed first.
 3. Registry, shortcuts, and AUMIDs are written. Then the finish step writes the marker, removes
-   `<install folder>.old` and `<install folder>.new`, deletes the marker, and removes folders that
-   the previous version left empty.
+   `<install folder>.old` and `<install folder>.new`, and deletes the marker.
 
 - A failure in step 1 or step 2 runs the rollback: the new files that were moved in are
   deleted, the payload folders that the move-in created are removed when they are empty, every file in
@@ -293,7 +293,7 @@ After the close step succeeds, the installer swaps the files in three steps.
   then-empty install folder and aborts with its own text, which does not claim a previous version
   (M60, M61).
 - If the rollback itself fails (for example, a file is locked again), the installer stops, keeps
-  both folders, and its message names both paths and says to restore by hand. It never deletes
+  both folders, and its message names `<install folder>.old` and says to restore by hand. It never deletes
   `<install folder>.old` while it may still hold the only copy of a file.
 - If the finish step cannot remove `<install folder>.old` (a locked file), the upgrade is still
   complete: the new version is installed and the shortcuts and uninstall entry are written. The
@@ -302,7 +302,7 @@ After the close step succeeds, the installer swaps the files in three steps.
 - If the finish step cannot write the marker, it does not remove `.old`, logs a warning, and
   the next run aborts on `.old` as described above.
 - If the rollback itself fails (for example, a file is locked again), the installer stops, keeps
-  both folders, and its message names both paths and says to restore by hand. It never deletes
+  both folders, and its message names `<install folder>.old` and says to restore by hand. It never deletes
   `<install folder>.old` while it may still hold the only copy of a file.
 - Files that an older version put in the folder and did not list stay where they are.
 
@@ -367,7 +367,7 @@ real Start menu or the real Uninstall key.
 - The uninstaller reads the shortcut folder from the uninstall key, so it removes the same
   shortcuts it created.
 - It does not remove `%TEMP%\BWC-Update`. That folder belongs to the real updater, and the E2E
-  flavor never writes to real places. The release uninstaller removes it.
+  flavor never writes to real places. The release uninstaller does not remove it either.
 
 ### `/RELAUNCH` and the updater
 
@@ -392,20 +392,24 @@ real Start menu or the real Uninstall key.
 
 An older install wrote `InstallLocation`, or a user cleared it.
 
-- Intended: the release installer reads the install folder from `InstallLocation` in the
-  per-user uninstall key (`InstallDirRegKey`), so a reinstall with no `/D=` lands in the same
-  folder. A missing value falls back to `%LOCALAPPDATA%\Programs\Better Windows Config`.
+- Intended: the release installer reads `InstallLocation` from the HKLM uninstall key (64-bit view), so a
+  reinstall with no `/D=` lands in the same folder when the value is a plain path inside
+  `%ProgramFiles%`. A missing or invalid value falls back to `%ProgramFiles%\Better Windows Config`. There is
+  no `InstallDirRegKey` and no per-user folder in the ship install (see "Per-machine install (0.1.2)").
 
 ### Uninstall
 
 - The uninstaller closes running BWC processes with the `BwcUpdate.exe` in the install folder,
   using the same exit-code rules as the installer. It has no PowerShell step.
-- If `BwcUpdate.exe` is missing or does not support `--close-running` (exit `2`), the uninstall
-  stops before anything is removed. Reinstall, then uninstall.
-- It deletes the payload files listed at build time (generated `BWC_PAYLOAD_DELETE`), the two
-  shortcuts recorded in the uninstall key, `LICENSE`, `THIRD-PARTY-NOTICES.txt`,
-  `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. It removes a folder only when it is
-  empty, so user files in the folder stay.
+- If `BwcUpdate.exe` is missing, the uninstall stops before anything is removed. Reinstall, then
+  uninstall. The same holds when the close step does not finish (a running app, another session, or
+  any other failure of `--close-running`).
+- It deletes the payload files listed at build time (generated `BWC_PAYLOAD_DELETE`), the five
+  all-users shortcuts (the E2E flavor reads their folder from the uninstall key), `LICENSE`,
+  `THIRD-PARTY-NOTICES.txt`, `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. It removes a
+  folder only when it is empty, so user files in the folder stay. A finished upgrade's
+  `<install folder>.old` goes too, but only when `upgrade-cleanup-pending` exists and `.old` is a plain
+  folder (never a link or junction).
 - It also removes the imported policy templates (`*.admx` in `%ProgramData%\BetterWindowsConfig\PolicyDefinitions`,
   `*.adml` in its language folders), the empty folders they leave, and `%ProgramData%\BetterWindowsConfig` when it is
   then empty. The policy backups in `gpedit\backup` stay. Any link on that path skips the step (M62 to M65). The uninstall key is removed last, and only when its
@@ -414,9 +418,8 @@ An older install wrote `InstallLocation`, or a user cleared it.
   This was seen with the x64 build under emulation on ARM64, where the files stayed and the folder with
   them. The file deletes are retried every 500 ms for up to 10 s. A file still locked after that stays,
   and the folder stays with it. Covered by the installer E2E uninstall case on both RIDs.
-- It removes `%TEMP%\BWC-Update` in the release flavor (the updater's staging folder), so no downloaded installer or
-  receipt survives an uninstall. A staging file that is still in use stays and does not stop the
-  uninstall.
+- It does not remove `%TEMP%\BWC-Update`. An elevated recursive delete in a folder that a standard user
+  writes is not safe, and the Hub prunes its own staging.
 - Files from an older version that the upgrade already removed are gone. A file that an older
   version left behind and that the manifest does not list is not removed by the uninstaller.
 
@@ -450,8 +453,8 @@ Scope: `scripts/windows-artifact-sign.ps1`, `scripts/verify-windows-authenticode
 `scripts/setup-windows-artifact-signing.ps1`, `scripts/artifact-signing-tools.ps1`,
 `scripts/release-policy.js`, the signing steps of `scripts/build-installer.js`, and the
 `!finalize` and `!uninstfinalize` lines of `installer/bwc.nsi`. Written before the code, per
-AGENTS.md. The signing path has not run against Azure on this machine: no client tools, no
-certificate, and no NSIS. `scripts/artifact-signing-selftest.js` covers the parts that run offline.
+AGENTS.md. The signing path has not run against Azure on this machine: no client tools and no
+certificate. `scripts/artifact-signing-selftest.js` covers the parts that run offline.
 
 Signing is on unless `SKIP_WIN_CODESIGN` is exactly `1`. Exit codes follow the build script
 (`0` success, `1` failure). The setup script exits `1` when it refuses.
@@ -586,8 +589,9 @@ The file is already signed (a rebuild of the same publish folder).
 ### Publish folder binaries
 
 `scripts/build-installer.js` signs the BWC-built files in the publish folder root before the payload
-is listed: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcUpdate.exe`, `BetterWindowsConfig.dll`,
-`BwcRegedit.dll`, and `Bwc.*.dll` (`BwcUpdate` is NativeAOT: its exe is the only file). The match is case-insensitive, root only, and
+is listed: the app exes `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`,
+`BwcSecpol.exe`, and `BwcUpdate.exe`, the DLLs of the same apps (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, and so on),
+and `Bwc.*.dll` (`BwcUpdate` is NativeAOT: its exe is the only file). The match is case-insensitive, root only, and
 limited to `.dll` and `.exe`.
 
 - Intended: no other file is signed. Microsoft and third-party runtime files (for example
@@ -598,7 +602,7 @@ limited to `.dll` and `.exe`.
 The publish folder has no BWC binaries (dotnet-build did not run).
 
 - Intended: the build reuses or publishes the folder first, as before. The required-file check
-  (`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcUpdate.exe`) still exits `1` when one is missing.
+  (the six app exes above and `bwc.ico`) still exits `1` when one is missing.
 
 A signing step fails for one file in the middle of the list.
 
@@ -630,7 +634,7 @@ the work folder.
 - A path with `"`, `'`, `$`, `%`, a backtick, or a line break cannot be placed safely in the NSIS
   string. It is refused before NSIS with exit `1`.
 - The first compile must confirm that NSIS expands `${BWC_SIGN_SCRIPT}` inside `!finalize`, and that
-  `%1` is the output path. This is not verified on this machine (NSIS is not installed).
+  `%1` is the output path. This is not verified yet: the signed flavor (`BWC_SIGN`) has not been compiled.
 
 The uninstaller copy is missing after makensis (the `!uninstfinalize` line did not run).
 
@@ -679,8 +683,8 @@ PowerShell refusals, the override paths, the dry-run exit codes, and the verify 
 ## Per-machine install (0.1.2)
 
 From 0.1.2 the ship installer is per machine: it asks for administrator rights (`RequestExecutionLevel admin`), installs
-into `%ProgramFiles%\Better Windows Config`, writes its uninstall entry to HKLM (64-bit view), and puts the two shortcuts
-in the all-users Start menu. The design is in the Fable audit `install-design.md` (items M1 to M30 below are its failure
+into `%ProgramFiles%\Better Windows Config`, writes its uninstall entry to HKLM (64-bit view), and puts its shortcuts
+(five since 0.4.0) in the all-users Start menu. The design is in the Fable audit `install-design.md` (items M1 to M30 below are its failure
 list) and the user's decisions: all-users shortcuts and option B for the in-app update (protected copy in
 `<install dir>.upd`). 0.1.x carries no migration code: the setup never detects, closes, or removes a 0.1.1 install.
 M9 and M13 to M17 (and the Hub rows M41 to M44) were migration rows and are gone; the numbers are not reused.
@@ -831,3 +835,16 @@ must keep its Hub data and both existing tools while adding Services.
 | M74 | Services receives another tool's AppUserModelID, or rollback skips or leaves its shortcut behind | The process identity is `BetterWindowsConfig.Services`, the installer writes that exact id to `Services (BWC).lnk`, and `ShortcutAumidRules` accepts only this name/id pair inside the installer's shortcut folder. Rollback attempts Services even after an earlier shortcut restore fails. If Services was absent before the update, rollback accepts it only when the post-delete path is absent; a remaining link marks rollback failed and keeps `.old` | Update tests (SA); E2E (`old02.after.aumid`, `old02.rollback.shortcutsRestored`); Build (cross-table and restore-flow selftest) |
 | M75 | The Services exe is not published, signed, included in notices, or isolated by build flavor | The shared tool table requires and signs `BwcServices.exe`/`BwcServices.dll`, and the Services project assets are included in notices. The Services ship output has its ship manifest and no fake SCM seams; E2E output uses the E2E manifest and build flavor | Build; selftest (`tools: the tool lists agree`); E2E (`scripts/test-installer-e2e.js` publishes Services) |
 | M76 | A 0.2.x install is updated to 0.3.0 and loses existing user state or a previous executable/shortcut | The fixture begins with the versioned two-tool 0.2.x layout: Hub, Registry Editor, Local Group Policy Editor, its original three shortcuts, and seeded settings. The update adds Services while preserving the data file byte for byte, replaces the old payload with the new one, and leaves exactly four correct shortcut targets, icons, and AppUserModelIDs. A failed late shell write restores all previous shortcut bytes, including removing `Services (BWC).lnk` if it did not exist before | E2E (`old02.after.*`, `old02.rollback.*`); Elevated (`fresh.shortcuts.*`) |
+
+## Audit fixes (0.4.1): rollback restore, held payload file, uninstall backup, messages
+
+Written before the tests and the fixes, per AGENTS.md. The E2E cases run unelevated in the per-user sandbox (installer-e2e.md 141 to 143).
+The NSIS log is not captured by the E2E runner, so the rollback is proved by its end state (see M78).
+
+| ID | Case | Required result | Proof |
+|----|------|-----------------|-------|
+| M77 | A file under a payload folder cannot be removed during a failed upgrade's rollback (a user file stays in it), so `RMDir` fails and leaves the NSIS error flag set when `BwcRollback` starts the restore walk | The restore walk clears the error flag before it opens the restored manifest, so the walk runs. Every file of the old version is back with its old SHA-256 and version, the user file is unchanged, and no `.new` or `.old` folder remains | E2E (`Installer_LateUpgradeFailure_RestoresSubfolderUserFile`, `latefailsub.filesRestored`, `latefailsub.userFileKept`) |
+| M78 | The upgrade fails in the move-out: a payload file of the installed version is held open with `FileShare.Read` and no `FileShare.Delete`, so its rename fails before any new file moves in | `BwcCommit` sends the run to `BwcRollback`, which puts back every file moved out before the held one. The setup exits non-zero, the held file stays in place with its hash, every old file is back with its hash, the Hub version and `DisplayVersion` are the old ones, and no `.new` or `.old` remains. The end state is the proof of the rollback, because only the restore walk can bring back a moved-out manifest and leave no `.old` after a failed move-out | E2E (`Installer_UpgradeFailure_RollsBackPreviousVersionIntact`, `upfail.heldFileInPlace`, `upfail.rolledBack`, `upfail.filesRestored`) |
+| M79 | The "running in another Windows session" and "still running" messages name three apps, and the setup window caption has no version | Both messages name all five apps: Better Windows Config, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), and Local Security Policy (BWC). The setup caption shows the product name and the version | Doc (silent runs show no message box; check the caption by hand on a visible run) |
+| M80 | Uninstall leaves `<install folder>.old` behind after a finished upgrade | The uninstaller removes `<install folder>.old` only when `upgrade-cleanup-pending` exists in the install folder and `.old` is a plain folder (never a link or junction). The finish step writes the marker before it removes `.old`, so the marker says the backup is safe to remove | E2E (`Installer_Uninstall_RemovesFinishedBackupWithMarker`, `uninstallBackup.oldRemoved`) |
+| M81 | The setup decides whether earlier apps must be closed by testing for `BwcUpdate.exe` in the install folder | The close step runs when `installed-files.txt` is in the install folder. A non-empty install folder without that manifest is already refused (M8), so every earlier install the setup accepts still gets the close step. A folder with the manifest and no updater also gets the close step, which uses the staged updater | Doc (every E2E upgrade runs the close step; `upstale` and `upfail` cover the path) |

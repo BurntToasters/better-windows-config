@@ -71,6 +71,76 @@ public sealed class HarnessTests
 
     [TestMethod]
     [TestCategory("Harness")]
+    public void SessionExitJudgesTheExitCodeByTable()
+    {
+        Run("harness.exit.judge", () =>
+        {
+            // Exit code, exited before the first close, expected end, and the verdict.
+            var cases = new (uint Code, bool Early, bool Expected, SessionExit.Verdict Verdict)[]
+            {
+                (0x00000000, false, false, SessionExit.Verdict.Silent),
+                (0x00000000, true, false, SessionExit.Verdict.Note),
+                (0x00000001, false, false, SessionExit.Verdict.Note),
+                (0x00000001, true, false, SessionExit.Verdict.Fail),
+                (0xBFFFFFFF, false, false, SessionExit.Verdict.Note),
+                (0xC0000000, false, false, SessionExit.Verdict.Fail),
+                (0xC0000005, false, false, SessionExit.Verdict.Fail),
+                (0xC0000005, true, false, SessionExit.Verdict.Fail),
+                (0xFFFFFFFF, false, false, SessionExit.Verdict.Fail),
+                (0x00000000, true, true, SessionExit.Verdict.Silent),
+                (0x00000001, true, true, SessionExit.Verdict.Silent),
+                (0xC0000005, false, true, SessionExit.Verdict.Silent),
+                (0xFFFFFFFF, true, true, SessionExit.Verdict.Silent),
+            };
+
+            foreach (var c in cases)
+            {
+                Assert.AreEqual(
+                    c.Verdict,
+                    SessionExit.Judge(c.Code, c.Early, c.Expected),
+                    $"exit 0x{c.Code:X8}, exited before close={c.Early}, expected={c.Expected}.");
+            }
+
+            Assert.AreEqual("session.exit.BetterWindowsConfig", SessionExit.CheckId("BetterWindowsConfig.exe"));
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("Harness")]
+    public void ShipRunRefusesAnE2EPublishFolder()
+    {
+        Run("harness.flavor.ship", () =>
+        {
+            // An e2e run never reads the folder for this check.
+            Assert.IsNull(GuiGate.ShipFolderProblem("e2e", () => throw new InvalidOperationException("read"), "folder"));
+            Assert.IsNull(GuiGate.ShipFolderProblem("ship", () => "'folder\\BwcGpedit.dll' is missing", "folder"));
+
+            string? problem = GuiGate.ShipFolderProblem("ship", () => null, @"C:\publish\win-x64-e2e");
+            Assert.IsNotNull(problem, "A ship run with an e2e publish folder was not refused.");
+            StringAssert.Contains(problem, @"C:\publish\win-x64-e2e");
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("Harness")]
+    public void SweepNoteNamesEachKeyItLeft()
+    {
+        Run("harness.sweep.note", () =>
+        {
+            string none = SandboxRegistry.DescribeSweep(new SandboxSweep(3, []));
+            StringAssert.Contains(none, "Removed 3");
+            StringAssert.Contains(none, "Skipped none");
+
+            string left = SandboxRegistry.DescribeSweep(new SandboxSweep(
+                0,
+                ["20261201T000000Z-0a1b2c3d (in use: UnauthorizedAccessException)"]));
+            StringAssert.Contains(left, "Skipped 1");
+            StringAssert.Contains(left, "20261201T000000Z-0a1b2c3d (in use: UnauthorizedAccessException)");
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("Harness")]
     public void ConfigDefaultsAndValidation()
     {
         Run("harness.config", () =>

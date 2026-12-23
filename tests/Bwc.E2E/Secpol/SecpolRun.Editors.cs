@@ -134,6 +134,9 @@ internal sealed partial class SecpolRun
 
     internal bool PropertiesEnabled => Session.Find("ConsoleToolbar_Properties")?.IsEnabled == true;
 
+    /// <summary>True only when the Properties toolbar command exists and is disabled. A missing one is not disabled.</summary>
+    internal bool PropertiesDisabled => Session.Find("ConsoleToolbar_Properties") is { IsEnabled: false };
+
     internal bool OpenPasswordPolicy()
     {
         bool accountOpened = ActivateListRow("Account Policies")
@@ -1377,6 +1380,10 @@ internal sealed partial class SecpolRun
 
     internal bool DialogControlEnabled(string automationId) =>
         FindDialog(automationId, DialogTimeout)?.IsEnabled == true;
+
+    /// <summary>True only when the control exists and is disabled. A missing control is not disabled.</summary>
+    internal bool DialogControlDisabled(string automationId) =>
+        FindDialog(automationId, DialogTimeout) is { IsEnabled: false };
 
     internal bool DialogControlVisible(string automationId)
     {

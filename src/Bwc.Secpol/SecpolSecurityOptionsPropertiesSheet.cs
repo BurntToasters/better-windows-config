@@ -23,6 +23,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
     private const int PrincipalAddId = 6405;
     private const int PrincipalRemoveId = 6406;
     private const int DaclEditId = 6407;
+    private const int DefineSettingId = 6633;
 
     private readonly ISecurityPolicyProvider _provider;
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
@@ -49,6 +50,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
     private readonly TextBox? _editorVariant;
     private readonly Button? _editDacl;
     private readonly CheckBox _removeOverride;
+    private readonly CheckBox _defineSetting;
     private readonly Button _undo;
     private SecurityPolicyFamilySnapshot _snapshot;
     private SecurityPolicyEntryReadOutcome _outcome;
@@ -57,6 +59,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
     private List<SecurityPolicyPrincipal> _stagedPrincipals = [];
     private uint _unknownFlagBits;
     private bool _overridePresent;
+    private bool _valueEdited;
     private bool _loading;
     private bool _readbackLocked;
 
@@ -97,6 +100,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         _editorVariant = FindControl<TextBox>("SecpolPropertyEditorVariant");
         _editDacl = FindControl<Button>("SecpolPropertyEditDacl");
         _removeOverride = RequireControl<CheckBox>("SecpolPropertyRemoveOverride");
+        _defineSetting = RequireControl<CheckBox>("SecpolPropertyDefineSetting");
         _undo = RequireControl<Button>("SecpolPropertyUndo");
 
         if (_choiceValue is not null)
@@ -160,8 +164,10 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             _removePrincipal.Click += OnRemovePrincipalClicked;
         }
 
-        _removeOverride.Checked += (_, _) => MarkDirty();
-        _removeOverride.Unchecked += (_, _) => MarkDirty();
+        _removeOverride.Checked += (_, _) => RefreshDirty();
+        _removeOverride.Unchecked += (_, _) => RefreshDirty();
+        _defineSetting.Checked += (_, _) => RefreshDirty();
+        _defineSetting.Unchecked += (_, _) => RefreshDirty();
         _undo.Click += OnUndoClicked;
         if (_editDacl is not null)
         {
@@ -178,8 +184,10 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         if (_readbackLocked)
         {
             SetPageDirty(PageIndex, false);
-            UpdateCommandState();
         }
+
+        // The sheet re-enables its controls before this callback, so a state set during the apply is refreshed here.
+        UpdateCommandState();
     }
 
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
@@ -194,6 +202,12 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         if (_removeOverride.IsChecked == true)
         {
             change = new SecurityPolicyRemoveValueChange(_outcome.EntryId);
+        }
+        else if (_initialValue is null && !_valueEdited)
+        {
+            // An unknown effective value has no shown value, so nothing is written until the user chooses one.
+            SetStatus(SecurityOptionsStrings.Get("StatusChooseValue"));
+            return false;
         }
         else if (!TryBuildValue(out SecurityPolicyValue? value))
         {
@@ -328,6 +342,13 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
         };
 
         AddEditorControls(controls, setting, outcome);
+        bool defined = outcome.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured;
+        controls.Add(new(ClassicControlKind.CheckBox, DefineSettingId, "SecpolPropertyDefineSetting", SecurityOptionsStrings.Get("DefineSetting"), 7, 252, 300, 14)
+        {
+            Checked = defined,
+            Disabled = outcome.Entry is null || defined,
+            TabStop = outcome.Entry is not null && !defined,
+        });
         controls.Add(new(ClassicControlKind.CheckBox, RemoveOverrideId, "SecpolPropertyRemoveOverride", SecurityOptionsStrings.Get("RemoveOverride"), 7, 274, 280, 14)
         {
             Checked = false,
@@ -464,6 +485,8 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             _initialValue = CurrentValue(outcome.Entry);
             _overridePresent = outcome.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured;
             _removeOverride.IsChecked = false;
+            _defineSetting.IsChecked = _overridePresent;
+            _valueEdited = false;
 
             if (_booleanValue is not null)
             {
@@ -473,9 +496,8 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             if (_choiceValue is not null)
             {
                 string? selected = (_initialValue as SecurityPolicyEnumValue)?.ValueId;
-                ComboBoxItem? match = _choiceValue.Items.OfType<ComboBoxItem>()
+                _choiceValue.SelectedItem = _choiceValue.Items.OfType<ComboBoxItem>()
                     .FirstOrDefault(item => string.Equals(item.Tag as string, selected, StringComparison.Ordinal));
-                _choiceValue.SelectedItem = match ?? _choiceValue.Items.OfType<ComboBoxItem>().FirstOrDefault();
             }
 
             if (_numberOrString is not null)
@@ -511,7 +533,9 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
                 _unknownFlagBits = raw & ~knownMask;
                 if (_unknownBits is not null)
                 {
-                    _unknownBits.Text = "0x" + _unknownFlagBits.ToString("X8", CultureInfo.InvariantCulture);
+                    _unknownBits.Text = _initialValue is null
+                        ? string.Empty
+                        : "0x" + _unknownFlagBits.ToString("X8", CultureInfo.InvariantCulture);
                 }
             }
 
@@ -689,20 +713,9 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             return effective;
         }
 
-        return DefaultValue();
+        // An unknown or denied value has no shown value, so the editors stay empty and nothing is preselected.
+        return null;
     }
-
-    private SecurityPolicyValue DefaultValue() => _setting.EditorKind switch
-    {
-        SecurityOptionsEditorKind.Boolean => new SecurityPolicyBooleanValue(false),
-        SecurityOptionsEditorKind.Integer or SecurityOptionsEditorKind.Flags => new SecurityPolicyIntegerValue(0),
-        SecurityOptionsEditorKind.Choice when !_setting.Choices.IsDefaultOrEmpty => new SecurityPolicyEnumValue(_setting.Choices[0].Value),
-        SecurityOptionsEditorKind.Choice => new SecurityPolicyEnumValue(string.Empty),
-        SecurityOptionsEditorKind.Multiline or SecurityOptionsEditorKind.StringList => new SecurityPolicyStringListValue([]),
-        SecurityOptionsEditorKind.PrincipalList => new SecurityPolicyPrincipalListValue(ImmutableArray<SecurityPolicyPrincipal>.Empty),
-        SecurityOptionsEditorKind.SecurityDescriptor or SecurityOptionsEditorKind.String => new SecurityPolicyStringValue(string.Empty),
-        _ => new SecurityPolicyStringValue(string.Empty),
-    };
 
     private void MarkDirty()
     {
@@ -711,8 +724,43 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             return;
         }
 
-        SetPageDirty(PageIndex, _removeOverride.IsChecked == true || !ValuesEqual(_initialValue, CurrentEditorValue()));
+        _valueEdited = true;
+        RefreshDirty();
+    }
+
+    private void RefreshDirty()
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        SetPageDirty(PageIndex, HasStagedChange());
         UpdateCommandState();
+    }
+
+    /// <summary>
+    /// A change is staged when the override is removed, or when a value exists and differs from the shown one, or when
+    /// the setting is defined. A row with no shown value stages nothing until the user chooses a value.
+    /// </summary>
+    private bool HasStagedChange()
+    {
+        if (_removeOverride.IsChecked == true)
+        {
+            return true;
+        }
+
+        if (_initialValue is null && !_valueEdited)
+        {
+            return false;
+        }
+
+        if (_defineSetting.IsChecked == true && !_overridePresent)
+        {
+            return true;
+        }
+
+        return !ValuesEqual(_initialValue, CurrentEditorValue());
     }
 
     private void UpdateEmptyListState()
@@ -1002,6 +1050,7 @@ internal sealed class SecpolSecurityOptionsPropertiesSheet : ClassicPropertyShee
             _editDacl.IsEnabled = enabled && _initialValue is SecurityPolicyStringValue { Value.Length: > 0 };
         }
 
+        _defineSetting.IsEnabled = enabled && !_overridePresent;
         _removeOverride.IsEnabled = _allowEditing && !_readbackLocked && _overridePresent;
         _undo.IsEnabled = !_readbackLocked && (IsPageDirty(PageIndex) || _removeOverride.IsChecked == true);
     }

@@ -81,6 +81,18 @@ internal sealed class E2ETimings
         return (className[(className.LastIndexOf('.') + 1)..], context.TestName ?? "UnknownTest");
     }
 
+    /// <summary>The class and method of the running test, the key of its session rows, or <see cref="NoTest"/>.</summary>
+    internal string CurrentTest
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return _currentTest;
+            }
+        }
+    }
+
     internal void TestStarted(TestContext context) =>
         Guard(() =>
         {

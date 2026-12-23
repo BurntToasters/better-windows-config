@@ -308,7 +308,12 @@ internal sealed class ImportExportCommands
         string message = target is not null && !RegFileImportReport.IsFailure(result!)
             ? string.Format(CultureInfo.CurrentCulture, Get("MsgImportRemoteSucceeded"), filePath, target.ComputerName)
             : string.Format(CultureInfo.CurrentCulture, Get(RegFileImportReport.MessageKey(result!)), filePath);
-        await _context.ShowMessageAsync(caption, message);
+
+        // A refused file or a failed write keeps the error icon. A successful import shows the information icon.
+        ClassicMessageIcon icon = RegFileImportReport.IsFailure(result!)
+            ? ClassicMessageIcon.Error
+            : ClassicMessageIcon.Information;
+        _ = await _context.ShowDialogAsync(ErrorDialog.ForMessage(caption, message, icon));
     }
 
     /// <summary>
@@ -381,7 +386,7 @@ internal sealed class ImportExportCommands
 
     private async Task RefreshAfterImportAsync(string? selectedPath)
     {
-        await _context.RefreshTreeAsync(selectedPath);
+        await _context.RefreshTreeAsync(selectedPath, mutation: true);
         await _context.RefreshValuesAsync(selectRawName: null);
     }
 
@@ -969,7 +974,7 @@ internal sealed class ImportExportCommands
         }
     }
 
-    private static void CloseQuietly(Window window)
+    private static void CloseQuietly(ModalDialogWindow window)
     {
         try
         {

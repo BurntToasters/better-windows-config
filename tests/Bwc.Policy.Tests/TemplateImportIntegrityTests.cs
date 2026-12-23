@@ -134,8 +134,10 @@ public sealed class TemplateImportIntegrityTests
         var source = box.AddTemplate(box.Folder("src"), "Imp", "T.Imp");
         var parsedBytes = File.ReadAllBytes(source);
         var other = Variant(source);
+        var seen = new List<TemplateImportStage>();
         var importer = new TemplateImport(box.Sources(), stage =>
         {
+            seen.Add(stage);
             if (stage == TemplateImportStage.Loaded)
             {
                 File.WriteAllBytes(source, other);
@@ -143,6 +145,7 @@ public sealed class TemplateImportIntegrityTests
         });
 
         var check = importer.Check(source);
+        AssertStages(seen, TemplateImportStage.AdmxRead, TemplateImportStage.Loaded);
         Assert.IsTrue(
             !check.CanImport || parsedBytes.AsSpan().SequenceEqual(check.Admx),
             "The check passed with bytes it did not parse. Problems: " + Describe(check));
@@ -157,8 +160,10 @@ public sealed class TemplateImportIntegrityTests
         var source = box.AddTemplate(box.Folder("src"), "Imp", "T.Imp");
         var firstBytes = File.ReadAllBytes(source);
         var other = Variant(source);
+        var seen = new List<TemplateImportStage>();
         var importer = new TemplateImport(box.Sources(), stage =>
         {
+            seen.Add(stage);
             if (stage == TemplateImportStage.AdmxRead)
             {
                 File.WriteAllBytes(source, other);
@@ -166,6 +171,7 @@ public sealed class TemplateImportIntegrityTests
         });
 
         var check = importer.Check(source);
+        AssertStages(seen, TemplateImportStage.AdmxRead, TemplateImportStage.Loaded);
         Assert.IsTrue(
             !check.CanImport || other.AsSpan().SequenceEqual(check.Admx),
             "The check passed with bytes it did not parse. First bytes: " + firstBytes.Length + ". Problems: " + Describe(check));

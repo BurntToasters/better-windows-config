@@ -128,14 +128,19 @@ the icon or the next column. The list row keeps its existing column widths.
 
 ## Test-only failure modes
 
-### Classic captures missing
+### Classic captures missing or failed
 
-The E2E test writes the BWC capture and a metrics summary to `artifacts/e2e/visual/icons/`. It then
-checks that the two classic captures (`classic-initial-window.png` and
-`classic-hkcu-expanded-window.png`) sit beside it, and records a failed check if either is missing.
-The E2E test does not start classic regedit itself. The classic captures were taken by hand from a
-read-only script, which started regedit with `__COMPAT_LAYER=RunAsInvoker` on the child process only,
-so a UAC prompt never appeared.
+`Icons_ClassicRegeditCaptures` starts classic regedit itself through `AppSession` with `-m`. The session
+sets `__COMPAT_LAYER=RunAsInvoker` on the child process only, so a UAC prompt never appears. The test
+writes `classic-initial-window.png` and `classic-hkcu-expanded-window.png` beside the BWC capture in
+`artifacts/e2e/visual/icons/`, after it removes older copies, and restores the applet values that classic
+regedit writes on exit.
+
+- **`regedit.exe` is missing.** The environment cannot make the capture, so the test is Inconclusive with
+  the reason. No classic capture is claimed.
+- **The capture was requested and failed.** The applet values cannot be read, classic regedit shows no
+  Computer row, HKEY_CURRENT_USER does not expand, a capture throws, or a file is not written. Each of these
+  is a failed check (`icons.classic.captures`) with the reason, so a file from an older run never passes.
 
 ### Classic regedit already running
 

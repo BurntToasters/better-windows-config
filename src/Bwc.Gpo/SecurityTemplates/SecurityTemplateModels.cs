@@ -268,6 +268,9 @@ public sealed record SecurityTemplateIntegerValue(ulong Value) : SecurityTemplat
 /// <summary>A quoted text value in a supported System Access setting.</summary>
 public sealed record SecurityTemplateStringValue(string Value) : SecurityTemplateValue;
 
+/// <summary>The "never" value (<c>-1</c>) of MaximumPasswordAge or LockoutDuration. Any other key refuses it.</summary>
+public sealed record SecurityTemplateForeverValue : SecurityTemplateValue;
+
 /// <summary>A typed user-right principal. SIDs and unresolved native names are kept distinct.</summary>
 public sealed record SecurityTemplatePrincipal
 {

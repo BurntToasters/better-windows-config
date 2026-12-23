@@ -178,7 +178,21 @@ public static class RegistryTextExporter
         foreach (string subKeyName in subKeyNames)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Walk(source, path.AppendEnumeratedName(subKeyName), writer, isStart: false, depth + 1, cancellationToken, gate, state);
+
+            RegistryPath child;
+            try
+            {
+                child = path.AppendEnumeratedName(subKeyName);
+            }
+            catch (ArgumentException)
+            {
+                // A name the path cannot hold, such as one with a NUL (error 123). The text format has no error record,
+                // so the key counts as skipped and its siblings are still exported.
+                SkipKey(path, gate, state);
+                continue;
+            }
+
+            Walk(source, child, writer, isStart: false, depth + 1, cancellationToken, gate, state);
         }
     }
 
@@ -212,6 +226,12 @@ public static class RegistryTextExporter
     // The local time as the current culture's short date, " - ", and short time: en-US gives "11/14/2026 - 7:25 PM".
     private static string FormatLastWrite(DateTime utc)
     {
+        // The sentinel for a time the registry reported outside the DateTime range. It has no local time to show.
+        if (utc == DateTime.MinValue)
+        {
+            return "(unknown)";
+        }
+
         DateTime local = utc.ToLocalTime();
         return local.ToString("d", CultureInfo.CurrentCulture) + " - " + local.ToString("t", CultureInfo.CurrentCulture);
     }

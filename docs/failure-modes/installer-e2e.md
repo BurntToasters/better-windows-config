@@ -191,9 +191,9 @@ Those are the installer's own names, removed in `finally` (the queue entry in `H
 56. **Uninstall strings.** `UninstallString` must be `"<dir>\Uninstall.exe" _?=<dir>` and `QuietUninstallString`
     `"<dir>\Uninstall.exe" /S _?=<dir>`. Missing `_?=` means the uninstaller would run from a copy in `%TEMP%` (M37). The E2E
     setup writes no `/RUNID` into them, so the test adds `/MACHINE /RUNID=<id>` before `_?=` when it runs the string.
-57. **Shortcuts.** Two `.lnk` files in the all-users `BWC-E2E-<run-id>` folder, none for the run in the current user's Start
-    menu, and the AUMIDs `BetterWindowsConfig.Hub` and `BetterWindowsConfig.Regedit` read back through the shell property
-    store. A missing AUMID is only a warning in the installer (installer.md), but here it is a failed check.
+57. **Shortcuts.** Five `.lnk` files in the all-users `BWC-E2E-<run-id>` folder, none for the run in the current user's Start
+    menu, and the AUMIDs of all five apps (`BetterWindowsConfig.Hub`, `.Regedit`, `.Gpedit`, `.Services`, `.Secpol`) read back through
+    the shell property store. A missing AUMID is only a warning in the installer (installer.md), but here it is a failed check.
 58. **Folder ACL.** The run folder inherits from Program Files (the DACL is not protected and has inherited entries), and
     no allow entry for Users, Authenticated Users, or Everyone grants a write right on the folder. `icacls` output and the SDDL
     go into the artifact (`evidence`). A protected or Users-writable folder fails.
@@ -346,7 +346,7 @@ only. No case reads or writes the real `%ProgramData%`, the real registry, or Pr
     file goes (`<run>\shortcuts\Better Windows Config.lnk`), so `CreateShortCut` fails after the payload is in place and the setup
     rolls back. Required: a non-zero exit (`firstfail.setup.exit`), no install folder at all (`firstfail.installDir`: before the fix
     it held empty payload folders), no `installed-files.txt`, no uninstall key, no `.new` or `.old` (`firstfail.noLeftovers`). Then
-    the blocker is removed and the same setup runs again: exit 0, the Hub exe present, DisplayVersion A, four shortcuts
+    the blocker is removed and the same setup runs again: exit 0, the Hub exe present, DisplayVersion A, five shortcuts
     (`firstfail.rerun.*`). The rerun is what the old behavior broke: `BwcCheckInstDir` refused the leftover folder.
 98. **The first-install abort text (M61).** A silent setup shows no text, so no E2E check can read it. The NSIS source audit does
     (`auditNsisSource`, run by `build-installer.js` and by this script for B): `BwcRollback` must hold the first-install text, and
@@ -482,12 +482,13 @@ relaunch, and installed Hub version are the existing checks of case 1 (`old.hub.
 
 Written before the tests and the fix, per AGENTS.md. Both run unelevated in the per-user sandbox.
 
-125. **Failed upgrade wipes the previous version (M69).** `upfail` installs A, hashes every file in the install folder, replaces
-     the last shortcut file with a directory so B fails in `BwcWriteFailed` after `BwcCommit`, and runs B. Required: non-zero
-     exit (`upfail.setup.exit`), no `.new` or `.old` (`upfail.noLeftovers`), Hub exe version still A (`upfail.versionRestored`),
-     `DisplayVersion` still A (`upfail.displayVersion`), and every file of A restored byte for byte (`upfail.filesRestored`).
-     Removing the blocker and rerunning B must succeed (`upfail.rerun.*`). Proof id `upfail.filesRestored` is required in
-     `scripts/test-installer-e2e.js`.
+125. **Failed upgrade wipes the previous version (M69, M78).** `upfail` installs A, hashes every file in the install folder, holds one
+     non-exe payload file of A open with `FileShare.Read` and no `FileShare.Delete` so its rename in the move-out fails, and runs B.
+     Required: non-zero exit (`upfail.setup.exit`), the held file still in place with its SHA-256 (`upfail.heldFileInPlace`), no `.new`
+     or `.old` (`upfail.noLeftovers`), the manifest of A back in place with no `.old` (`upfail.rolledBack`), Hub exe version still A
+     (`upfail.versionRestored`), `DisplayVersion` still A (`upfail.displayVersion`), and every file of A restored byte for byte
+     (`upfail.filesRestored`). Releasing the handle and rerunning B must succeed (`upfail.rerun.*`). Proof ids `upfail.filesRestored`,
+     `upfail.heldFileInPlace`, and `upfail.rolledBack` are required in `scripts/test-installer-e2e.js`.
 126. **Stale files from an older manifest stay orphaned after an upgrade (M68).** `upstale` installs A, plants a nested stale
      file (`stale-old\nested\removed.dat`) listed in `installed-files.txt`, plants an unlisted `user-keep.txt`, and upgrades
      to B. Required: the stale file is gone (`upstale.staleFileGone`), its empty parent directories are gone (`upstale.staleDirsGone`),
@@ -507,7 +508,7 @@ These scenarios run in the unelevated per-user sandbox. UAC, machine writes and 
      for the same run folder. B must report that it reached the lock wait while the target, registration and staging folders remain
      untouched. Releasing A lets A and then B finish. Required: both exit 0, B is the final Hub and registration version, every
      installed payload file has the same SHA-256 as B's publish directory, the inventory has no missing or extra files, and the
-     four shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
+     five shortcuts are complete (`serialize.payloadMatchesB`, `serialize.complete`). The installer E2E runner requires both
      proof ids.
 
 ## Update from the two-tool 0.2.x layout to 0.4.0 (S2)
@@ -574,3 +575,24 @@ installer in per-user temporary install, shortcut, registration, and data roots.
      for rollback, retry version, Secpol start, and uninstall for each of `old`, `old02`, and `old03`; it also binds the
      result's package target version to 0.4.0. A passing ordinary A-to-synthetic-B case cannot substitute for any one of
      these historical proofs.
+
+## Audit fixes (0.4.1): restore walk, held payload file, uninstall backup (installer.md M77, M78, M80)
+
+Written before the tests and the fixes, per AGENTS.md. All three run unelevated in the per-user sandbox.
+
+141. **A rollback over a payload folder that keeps a user file skips the restore (M77).** `latefailsub` installs A, plants `user.txt`
+     in a payload subfolder of A, hashes every file, and runs B with the injected late failure. The rollback cannot remove that
+     folder, which leaves the error flag set before the restore walk. Required: non-zero exit (`latefailsub.setup.exit`), every file of A
+     back with its SHA-256 and `user.txt` unchanged (`latefailsub.filesRestored`, `latefailsub.userFileKept`), and no `.new` or `.old`
+     (`latefailsub.noLeftovers`). Proof ids `latefailsub.filesRestored` and `latefailsub.userFileKept` are required in
+     `scripts/test-installer-e2e.js`.
+142. **The move-out fails and the rollback is not proved (M78).** `upfail` installs A and holds one non-exe payload file of A open with
+     `FileShare.Read`, so its rename in the move-out fails. B must exit non-zero, the held file must keep its hash in place
+     (`upfail.heldFileInPlace`), every file of A must be back with its hash, and `upfail.rolledBack` requires the manifest back in place with
+     its A bytes and no `.new` or `.old`. The file-state proof stands in for the log, which the runner does not capture: a failed move-out
+     leaves `.old` unless the restore walk ran. After the handle is released, a rerun of B must succeed. Proof ids
+     `upfail.heldFileInPlace` and `upfail.rolledBack` are required in `scripts/test-installer-e2e.js`.
+143. **Uninstall removes a finished upgrade's backup only with the cleanup marker (M80).** `uninstallBackup` installs A, writes a file under
+     `<install folder>.old` and the `upgrade-cleanup-pending` marker in the install folder, then uninstalls. Required: the uninstall
+     completes (`uninstallBackup.files`) and `<install folder>.old` is gone (`uninstallBackup.oldRemoved`). The branch without the marker is
+     not covered by this case. Proof id `uninstallBackup.oldRemoved` is required in `scripts/test-installer-e2e.js`.

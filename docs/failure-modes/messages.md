@@ -139,6 +139,14 @@ the default. The probe then pressed No, the key was kept, and `HKCU\Software\BWC
 removed. `ConfirmDialog` already defaults to Yes, so no change was needed. The Messages suite
 asserts the default with `messages.deletekey.default`.
 
+## Escape, the caption close, and icons on messages
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Escape on "Confirm Key Delete" (or any Yes/No confirmation) presses Yes and deletes | Escape does nothing on a Yes/No box with no Cancel, and No still closes it (classic-dialog.md 7.4). The caption close refuses the same box |
+| A warning or information message shows the error icon | `ErrorDialog.ForMessage(title, message, icon)` takes the kind of icon; the message keeps the error icon only when no kind is given. The icon is named by its kind (classic-dialog.md 7.5) |
+| The icon of a message cannot be read by UI Automation | The icon has the automation id `DialogIcon` and the name of its kind |
+
 ## Rename and delete errors inside the list and the tree
 
 Inline rename commits a value or key name. The validation and the write happen after the commit,

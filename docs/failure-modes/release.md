@@ -46,6 +46,7 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | S8 | Encrypted secret key (`EdSc` layout) is opened with a wrong password | A wrong password looks like a valid key | Refuse `wrong-password` when the BLAKE2b checksum of the decrypted key fails. Exit 1. Nothing is written. |
 | S9 | Encrypted key uses another kdf or checksum, or its scrypt parameters are out of range | Wrong or unsafe derivation | Refuse `unsupported-key-kdf` or `malformed-secret-key`. Exit 1. |
 | S10 | Password is given on the command line | It leaks into shell history and process lists | Refuse `password-argument` with exit 2. Only an environment variable name or an interactive prompt is accepted. |
+| S11 | `sign-update-manifest.js` fails for a reason that is not bad arguments (a missing or unreadable key file, a wrong password, a write error) | Exit 2 says the arguments were wrong, so a caller retries with other arguments | Exit 1 for every error that is not a usage error. Usage errors (bad or missing arguments, `password-argument`) stay exit 2. |
 
 ## B. Manifest validator (`scripts/validate-updater-manifest.js`)
 
@@ -81,6 +82,7 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | V27 | Signed `expires:` is in the past, by the checker's clock | Replay of an old, signed manifest | Refuse `expired`. Exit 1. |
 | V28 | Trusted comment has extra fields, or an expiry that is not `yyyy-MM-ddTHH:mm:ssZ` | Two readers parse the signed claim differently | Refuse `trusted-comment-invalid`. Exit 1. The manifest format is exactly `version:<semver> channel:<stable or beta> expires:<utc>`. |
 | V29 | Manifest signed for one channel, with the manifest `channel` field set to the other | Cross-channel reuse | Refuse `channel-mismatch`. Exit 1. |
+| V30 | Signed `expires:` equals the checker's clock | The C# client refuses at `>=`; a checker that accepts at equality would pass a manifest the client rejects | Refuse `expired`. Exit 1. The check is `now >= expires`. |
 
 ## C. Dry-run harness (`scripts/release-dry-run.js`)
 
@@ -98,6 +100,11 @@ run, then exits 1. This keeps the plan visible without pretending the release is
 | D10 | A real key is given but its public key is not in `src/Bwc.Update/Signing/TrustedKeys.cs` | A test or foreign key signs a release bundle | Refuse `embedded-key-mismatch`. Exit 1 in `assemble-bundle`. A dry run with a test key is labelled `testKey: true` by key id and bytes, never by comment text. |
 | D11 | `assemble-bundle` output is not exactly what `BwcUpdate --check` and `--apply` read | Updater refuses a valid bundle, or accepts a bad one | The bundle is validated with the same validator the updater contract describes before the command reports PASS. Manifest trusted comment: exactly `version:<semver> channel:<stable or beta> expires:<yyyy-MM-ddTHH:mm:ssZ>`. Installer trusted comment: exactly `version:<semver> arch:<win-x64 or win-arm64> product:bwc channel:<stable or beta>`, with the channel of the bundle. |
 | D12 | Manifest for one channel is written into another channel's folder | Stable and beta bundles mixed | One manifest per channel, in `artifacts/release/<version>/<channel>/`. The channel is part of the path and of the signed comment. |
+| D13 | `release-dry-run.js` output (the default or `--out`) names a folder that holds `publish-result.json`, `draft-result.json`, any `*.asc`, or an `assembly.json` whose `key.testKey` is not `true` (a real signed channel) | The dry run deletes a signed release | Refuse `real-release-folder` before any delete, naming the file. Exit 1. Nothing is deleted or written. The default output is `artifacts/release/dry-run/<version>/<channel>`, never the real channel folder. |
+| D14 | The dry run clears its channel folder before it writes | Files the dry run did not create are deleted | Delete only the files this tool writes: the channel manifest and its `.minisig` and `.sig`, installer copies with their `.minisig` and `.sig`, `assembly.json` with `key.testKey: true`, `release-plan.json`, `validation-report.json`, and `ephemeral/minisign.pub`. `publish-<rid>.json` beside the channel folder is removed too. Any other file stays, and a folder is removed only when it is then empty. |
+| D15 | `assemble-bundle` is given an installer with no `-setup.json` beside it (the same name with `.json` in place of `.exe`) | Any file is signed as a release installer | Refuse `setup-record-missing`. Exit 3. Nothing is copied or signed. A dry run with a `.dry-run.json` stand-in and the ephemeral test key is exempt, and its output is labelled. |
+| D16 | The matching `-setup.json` has `pass` not `true`, `flavor` not `ship`, another `rid` or `version`, or a `sha256` that is not the installer's bytes | A dev or E2E build, or the bytes of another build, are signed as a release | Refuse `setup-record-mismatch`. Exit 1. Nothing is signed. |
+| D17 | The installer's embedded manifest fails `checkSetupManifestLevel(bytes, "ship")` (it does not request `requireAdministrator`) | An E2E `asInvoker` setup is signed for release | Refuse `setup-level-mismatch`. Exit 1. Nothing is signed. |
 
 ## D. Preflight and session (`scripts/release-preflight.js`, `scripts/release-session.js`)
 
@@ -141,6 +148,11 @@ lives under `artifacts/release/session.json`, which is git-ignored.
 | G18 | An asset id, name, or digest changes between verification and the publish PATCH | Race with another upload or edit | `release-publish --apply` re-reads the release immediately before the PATCH and refuses `asset-changed` when any asset id, name, or digest differs from the verified set. No PATCH is sent. Exit 1. |
 | G19 | `--replace-assets` and a same-name draft asset exists | The existing asset is downloaded and hashed first, so a broken asset fails before the replace | With `--replace-assets`, the same-name asset is deleted and re-uploaded. No download of the old asset. |
 | G20 | A draft asset has `state` other than `uploaded` (for example `new` or `starter`) | `gh` download fails with an unclear error | Treat as broken. With `--replace-assets`, delete and re-upload. Without it, refuse `asset-incomplete`. Exit 1. |
+| G21 | Draft `target_commitish` is a branch name (`main`), a short SHA, or any text that is not 40 hex characters | Git resolves a moving name, so the draft may target another commit | Refuse `draft-target-mismatch` without resolving the name. Exit 1. One helper, `draftTargetCommit`, is used by draft, verify, and publish. |
+| G22 | The draft's assets, `target_commitish`, or `prerelease` change between the snapshot and the publish PATCH | Race with an edit of the draft's target or channel flag | `release-publish --apply` refuses `asset-changed`. No PATCH is sent. Exit 1. The snapshot covers the release id, `target_commitish`, `prerelease`, and each asset's id, name, size, digest, and state. |
+| G23 | `release:publish` finds the release already published after its verify step ran | Exit 0 with no record, so the operator cannot tell what happened | Run the rerun check: the published assets are verified against the local files, and `publish-result.json` is written with `noop: true`. Exit 0 only with that record. A mismatch refuses (G8, F10). |
+| G24 | `release:publish` runs its verify child for a repository root other than this checkout | The child reads another checkout's session, keys, or HEAD | `--root` is passed through to `release-verify.js`, which accepts it. |
+| G25 | The self-test for `release-verify --allow-published` only checks that the flag is not a usage error | A refusal for an unrelated reason passes the case | The case reads the JSON that the dry run prints (`apply: false`) and fails unless the flag and `--root` were accepted. |
 
 `release-draft.js --apply` creates or updates a draft only. `release-publish.js --apply`
 requires a fresh verification of the downloaded draft assets before the PATCH that clears
@@ -192,6 +204,7 @@ signing key by construction. `--check` prints the result and writes nothing.
 | M6 | The same key is already embedded | Duplicate entries | Exit 0 with "already embedded". The file is unchanged. |
 | M7 | The written file cannot be read back by `scripts/lib/trusted-keys.js` | The release tooling cannot see the key it must match | After writing, the file is parsed again and every embedded key must match; otherwise the old file is restored and the run fails. |
 | M8 | The public key is a secret | None: a public key is public | The key text and fingerprint are printed so the user can check them. |
+| M9 | The `--from-env` wrong-password self-test checks the refusal message for the secret | The assertion is an `||` that is always true, so a leak passes | The case fails when the refusal message contains the secret key text or the wrong password. |
 
 ## L. Repository and hosting names
 
@@ -322,6 +335,7 @@ otherwise.
 | RP22 | A published (not draft) release already exists for `v<version>` | Second release for one tag | Refuse `release-published`. Exit 1. |
 | RP23 | `<version>` is not greater than the latest published non-draft release | Update feed moves backward | Refuse `version-not-newer`. Exit 1. |
 | RP24 | A network check (RP20 to RP23) runs after a local check failed | Wasted gh calls | Not run. Only local findings are reported in that case. |
+| RP25 | The RP11 self-test case runs on a machine where every drive letter Q to Z is mapped | The case passes without running the probe | The case runs the real probe on an unmapped drive when one exists, or else on a folder that does not exist under the test's temp root. It asserts `after-pack-loc-unavailable` and no throw. It never passes as skipped. |
 
 ### Resume and cleanup (`scripts/run-release.js --from`, `scripts/release-cleanup.js`)
 
@@ -359,12 +373,18 @@ otherwise.
 | Q8 | Gate result has `git.dirty: true` (the gate ran on uncommitted files) | The pass does not describe HEAD | Refuse `gate-dirty-tree`. Exit 1. No session is written. |
 | Q9 | Session file has no `qualityGate`, or it is null | A session from an older tool or an edited file skips the gate | `release-session.js verify` refuses `missing-quality-gate`, and so do the draft, verify, and publish checks (`verifySessionFile`). Exit 1. |
 | Q10 | `release-session.js create` runs with no passing gate for HEAD | A session with no gate proof is written | Refuse `gate-missing`, since `--require-gate` is the default. Exit 1. No session is written. |
-| Q11 | The session proof reads `artifacts/gate/result.json` on clean HEAD | A single-RID full gate stands for both architectures, or the release VM cannot run GUI E2E | Accepts either a passing `--quick --release-gate` run (used by `release:win` on the release VM; GUI E2E runs locally before release) or a passing full `--rid all` run (where both `win-arm64` and `win-x64` E2E must pass, Q12 to Q14). |
+| Q11 | The session proof reads `artifacts/gate/result.json` on clean HEAD | A single-RID full gate stands for both architectures, or the release VM cannot run GUI E2E | Accepts either a passing `--quick --release-gate` run (used by `release:win` on the release VM; GUI E2E runs locally before release) or a passing full `--rid all` run (where both `win-arm64` and `win-x64` E2E must pass, Q12 to Q14). A stable release with a quick run also needs the E2E proof (Q17 to Q22). |
 | Q12 | Full gate whose `rids` lacks `win-arm64` or `win-x64`, or lists one with status `skipped` or `not-run` (a `--rid win-arm64` or `--rid win-x64` run, or a run that stopped early) | One architecture is released untested | Refuse `gate-rid-missing`. Exit 1. No session is written. |
 | Q13 | Gate with `rids[].status` `fail`, or any step with `pass` other than `true` (the overall `pass` was edited) | A failed step is hidden | Refuse `gate-failed`, naming the rid or step. Exit 1. |
 | Q14 | A full gate lacks `e2e-ship` or `e2e-flavor` for a rid, a step has a non-zero exit (a NOT RUN exits 3), or its `e2eResult` is absent, not `pass: true`, or has failed checks | GUI E2E counted as run when it was skipped or never started | Refuse `gate-e2e-not-run`, naming the step and rid. Exit 1. |
 | Q15 | `quick` is missing or not a boolean in the gate result | A hand-edited or old result passes | Refuse `gate-quick`. Exit 1. |
 | Q16 | Any gate (quick or full) has no `test-policy-release-gate` step, or it did not pass | A release goes out while a capture case still awaits a recapture, or the proof depends on where the step sits in the list | Refuse `gate-failed` when the step failed and `gate-release-step-not-run` when it is missing or has a non-zero exit. The proof finds the step by name, not by position. Exit 1. No session is written. |
+| Q17 | A stable session (`--channel stable`, `main`) whose gate is a quick run, and `artifacts/gate/e2e-proof.json` is missing | A stable release ships while GUI E2E was never run (the release VM skips it) | Refuse `gate-e2e-not-run`, with the command to make the proof: `node scripts/test-all.js --rid win-x64` on an interactive x64 desktop, or `--rid all` on ARM64, then copy `artifacts/gate/e2e-proof.json` to the release machine at the same path. Exit 1. No session is written. A beta quick gate and a stable full gate need no proof file. |
+| Q18 | The E2E proof names another commit, has `git.dirty` other than `false`, or its start and end source identity differs or is not clean | A proof from other code, or from an edited tree, stands for HEAD | Refuse `gate-commit-mismatch` or `gate-dirty-tree`, as Q3 and Q8 do for the gate. Exit 1. No session is written. |
+| Q19 | The E2E proof is a quick run (`quick: true`), or its `quick` is not `false` | A quick run skipped GUI E2E and is taken as its proof | Refuse `gate-e2e-not-run`, with the detail that the proof came from a quick run. Exit 1. No session is written. |
+| Q20 | The E2E proof has no `pass: true`, or no rid in `win-arm64` or `win-x64` has both `e2e-ship` and `e2e-flavor` passing (missing, a non-zero exit, no `e2eResult`, `pass` not `true`, or failed checks) | GUI E2E counted as run when it was skipped or failed | Refuse `gate-e2e-not-run`. Exit 1. No session is written. |
+| Q21 | The E2E proof has a step whose `pass` is not `true` | A failed step hidden behind a passing E2E pair | Refuse `gate-failed`, naming the step. Exit 1. No session is written. |
+| Q22 | The E2E proof passes for one architecture only (for example `win-x64` alone from `--rid win-x64`) | Only the architecture that ran is recorded as proven | Accepted. The session records `qualityGate.mode: "quick"`, `qualityGate.e2e: "passed"`, `qualityGate.e2eRids` listing only the passing rid(s) (for example `["win-x64"]`), and `qualityGate.e2eSource: "artifacts/gate/e2e-proof.json"`. `qualityGate.rids` keeps both rids as the quick gate does. |
 
 ### Package scripts (`package.json`)
 

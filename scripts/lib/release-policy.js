@@ -643,6 +643,9 @@ export function isSessionPath(root, filePath) {
 
 export const QUALITY_GATE_RESULT_RELATIVE_PATH = "artifacts/gate/result.json";
 
+/** The GUI E2E proof: the result of a passing full test-all.js run, copied to the release machine. */
+export const E2E_PROOF_RELATIVE_PATH = "artifacts/gate/e2e-proof.json";
+
 export const USER_STEPS_POINTER = 'docs/RELEASE.md, section "User-owned steps"';
 
 /**
@@ -677,9 +680,17 @@ export function embeddedReleaseKeys(root) {
 
 /** The parsed artifacts/gate/result.json under root, or null when it is missing or unreadable. */
 export function readQualityGateResult(root) {
-  const file = path.join(root, QUALITY_GATE_RESULT_RELATIVE_PATH);
+  return readGateJson(root, QUALITY_GATE_RESULT_RELATIVE_PATH);
+}
+
+/** The parsed artifacts/gate/e2e-proof.json under root, or null when it is missing or unreadable. */
+export function readE2eProof(root) {
+  return readGateJson(root, E2E_PROOF_RELATIVE_PATH);
+}
+
+function readGateJson(root, relativePath) {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
+    return JSON.parse(fs.readFileSync(path.join(root, relativePath), "utf8"));
   } catch {
     return null;
   }
@@ -698,19 +709,10 @@ const GATE_E2E_STEPS = Object.freeze(["e2e-ship", "e2e-flavor"]);
 const GATE_RELEASE_STEP = "test-policy-release-gate";
 
 /**
- * Checks a quality-gate result for the release commit. Accepts either:
- * 1) `--quick --release-gate` (`quick: true`) on clean HEAD with zero failed steps and a passing
- *    `test-policy-release-gate` step (used on the release VM after local GUI E2E), or
- * 2) a full `test-all.js --rid all` (`quick: false`) on clean HEAD with both architectures, their
- *    GUI E2E steps, and `test-policy-release-gate` passed.
+ * The identity every gate proof needs: the recorded commit is HEAD, git.dirty is an explicit false, and both
+ * source snapshots are clean and name that commit. Returns null when it holds, else { ok: false, reason, detail }.
  */
-export function qualityGateProof(gate, head) {
-  if (!gate || typeof gate !== "object") {
-    return { ok: false, reason: "gate-missing", detail: `no passing quality gate at ${QUALITY_GATE_RESULT_RELATIVE_PATH}` };
-  }
-  if (gate.pass !== true) {
-    return { ok: false, reason: "gate-failed", detail: "the quality gate did not pass" };
-  }
+function gateSourceProblem(gate, head) {
   const gateCommit = gate.git?.commit ?? null;
   if (gateCommit !== head) {
     return {
@@ -754,6 +756,42 @@ export function qualityGateProof(gate, head) {
       detail: "the quality gate source identity does not match its recorded commit; rerun it on HEAD",
     };
   }
+  return null;
+}
+
+/** True when a test-all.js e2e step passed with a complete, passing e2eResult. Both proofs use this check. */
+function e2eStepPasses(step) {
+  const result = step?.e2eResult;
+  return (
+    Boolean(step) &&
+    step.pass === true &&
+    step.exitCode === 0 &&
+    result?.exists === true &&
+    result?.pass === true &&
+    Number.isSafeInteger(result.total) &&
+    result.total > 0 &&
+    result.passed === result.total &&
+    result.failed === 0
+  );
+}
+
+/**
+ * Checks a quality-gate result for the release commit. Accepts either:
+ * 1) `--quick --release-gate` (`quick: true`) on clean HEAD with zero failed steps and a passing
+ *    `test-policy-release-gate` step (used on the release VM after local GUI E2E), or
+ * 2) a full `test-all.js --rid all` (`quick: false`) on clean HEAD with both architectures, their
+ *    GUI E2E steps, and `test-policy-release-gate` passed.
+ */
+export function qualityGateProof(gate, head) {
+  if (!gate || typeof gate !== "object") {
+    return { ok: false, reason: "gate-missing", detail: `no passing quality gate at ${QUALITY_GATE_RESULT_RELATIVE_PATH}` };
+  }
+  if (gate.pass !== true) {
+    return { ok: false, reason: "gate-failed", detail: "the quality gate did not pass" };
+  }
+  const problem = gateSourceProblem(gate, head);
+  if (problem) return problem;
+  const gateCommit = gate.git.commit;
   if (typeof gate.quick !== "boolean") {
     return {
       ok: false,
@@ -786,17 +824,7 @@ export function qualityGateProof(gate, head) {
     for (const rid of GATE_REQUIRED_RIDS) {
       for (const name of GATE_E2E_STEPS) {
         const step = steps.find((candidate) => candidate?.rid === rid && candidate?.name === name);
-        const result = step?.e2eResult;
-        const ran =
-          Boolean(step) &&
-          step.exitCode === 0 &&
-          result?.exists === true &&
-          result?.pass === true &&
-          Number.isSafeInteger(result.total) &&
-          result.total > 0 &&
-          result.passed === result.total &&
-          result.failed === 0;
-        if (!ran) {
+        if (!e2eStepPasses(step)) {
           return {
             ok: false,
             reason: "gate-e2e-not-run",
@@ -825,6 +853,48 @@ export function qualityGateProof(gate, head) {
       e2e: gate.quick ? "skipped" : "passed",
     },
   };
+}
+
+/** The command that produces the GUI E2E proof. Every e2eProof refusal names it. */
+export const E2E_PROOF_HOWTO =
+  "run `node scripts/test-all.js --rid win-x64` on an interactive x64 desktop (or `--rid all` on ARM64), " +
+  "then copy artifacts/gate/e2e-proof.json to the release machine at the same path";
+
+/**
+ * Checks the GUI E2E proof a stable release needs when its gate is a quick run. The proof must be a full
+ * test-all.js run that passed on clean HEAD, with no failed step and, for at least one of GATE_REQUIRED_RIDS,
+ * both e2e steps passing. Returns { ok: true, record } (record.rids lists the passing rids) or a refusal.
+ */
+export function e2eProof(proof, head) {
+  const missing = (what) => ({ ok: false, reason: "gate-e2e-not-run", detail: `${what}; ${E2E_PROOF_HOWTO}` });
+  if (!proof || typeof proof !== "object") {
+    return missing(`no GUI E2E proof at ${E2E_PROOF_RELATIVE_PATH}`);
+  }
+  if (proof.pass !== true) {
+    return missing("the GUI E2E proof did not pass");
+  }
+  if (proof.quick === true) {
+    return missing("the GUI E2E proof is from a quick run, which skips GUI E2E");
+  }
+  if (proof.quick !== false) {
+    return missing("the GUI E2E proof does not record quick: false from a full run");
+  }
+  const problem = gateSourceProblem(proof, head);
+  if (problem) return problem;
+  const steps = Array.isArray(proof.steps) ? proof.steps : [];
+  const rids = GATE_REQUIRED_RIDS.filter((rid) =>
+    GATE_E2E_STEPS.every((name) => e2eStepPasses(steps.find((step) => step?.rid === rid && step?.name === name))),
+  );
+  if (rids.length === 0) {
+    return missing(
+      `the GUI E2E proof has no rid with ${GATE_E2E_STEPS.join(" and ")} both passing (${GATE_REQUIRED_RIDS.join(" or ")})`,
+    );
+  }
+  const failedStep = steps.find((step) => step?.pass !== true);
+  if (failedStep) {
+    return { ok: false, reason: "gate-failed", detail: `the GUI E2E proof step ${String(failedStep.name)} did not pass` };
+  }
+  return { ok: true, record: { source: E2E_PROOF_RELATIVE_PATH, commit: proof.git.commit, pass: true, rids } };
 }
 
 // ---- signing readiness (preflight --require-trusted-key) ----------------------------------------

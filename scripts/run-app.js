@@ -173,7 +173,34 @@ function launchElevated(exePath, workingDirectory) {
   return 0;
 }
 
-function main(argv = process.argv) {
+// Resolves with null once the app has spawned, or with the reason it could not start. A spawn failure
+// (EACCES, a file that is not a program) arrives as an 'error' event after spawn() returns, so the exit
+// code has to wait for it.
+function spawnDetached(exePath, workingDirectory, env) {
+  return new Promise((resolve) => {
+    const reason = (error) => (error instanceof Error ? error.message : String(error));
+    let child;
+    try {
+      child = spawn(exePath, [], {
+        cwd: workingDirectory,
+        detached: true,
+        stdio: "ignore",
+        env,
+        windowsHide: false,
+      });
+    } catch (error) {
+      resolve(reason(error));
+      return;
+    }
+    child.once("error", (error) => resolve(reason(error)));
+    child.once("spawn", () => {
+      child.unref();
+      resolve(null);
+    });
+  });
+}
+
+async function main(argv = process.argv) {
   let options;
   try {
     options = parseArgs(argv);
@@ -224,19 +251,9 @@ function main(argv = process.argv) {
   }
 
   const env = { ...process.env, __COMPAT_LAYER: "RunAsInvoker" };
-  try {
-    const child = spawn(exePath, [], {
-      cwd: workingDirectory,
-      detached: true,
-      stdio: "ignore",
-      env,
-      windowsHide: false,
-    });
-    child.unref();
-  } catch (error) {
-    console.error(
-      `run-app: could not start ${exePath}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  const startError = await spawnDetached(exePath, workingDirectory, env);
+  if (startError !== null) {
+    console.error(`run-app: could not start ${exePath}: ${startError}`);
     return 1;
   }
 
@@ -244,4 +261,4 @@ function main(argv = process.argv) {
   return 0;
 }
 
-process.exit(main());
+process.exitCode = await main();

@@ -221,27 +221,58 @@ internal static class HubUi
     /// an inactive window is consumed and leaves the menu closed. The click is retried until the
     /// Check for Updates item is present, so a menu that opened and closed is opened again.
     /// </summary>
-    public static void OpenHelpMenuByMouse(AppSession hub, UIA3Automation automation)
+    public static void OpenHelpMenuByMouse(AppSession hub, UIA3Automation automation) =>
+        OpenMenuByMouse(hub.MainHwnd, hub.ProcessId, automation, "MenuCommand_Help", "MenuItem_CheckForUpdates");
+
+    /// <summary>
+    /// Opens a menu bar item by clicking it, for a Hub window that is not an <see cref="AppSession"/>. The click is
+    /// retried until the flyout item <paramref name="itemId"/> is present, and the window is forced to the foreground
+    /// before each attempt, as <see cref="OpenHelpMenuByMouse"/> does.
+    /// </summary>
+    public static void OpenMenuByMouse(
+        IntPtr mainHwnd,
+        int processId,
+        UIA3Automation automation,
+        string barId,
+        string itemId)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         do
         {
-            _ = ForceForeground(hub.MainHwnd, TimeSpan.FromSeconds(2));
-            AutomationElement? help = FindInProcess(automation, hub.ProcessId, "MenuCommand_Help", TimeSpan.FromSeconds(3));
-            if (help is null)
+            _ = ForceForeground(mainHwnd, TimeSpan.FromSeconds(2));
+            AutomationElement? bar = FindInProcess(automation, processId, barId, TimeSpan.FromSeconds(3));
+            if (bar is null)
             {
                 continue;
             }
 
-            WaitForSettledBounds(help, TimeSpan.FromSeconds(1));
-            help.Click();
+            WaitForSettledBounds(bar, TimeSpan.FromSeconds(1));
+            bar.Click();
             Thread.Sleep(250);
-            if (FindInProcess(automation, hub.ProcessId, "MenuItem_CheckForUpdates", TimeSpan.FromSeconds(2)) is not null)
+            if (FindInProcess(automation, processId, itemId, TimeSpan.FromSeconds(2)) is not null)
             {
                 return;
             }
         }
         while (DateTime.UtcNow < deadline);
+    }
+
+    /// <summary>Places a window at an outer rectangle in physical pixels, as a user's drag or resize would.</summary>
+    public static void PlaceWindow(IntPtr hwnd, Rectangle rect)
+    {
+        _ = SetWindowPos(hwnd, IntPtr.Zero, rect.Left, rect.Top, rect.Width, rect.Height, SwpNoZOrder | SwpNoActivate);
+        Thread.Sleep(600);
+    }
+
+    /// <summary>The outer rectangle of a window in physical pixels, as GetWindowRect reports it.</summary>
+    public static Rectangle WindowRect(IntPtr hwnd)
+    {
+        if (!Win32.GetWindowRect(hwnd, out Win32.NativeRect rect))
+        {
+            return Rectangle.Empty;
+        }
+
+        return Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom);
     }
 
     /// <summary>Presses Alt+H, which opens the Help menu through the menu router.</summary>
@@ -520,6 +551,13 @@ internal static class HubUi
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
 
 #pragma warning restore SYSLIB1054
 }

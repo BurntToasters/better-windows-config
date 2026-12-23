@@ -57,6 +57,7 @@ integrity); a token that cannot be read counts as elevated.
 | Elevated, the settings file is a hard link or a symlink | The store stops using disk: load returns defaults, save keeps the value in memory, and the file is not read, written, moved, or deleted. |
 | Elevated, the log directory given in `LogOptions` is outside the data root | Treated as unsafe; no file log. |
 | Elevated, a file handle's final path is not the expected file in the held folder | Treated as unsafe, same as a link. |
+| Elevated, a file's last write time is outside the range `DateTime` can represent | The time is treated as missing (`default`), as a refused query already is. The file stays usable; a log retention delete then counts it as older than the cutoff. No test: an out-of-range file time cannot be produced without a new seam, so this is covered by source review only. |
 
 Every elevated write, move, and delete goes through a handle that was opened with
 `FILE_FLAG_OPEN_REPARSE_POINT` and checked (not a reparse point, one hard link, expected final path), and
@@ -115,6 +116,15 @@ tests and diagnostic tools read `CurrentFile` with an ordinary file read instead
 sharing violation. The UTC day is checked before every entry; the first entry after midnight
 creates the new day's file and runs retention. A system clock moving backwards can reopen an
 earlier day's file, which is acceptable because files are append-only.
+
+### Day change after a failed open
+
+The day is recorded only after the new day's daily file opens. If that open fails (for example,
+another process holds the file with no sharing), the entry is dropped to the safe trace helper, the
+recorded day stays on the old value, and the next entry retries the day change and the open. Before
+this rule, the day was recorded first, so a failed open was never retried and later entries went to
+the previous day's file. Test: `DayChangeRetriesAfterFailedOpenOfTheNewDay` (it sets the private day
+and file fields by reflection, so no new seam is needed).
 
 ### Shutdown and reinitialization
 
@@ -231,6 +241,19 @@ denial, or a failed move, are wrapped in an `IOException` that names the setting
 the original exception as the inner exception. They are not silently converted into defaults,
 because doing so could hide a permissions problem and later overwrite a file the user cannot
 read.
+
+### Save after a failed load
+
+When `Load` throws, the store remembers that the settings file could not be read. From then on,
+`Save` on that same instance writes nothing: no temporary file, no move, and the user's bytes are
+unchanged. It logs one line through the safe trace helper for the first refused save, not one per
+call, and it returns without throwing, so the apps' catch-and-use-defaults code needs no change.
+The state clears when a later `Load` succeeds, and then `Save` writes again. A `Load` of a missing
+file is a success, so it never blocks `Save`. A `Load` of corrupt JSON also succeeds: the file is
+moved aside as described above and `Save` writes the defaults at the path. The state is per store
+instance, and it applies to elevated stores too. Tests: `FailedLoadKeepsTheUnreadableFileAndBlocksSave`,
+`SaveWritesAgainOnceALaterLoadSucceeds`, `MissingFileLoadDoesNotBlockSave`, and
+`MissingFileLoadAfterFailedLoadUnblocksSave`. The elevated branch is not covered by a test.
 
 ### Atomic save
 

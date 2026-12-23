@@ -19,6 +19,8 @@ namespace Bwc.UI.Menu;
 ///   Left/Right (bar active) -> previous/next top-level item through the XAML XYFocus ring
 ///   Down (bar active)  -> open that item's flyout (HandleKeyFromXaml)
 ///   Esc (flyout open)  -> passed through so XAML closes the flyout; the bar stays active
+///   Esc (submenu open) -> passed through so XAML closes the submenu; the popup stays open
+///   Tab or F6 (bar active) -> the bar goes idle and the key does its normal work
 ///   Letter (flyout open) -> the innermost open popup is searched for that access key. An enabled
 ///     leaf is invoked and the menu closes; a submenu is expanded. Separators and disabled items
 ///     are skipped, and a letter with no match does nothing.
@@ -36,6 +38,10 @@ namespace Bwc.UI.Menu;
 public sealed unsafe class ClassicMenuKeyboard : IDisposable
 {
     private const nuint HookId = 0x42555755; // 'BWUU'
+    private const ushort WaInactive = 0; // The low word of WM_ACTIVATE wParam when the window is deactivated.
+    private const nuint SizeMinimized = 1; // The wParam of WM_SIZE when the window is minimized (SIZE_MINIMIZED).
+    private const int VkTab = 0x09;
+    private const int VkF6 = 0x75;
 
     private enum Mode
     {
@@ -76,6 +82,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
             // Focus can also move between top-level items inside XAML. Keep the state in step.
             RoutedEventHandler handler = (_, _) => OnItemGotFocus(index);
             items[i].GotFocus += handler;
+            items[i].LostFocus += OnItemLostFocus;
             _focusHandlers.Add((items[i], handler));
         }
 
@@ -125,6 +132,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         foreach (var (item, handler) in _focusHandlers)
         {
             item.GotFocus -= handler;
+            item.LostFocus -= OnItemLostFocus;
         }
 
         _focusHandlers.Clear();
@@ -173,8 +181,9 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                 var autoRepeat = (lParam & (1 << 30)) != 0;
                 if (vk == Win32.VK_MENU)
                 {
-                    // Alt itself still goes to DefWindowProc so Alt+Space and Alt+Tab keep working.
-                    if (!autoRepeat)
+                    // Alt itself still goes to DefWindowProc so Alt+Space and Alt+Tab keep working. AltGr arrives as
+                    // Ctrl+Alt, so an Alt key-down with Ctrl held does not start an Alt chord.
+                    if (!autoRepeat && !IsCtrlDown())
                     {
                         _altDown = true;
                         _altChord = false;
@@ -193,12 +202,24 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                     return true;
                 }
 
+                if (_altDown && !IsAltDown())
+                {
+                    // The Alt key-up can go to another window (focus moved during the chord). The flag is only
+                    // trusted while Alt is really down.
+                    ClearAltState();
+                }
+
                 if (_altDown)
                 {
                     _altChord = true;
-                    if (TryMnemonic(vk))
+                    if (!IsCtrlDown() && TryMnemonic(vk))
                     {
-                        _suppressSysChar = true;
+                        // Only a WM_SYSKEYDOWN is followed by a WM_SYSCHAR for the same key.
+                        if (msg == Win32.WM_SYSKEYDOWN)
+                        {
+                            _suppressSysChar = true;
+                        }
+
                         return true;
                     }
 
@@ -214,6 +235,14 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                             return true;
                         }
 
+                        if (vk == VkTab || vk == VkF6)
+                        {
+                            // Tab and F6 move the focus out of the bar. The bar goes idle and the key
+                            // does its normal work.
+                            GoIdle();
+                            return false;
+                        }
+
                         if (vk == Win32.VK_DOWN || vk == Win32.VK_RETURN || vk == Win32.VK_SPACE)
                         {
                             OpenFlyout(_index);
@@ -222,9 +251,16 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
 
                         return TryMnemonic(vk);
                     case Mode.FlyoutOpen:
-                        // XAML closes the flyout on Esc; the bar stays active.
+                        // XAML closes the open popup on Esc. A submenu closes first, as in a Win32 menu, and then the
+                        // popup and the bar stay active.
                         if (vk == Win32.VK_ESCAPE)
                         {
+                            MenuBarItem? open = OpenTopLevelItem();
+                            if (open is not null && FindExpandedSubItem(open.Items) is not null)
+                            {
+                                return false;
+                            }
+
                             _mode = Mode.BarFocused;
                             Publish();
                             return false;
@@ -243,6 +279,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
             case Win32.WM_SYSKEYUP:
                 if (vk == Win32.VK_MENU)
                 {
+                    // An Alt key-up with no key-down in this window leaves _altDown false, so it is ignored.
                     var alone = _altDown && !_altChord;
                     _altDown = false;
                     if (alone)
@@ -277,11 +314,23 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                 return false;
 
             case Win32.WM_ACTIVATE:
-                // wParam 0 is WA_INACTIVE: losing activation ends menu mode. Only the top-level
-                // window reports it, so a descendant WM_ACTIVATE does not clear the state.
-                if (wParam == 0 && _mode != Mode.Idle && hWnd == _top)
+                // Losing activation ends menu mode and the Alt state. The low word is WA_INACTIVE; the high word is set
+                // when the window is minimized, so the whole value is not compared. Only the top-level window reports
+                // it, so a descendant WM_ACTIVATE does not clear the state.
+                if ((ushort)wParam == WaInactive && hWnd == _top)
                 {
-                    Deactivate();
+                    EndMenuOnDeactivation();
+                }
+
+                return false;
+
+            case Win32.WM_SIZE:
+                // A minimize that is restored at once can send no WM_ACTIVATE with WA_INACTIVE. The top-level window
+                // then gets WM_SIZE with SIZE_MINIMIZED, which ends the Alt state and menu mode the same way. The
+                // message is not consumed.
+                if (wParam == SizeMinimized && hWnd == _top)
+                {
+                    EndMenuOnDeactivation();
                 }
 
                 return false;
@@ -308,6 +357,31 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
     {
         return (Win32.GetKeyState(Win32.VK_CONTROL) & 0x8000) != 0
             || (Win32.GetKeyState(Win32.VK_SHIFT) & 0x8000) != 0;
+    }
+
+    private static bool IsCtrlDown() => (Win32.GetKeyState(Win32.VK_CONTROL) & 0x8000) != 0;
+
+    private static bool IsAltDown() => (Win32.GetKeyState(Win32.VK_MENU) & 0x8000) != 0;
+
+    /// <summary>Clears the Alt flag, the Alt chord flag and the flag that suppresses the next system character.</summary>
+    private void ClearAltState()
+    {
+        _altDown = false;
+        _altChord = false;
+        _suppressSysChar = false;
+    }
+
+    /// <summary>
+    /// Clears the Alt state, and leaves menu mode when it is on. Shared by a deactivation (WM_ACTIVATE, WA_INACTIVE)
+    /// and a minimize (WM_SIZE, SIZE_MINIMIZED), which both take the focus away from the bar.
+    /// </summary>
+    private void EndMenuOnDeactivation()
+    {
+        ClearAltState();
+        if (_mode != Mode.Idle)
+        {
+            Deactivate();
+        }
     }
 
     private void Toggle()
@@ -347,11 +421,45 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         Publish();
     }
 
+    /// <summary>
+    /// XAML handles Tab before the window message exists, so the hook does not see it. When the focus has left the
+    /// top-level items in bar mode and no popup is open, the bar goes idle, or the next letter would open a menu.
+    /// </summary>
+    private void OnItemLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_mode != Mode.BarFocused || sender is not MenuBarItem item)
+        {
+            return;
+        }
+
+        // Left and Right move the focus from one item to the next, so the check waits until the focus has settled.
+        _ = item.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed && _mode == Mode.BarFocused && !_items.Any(IsFocused) && OpenTopLevelItem() is null)
+            {
+                GoIdle();
+            }
+        });
+    }
+
+    /// <summary>Leaves menu mode without moving the focus. The key that asked for it keeps its normal work.</summary>
+    private void GoIdle()
+    {
+        _mode = Mode.Idle;
+        _savedFocus = null;
+        ClassicMenuState.ShowMnemonics = false;
+        Publish();
+    }
+
     private void Deactivate()
     {
         if (_mode == Mode.FlyoutOpen)
         {
-            PeerFor(_index)?.Collapse();
+            MenuBarItem? open = OpenTopLevelItem();
+            if (open is not null && PeerOf(open) is IExpandCollapseProvider provider)
+            {
+                provider.Collapse();
+            }
         }
 
         _mode = Mode.Idle;
@@ -436,17 +544,12 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
     }
 
     /// <summary>
-    /// The top-level item whose popup is open. Menu mode knows it directly. Otherwise the UI Automation
-    /// expand state of each top-level item is read, so a popup opened by a pointer or by automation
-    /// still takes letters.
+    /// The top-level item whose popup is open. The UI Automation expand state of each top-level item is read
+    /// every time. The stored index is not used, because Left, Right and a pointer hover can open another
+    /// popup without this router being told, so the index can name a menu that is closed.
     /// </summary>
     private MenuBarItem? OpenTopLevelItem()
     {
-        if (_mode == Mode.FlyoutOpen && _index >= 0 && _index < _items.Count)
-        {
-            return _items[_index];
-        }
-
         foreach (MenuBarItem item in _items)
         {
             if (PeerOf(item) is IExpandCollapseProvider provider
@@ -556,9 +659,13 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         Publish();
     }
 
+    /// <summary>
+    /// Keeps the focus index in step when XAML moves the focus between top-level items, in bar mode or while a
+    /// popup is open (Left and Right), so Down and Escape from a popup use the item that is current.
+    /// </summary>
     private void OnItemGotFocus(int index)
     {
-        if (_mode != Mode.BarFocused || index == _index)
+        if (_mode == Mode.Idle || index == _index)
         {
             return;
         }

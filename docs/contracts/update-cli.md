@@ -136,8 +136,9 @@ BwcUpdate.exe --set-aumid "<absolute path of a .lnk>" <app id>
 
 The installer calls this for each Start menu shortcut instead of running PowerShell (installer.md M45). Both values are
 positional and required. The app id is exactly `BetterWindowsConfig.Hub` (for `Better Windows Config.lnk`),
-`BetterWindowsConfig.Regedit` (for `Registry Editor (BWC).lnk`), or `BetterWindowsConfig.Gpedit` (for
-`Local Group Policy Editor (BWC).lnk`).
+`BetterWindowsConfig.Regedit` (for `Registry Editor (BWC).lnk`), `BetterWindowsConfig.Gpedit` (for
+`Local Group Policy Editor (BWC).lnk`), `BetterWindowsConfig.Services` (for `Services (BWC).lnk`), or
+`BetterWindowsConfig.Secpol` (for `Local Security Policy (BWC).lnk`).
 
 - Sets `System.AppUserModel.ID` through `IPropertyStore` (typed COM calls on a `CoCreateInstance` shell link), saves the
   shortcut, loads it again through a second instance, and compares.
@@ -174,7 +175,7 @@ and the staging folder is in the user's `%TEMP%`, which medium-integrity process
 ### Step 1: `--apply` (medium integrity)
 
 The Hub starts it, as before (`--apply <installer.exe> --receipt <receipt.json> --current-version <semver>
---install-dir <folder> [--wait-pid <pid>]... [--installer-switch ...]`). It keeps every check it had (refuses when
+--install-dir <folder> [--wait-pid <pid>]... [--wait-timeout-ms <1 to 600000>] [--installer-switch ...]`). It keeps every check it had (refuses when
 elevated, staging paths, receipt, version order, waiting for the Hub and tools to exit, and verifying the installer with
 the file held open). It adds: `--install-dir` must be the folder of the running `BwcUpdate.exe`, and in the ship build that
 folder must be inside Program Files. Then it asks Windows to start
@@ -190,7 +191,7 @@ The process then exits. Stdout is one JSON line with `ok`, `failure`, `detail`, 
 
 When the user declines the prompt (Win32 error 1223) the failure is `ElevationDeclined`: nothing changed, the Hub is
 started again with `--update-result ElevationDeclined`, and the exit code is `3`. Any other failure to start the elevated
-helper is `InstallerFailed` (exit `5` is not used here: the Hub is relaunched and the exit code is `3`).
+helper is `InstallerFailed`: the Hub is relaunched with that result and the exit code is `5`.
 
 In the E2E build flavor the elevated helper is started with a plain start: no verb, no prompt, ever.
 
@@ -212,8 +213,8 @@ option is a usage error (exit `2`). It writes no log file; results are one JSON 
 5. The protected root is `<install dir>.upd`, a sibling of the install dir (for example
    `C:\Program Files\Better Windows Config.upd`). It is created with an explicit protected DACL (SYSTEM and Administrators
    full control, no inheritance, owner Administrators), not by inheriting one. An existing root must not be a link or a file,
-   must be owned by SYSTEM, Administrators, or TrustedInstaller, and its DACL must grant write to no one else, or the failure
-   is `PathRejected`. Older folders `<protected root>\<32 lowercase hex>` are removed first: only folders
+   must be owned by SYSTEM or Administrators, and its DACL must grant write to no one but SYSTEM, Administrators and
+   TrustedInstaller, or the failure is `PathRejected`. Older folders `<protected root>\<32 lowercase hex>` are removed first: only folders
    with such a name, never through a link (a link is not followed, and one inside a folder is removed as a link only), and
    a folder with a file in use is skipped.
 6. `installer.exe` is copied into `<protected root>\<new 32 hex>\installer.exe`; the copy folder and its `tmp` folder
@@ -236,8 +237,8 @@ The copy stays in the protected root after a successful start (the installer run
 (item 5). The uninstaller should remove `<install dir>.upd`.
 
 Exit codes of `--apply` and `--apply-elevated`: `0` the next step or the installer started, `2` usage, `3` refused (a
-declined prompt is `3` with `ElevationDeclined`), `4` apps still running (`--apply` only), `5` the installer did not start
-(`--apply-elevated`), `6` refused and the Hub did not start, `7` unexpected.
+declined prompt is `3` with `ElevationDeclined`), `4` apps still running (`--apply` only), `5` the elevated helper
+(`--apply`) or the installer (`--apply-elevated`) did not start, `6` refused and the Hub did not start, `7` unexpected.
 
 ### E2E flavor only
 

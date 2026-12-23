@@ -469,10 +469,12 @@ internal sealed class ValueCommands
         RegistryValueInfo value,
         bool expandable)
     {
+        // The editor shows the text up to the first NUL, so the text it opened with is kept to recognize an unchanged edit.
+        string initialText = RegistryValueCodec.DecodeString(value.Data);
         var dialog = new StringValueDialog(
             Get(expandable ? "DialogEditExpandableTitle" : "DialogEditStringTitle"),
             multiline: expandable,
-            RegistryValueCodec.DecodeString(value.Data),
+            initialText,
             RegistryValueDisplay.FormatName(rawName));
 
         if (!await _context.ShowDialogAsync(dialog))
@@ -481,6 +483,13 @@ internal sealed class ValueCommands
         }
 
         string editedValue = dialog.Value;
+
+        // Writing the shown text would drop the bytes after an embedded NUL. An unchanged text writes nothing.
+        if (string.Equals(editedValue, initialText, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         try
         {
             await _context.RunRegistryWriteAsync(() =>
@@ -819,7 +828,8 @@ internal sealed class ValueCommands
             return;
         }
 
-        await _context.RefreshWrittenValuesAsync(key, store, newName);
+        // A rename that focus loss committed leaves focus where the user sent it.
+        await _context.RefreshWrittenValuesAsync(key, store, newName, takeFocus: false);
     }
 
     /// <summary>

@@ -425,14 +425,16 @@ internal sealed class AdvancedAuditPolicyDocument
 
     private static string FormatField(string field)
     {
-        if (field.Any(character => character < 0x20 || character > 0x7E))
+        // The reader accepts every character of 0x20 or more (the file is UTF-8), so only control characters are refused.
+        if (field.Any(character => char.IsControl(character)))
         {
-            throw new ArgumentException("Generated audit.csv fields must be printable ASCII without line breaks.", nameof(field));
+            throw new ArgumentException("Generated audit.csv fields must not contain control characters or line breaks.", nameof(field));
         }
 
-        return field.Contains(',') || field.Contains('"') || field.Length > 0 && (char.IsWhiteSpace(field[0]) || char.IsWhiteSpace(field[^1]))
-            ? "\"" + field.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""
-            : field;
+        // A row whose first field starts with '#' or ';' is read back as a comment unless that field is quoted.
+        var quote = field.Contains(',') || field.Contains('"') ||
+            field.Length > 0 && (field[0] is '#' or ';' || char.IsWhiteSpace(field[0]) || char.IsWhiteSpace(field[^1]));
+        return quote ? "\"" + field.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : field;
     }
 
     private static List<Line> SplitLines(string text, out string newline)

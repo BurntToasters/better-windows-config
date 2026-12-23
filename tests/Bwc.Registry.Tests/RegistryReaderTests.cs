@@ -1,5 +1,6 @@
 #if BWC_E2E
 using System.Text;
+using System.Threading;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 
@@ -324,22 +325,39 @@ public sealed class RegistryReaderTests
                 writer.SetValue(runRoot, $"v{index:D3}", 4, BitConverter.GetBytes((uint)index));
             }
 
+            // The deleter counts each delete it completes and pauses between them, so the deletes span many reads.
+            int deletesDone = 0;
             Task deleter = Task.Run(() =>
             {
                 for (int index = 0; index < ValueCount; index += 2)
                 {
                     writer.DeleteValue(runRoot, $"v{index:D3}");
+                    Interlocked.Increment(ref deletesDone);
+                    Thread.Sleep(1);
                 }
             });
 
+            // A read overlaps the deletes when a delete completes while the read is running. The reads repeat
+            // until enough reads overlap, the deleter finishes, or the round cap is reached.
+            const int MaxRounds = 2000;
+            const int RequiredOverlaps = 5;
             var reader = new RegistryReader();
+            int overlappingReads = 0;
+            int rounds = 0;
             try
             {
-                for (int round = 0; round < 20; round += 1)
+                while (rounds < MaxRounds && overlappingReads < RequiredOverlaps && !deleter.IsCompleted)
                 {
+                    rounds += 1;
+                    int before = Volatile.Read(ref deletesDone);
                     IReadOnlyList<RegistryValueInfo> values = RunWithin(() => reader.EnumerateValues(runRoot));
+                    int after = Volatile.Read(ref deletesDone);
+                    if (after > before)
+                    {
+                        overlappingReads += 1;
+                    }
 
-                    Assert.IsTrue(values.Count <= ValueCount, $"Round {round} returned {values.Count} values.");
+                    Assert.IsTrue(values.Count <= ValueCount, $"Round {rounds} returned {values.Count} values.");
                     foreach (RegistryValueInfo value in values)
                     {
                         // Every value that survives keeps the data it was written with, whatever
@@ -356,8 +374,69 @@ public sealed class RegistryReaderTests
                 deleter.GetAwaiter().GetResult();
             }
 
+            Assert.IsTrue(
+                overlappingReads > 0,
+                $"No read overlapped a delete in {rounds} rounds. The deletes finished before any read ran, so the "
+                + "test did not exercise the race.");
+
             IReadOnlyList<RegistryValueInfo> remaining = reader.EnumerateValues(runRoot);
             Assert.AreEqual(ValueCount / 2, remaining.Count);
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    [TestMethod]
+    public void LastWriteTimeOutOfRangeMapsToTheSentinel()
+    {
+        DateTime[] mapped =
+        {
+            RegistryReader.LastWriteTimeFromFileTime(-1),
+            RegistryReader.LastWriteTimeFromFileTime(DateTime.MaxValue.ToFileTimeUtc() + 1),
+            RegistryReader.LastWriteTimeFromFileTime(long.MaxValue),
+        };
+
+        foreach (DateTime time in mapped)
+        {
+            Assert.AreEqual(DateTime.MinValue, time);
+            Assert.AreEqual(DateTimeKind.Utc, time.Kind);
+        }
+    }
+
+    [TestMethod]
+    public void LastWriteTimeInRangeIsUnchanged()
+    {
+        long now = DateTime.UtcNow.ToFileTimeUtc();
+        DateTime current = RegistryReader.LastWriteTimeFromFileTime(now);
+        Assert.AreEqual(DateTime.FromFileTimeUtc(now), current);
+        Assert.AreEqual(DateTimeKind.Utc, current.Kind);
+
+        Assert.AreEqual(DateTime.FromFileTimeUtc(0), RegistryReader.LastWriteTimeFromFileTime(0));
+        Assert.AreEqual(
+            DateTime.MaxValue,
+            RegistryReader.LastWriteTimeFromFileTime(DateTime.MaxValue.ToFileTimeUtc()));
+    }
+
+    [TestMethod]
+    public void KeyWithAnOutOfRangeLastWriteTimeStillReadsAndExpandsItsParent()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+
+        try
+        {
+            var writer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            writer.CreateKey(runRoot);
+            RegistryLinkFixture.SetLastWriteTime(RelativeOf(runRoot), -1);
+
+            var reader = new RegistryReader();
+            RegistryKeyInfo info = reader.GetKeyInfo(runRoot);
+            Assert.AreEqual(DateTime.MinValue, info.LastWriteTimeUtc);
+
+            IReadOnlyList<string> siblings = reader.EnumerateSubKeyNames(runRoot.Parent!);
+            CollectionAssert.Contains(siblings.ToArray(), runRoot.Components[^1]);
         }
         finally
         {
@@ -422,6 +501,9 @@ public sealed class RegistryReaderTests
 
     private static RegistryPath RunRoot(string runId) =>
         RegistryPath.Parse($@"HKCU\{SandboxBase}\{runId}");
+
+    /// <summary>The path of <paramref name="path"/> relative to HKEY_CURRENT_USER, for the native fixture.</summary>
+    private static string RelativeOf(RegistryPath path) => string.Join('\\', path.Components);
 
     private static RegistryKey OpenHkcu() =>
         RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);

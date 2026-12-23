@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text;
@@ -161,11 +162,111 @@ public sealed class SettingsStoreTests
             "overwriting must not leave temporary files.");
     }
 
+    [TestMethod]
+    public void FailedLoadKeepsTheUnreadableFileAndBlocksSave()
+    {
+        using var temp = new TempDirectory();
+        SettingsStore<TestSettings> store = NewStore(temp.Path);
+        byte[] damaged = Encoding.UTF8.GetBytes("{ damaged but still the user's file");
+        File.WriteAllBytes(store.Path, damaged);
+        var trace = new CapturingTraceListener();
+        Trace.Listeners.Add(trace);
+        try
+        {
+            LoadWhileExclusivelyHeld(store);
+
+            store.Save(new TestSettings { Name = "replacement", Count = 9 });
+            store.Save(new TestSettings { Name = "again", Count = 10 });
+
+            Assert.IsTrue(damaged.SequenceEqual(File.ReadAllBytes(store.Path)),
+                "a save after a failed load must not replace the user's file.");
+            Assert.AreEqual(0, Directory.GetFiles(temp.Path, "*.tmp-*").Length,
+                "a refused save must not create a temporary file.");
+            Assert.AreEqual(1, trace.Lines.Count(line => line.Contains(store.Path, StringComparison.Ordinal)),
+                "the refused save should be logged once, not once per call.");
+        }
+        finally
+        {
+            Trace.Listeners.Remove(trace);
+        }
+    }
+
+    [TestMethod]
+    public void SaveWritesAgainOnceALaterLoadSucceeds()
+    {
+        using var temp = new TempDirectory();
+        SettingsStore<TestSettings> store = NewStore(temp.Path);
+        File.WriteAllText(store.Path, "{ damaged");
+        LoadWhileExclusivelyHeld(store);
+
+        File.WriteAllText(store.Path, "{\"Name\":\"repaired\",\"Count\":5}");
+        Assert.AreEqual("repaired", store.Load().Name, "a repaired file should load.");
+
+        store.Save(new TestSettings { Name = "replacement", Count = 9 });
+
+        TestSettings loaded = store.Load();
+        Assert.AreEqual("replacement", loaded.Name, "save should write again after a successful load.");
+        Assert.AreEqual(9, loaded.Count);
+    }
+
+    [TestMethod]
+    public void MissingFileLoadDoesNotBlockSave()
+    {
+        using var temp = new TempDirectory();
+        SettingsStore<TestSettings> store = NewStore(temp.Path);
+
+        Assert.IsNull(store.Load().Name, "a missing file should load as defaults.");
+        store.Save(new TestSettings { Name = "created", Count = 2 });
+
+        Assert.IsTrue(File.Exists(store.Path), "save after a missing-file load should write the file.");
+        Assert.AreEqual("created", store.Load().Name);
+    }
+
+    [TestMethod]
+    public void MissingFileLoadAfterFailedLoadUnblocksSave()
+    {
+        using var temp = new TempDirectory();
+        SettingsStore<TestSettings> store = NewStore(temp.Path);
+        File.WriteAllText(store.Path, "{ damaged");
+        LoadWhileExclusivelyHeld(store);
+
+        File.Delete(store.Path);
+        Assert.IsNull(store.Load().Name, "a missing file is a successful load, even after a failed one.");
+        store.Save(new TestSettings { Name = "created", Count = 2 });
+
+        Assert.AreEqual("created", store.Load().Name, "save should write after a successful missing-file load.");
+    }
+
+    /// <summary>Holds the file so that a load of it fails with an IO error, then releases it.</summary>
+    private static void LoadWhileExclusivelyHeld(SettingsStore<TestSettings> store)
+    {
+        using (new FileStream(store.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsExactly<IOException>(() => { _ = store.Load(); });
+        }
+    }
+
     private static SettingsStore<TestSettings> NewStore(string directory)
     {
         string path = Path.Combine(directory, "settings.json");
         var store = new SettingsStore<TestSettings>(path, TestSettingsContext.Default.TestSettings);
         Assert.AreEqual(Path.GetFullPath(path), store.Path);
         return store;
+    }
+
+    /// <summary>Collects trace lines so a test can count how often the store logged.</summary>
+    private sealed class CapturingTraceListener : TraceListener
+    {
+        public List<string> Lines { get; } = new();
+
+        public override void Write(string? message)
+        {
+            Lines.Add(message ?? string.Empty);
+        }
+
+        public override void WriteLine(string? message)
+        {
+            Lines.Add(message ?? string.Empty);
+        }
     }
 }

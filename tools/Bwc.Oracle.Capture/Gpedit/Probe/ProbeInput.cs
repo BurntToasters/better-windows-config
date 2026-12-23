@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Bwc.Oracle.Capture.Gpedit.Driver;
 
 namespace Bwc.Oracle.Capture.Gpedit.Probe;
 
 // Real keyboard and mouse input for the probe (SendInput), used only where UI Automation patterns are not available: opening a list row
-// with Enter, Tab order, Escape on a menu, and a mouse click as the last fallback. The target window is made foreground first.
+// with Enter, Tab order, Escape on a menu, and a mouse click as the last fallback. Every key is sent only after DriverInput.RequireForeground
+// has seen the target window of the mmc process in front (failure mode 48 of the driver document).
 internal static class ProbeInput
 {
     internal const ushort VkTab = 0x09;
@@ -71,15 +73,18 @@ internal static class ProbeInput
         Thread.Sleep(200);
     }
 
-    internal static void Key(ushort vk)
+    // window and pid name the target of the key: the foreground check runs right before SendInput, so a lost focus stops the key.
+    internal static void Key(IntPtr window, int pid, ushort vk)
     {
+        DriverInput.RequireForeground(window, pid);
         Send(KeyRecord(vk, up: false), KeyRecord(vk, up: true));
         Thread.Sleep(150);
     }
 
-    // Alt held while one key is pressed (menu access keys).
-    internal static void AltKey(ushort vk)
+    // Alt held while one key is pressed (menu access keys). The foreground check runs right before the keys, as in Key.
+    internal static void AltKey(IntPtr window, int pid, ushort vk)
     {
+        DriverInput.RequireForeground(window, pid);
         Send(KeyRecord(VkMenu, up: false), KeyRecord(vk, up: false), KeyRecord(vk, up: true), KeyRecord(VkMenu, up: true));
         Thread.Sleep(250);
     }

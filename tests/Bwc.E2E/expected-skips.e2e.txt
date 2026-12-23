@@ -1,0 +1,22 @@
+# Tests that may be skipped in the e2e flavor without failing the run. One <class>.<method> per line.
+# A test that is listed here and runs is still judged. Add a line only with the reason for the skip.
+
+# Runs only against the shipping publish folder. The ship run covers it.
+ServicesShipReadOnlyTests.ServicesShipReadOnly_ListMatchesLocalWin32ServiceEnumeration
+
+# Need the RemoteRegistry service, which is stopped on a default Windows client. The tests never start it, because
+# that is a machine change that needs an administrator. Start the service by hand to run them.
+RemoteCommandTests.Remote_LoopbackConnectShowsRemoteRootsAndMenus
+RemoteCommandTests.Remote_KeyAndValueCommandsWriteOnlyUnderTheSandbox
+RemoteCommandTests.Remote_FindLocatesRemoteValue
+RemoteCommandTests.Remote_ExportBranchMatchesLocalExport
+RemoteCommandTests.Remote_ExportHiveOfRemoteKeyIsRefused
+RemoteCommandTests.Remote_AddressBarNavigatesToRemotePath
+RemoteCommandTests.Remote_DisconnectDialogRemovesComputer
+RemoteCommandTests.Print_RemoteReportUsesClassicRemoteKeyName
+RemoteConnectImportTests.Remote_ImportWritesThroughTheConnection
+RemoteConnectImportTests.Remote_ImportCancelImportsNothing
+RemoteConnectImportTests.Remote_ImportMixedRootsReportsStringOneThirtyTwo
+PermissionsTests.Permissions_RemoteKeyApplyChangesTheDaclThroughTheConnection
+ComputerListAccessibilityTests.ImportComputerList_IsNamedByItsLabel
+ComputerListAccessibilityTests.RemoteComputerList_IsNamedByItsLabel

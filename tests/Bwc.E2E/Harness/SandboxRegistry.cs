@@ -10,6 +10,9 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Bwc.E2E.Harness;
 
+/// <summary>The result of one sweep: how many stale run keys it removed, and the matching keys it left in place.</summary>
+public sealed record SandboxSweep(int Removed, IReadOnlyList<string> Skipped);
+
 /// <summary>
 /// Registry access restricted to HKCU\Software\BWC-E2E\&lt;runId&gt;. All relative paths are
 /// validated so a test cannot escape the run subtree. SweepStale only removes old direct children
@@ -190,14 +193,17 @@ public sealed partial class SandboxRegistry
 
     /// <summary>
     /// Deletes matching direct children of HKCU\Software\BWC-E2E that are older than the cutoff.
-    /// Non matching names, the current run id, and keys with unreadable timestamps are left alone.
+    /// Non matching names, the current run id, and keys with unreadable timestamps are left alone. A matching key
+    /// that is left in place (unreadable timestamp, or in use) is returned in the result with its reason.
     /// </summary>
-    public void SweepStale(TimeSpan olderThan)
+    public SandboxSweep SweepStale(TimeSpan olderThan)
     {
+        var removed = 0;
+        var skipped = new List<string>();
         using var parent = Registry.CurrentUser.OpenSubKey(ParentPath, writable: true);
         if (parent is null)
         {
-            return;
+            return new SandboxSweep(removed, skipped);
         }
 
         var cutoff = DateTime.UtcNow - olderThan;
@@ -221,8 +227,9 @@ public sealed partial class SandboxRegistry
                 {
                     lastWriteUtc = GetLastWriteTimeUtc(child);
                 }
-                catch (Win32Exception)
+                catch (Win32Exception ex)
                 {
+                    skipped.Add($"{name} (timestamp unreadable: {ex.Message})");
                     continue;
                 }
             }
@@ -235,12 +242,28 @@ public sealed partial class SandboxRegistry
             try
             {
                 parent.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+                removed++;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
-                // Another process may still hold the key. Leave it for the next sweep.
+                // Another process may still hold the key. Leave it for the next sweep, and say so in the note.
+                skipped.Add($"{name} (in use: {ex.GetType().Name})");
             }
         }
+
+        return new SandboxSweep(removed, skipped);
+    }
+
+    /// <summary>The note text of one sweep: the count removed, and each matching key left in place with its reason.</summary>
+    internal static string DescribeSweep(SandboxSweep sweep)
+    {
+        string removed = $"Removed {sweep.Removed} stale run key(s).";
+        if (sweep.Skipped.Count == 0)
+        {
+            return $"{removed} Skipped none.";
+        }
+
+        return $"{removed} Skipped {sweep.Skipped.Count} matching key(s) left in place: {string.Join("; ", sweep.Skipped)}.";
     }
 
     [GeneratedRegex(@"^\d{8}T\d{6}Z-[0-9a-f]{8}$", RegexOptions.CultureInvariant)]

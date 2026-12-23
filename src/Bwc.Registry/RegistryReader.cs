@@ -23,6 +23,9 @@ public sealed class RegistryReader
     private const uint AccessSystemSecurityRight = 0x01000000;
     private const int ErrorNotEnoughMemory = 8;
     private const int ErrorInvalidSecurityDescriptor = 1338;
+
+    /// <summary>The largest FILETIME count DateTime can hold, which is 9999-12-31 23:59:59.9999999 UTC.</summary>
+    private static readonly long MaxFileTime = DateTime.MaxValue.ToFileTimeUtc();
     private const int MaxSecurityDescriptorAttempts = 8;
     private const int MaxEnumerationAttempts = 16;
     private const int MaxValueNameChars = 32768;
@@ -106,11 +109,26 @@ public sealed class RegistryReader
             path,
             checked((int)subKeyCount),
             checked((int)valueCount),
-            DateTime.FromFileTimeUtc(fileTime),
+            LastWriteTimeFromFileTime(fileTime),
             checked((int)maxSubKeyNameLength),
             checked((int)maxValueNameLength),
             checked((int)maxValueDataLength),
             className);
+    }
+
+    /// <summary>
+    /// Converts a last write time to UTC. A count that <see cref="DateTime"/> cannot hold, negative or past
+    /// 9999-12-31, maps to <see cref="DateTime.MinValue"/> so that one bad time does not fail the key. See
+    /// docs/failure-modes/registry-reader.md section 19.
+    /// </summary>
+    internal static DateTime LastWriteTimeFromFileTime(long fileTime)
+    {
+        if (fileTime < 0 || fileTime > MaxFileTime)
+        {
+            return DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc);
+        }
+
+        return DateTime.FromFileTimeUtc(fileTime);
     }
 
     public IReadOnlyList<string> EnumerateSubKeyNames(

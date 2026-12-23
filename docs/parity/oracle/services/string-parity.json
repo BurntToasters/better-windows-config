@@ -27,10 +27,10 @@
     "src/Bwc.UI/Dialogs/Win32Dialog.cs (shipping regions only)"
   ],
   "counts": {
-    "equal": 190,
+    "equal": 204,
     "differs": 0,
     "template": 50,
-    "absent": 1972
+    "absent": 1958
   },
   "strings": [
     {
@@ -227,11 +227,11 @@
     },
     {
       "id": "filemgmt.dll:98",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:99",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:100",
@@ -1783,11 +1783,11 @@
     },
     {
       "id": "filemgmt.dll.mui:98",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:99",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:100",
@@ -3395,7 +3395,7 @@
     },
     {
       "id": "mmcbase.dll:3",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll:4",
@@ -3403,15 +3403,15 @@
     },
     {
       "id": "mmcbase.dll:5",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll:101",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll:102",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll:103",
@@ -3595,7 +3595,7 @@
     },
     {
       "id": "mmcbase.dll:13244",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll:13245",
@@ -5127,7 +5127,7 @@
     },
     {
       "id": "mmcbase.dll.mui:3",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll.mui:4",
@@ -5135,15 +5135,15 @@
     },
     {
       "id": "mmcbase.dll.mui:5",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll.mui:101",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll.mui:102",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll.mui:103",
@@ -5327,7 +5327,7 @@
     },
     {
       "id": "mmcbase.dll.mui:13244",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "mmcbase.dll.mui:13245",

@@ -278,13 +278,18 @@ internal static class InstallEvidence
     /// <summary>Stops a process the test started: closes its main window, and kills it only after a timeout.</summary>
     public static void StopProcess(Process process)
     {
+        bool exitedBeforeStop = false;
+        bool expected = false;
         try
         {
-            if (!process.HasExited)
+            exitedBeforeStop = process.HasExited;
+            if (!exitedBeforeStop)
             {
                 _ = process.CloseMainWindow();
                 if (!process.WaitForExit(TimeSpan.FromSeconds(10)))
                 {
+                    // The harness ends a window that did not close. A kill is not a crash, so its exit code is not judged.
+                    expected = true;
                     process.Kill(entireProcessTree: true);
                     _ = process.WaitForExit(TimeSpan.FromSeconds(5));
                 }
@@ -296,7 +301,59 @@ internal static class InstallEvidence
         }
         finally
         {
+            RecordStoppedEnd(process, exitedBeforeStop, expected);
             process.Dispose();
+        }
+    }
+
+    /// <summary>Judges the end of a process this test stopped, once it has ended. A running process is not judged.</summary>
+    private static void RecordStoppedEnd(Process process, bool exitedBeforeStop, bool expected)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                return;
+            }
+
+            uint? exitCode = null;
+            try
+            {
+                exitCode = unchecked((uint)process.ExitCode);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+            {
+                // The code is not readable for a process this test did not start, so the end is noted and not judged.
+            }
+
+            E2EConfig? config = GuiGate.StartedConfig;
+            var ended = new SessionExit.EndedSession(
+                process.ProcessName + ".exe",
+                process.Id,
+                exitCode,
+                exitedBeforeStop,
+                expected,
+                SecondsAlive(process),
+                E2ETimings.Current.CurrentTest,
+                config?.DataRoot ?? string.Empty);
+            SessionExit.Finish(config, ended);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            // The process could not be read, so its end is not judged.
+        }
+    }
+
+    private static double? SecondsAlive(Process process)
+    {
+        try
+        {
+            DateTime? exited = ExitTimeUtc(process);
+            return exited is { } end ? (end - process.StartTime.ToUniversalTime()).TotalSeconds : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
+        {
+            return null;
         }
     }
 

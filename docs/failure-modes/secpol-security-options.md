@@ -206,6 +206,41 @@ UI/provider corrections:
   `Administrators` is refused until the user changes Object Types by hand. Service
   accounts are not preselected because this picker's uplevel filter does not offer
   them.
+- **F47. A store failure shows the type name "GpoStoreException", and access denied is shown as
+  a general failure.** A `GpoStoreException` with a nonzero `Win32Error` maps to a Win32 native
+  code and a readable message in the read, apply and readback paths, as the account policy
+  provider does. Access denied (Win32 5) is then reported as denied. A zero Win32 error keeps
+  the existing provider code.
+- **F96. An unknown effective value is shown as a value and can be written.** When there is neither a local
+  override nor an available effective value, the sheet used a default (false, the first choice, zero, or an empty
+  list) as the current value, so Apply could write that invented value without the user choosing one. The sheet
+  now shows no preselected value: the choice, text and list stay empty, and Apply stays disabled until the user
+  changes a control. Detection: `SecpolSecurityOptions_UnknownEffectiveValueIsNotPreselected` opens a row with
+  `NotConfigured` configured and `Unknown` effective values and checks that Apply is disabled and nothing was
+  written. Containment: `CurrentValue`, the loader and the dirty check of `SecpolSecurityOptionsPropertiesSheet.cs`.
+- **F97. Defining a setting at the value it already shows cannot be applied.** Apply compared the edited value
+  with the initial value only, so a row without a local override could not be defined at its shown value. The
+  sheet has a "Define this policy setting" check box (`SecpolPropertyDefineSetting`). It is checked on a row with
+  an override, and ticking it on a row without one is a change, so Apply writes the shown value. Detection:
+  `SecpolSecurityOptions_DefineSettingWritesShownEffectiveValue` ticks the box on a row whose effective value is
+  known and checks that Apply is enabled, then the written value and its readback. Containment: the dirty check,
+  the new control and its string; the remove-override path is unchanged.
+- **F98. Enable states set during an apply are lost when the sheet releases its controls.** The sheet set
+  `IsEnabled` directly while Apply ran, and `ClassicPropertySheet` enables every control again when the apply
+  ends, so Apply and the editors could show enabled after a lock or a stale refusal. Both option sheets now
+  refresh their command states in `OnApplyCompleted`, as `SecpolUserRightsPropertiesSheet` does. Detection:
+  `SecpolSecurityOptions_ApplyReleaseKeepsCommandStates` applies a change and checks Apply and Remove override
+  after the release. Containment: `OnApplyCompleted` in `SecpolSecurityOptionsPropertiesSheet.cs` and
+  `SecpolPublicKeyRecoveryPropertiesSheet.cs` only.
+- **F99. A save refused with access denied shows the store exception name instead of the typed error.**
+  `SecurityOptionsPolicyProvider` wrapped a `GpoStoreException` with Win32 error 5 as a provider error whose code
+  was the type name, so the status ended with `(error GpoStoreException)`. `StoreError` and `NativeCode` now map a
+  `GpoStoreException` with a nonzero Win32 error to that typed code, so the status carries the store message with
+  `Win32 5` and ends with `(5)`. Detection: `secpol.security-options.save-access-denied-shows-typed-error` (the sandbox
+  template directory denies file creation; the status must hold `Win32 5` and `(5)`, must not hold
+  `GpoStoreException`) and `secpol.security-options.save-access-denied-no-write` (template bytes and hash
+  unchanged after the refused save). Containment: `StoreError`, `NativeCode` and `StatusForError` in
+  `SecurityOptionsPolicyProvider.cs`.
 
 ## Required proof
 

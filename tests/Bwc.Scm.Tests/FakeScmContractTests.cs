@@ -205,6 +205,80 @@ public sealed class FakeScmContractTests : ScmContractTests
         Assert.AreEqual(ServiceState.Running, fixture.Manager.GetStatus(fixture.StoppedServiceName).State);
     }
 
+    [TestMethod]
+    public void GetDependents_ReturnsIndirectDependentsOnceAndDependentsBeforeTheirDependencies()
+    {
+        using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
+
+        string[] names = fixture.Manager.GetDependents(fixture.ChainRootServiceName)
+            .Select(service => service.ServiceName)
+            .ToArray();
+
+        CollectionAssert.AreEquivalent(
+            new[] { fixture.ChainMiddleServiceName, fixture.ChainLeafServiceName, fixture.DiamondServiceName },
+            names);
+        for (int index = 0; index < names.Length; index++)
+        {
+            foreach (string dependency in fixture.Manager.GetConfiguration(names[index]).Dependencies)
+            {
+                int dependencyIndex = Array.FindIndex(names, name => name.Equals(dependency, StringComparison.OrdinalIgnoreCase));
+                if (dependencyIndex >= 0)
+                {
+                    Assert.IsTrue(
+                        index < dependencyIndex,
+                        $"'{names[index]}' depends on '{dependency}' and must be listed before it.");
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void GetDependents_OnADependencyCycleTerminatesWithoutTheQueriedService()
+    {
+        using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
+
+        string[] names = fixture.Manager.GetDependents(fixture.CycleAServiceName)
+            .Select(service => service.ServiceName)
+            .ToArray();
+
+        CollectionAssert.AreEqual(new[] { fixture.CycleBServiceName }, names);
+    }
+
+    [TestMethod]
+    public void AccountChangeWithoutPassword_KeepsDesktopBitWhenOmitted_FakeOnly()
+    {
+        // The owned real service cannot change its account safely in this fixture, so this case runs
+        // only on the fake. The fake stores no password, so this asserts only that the no-password form
+        // applies the account and leaves the desktop bit and the start mode alone.
+        using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
+        ServiceConfigurationRecord original = fixture.Manager.GetConfiguration(fixture.RunningServiceName);
+        try
+        {
+            fixture.Manager.ChangeConfiguration(
+                fixture.RunningServiceName,
+                new ServiceConfigurationChange(Account: ServiceAccountChange.WithoutPasswordChange(
+                    "NT AUTHORITY\\LocalService")));
+
+            ServiceConfigurationRecord changed = fixture.Manager.GetConfiguration(fixture.RunningServiceName);
+            Assert.AreEqual("NT AUTHORITY\\LocalService", changed.Account);
+            Assert.AreEqual(original.InteractWithDesktop, changed.InteractWithDesktop);
+            Assert.AreEqual(original.StartMode, changed.StartMode);
+            Assert.AreEqual(original.DelayedStart, changed.DelayedStart);
+        }
+        finally
+        {
+            fixture.Manager.ChangeConfiguration(
+                fixture.RunningServiceName,
+                new ServiceConfigurationChange(Account: ServiceAccountChange.WithoutPasswordChange(
+                    original.Account,
+                    original.InteractWithDesktop)));
+        }
+
+        ServiceConfigurationRecord restored = fixture.Manager.GetConfiguration(fixture.RunningServiceName);
+        Assert.AreEqual(original.Account, restored.Account);
+        Assert.AreEqual(original.InteractWithDesktop, restored.InteractWithDesktop);
+    }
+
     private static JsonElement[] ReadJournal(string path)
     {
         var entries = new List<JsonElement>();

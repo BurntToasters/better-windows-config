@@ -277,8 +277,24 @@ public sealed class NumberOverflowTests
                 TimeSpan.FromSeconds(2));
             E2EResults.Record(checkId + ".decimal", decimalSelected, $"Decimal selected={decimalSelected}.");
 
-            // First answer: No. The stored value stays, and the editor keeps the typed text.
+            // Escape on the Yes/No prompt has no Cancel to press, so it does nothing: the prompt stays open and the
+            // stored value is kept. The No answer below still closes the prompt.
             SubmitTyped(editor, automation, typed);
+            AutomationElement? escPrompt = WaitForPrompt(session, automation, prompt, PromptTimeout);
+            bool escForeground = escPrompt is not null &&
+                ClassicDialogTests.EnsureForeground(ClassicDialogTests.DialogHandle(escPrompt));
+            Keyboard.Type(VirtualKeyShort.ESCAPE);
+            Thread.Sleep(1000);
+            bool escStillShown = escPrompt is not null && FindPrompt(session, automation, prompt) is not null;
+            bool escEditorOpen = Win32.IsWindow(editor);
+            ulong? storedAfterEscape = ReadStored(sandbox, valueName);
+            E2EResults.Record(
+                checkId + ".escape",
+                escForeground && escStillShown && escEditorOpen && storedAfterEscape == OriginalValue,
+                $"prompt foreground={escForeground}, prompt still open={escStillShown}, editor open={escEditorOpen}, " +
+                    $"stored={storedAfterEscape?.ToString() ?? "(none)"} (expected {OriginalValue}).");
+
+            // First answer: No. The stored value stays, and the editor keeps the typed text.
             AutomationElement? first = WaitForPrompt(session, automation, prompt, PromptTimeout);
             CheckPrompt(first, prompt, checkId + ".no", editor);
             bool no = first is not null && InvokeIn(first, SecondaryId);

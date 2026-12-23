@@ -165,6 +165,11 @@ internal sealed class SecurityTemplateDocument
                     return new SecurityTemplateStringValue(ParseText(value));
                 }
 
+                if (value == "-1" && IsForeverKey(key))
+                {
+                    return new SecurityTemplateForeverValue();
+                }
+
                 return new SecurityTemplateIntegerValue(ParseUInt32(value));
 
             case SecurityTemplateSection.EventAudit:
@@ -338,6 +343,9 @@ internal sealed class SecurityTemplateDocument
                 ValidateText(text.Value, nameof(value));
                 return Quote(text.Value);
 
+            case SecurityTemplateSection.SystemAccess when value is SecurityTemplateForeverValue && IsForeverKey(key):
+                return "-1";
+
             case SecurityTemplateSection.SystemAccess:
                 return FormatInteger(value);
 
@@ -423,6 +431,9 @@ internal sealed class SecurityTemplateDocument
 
     private static string FormatInteger(SecurityTemplateValue value) => GetInteger(value).ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>Only these two native names have a "never" value, written as -1. Every other key refuses it.</summary>
+    private static bool IsForeverKey(SecurityTemplateSettingKey key) => key.NativeName is "MaximumPasswordAge" or "LockoutDuration";
+
     private static uint GetInteger(SecurityTemplateValue value)
     {
         if (value is not SecurityTemplateIntegerValue integer || integer.Value > uint.MaxValue)
@@ -436,6 +447,7 @@ internal sealed class SecurityTemplateDocument
     private static bool ValuesEqual(SecurityTemplateValue left, SecurityTemplateValue right) => (left, right) switch
     {
         (SecurityTemplateIntegerValue a, SecurityTemplateIntegerValue b) => a.Value == b.Value,
+        (SecurityTemplateForeverValue, SecurityTemplateForeverValue) => true,
         (SecurityTemplateStringValue a, SecurityTemplateStringValue b) => string.Equals(a.Value, b.Value, StringComparison.Ordinal),
         (SecurityTemplatePrincipalListValue a, SecurityTemplatePrincipalListValue b) =>
             a.Principals.Length == b.Principals.Length && a.Principals.Zip(b.Principals).All(pair => pair.First == pair.Second),

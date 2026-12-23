@@ -158,12 +158,10 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
             SecurityPolicyFamilySnapshot? latest = await TryReadLatestAsync(cancellation.Token);
             if (latest is not null)
             {
-                _snapshot = latest;
-                _snapshotUpdated(latest);
-                LoadSnapshot(latest);
+                KeepDraftOn(latest);
             }
 
-            SetPageDirty(PageIndex, false);
+            SetPageDirty(PageIndex, BuildChanges().Length > 0);
             SetStatus(SecpolStrings.Get("FirewallRuleStaleStatus"));
             return false;
         }
@@ -175,12 +173,10 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
                 : result.RefreshedSnapshots[^1];
             if (latest is not null)
             {
-                _snapshot = latest;
-                _snapshotUpdated(latest);
-                LoadSnapshot(latest);
+                KeepDraftOn(latest);
             }
 
-            SetPageDirty(PageIndex, !result.Wrote);
+            SetPageDirty(PageIndex, BuildChanges().Length > 0);
             FirewallApplyDiagnostics.LogFailure("rule apply", result);
             SetStatus(SecpolStrings.Format(
                 "FirewallRuleApplyFailedStatusFormat",
@@ -248,6 +244,20 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         }
 
         return changes.ToImmutable();
+    }
+
+    /// <summary>
+    /// Adopts a newer snapshot after a refused or failed save and keeps the user's draft. The editors reload only when the
+    /// rule is gone, because a reload replaces the draft with the configured values.
+    /// </summary>
+    private void KeepDraftOn(SecurityPolicyFamilySnapshot latest)
+    {
+        _snapshot = latest;
+        _snapshotUpdated(latest);
+        if (!IsEditableEntry(latest, _identityEntryId))
+        {
+            LoadSnapshot(latest);
+        }
     }
 
     private void LoadSnapshot(SecurityPolicyFamilySnapshot snapshot)

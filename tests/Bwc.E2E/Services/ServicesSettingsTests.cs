@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Bwc.E2E.Controls;
+using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
+using Bwc.E2E.Hub;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Services;
@@ -9,6 +11,9 @@ namespace Bwc.E2E.Services;
 [TestClass]
 public sealed class ServicesSettingsTests
 {
+    private const int FileMenuId = 59001;
+    private const int ExitCommandId = 57665;
+
     [TestMethod]
     [TestCategory("Services")]
     [TestCategory("E2EOnly")]
@@ -73,6 +78,52 @@ public sealed class ServicesSettingsTests
         E2EResults.Record("services.settings.null-column-widths-evidence", Directory.Exists(evidence), $"The seed, original settings input, repaired settings, and journal are saved at {evidence}.");
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
         Assert.AreEqual(0, failures.Count, $"Services settings startup failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesSettings_FileExitSavesWindowBounds()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create("settings-file-exit", new ServicesFixture("Exit Settings Fixture"));
+        var moved = new System.Drawing.Rectangle(200, 220, 640, 480);
+
+        using (ServicesRun run = ServicesRun.Open("settings-file-exit", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            HubUi.PlaceWindow(run.Session.MainHwnd, moved);
+            driver.OpenMenu(FileMenuId, ExitCommandId);
+            bool exited = ControlTestSupport.WaitUntil(() => run.Session.ExitCodeIfExited is not null, TimeSpan.FromSeconds(15));
+            E2EResults.Record("services.settings.file-exit-closed", exited, "File > Exit closed Services within 15 seconds.");
+
+            // Read after the process has exited, so the save is proven to come from the close and not from cleanup.
+            bool saved = TryReadSettings(sandbox.SettingsPath, out JsonDocument? document);
+            bool boundsSaved = false;
+            if (document is not null)
+            {
+                using (document)
+                {
+                    boundsSaved = document.RootElement.TryGetProperty("WindowX", out JsonElement x)
+                        && x.GetInt32() == moved.Left
+                        && document.RootElement.TryGetProperty("WindowY", out JsonElement y)
+                        && y.GetInt32() == moved.Top
+                        && document.RootElement.TryGetProperty("WindowWidth", out JsonElement width)
+                        && width.GetInt32() == moved.Width
+                        && document.RootElement.TryGetProperty("WindowHeight", out JsonElement height)
+                        && height.GetInt32() == moved.Height;
+                }
+            }
+
+            E2EResults.Record(
+                "services.settings.file-exit-saves-bounds",
+                exited && saved && boundsSaved,
+                $"File > Exit must save the moved rectangle {moved.Left},{moved.Top} {moved.Width}x{moved.Height}; settings readable={saved}, saved={boundsSaved}.");
+        }
+
+        IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
+        Assert.AreEqual(0, failures.Count, $"Services File > Exit settings save failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
     }
 
     private static bool TryReadSettings(string path, out JsonDocument? document)

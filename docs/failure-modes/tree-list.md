@@ -2,8 +2,7 @@
 
 Scope: `src/Bwc.UI/Tree` (`DenseTree`, `TreeNode`, `FlatNodeList`), `src/Bwc.UI/List`
 (`DetailsList`, `DetailsColumn`, `DetailsRow`, header and row panels), their code-built
-automation peers, and the demo wiring in `src/Bwc.Regedit/RegeditDemoData.cs` plus
-`RegeditRootView`.
+automation peers, and the Registry Editor wiring in `src/Bwc.Regedit/RegeditRootView.xaml.cs`.
 
 Both controls follow the S2 and S3 decisions: `ItemsRepeater` with a `StackLayout` inside a
 `ScrollViewer`, fixed-height row elements with no item container chrome, and column widths in a
@@ -85,9 +84,10 @@ buffer length is bounded to keep a key held down from growing it without limit.
 ### Rename commit and cancel
 
 F2 shows a single `TextBox` with automation id `TreeRenameBox` over the selected row. Enter commits
-and raises `RenameRequested`; Escape cancels and restores focus to the tree. Losing focus cancels
-rather than commits, so clicking another row cannot silently rename a key. The demo host never
-writes the registry: it receives the event and decides what to do. The text box is positioned in
+and raises `RenameRequested`; Escape cancels and restores focus to the tree. Losing focus commits the
+typed name, as classic regedit does, and does not move focus back to the tree, so the focus the user
+chose stays. The host never
+writes the registry itself: it receives the event and decides what to do. The text box is positioned in
 the scrolled content so it stays aligned while the tree is scrolled.
 
 ### UIA stale peers
@@ -121,6 +121,21 @@ theme resources exist, with `AccentFillColorSecondaryBrush` and
 `TextOnAccentFillColorPrimaryBrush` as fallbacks. No selection color is hard coded. Row elements
 re-resolve the brushes when `ActualThemeChanged` fires. The transparent backgrounds keep hit
 testing working while letting the pane background show through.
+
+### Chevron glyph font on Windows 10
+
+The expander chevron is drawn with the Segoe Fluent Icons font. Windows 10 does not have that font,
+so a single family name drew an empty box. The family is now the fallback list
+`Segoe Fluent Icons,Segoe MDL2 Assets`, which Windows 10 resolves to the MDL2 glyphs. The tree, list,
+and hex folders hold no other icon font name. Test: none. No E2E check reads the glyph's font.
+
+### Font face change on rows already shown
+
+A face change in View > Font reached the rows created after it, but a realized row kept its old family.
+`DenseMetrics.Changed` reaches the realized rows, and the row compared only the size, so a face change
+with the same size was skipped. The row now compares the face name too, and sets the family together
+with the size. Test: none. No E2E check reads the family of a tree label. `FontPersistenceTests` checks
+the saved choice after a restart, not the rows on screen.
 
 ### Sibling order for non-ASCII and symbol names (VIEW-009, F2a)
 
@@ -184,8 +199,10 @@ After a sort the selection is cleared because indices no longer describe the sam
 ### Rename commit and cancel
 
 F2 shows `ListRenameBox` over the name cell of the focused row when that row is renameable. Enter
-raises `RenameRequested` with the old row and the new text; Escape cancels. The demo does not
-mutate its data. Focus loss cancels. The box is not created for a non-renameable row.
+raises `RenameRequested` with the old row and the new text; Escape cancels. The host does not
+mutate its data. Focus loss commits the typed name, as classic regedit does, and does not move focus
+back to the list. Enter and Escape move focus back to the list. The box is not created for a
+non-renameable row.
 
 ### Column resize
 
@@ -215,6 +232,13 @@ also sort.
 The header background, divider, selection, and text brushes are theme resources. Rows and header
 re-resolve selection brushes on `ActualThemeChanged`. Hard-coded black or blue would be unreadable
 in dark mode and high contrast. The list does not set `RequestedTheme`, so it follows the app.
+
+### Font face change on rows already shown
+
+The same gap as the tree: `DetailsRowElement` compared only the size when it applied the metrics, so
+a realized row kept its old face after a face change with the same size. The cells now compare the
+face name too and set the family with the size. Test: none. `FontPersistenceTests` checks the saved
+choice after a restart, not the cells on screen.
 
 ### UIA grid items and stale peers
 

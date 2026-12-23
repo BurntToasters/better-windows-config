@@ -21,6 +21,7 @@ public sealed record KeySecurityProgress(RegistryPath Path, int KeysChanged);
 /// </summary>
 public sealed partial class RegistryWriter
 {
+    private const int ErrorInvalidName = 123;
     private const int ErrorInvalidSecurityDescriptor = 1338;
     private const uint OwnerAndGroupAndDacl = (uint)(RegistrySecurityInformation.Owner
         | RegistrySecurityInformation.Group
@@ -33,8 +34,10 @@ public sealed partial class RegistryWriter
     /// computed from its parent, so the child holds only the entries it inherits. Each key goes through
     /// the write policy. The sandbox refuses the whole call, before any key changes, when the subtree
     /// contains a symbolic link. The walk checks <paramref name="cancellationToken"/> before each key and
-    /// reports <paramref name="progress"/> after each one. A failure on one key stops the walk. Keys
-    /// already changed keep their new descriptor, and no rollback is attempted.
+    /// reports <paramref name="progress"/> after each one. A failure on one key does not stop the walk: the key is
+    /// listed in <see cref="RegistrySecurityWalkException"/> and the walk goes on with its siblings. A failure on the
+    /// root, or a walk that reaches the depth limit, stops at once. Keys already changed keep their new descriptor,
+    /// and no rollback is attempted.
     /// </summary>
     /// <remarks>
     /// Propagation refuses SACL information with <see cref="ArgumentException"/> before any change. Owner and
@@ -184,7 +187,13 @@ public sealed partial class RegistryWriter
             cancellationToken.ThrowIfCancellationRequested();
 
             // The names come from the registry, which allows "." and "..", so the safe append is used (writer section K).
-            RegistryPath child = path.AppendEnumeratedName(name);
+            RegistryPath? childPath = TryAppendChild(path, name, Operation, failures);
+            if (childPath is null)
+            {
+                continue;
+            }
+
+            RegistryPath child = childPath;
             IReadOnlyList<string>? childNames = null;
             try
             {
@@ -297,7 +306,13 @@ public sealed partial class RegistryWriter
             cancellationToken.ThrowIfCancellationRequested();
 
             // The names come from the registry, which allows "." and "..", so the safe append is used (writer section K).
-            RegistryPath child = path.AppendEnumeratedName(name);
+            RegistryPath? childPath = TryAppendChild(path, name, Operation, failures);
+            if (childPath is null)
+            {
+                continue;
+            }
+
+            RegistryPath child = childPath;
             byte[] childEffective;
             IReadOnlyList<string>? childNames;
             try
@@ -339,6 +354,31 @@ public sealed partial class RegistryWriter
         }
         catch (RegistryOperationException error) when (error.Win32Error == ErrorAccessDenied)
         {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Appends an enumerated subkey name to <paramref name="parent"/>. A name the path cannot hold, such as one with a
+    /// NUL, is recorded as error 123 against the parent, and the walk goes on with the siblings. Returns null then.
+    /// </summary>
+    private static RegistryPath? TryAppendChild(
+        RegistryPath parent,
+        string name,
+        string operation,
+        List<RegistryOperationException> failures)
+    {
+        try
+        {
+            return parent.AppendEnumeratedName(name);
+        }
+        catch (ArgumentException)
+        {
+            failures.Add(new RegistryOperationException(
+                operation,
+                parent,
+                ErrorInvalidName,
+                "A subkey name that the registry path cannot hold was not walked."));
             return null;
         }
     }
@@ -444,8 +484,37 @@ public sealed partial class RegistryWriter
         RegistryPath path)
     {
         var requested = (OBJECT_SECURITY_INFORMATION)(uint)information;
+        return ReadSecurityDescriptor(
+            (byte[]? buffer, ref uint size) =>
+            {
+                if (buffer is null)
+                {
+                    return PInvoke.RegGetKeySecurity(handle, requested, default, ref size);
+                }
+
+                fixed (byte* pointer = buffer)
+                {
+                    return PInvoke.RegGetKeySecurity(handle, requested, new PSECURITY_DESCRIPTOR(pointer), ref size);
+                }
+            },
+            operation,
+            path);
+    }
+
+    /// <summary>
+    /// The native read of one descriptor. A null buffer asks for the size; otherwise the call fills the buffer and
+    /// sets <paramref name="size"/> to the length it used.
+    /// </summary>
+    internal delegate WIN32_ERROR SecurityDescriptorQuery(byte[]? buffer, ref uint size);
+
+    /// <summary>
+    /// Runs the size query and then the read, growing the buffer while the registry reports it too small. The
+    /// descriptor is validated before it is returned.
+    /// </summary>
+    internal static byte[] ReadSecurityDescriptor(SecurityDescriptorQuery query, string operation, RegistryPath path)
+    {
         uint size = 0;
-        WIN32_ERROR error = PInvoke.RegGetKeySecurity(handle, requested, default, ref size);
+        WIN32_ERROR error = query(null, ref size);
         if (error != WIN32_ERROR.ERROR_SUCCESS && error != WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER)
         {
             throw new RegistryOperationException(operation, path, (int)error);
@@ -459,10 +528,7 @@ public sealed partial class RegistryWriter
             }
 
             byte[] buffer = new byte[size];
-            fixed (byte* pointer = buffer)
-            {
-                error = PInvoke.RegGetKeySecurity(handle, requested, new PSECURITY_DESCRIPTOR(pointer), ref size);
-            }
+            error = query(buffer, ref size);
 
             if (error == WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER)
             {
@@ -474,13 +540,21 @@ public sealed partial class RegistryWriter
                 throw new RegistryOperationException(operation, path, (int)error);
             }
 
-            if (!RegistrySecurityDescriptor.TryGetLength(buffer, out int declaredLength) ||
-                declaredLength != buffer.Length)
+            // The descriptor can shrink between the two calls. The second call reports the size it filled, and only
+            // those bytes are the descriptor.
+            if (size == 0 || size > buffer.Length)
             {
                 throw new RegistryOperationException(operation, path, ErrorInvalidSecurityDescriptor);
             }
 
-            return buffer;
+            byte[] descriptor = buffer.AsSpan(0, (int)size).ToArray();
+            if (!RegistrySecurityDescriptor.TryGetLength(descriptor, out int declaredLength) ||
+                declaredLength != descriptor.Length)
+            {
+                throw new RegistryOperationException(operation, path, ErrorInvalidSecurityDescriptor);
+            }
+
+            return descriptor;
         }
 
         throw new RegistryOperationException(operation, path, ErrorInvalidSecurityDescriptor);

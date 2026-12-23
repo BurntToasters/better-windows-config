@@ -5,7 +5,7 @@ automated gate does not have. Record the result, the commit, and the machine in 
 candidate notes when one is done, then remove its line here.
 
 - Native ARM64 execution of the shipped apps and the installer on a real Arm64 device.
-- On Windows 10 version 2004 (build 19041) or later, install and upgrade 0.3.0 and open each of the four tools and the Hub.
+- On Windows 10 version 2004 (build 19041) or later, install 0.4.0 or later, upgrade from an earlier version, and open each of the five apps.
 - Reboot path: the installer's restart-first refusal, then a reinstall after the restart.
 - Live remote registry: a rename that collides with a key another writer creates on the remote
   computer during the rename.
@@ -38,3 +38,21 @@ candidate notes when one is done, then remove its line here.
   December 9 updates is withdrawn. Details:
   [0.4.0 audit](docs/audits/0.4.0.md#2026-12-14-classic-comparison).
 - The Local Security Policy icon at Start menu and taskbar sizes. The tool uses the shared `bwc.ico` until a dedicated icon is approved. Record the approved icon with the release candidate.
+
+## Added by the 0.4.1 audit
+
+Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "Not fixed in 0.4.1" list.
+
+- Classic Registry Editor: a REGEDIT4 export of `hex(1)` data with a character that the ANSI code page does
+  not have. BWC writes `?` for it.
+- One classic capture with the changed `tools/Bwc.Oracle.Capture`, on a desktop with another `mmc.exe` open.
+- Classic Registry Editor: a multi-line string and a hex continuation in a .reg file, short root names in
+  sections, and Find on "Straße". Classic Group Policy: the bytes of an edited list row and multiText order.
+- Registry permissions under a parent with a NULL DACL, and a delete that only the parent key allows.
+- The installer lock held by another process, a locked file at uninstall, and a move of each app between
+  two monitors with different DPI.
+- Services: the reboot recovery action without the shutdown privilege, a built-in account with no password,
+  a three-part path from the object picker, and Manual with delayed start.
+- Local Security Policy: AppLocker under PowerShell Constrained Language Mode and its 30 second limit, and
+  the form in which Windows returns firewall addresses.
+- `File.Replace` errors 1176 and 1177 in the policy file writer.

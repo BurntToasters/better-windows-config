@@ -100,6 +100,14 @@ public static class RegFileWriter
                 nameof(key));
         }
 
+        if (HasUnpairedSurrogate(path))
+        {
+            // A lone surrogate has no escape in a key path, and U+FFFD would name a different key.
+            throw new ArgumentException(
+                "The key path contains an unpaired UTF-16 surrogate, which a .reg file cannot hold.",
+                nameof(key));
+        }
+
         builder.Append(path);
         builder.Append(']');
         builder.Append(RegFileEncoding.Crlf);
@@ -122,10 +130,10 @@ public static class RegFileWriter
         {
             case 1:
                 string text = RegistryValueCodec.DecodeString(value.Data);
-                if (text.IndexOfAny(LineBreakCharacters) >= 0)
+                if (text.IndexOfAny(LineBreakCharacters) >= 0 || HasUnpairedSurrogate(text))
                 {
-                    // Quoted form cannot hold a line feed or carriage return, and regedit has no escape
-                    // for them. The raw bytes go out as hex(1) so the value round-trips.
+                    // Quoted form cannot hold a line feed, a carriage return, or an unpaired surrogate, and
+                    // regedit has no escape for them. The raw bytes go out as hex(1) so the value round-trips.
                     AppendHexData(builder, lineStart, value, format);
                     return;
                 }
@@ -160,6 +168,14 @@ public static class RegFileWriter
         {
             throw new ArgumentException(
                 "A value name contains a NUL, line feed, or carriage return, which a .reg file cannot hold.",
+                nameof(name));
+        }
+
+        if (HasUnpairedSurrogate(name))
+        {
+            // A lone surrogate has no escape in a value name, and U+FFFD would name a different value.
+            throw new ArgumentException(
+                "A value name contains an unpaired UTF-16 surrogate, which a .reg file cannot hold.",
                 nameof(name));
         }
 
@@ -253,4 +269,27 @@ public static class RegFileWriter
     internal static readonly char[] UnwritableNameCharacters = { '\0', '\r', '\n' };
 
     private static readonly char[] LineBreakCharacters = { '\r', '\n' };
+
+    internal static bool HasUnpairedSurrogate(string text)
+    {
+        for (int index = 0; index < text.Length; index += 1)
+        {
+            if (char.IsLowSurrogate(text[index]))
+            {
+                return true;
+            }
+
+            if (char.IsHighSurrogate(text[index]))
+            {
+                if (index + 1 == text.Length || !char.IsLowSurrogate(text[index + 1]))
+                {
+                    return true;
+                }
+
+                index += 1;
+            }
+        }
+
+        return false;
+    }
 }

@@ -37,6 +37,11 @@ internal sealed partial class SecpolRun
             () => string.Equals(DialogValue(automationId), expected, StringComparison.Ordinal),
             timeout);
 
+    internal bool WaitForAppLockerDialogValueContaining(string automationId, string expected, TimeSpan timeout) =>
+        ControlTestSupport.WaitUntil(
+            () => DialogValue(automationId).Contains(expected, StringComparison.Ordinal),
+            timeout);
+
     internal bool WaitForAppLockerDialogStatus(string expectedText, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(
             () => AppLockerDialogStatus.Contains(expectedText, StringComparison.OrdinalIgnoreCase),

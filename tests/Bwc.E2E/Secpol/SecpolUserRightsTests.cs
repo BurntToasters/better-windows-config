@@ -208,7 +208,7 @@ public sealed class SecpolUserRightsTests
                 native.UserRightsDialogStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
             bool outerEditorOpen = native.WaitForDialog("SecpolUserRightsStatus", WaitTimeout)
                 && native.DialogControlEnabled("SecpolUserRightsCancel");
-            bool applyRemainsDisabled = !native.DialogControlEnabled("SecpolUserRightsApply");
+            bool applyRemainsDisabled = native.DialogControlDisabled("SecpolUserRightsApply");
             bool sheetRestoredAfterCancel = native.IsUserRightsPropertiesWindowEnabled(propertiesHandleBeforePicker);
             bool mainRemainsModalUntilSheetCloses = !native.IsMainWindowEnabled;
             string[] rowsAfterNativeCancel = native.DialogListItems("SecpolUserRightsPrincipals").ToArray();
@@ -420,17 +420,17 @@ public sealed class SecpolUserRightsTests
         run.DialogControlVisible("SecpolUserRightsCancel")
         && run.DialogButtonEnabled("SecpolUserRightsCancel")
         && run.DialogControlVisible("SecpolUserRightsApply")
-        && !run.DialogButtonEnabled("SecpolUserRightsApply")
+        && run.DialogControlDisabled("SecpolUserRightsApply")
         && run.DialogControlVisible("SecpolUserRightsAdd")
-        && !run.DialogControlEnabled("SecpolUserRightsAdd")
+        && run.DialogControlDisabled("SecpolUserRightsAdd")
         && run.DialogControlVisible("SecpolUserRightsRemove")
-        && !run.DialogControlEnabled("SecpolUserRightsRemove")
+        && run.DialogControlDisabled("SecpolUserRightsRemove")
         && run.DialogControlVisible("SecpolUserRightsUndo")
-        && !run.DialogControlEnabled("SecpolUserRightsUndo")
+        && run.DialogControlDisabled("SecpolUserRightsUndo")
         && run.DialogControlVisible("SecpolUserRightsRemoveOverride")
-        && !run.DialogControlEnabled("SecpolUserRightsRemoveOverride")
+        && run.DialogControlDisabled("SecpolUserRightsRemoveOverride")
         && run.DialogControlVisible("SecpolUserRightsPrincipals")
-        && !run.DialogControlEnabled("SecpolUserRightsPrincipals");
+        && run.DialogControlDisabled("SecpolUserRightsPrincipals");
 
     private static string CreateFixture(string dataRoot) => UserRightsFixture.Create(dataRoot, RightId, [SidA, SidB]);
 

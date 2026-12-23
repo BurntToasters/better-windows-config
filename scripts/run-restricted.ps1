@@ -31,6 +31,8 @@ $ErrorActionPreference = 'Stop'
 $source = @'
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -231,6 +233,30 @@ public static class BwcRestricted
         {
             int error = Marshal.GetLastWin32Error();
             throw new StepFailed(step, "Win32 " + error + ": " + new Win32Exception(error).Message);
+        }
+    }
+
+    // Windows PowerShell 5.1 has no Process.Kill(true), so the child's tree goes through taskkill /T. The
+    // caller still terminates the child itself afterwards, which is the fallback when taskkill fails.
+    private static void KillProcessTree(int processId)
+    {
+        try
+        {
+            var info = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                "/PID " + processId + " /T /F");
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            using (Process killer = Process.Start(info))
+            {
+                if (killer != null)
+                {
+                    killer.WaitForExit(30000);
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // The direct child is still terminated below.
         }
     }
 
@@ -526,6 +552,7 @@ public static class BwcRestricted
             if (waited == WaitTimeout)
             {
                 result.TimedOut = true;
+                KillProcessTree(process.dwProcessId);
                 TerminateProcess(process.hProcess, 1);
                 WaitForSingleObject(process.hProcess, 10000);
                 return result;

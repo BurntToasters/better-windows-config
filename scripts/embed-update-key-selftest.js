@@ -125,9 +125,11 @@ try {
   check("M4 --from-env with a wrong password is refused", () => {
     const root = freshRoot("wrongpw");
     const pair = releaseLikeKey("right");
-    const env = { TAURI_SIGNING_PRIVATE_KEY: pair.secretKeyText, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "wrong" };
+    const wrongPassword = "not-the-right-password-7731";
+    const env = { TAURI_SIGNING_PRIVATE_KEY: pair.secretKeyText, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: wrongPassword };
     const error = expectRefusal(() => main(["--from-env", "--root", root], env, quiet), "wrong-password");
-    assert(!error.message.includes("wrong") || !error.message.includes(pair.secretKeyText), "no secret in message");
+    assert(!error.message.includes(pair.secretKeyText), "the secret key text is in the refusal message");
+    assert(!error.message.includes(wrongPassword), "the password is in the refusal message");
   });
 
   check("M4 --from-env with no password for an encrypted key is refused", () => {

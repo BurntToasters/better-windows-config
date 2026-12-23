@@ -126,6 +126,103 @@ public sealed class ValueEnterTests
         FailIfNeeded();
     }
 
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Mutating")]
+    public void ValueEnter_HeldEnterOpensOneEditor()
+    {
+        _checkStart = E2EResults.CheckCount;
+        var config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        try
+        {
+            config.EnsureExecutablesExist();
+        }
+        catch (Exception ex)
+        {
+            E2EResults.Record("valueenter.held.publish", false, ex.Message);
+            Assert.Fail(ex.Message);
+            return;
+        }
+
+        var sandbox = new SandboxRegistry(config);
+        string? dataRoot = null;
+        try
+        {
+            sandbox.Cleanup();
+            sandbox.SetString(string.Empty, ValueName, "first");
+            dataRoot = ClassicDialogTests.FreshDataRoot(config, "valueenter-held");
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
+                ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
+            };
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: environment);
+            using var driver = new EditingDriver(session);
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            E2EGuards.RequireSandboxNavigation(session, sandbox, navigated, "valueenter.held.sandbox.navigate");
+            // The list fills after the key is selected, so the row is awaited before it is looked up.
+            bool rowListed = navigated && ControlTestSupport.WaitUntil(
+                () => ClassicDialogTests.RowExists(session, ValueName),
+                TimeSpan.FromSeconds(10));
+            AutomationElement? row = rowListed
+                ? ClassicDialogTests.OpenValueRow(session, sandbox, ValueName, "valueenter.held.row")
+                : null;
+            if (row is null)
+            {
+                FailIfNeeded();
+                return;
+            }
+
+            int pid = session.ProcessId;
+            int before = CountEditWindows(pid);
+            Record("valueenter.held.before", before == 0, $"edit windows before Enter={before}.");
+
+            _ = ControlTestSupport.EnsureForeground(session);
+            // Enter is held down. The key-down opens the editor, and the repeat key-down of the held key then reaches
+            // the new editor with its repeat flag set. That repeat must not accept the editor.
+            Keyboard.Press(VirtualKeyShort.RETURN);
+            bool firstOpened = ControlTestSupport.WaitUntil(() => CountEditWindows(pid) >= 1, UiTimeout);
+            Keyboard.Press(VirtualKeyShort.RETURN);
+            Keyboard.Release(VirtualKeyShort.RETURN);
+            Thread.Sleep(1500);
+            int after = CountEditWindows(pid);
+            Record(
+                "valueenter.held.oneEditor",
+                firstOpened && after == 1,
+                $"edit windows after Enter held with a repeat={after}, opened={firstOpened}.");
+
+            bool cancelled = firstOpened && after == 1 && driver.WaitForDialog() && driver.Invoke(SecondaryId);
+            bool gone = cancelled && ControlTestSupport.WaitUntil(() => CountEditWindows(pid) == 0, UiTimeout);
+            bool enabled = gone && ControlTestSupport.WaitUntil(() => session.IsEnabled, UiTimeout);
+            bool foreground = enabled && ControlTestSupport.WaitUntil(
+                () => Win32.IsForeground(session.MainHwnd),
+                TimeSpan.FromSeconds(5));
+            Record(
+                "valueenter.held.cancel.normal",
+                cancelled && gone && enabled && foreground,
+                $"Cancel sent={cancelled}, editor gone={gone}, owner enabled={enabled}, main foreground={foreground}.");
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+            if (dataRoot is not null && Directory.Exists(dataRoot))
+            {
+                try
+                {
+                    Directory.Delete(dataRoot, recursive: true);
+                }
+                catch (IOException)
+                {
+                    // The data root is scoped to this run and is removed best effort.
+                }
+            }
+        }
+
+        FailIfNeeded();
+    }
+
     private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
 
 #pragma warning disable SYSLIB1054 // The small user32 surface does not justify LibraryImport plumbing.

@@ -280,6 +280,40 @@ internal static class SecpolPolicyFixture
         return path;
     }
 
+    /// <summary>Writes one Boolean row with no local override. Its effective value is known only when requested.</summary>
+    public static string CreateSecurityOptionsBooleanWithoutOverride(string dataRoot, string entryId, bool effectiveKnown)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        Directory.CreateDirectory(dataRoot);
+        string path = Path.Combine(dataRoot, FixtureFileName);
+        var document = new JsonObject
+        {
+            ["schemaVersion"] = 1,
+            ["family"] = "SecurityOptions",
+            ["revision"] = 1,
+            ["entries"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["id"] = entryId,
+                    ["kind"] = "Boolean",
+                    ["constraint"] = Constraint("Unconstrained"),
+                    ["configured"] = new JsonObject
+                    {
+                        ["status"] = "NotConfigured",
+                        ["kind"] = "Boolean",
+                    },
+                    ["effective"] = effectiveKnown
+                        ? new JsonObject { ["availability"] = "Available", ["kind"] = "Boolean", ["boolean"] = true }
+                        : new JsonObject { ["availability"] = "Unknown", ["kind"] = "Boolean" },
+                },
+            },
+        };
+        WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        return path;
+    }
+
     public static string CreateFirewall(
         string dataRoot,
         bool includeDirectionalRules = false,

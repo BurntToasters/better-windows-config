@@ -154,6 +154,45 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("Dialogs")]
     [TestCategory("Accessibility")]
     [TestCategory("E2EOnly")]
+    public void ClassicPropertySheet_ApplyKeepsControlStateItSet()
+    {
+        int start = E2EResults.CheckCount;
+        using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet-apply-disables");
+        bool entered = host.Driver.SetText("PageOneEdit", "changed");
+        bool enabled = ControlTestSupport.WaitUntil(
+            () => host.FindElement("SheetApply")?.IsEnabled == true,
+            TimeSpan.FromSeconds(2));
+        bool invoked = host.Driver.Invoke("SheetApply");
+        bool applied = ControlTestSupport.WaitUntil(
+            () => host.FindElement("SheetApply")?.IsEnabled == false,
+            TimeSpan.FromSeconds(2));
+
+        // The apply disabled PageOneRadioB while the pages were held. That state must survive the release, and the
+        // radio button the apply did not touch must be enabled again.
+        bool radioBStaysDisabled = ControlTestSupport.WaitUntil(
+            () => host.FindElement("PageOneRadioB")?.IsEnabled == false,
+            TimeSpan.FromSeconds(2));
+        bool radioAEnabled = host.FindElement("PageOneRadioA")?.IsEnabled == true;
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-keeps-disabled",
+            entered && enabled && invoked && applied && radioBStaysDisabled && radioAEnabled,
+            $"page text entered={entered}, Apply enabled before={enabled}, Apply invoked={invoked}, " +
+                $"Apply cleared={applied}, PageOneRadioB still disabled={radioBStaysDisabled}, " +
+                $"PageOneRadioA enabled={radioAEnabled}.");
+
+        bool cancelled = host.Driver.Invoke("SheetCancel");
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-keeps-disabled.close",
+            cancelled && host.Driver.WaitForNoDialog(),
+            "Cancel invoked and closed the sheet.");
+
+        ClassicDialogHostTestSupport.Finish(start, "classic property sheet apply holds");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Accessibility")]
+    [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_RejectsDuplicateIdsAndFrameMnemonicCollisions()
     {
         int start = E2EResults.CheckCount;
@@ -188,6 +227,59 @@ public sealed class ClassicPropertySheetTests
         }
 
         ClassicDialogHostTestSupport.Finish(start, "invalid classic property sheets");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Accessibility")]
+    [TestCategory("E2EOnly")]
+    public void ClassicPropertySheet_ApplyFailureShowsErrorAndSelectsPage()
+    {
+        int start = E2EResults.CheckCount;
+        using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet-apply-throws");
+        host.Driver.WaitForElement("ClassicDialogTab_1", TimeSpan.FromSeconds(2))?.Patterns.SelectionItem.Pattern.Select();
+        bool entered = host.Driver.SetText("PageTwoEdit", "changed");
+
+        // Only the second page is dirty, and its apply throws. The sheet is switched back to the first page first,
+        // so the failing page has to be selected by the failure.
+        host.Driver.WaitForElement("ClassicDialogTab_0", TimeSpan.FromSeconds(2))?.Patterns.SelectionItem.Pattern.Select();
+        bool applyEnabled = ControlTestSupport.WaitUntil(
+            () => host.FindElement("SheetApply")?.IsEnabled == true,
+            TimeSpan.FromSeconds(2));
+        bool invoked = host.Driver.Invoke("SheetApply");
+        bool errorShown = ControlTestSupport.WaitUntil(
+            () => host.Driver.TextOf("DialogErrorText").Contains("E2E apply failure", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(5));
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-throw-shows-error",
+            entered && applyEnabled && invoked && errorShown,
+            $"page text entered={entered}, Apply enabled={applyEnabled}, Apply invoked={invoked}, " +
+                $"error text='{host.Driver.TextOf("DialogErrorText")}'.");
+
+        bool pageSelected = ControlTestSupport.WaitUntil(() => IsSelected(host, "ClassicDialogTab_1"), TimeSpan.FromSeconds(2));
+        bool pageShown = host.FindElement("PageTwoEdit") is not null && host.FindElement("PageOneEdit") is null;
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-throw-selects-page",
+            pageSelected && pageShown,
+            $"Tab 1 selected={IsSelected(host, "ClassicDialogTab_1")}, PageTwoEdit present={host.FindElement("PageTwoEdit") is not null}.");
+
+        bool dismissed = host.Driver.DismissErrorBox();
+        E2EResults.Record("classic-dialog.sheet.apply-throw-message-dismissed", dismissed, "Enter closed the error message box.");
+
+        bool cancelled = host.Driver.Invoke("SheetCancel");
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-throw-cancel",
+            cancelled && host.Driver.WaitForNoDialog(),
+            "Cancel invoked and closed the sheet after the failed apply.");
+        JsonElement report = host.Report();
+        int activePage = report.GetProperty("activePage").GetInt32();
+        E2EResults.Record(
+            "classic-dialog.sheet.apply-throw-report",
+            activePage == 1 && report.GetProperty("cancelCount").GetInt32() == 1 && !report.GetProperty("accepted").GetBoolean(),
+            $"activePage={activePage}, cancelCount={report.GetProperty("cancelCount").GetInt32()}, " +
+                $"accepted={report.GetProperty("accepted").GetBoolean()}.");
+
+        ClassicDialogHostTestSupport.Finish(start, "classic property sheet apply failure");
     }
 
     private static bool WaitForPage(ClassicDialogHostTestSupport host, string focusId, string hiddenId) =>

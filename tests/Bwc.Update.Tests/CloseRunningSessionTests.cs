@@ -107,7 +107,7 @@ public sealed class CloseRunningSessionTests
             var code = ProcessCommands.CloseRunning(installDir, [], 10, TextWriter.Null, source, current, pid =>
             {
                 closed.Add(pid);
-                here.Kill();
+                here.Kill(entireProcessTree: true);
             });
 
             Assert.AreEqual(0, code);

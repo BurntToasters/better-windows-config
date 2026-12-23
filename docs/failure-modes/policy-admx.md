@@ -316,6 +316,11 @@ Which failures reject the file:
   declare an undefined `using`). This differs from a literal reading of "any load failure" (which names `UndefinedUsing`);
   it is recorded as uncertain until oracle group H shows what classic does with a dangling reference.
 
+Importing a template is stricter than loading one. A load keeps a file with a dangling reference and reports it. An import
+(`TemplateImport`, template-store.md section C) refuses the same file with `LoadFailed` (for example `UndefinedUsing`,
+template-store.md C16) and copies nothing, because it refuses any load failure of the files it imports. Relaxing the import
+is a backlog decision (0.4.1 decision 5).
+
 How it can fail (each has a test):
 
 - A file with a good policy before the bad one keeps that good policy, category or supported-on definition (partial

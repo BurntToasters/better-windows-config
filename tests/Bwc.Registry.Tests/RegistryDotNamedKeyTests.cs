@@ -14,6 +14,8 @@ namespace Bwc.Registry.Tests;
 public sealed class RegistryDotNamedKeyTests
 {
     private const string SandboxBase = @"Software\BWC-E2E";
+    private const string BadName = "Bad\0Name";
+    private const int ErrorInvalidName = 123;
 
     [ClassInitialize]
     public static void EnsureSandboxParent(TestContext testContext)
@@ -90,6 +92,76 @@ public sealed class RegistryDotNamedKeyTests
         }
         finally
         {
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
+    [TestMethod]
+    public void PropagationRecordsAnInvalidNameAndGoesOn()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        RegistryPath tree = runRoot.Append("Tree");
+
+        try
+        {
+            var writer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            writer.CreateKey(runRoot);
+            writer.CreateKey(tree);
+            writer.CreateKey(tree.Append("First"));
+            RegistryLinkFixture.CreateKeyWithCountedName(RelativeOf(tree), BadName);
+            writer.CreateKey(tree.Append("Last"));
+
+            byte[] descriptor = Descriptor($"D:(A;CI;KA;;;{CurrentSid()})(A;CI;KR;;;WD)");
+            var progress = new KeyCollector();
+            var error = Assert.ThrowsExactly<RegistrySecurityWalkException>(() => writer.SetKeySecurity(
+                tree,
+                descriptor,
+                RegistrySecurityInformation.Dacl | RegistrySecurityInformation.UnprotectedDacl,
+                propagateToSubkeys: true,
+                progress));
+
+            Assert.AreEqual(1, error.Failures.Count);
+            Assert.AreEqual(ErrorInvalidName, error.Failures[0].Win32Error);
+            Assert.AreEqual(tree, error.Failures[0].Path);
+            CollectionAssert.Contains(progress.Paths, tree.Append("First"), "The walk must change the sibling before the bad key.");
+            CollectionAssert.Contains(progress.Paths, tree.Append("Last"), "The walk must change the sibling after the bad key.");
+        }
+        finally
+        {
+            RegistryLinkFixture.RemoveKeyWithCountedName(RelativeOf(tree), BadName);
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
+    [TestMethod]
+    public void OwnerWalkRecordsAnInvalidNameAndGoesOn()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        RegistryPath tree = runRoot.Append("Tree");
+
+        try
+        {
+            var writer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            writer.CreateKey(runRoot);
+            writer.CreateKey(tree);
+            writer.CreateKey(tree.Append("First"));
+            RegistryLinkFixture.CreateKeyWithCountedName(RelativeOf(tree), BadName);
+            writer.CreateKey(tree.Append("Last"));
+
+            byte[] owner = Descriptor("O:" + CurrentSid());
+            var progress = new KeyCollector();
+            var error = Assert.ThrowsExactly<RegistrySecurityWalkException>(() => writer.SetKeyOwnerTree(tree, owner, progress));
+
+            Assert.AreEqual(1, error.Failures.Count);
+            Assert.AreEqual(ErrorInvalidName, error.Failures[0].Win32Error);
+            CollectionAssert.Contains(progress.Paths, tree.Append("First"));
+            CollectionAssert.Contains(progress.Paths, tree.Append("Last"));
+        }
+        finally
+        {
+            RegistryLinkFixture.RemoveKeyWithCountedName(RelativeOf(tree), BadName);
             SandboxRunCleanup.RemoveRunTree(runId);
         }
     }

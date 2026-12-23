@@ -26,28 +26,30 @@ public sealed class UpdateArguments
           BwcUpdate.exe --check --manifest-url <https url> --signature-url <https url>
                         --channel stable|beta --current-version <semver>
             Verifies the signed manifest only. Prints one JSON line. Downloads nothing.
-            Exit: 0 ready, 1 refused, 2 usage.
+            Exit: 0 ready, 1 refused, 2 usage, 7 unexpected.
 
           BwcUpdate.exe --download --manifest-url <https url> --signature-url <https url>
                         --channel stable|beta --current-version <semver> [--staging-id <32 lowercase hex>]
             Verifies the manifest, then reuses or downloads and verifies the installer.
             The optional staging id is assigned by the Hub so cancellation can remove only this operation's folder.
             Prints progress lines and one JSON line with stagingFolder.
-            Exit: 0 staged, 1 refused, 2 usage.
+            Exit: 0 staged, 1 refused, 2 usage, 7 unexpected.
 
           BwcUpdate.exe --apply <installer.exe> --receipt <receipt.json>
                         --current-version <semver> --install-dir <folder>
                         [--wait-pid <pid>]... [--wait-timeout-ms <ms>]
                         [--installer-switch <SWITCH[=value]>]...
-            Waits for the Hub and tools to exit, verifies the installer again, and starts it
-            silently (/S /RELAUNCH /PARENTPID=<this pid> <switches> /D=<folder>). The installer relaunches the Hub.
-            Exit: 0 installer started, 2 usage, 3 refused, 4 apps still running,
-                  5 installer did not start, 6 refused and the Hub did not start.
+            Waits for the Hub and tools to exit, verifies the installer again, then starts the elevated helper
+            (<folder of BwcUpdate.exe>\BwcUpdate.exe --apply-elevated <staging folder>) with the runas verb, so
+            Windows shows its consent prompt. The elevated helper starts the installer. The installer starts the
+            Hub again. --installer-switch values are checked but not passed on.
+            Exit: 0 elevated helper started, 2 usage, 3 refused (a declined prompt included), 4 apps still running,
+                  5 elevated helper did not start, 6 refused and the Hub did not start, 7 unexpected.
 
           BwcUpdate.exe --apply-elevated <staging folder>
             Runs elevated, started by --apply. Needs an elevated token (NotElevated otherwise). The install dir is this
             program's own folder and the current version is its own version: no other option exists. Copies the
-            installer into <install dir>.upd<32 hex>, verifies the copy, and starts it
+            installer to <install dir>.upd\<32 hex>\installer.exe, verifies the copy, and starts it
             (/S /RELAUNCH /PARENTPID=<this pid> /D=<install dir>). Writes no log file.
             Exit: 0 installer started, 2 usage, 3 refused, 5 installer did not start,
                   6 refused and the Hub did not start, 7 unexpected.
@@ -58,11 +60,12 @@ public sealed class UpdateArguments
                   8 elevated and the Hub cannot be started unelevated (nothing was started).
 
           BwcUpdate.exe --set-aumid <absolute path of a .lnk> <app id>
-            Sets System.AppUserModel.ID on one of the four Start menu shortcuts of this product (app id
+            Sets System.AppUserModel.ID on one of the five Start menu shortcuts of this product (app id
             BetterWindowsConfig.Hub for "Better Windows Config.lnk", BetterWindowsConfig.Regedit for
-            "Registry Editor (BWC).lnk", BetterWindowsConfig.Gpedit for "Local Group Policy Editor (BWC).lnk", and
-            BetterWindowsConfig.Services for "Services (BWC).lnk"),
-            directly in the all-users Programs folder, and reads it back. Run by the installer. Writes no log when elevated.
+            "Registry Editor (BWC).lnk", BetterWindowsConfig.Gpedit for "Local Group Policy Editor (BWC).lnk",
+            BetterWindowsConfig.Services for "Services (BWC).lnk", and BetterWindowsConfig.Secpol for
+            "Local Security Policy (BWC).lnk"), directly in the all-users Programs folder, and reads it back.
+            Run by the installer. Writes no log when elevated.
             Exit: 0 written, 2 usage, 3 refused (another folder, name, or a link), 4 not written, 7 unexpected.
 
           BwcUpdate.exe --close-running --install-dir <absolute folder>
@@ -70,10 +73,12 @@ public sealed class UpdateArguments
             Sends WM_CLOSE to BWC processes that run from the folder, then waits.
             A BWC process from the folder in another session fails first, before anything is closed:
             printed as RunningInOtherSession session=<id> <name> pid=<n>.
-            Exit: 0 none remain, 2 usage, 3 some remain (printed as name pid=n), 4 running in another session.
+            Exit: 0 none remain, 2 usage, 3 some remain (printed as name pid=n), 4 running in another session,
+            7 unexpected.
 
           BwcUpdate.exe --wait-pid <pid> [--timeout-seconds <1-3600>]
-            Waits for the process to exit. Exit: 0 exited (or never existed), 2 usage, 3 timeout.
+            Waits for the process to exit. Exit: 0 exited (or never existed), 2 usage, 3 still running at the timeout,
+            7 unexpected.
 
           BwcUpdate.exe --help
         """;

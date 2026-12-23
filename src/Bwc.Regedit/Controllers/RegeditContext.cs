@@ -45,9 +45,9 @@ internal sealed partial class RegeditContext
     /// <summary>
     /// List rows and scroll position to restore after a refresh. The rows are identified by raw value name (empty
     /// for the unnamed default value), so a literal (Default) and the default value are told apart. The rows are
-    /// applied when the value list for the new tree selection arrives.
+    /// applied only when the value list of <paramref name="Key"/> arrives. Null for Computer.
     /// </summary>
-    public sealed record PendingListView(IReadOnlyList<string> RawNames, double ListOffset);
+    public sealed record PendingListView(IReadOnlyList<string> RawNames, double ListOffset, KeyLocation? Key);
 
     /// <summary>The listing of a key that cannot be read: no rows.</summary>
     private static readonly RegistryValueListing EmptyListing = new(Array.Empty<DetailsRow>());
@@ -232,10 +232,10 @@ internal sealed partial class RegeditContext
     public async Task<T> RunRegistryWriteAsync<T>(Func<T> operation)
     {
         bool wasOpen = DialogOpen;
-        DialogOpen = true;
         BeginWrite();
         try
         {
+            DialogOpen = true;
 #if BWC_E2E
             await WaitForInjectedRegistryWriteDelayAsync();
 #endif
@@ -316,12 +316,14 @@ internal sealed partial class RegeditContext
         if (DialogOpen)
         {
             Log.Warn("Registry Editor ignored a dialog request because another modal is already open.");
+            dialog.Close();
             return false;
         }
 
         if (WindowHwnd == 0)
         {
             Log.Warn("Registry Editor ignored a dialog request because the window handle is not attached.");
+            dialog.Close();
             return false;
         }
 
@@ -683,9 +685,11 @@ internal sealed partial class RegeditContext
     /// <summary>
     /// Rebuilds the tree from the current sources, keeps every key that was expanded expanded, and
     /// selects the path, or Computer when it is gone. With <paramref name="keepView"/> (F5), the list
-    /// selection and the scroll positions of the tree and the list are kept as well.
+    /// selection and the scroll positions of the tree and the list are kept as well. With
+    /// <paramref name="mutation"/>, a rebuild after a change (new key, delete, rename, import) always runs,
+    /// even when the user navigated meanwhile, and it keeps the node the user chose selected.
     /// </summary>
-    public async Task RefreshTreeAsync(string? selectDisplayPath, bool keepView = false)
+    public async Task RefreshTreeAsync(string? selectDisplayPath, bool keepView = false, bool mutation = false)
     {
         int refreshGeneration = ++_treeRefreshGeneration;
         int navigationGeneration = NavigationGeneration;
@@ -702,7 +706,7 @@ internal sealed partial class RegeditContext
         var source = new RegistryTreeSource(Store.Reader, connections);
         foreach (string path in expanded)
         {
-            if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections))
+            if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections, mutation))
             {
                 return;
             }
@@ -723,33 +727,48 @@ internal sealed partial class RegeditContext
             }
         }
 
+        // A change rebuild that the user overtook selects the node the user chose meanwhile. The loop runs again
+        // when the user navigates while the path resolves, so the node selected last stays selected.
         TreeNode? target = null;
-        if (!string.IsNullOrWhiteSpace(selectDisplayPath))
+        int resolvedAt;
+        do
         {
-            try
+            resolvedAt = NavigationGeneration;
+            string? selectPath = mutation && navigationGeneration != resolvedAt
+                ? Shell.TreeContent.SelectedNode?.RegistryPath ?? "Computer"
+                : selectDisplayPath;
+            target = null;
+            if (!string.IsNullOrWhiteSpace(selectPath))
             {
-                target = await ResolveNodeAsync(source.Computer, selectDisplayPath, expandAncestors: true);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Log.Warn($"Registry Editor could not select '{selectDisplayPath}': {ex.Message}");
+                try
+                {
+                    target = await ResolveNodeAsync(source.Computer, selectPath, expandAncestors: true);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Log.Warn($"Registry Editor could not select '{selectPath}': {ex.Message}");
+                }
             }
         }
+        while (mutation && resolvedAt != NavigationGeneration && refreshGeneration == _treeRefreshGeneration);
 
-        if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections))
+        if (!IsCurrentTreeRefresh(refreshGeneration, navigationGeneration, connections, mutation))
         {
             return;
         }
 
+        TreeNode selected = target ?? source.Computer;
         TreeSource = source;
         if (keepView)
         {
-            // Set before the selection, because the selection starts the value load that applies it.
-            PendingList = new PendingListView(listRawNames, listOffset);
+            // Set before the selection, because the selection starts the value load that applies it. The key
+            // is the one the selection loads, so the rows are never applied to another key.
+            KeyLocation? key = TryGetLocationForNode(selected, out KeyLocation location) ? location : null;
+            PendingList = new PendingListView(listRawNames, listOffset, key);
         }
 
         Shell.TreeContent.SetRoots(source.Roots);
-        Shell.TreeContent.SelectNode(target ?? source.Computer);
+        Shell.TreeContent.SelectNode(selected);
         if (keepView)
         {
             RestoreScrollOffset(Shell.TreeContent, treeOffset);
@@ -758,12 +777,17 @@ internal sealed partial class RegeditContext
         UpdateCommandStates();
     }
 
+    /// <summary>
+    /// True while no newer refresh has started and the remote connections are unchanged. A refresh that
+    /// is not a change rebuild (F5) also stops when the user navigates, so the navigation wins.
+    /// </summary>
     private bool IsCurrentTreeRefresh(
         int refreshGeneration,
         int navigationGeneration,
-        IReadOnlyList<RemoteRegistryConnection> connections) =>
+        IReadOnlyList<RemoteRegistryConnection> connections,
+        bool mutation) =>
         refreshGeneration == _treeRefreshGeneration &&
-        navigationGeneration == NavigationGeneration &&
+        (mutation || navigationGeneration == NavigationGeneration) &&
         RemoteConnections.SequenceEqual(connections);
 
     private static Task WaitForInjectedRefreshDelayAsync()
@@ -944,8 +968,12 @@ internal sealed partial class RegeditContext
     /// Refreshes the list after a write to <paramref name="key"/>. The list reloads only while it is still bound
     /// to that key. A rename committed after the tree moved on writes to a key that is no longer shown.
     /// </summary>
-    public Task RefreshWrittenValuesAsync(RegistryPath key, RegistryStore store, string? selectRawName) =>
-        IsListBoundTo(key, store) ? RefreshValuesAsync(selectRawName) : Task.CompletedTask;
+    public Task RefreshWrittenValuesAsync(
+        RegistryPath key,
+        RegistryStore store,
+        string? selectRawName,
+        bool takeFocus = true) =>
+        IsListBoundTo(key, store) ? RefreshValuesAsync(selectRawName, takeFocus) : Task.CompletedTask;
 
     /// <summary>True when two locations name the same key on one computer. Two null locations are the same.</summary>
     public static bool SameKey(KeyLocation? a, KeyLocation? b)
@@ -961,9 +989,10 @@ internal sealed partial class RegeditContext
 
     /// <summary>
     /// Reloads the list rows of the bound key. Stale results are dropped by generation. selectRawName is the raw
-    /// value name to select (empty for the unnamed default value), or null to select nothing.
+    /// value name to select (empty for the unnamed default value), or null to select nothing. With takeFocus false the
+    /// selected row takes keyboard focus only when the list already has it.
     /// </summary>
-    public async Task RefreshValuesAsync(string? selectRawName)
+    public async Task RefreshValuesAsync(string? selectRawName, bool takeFocus = true)
     {
         ValueLoad?.Cancel();
         ValueLoad = null;
@@ -1018,7 +1047,7 @@ internal sealed partial class RegeditContext
 
         if (selectRawName is not null)
         {
-            SelectListRow(rows, selectRawName);
+            SelectListRows(rows, new[] { selectRawName }, takeFocus);
         }
     }
 
@@ -1115,7 +1144,8 @@ internal sealed partial class RegeditContext
                     return;
                 }
 
-                if (pending is not null)
+                // The rows belong to one key. A load of any other key drops them.
+                if (pending is not null && SameKey(pending.Key, loadedFrom))
                 {
                     SelectListRows(listing.Rows, pending.RawNames);
                     RestoreScrollOffset(Shell.ListContent, pending.ListOffset);
@@ -1157,7 +1187,7 @@ internal sealed partial class RegeditContext
     /// Selects the rows with these raw value names, in the order given. The first row is selected alone and the rest
     /// are added to the selection. Names that are no longer in the list are skipped.
     /// </summary>
-    private void SelectListRows(IReadOnlyList<DetailsRow> rows, IReadOnlyList<string> rawNames)
+    private void SelectListRows(IReadOnlyList<DetailsRow> rows, IReadOnlyList<string> rawNames, bool takeFocus = true)
     {
         // The list shows its rows sorted, so a row is found at its displayed position, not its position in the listing.
         var indices = new List<int>();
@@ -1195,6 +1225,8 @@ internal sealed partial class RegeditContext
                     return;
                 }
 
+                // Select also focuses the list. AddToSelection does not, and the new rows start with no selection.
+                bool focusList = takeFocus || IsFocusWithin(Shell.ListContent);
                 for (var position = 0; position < indices.Count; position += 1)
                 {
                     int index = indices[position];
@@ -1209,7 +1241,7 @@ internal sealed partial class RegeditContext
                         string.Equals(peer.GetName(), names[index], StringComparison.Ordinal) &&
                         peer.GetPattern(PatternInterface.SelectionItem) is ISelectionItemProvider provider)
                     {
-                        if (position == 0)
+                        if (position == 0 && focusList)
                         {
                             provider.Select();
                         }

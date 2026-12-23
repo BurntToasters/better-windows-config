@@ -14,6 +14,7 @@ namespace Bwc.Regedit.App;
 public sealed partial class MainWindow : Window
 {
     private const string ToolId = "regedit";
+    private const uint WmClose = 0x0010;
 
     private readonly SettingsStore<RegeditSettings> _settingsStore;
     private readonly string? _startupRegFile;
@@ -106,9 +107,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnExitRequested(object? sender, EventArgs e)
+    private void OnExitRequested(object? sender, EventArgs e) => RequestClose();
+
+    /// <summary>
+    /// Closes the window the way its close button does: a WM_CLOSE to the window, so AppWindow.Closing runs and saves
+    /// the window settings once. Window.Close skips that event, so a close through it would lose the saved bounds.
+    /// </summary>
+    private void RequestClose()
     {
-        Close();
+        if (!PostMessageW(WindowNative.GetWindowHandle(this), WmClose, 0, 0))
+        {
+            Log.Warn("Registry Editor close request could not be posted to the window.");
+        }
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -132,7 +142,7 @@ public sealed partial class MainWindow : Window
         }
 
         _closeWhenWritesEnd = false;
-        Close();
+        RequestClose();
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e) => _settingsSave.Schedule();
@@ -238,5 +248,10 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
 #pragma warning restore SYSLIB1054
 }

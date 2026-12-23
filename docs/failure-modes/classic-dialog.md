@@ -277,7 +277,8 @@ Guard: the cue is cleared on key-up, on focus loss, and on dialog close.
 
 Enter must invoke the default button, unless focus is on another button, in which case that button
 is invoked. Enter inside a multi-line edit inserts a newline. Escape must invoke the cancel button
-(identifier 2). A message box with OK only treats Escape as OK.
+(identifier 2). A message box with OK only treats Escape as OK. A Yes/No box with no cancel button does nothing on
+Escape (7.4).
 
 Double activation is a failure: a default button invoked by Enter and then again by a key repeat
 or a second Enter. The dialog accepts once, and `Accept` is ignored after the first success.
@@ -325,8 +326,45 @@ If the dialog treats that as a press, it accepts at once and closes before the u
 to Escape. A key-down that the dialog itself receives without the repeat flag is a press of its own.
 
 Guard: `ModalDialogWindow` ignores Enter and Escape key-downs whose `KeyStatus.WasKeyDown` is set, so auto-repeat
-and a key that was already down when the dialog opened never act. The E2E check is
-`ValueEnter_TwoFastPressesOpenOneEditor`, which presses Enter twice with no pause and expects one editor.
+and a key that was already down when the dialog opened never act. A classic dialog has its own root key handler
+(`ClassicDialog.OnRootKeyDown`), so it applies the same rule. Before this rule a held Enter accepted the value
+editor it had just opened, because the classic path never reached the `ModalDialogWindow` guard (X3).
+The E2E check is `ValueEnter_TwoFastPressesOpenOneEditor`, which presses Enter twice with no pause and expects one
+editor. The held check `ValueEnter_HeldEnterOpensOneEditor` presses Enter and holds it, so the repeat key-down
+reaches the editor, and expects one editor.
+
+### 3.12 Collapsed controls stay in the tab order and keep their access keys
+
+A control that is collapsed (its own visibility, or the visibility of its page or surface) still sits in the
+template order. Tab then lands on an invisible control, and focus sticks in a wizard page that the user cannot see.
+Its access key still moves focus or changes the state of a control the user cannot see (X4).
+
+Guard: a control takes part in the tab order and in access keys only when the control and its surface are visible
+and the control is enabled (`ClassicDialogSurface.TakesPart`). `ClassicDialog.TryMnemonic` consumes the access key of
+a control that does not take part, with no action, as it does for a disabled button, so the key does not reach the
+owner's menu. E2E: `classic-dialog.focus.tab-skips-collapsed` (Tab from the edit lands on the visible check box and
+skips the collapsed `&Hidden` one) and `classic-dialog.focus.collapsed-access-key-inert` (Alt+H leaves the collapsed
+check box unchecked). The firewall wizard's own collapsed pages have no check yet (open item).
+
+### 3.13 AltGr characters trigger access keys
+
+On a keyboard layout with AltGr, the AltGr key is reported as Ctrl and Alt together. A character typed with AltGr
+(for example the at sign on a German layout) then matches an access key and moves focus or toggles a check box
+(X6).
+
+Guard: `ClassicDialog.OnRootKeyDown` runs the access-key path only when Ctrl is not down. A plain Alt+letter still
+takes its mnemonic. E2E: `classic-dialog.focus.altgr-access-key-ignored` (Ctrl+Alt+G leaves the `&Gamma` check box
+unchanged) and `classic-dialog.focus.alt-access-key-works` (Alt+G still toggles it).
+
+### 3.14 Column list cannot take Tab focus
+
+`ClassicColumnList` is a grid over a list. The dialog focuses a hosted control through its `FocusTarget`, and a
+grid has none, so Tab skipped the resource list and the list could not be reached from the keyboard (X7).
+
+Guard: `ClassicColumnList` implements `IClassicFocusHost` with the inner list as its focus target, the same way
+the spin box and the grid do. The list keeps its tab stop, and focus inside the list counts as focus on the
+control. E2E: `classic-dialog.focus.tab-reaches-column-list` (Tab from the `&Gamma` check box focuses the column list's
+inner list, which carries the column list's automation id).
 
 ## 4. Placement and sizing
 
@@ -490,6 +528,17 @@ it. The palette brushes are live, so a theme change repaints the dialog. The E2E
 face within 6 per channel, or when a static text control has fewer than 12 pixels whose luminance
 differs from its background by more than 40 percent of full scale.
 
+### 6.4 A capture that could not be judged passes
+
+`DialogContrast` reads the pixels of the dialog. When the capture is covered by another window or never settles,
+no pixel is read, and the check has nothing to judge. A note-only result counted as a pass, so a covered dialog
+could pass its contrast check with no evidence (X8).
+
+Guard: a capture that cannot be judged fails both contrast checks when the dialog window is visible, because the
+dialog is on screen and its pixels were not read. When the window is not visible, the test is inconclusive with the
+reason (`Assert.Inconclusive`), which is neither a pass nor a fail. The E2E check is the contrast check of each
+dialog test (`dialogs.string.contrast`, `dialogs.messagebox.contrast`).
+
 ## 7. Message box
 
 ### 7.1 Wrong default or cancel for a button set
@@ -515,6 +564,35 @@ Guard: the icons come from `SystemIcons` equivalents (`Information`, `Warning`, 
 report a failure. A non-selectable block loses it.
 
 Guard: the message text is selectable. `DialogErrorText` names it.
+
+### 7.4 Escape or the caption close on a Yes/No box presses Yes
+
+Escape looked for a Cancel button (id 2), then for the default button. A Yes/No box has no Cancel, so Escape
+pressed the default, Yes. On "Confirm Key Delete" that deleted the key. The same fallback reached the Services
+"Stop dependents" and "Restart dependents" boxes, the decimal overflow prompt, and the firewall rule delete (X1).
+The caption close box closed the box with no button, which a Yes/No box must not allow either.
+
+Rule, as the Win32 message box has it: Escape presses Cancel when the set has one. Otherwise it presses the default
+button when the set has no Yes, No, Abort, Retry, or Ignore (ids 3 to 7), so an OK-only box treats Escape as OK. A set
+with one of those ids and no Cancel does nothing. A dialog with only an OK or Close button keeps its Escape. The
+caption close box refuses to close a set with no Cancel and with Yes, No, Abort, Retry, or Ignore (`ClassicDialog.IsCloseAllowed`). A caption
+close on a box with a Cancel closes it as before.
+
+Guard: `ClassicDialog.InvokeEscapeButton` and `ClassicDialog.IsCloseAllowed` use one test, `EscapeIsRefused`.
+Callers that relied on the old Yes fallback: `ConfirmDialog` (Yes/No) and the Services Yes/No boxes. Their Escape
+now does nothing, and No still closes them. E2E: Escape on the decimal overflow prompt keeps the prompt and the
+stored value (`overflow.dword.escape`, `overflow.qword.escape`); Escape on "Confirm Key Delete" keeps the box and
+the value, and No then closes it (`dialogs.messagebox.escape`).
+
+### 7.5 Error message shows the error icon for a warning or information
+
+`ErrorDialog` always drew the error icon, so a message that reports a warning or information showed the error icon
+too. The icon also had no automation id, so a test could not read which kind was shown (X5).
+
+Guard: `ErrorDialog.ForMessage(title, message, icon)` takes the kind, and `ForMessage(title, message)` keeps the error
+icon. The icon has the automation id `DialogIcon` and the automation name of its kind (Error, Warning, Information,
+or Question). E2E: the confirmation box, which has the question icon, is checked for `DialogIcon` named Question
+(`dialogs.messagebox.icon`).
 
 ## 8. Re-entrancy and exceptions
 
@@ -661,6 +739,10 @@ reported, not claimed. Guard: rectangles are compared with RT_DIALOG 104 only.
 | Tab order | 3.1 | Tab sequence matches template |
 | Alt mnemonics | 3.6 | Alt+V, Alt+H, Alt+D move focus |
 | Enter and Escape | 3.8 | Enter saves once, Escape cancels |
+| Held Enter does not accept a new editor | 3.11 | `ValueEnter_HeldEnterOpensOneEditor` |
+| Escape and caption close on a Yes/No box | 7.4 | `overflow.dword.escape`, `overflow.qword.escape`, `dialogs.messagebox.escape` |
+| Error icon kind and automation id | 7.5 | `dialogs.messagebox.icon` |
+| Unjudged contrast capture | 6.4 | Contrast checks fail or are inconclusive (`DialogContrast`) |
 | Base conversion | 5.1 | 0x1388 shows 5000 in Decimal |
 | Face and text readable | 6.3 | Client face is the palette face; each static text has 12+ strong pixels (`DialogContrast`) |
 | Multi-string warning and cleanup | 9.1, 9.2, 9.3 | `valueeditors.multi.warning`, `valueeditors.multi.cleanup` |

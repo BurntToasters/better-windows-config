@@ -71,7 +71,7 @@ Version 0.3.0 added **Services**, with `services.msc` as its reference.
   <tr>
     <td width="96" align="center" valign="top"><img src="resources/bwc-services.png" alt="Services icon" width="64" /></td>
     <td valign="top">
-      <b>Services</b> (0.3.0 development branch)<br />
+      <b>Services</b> (since 0.3.0)<br />
       Browse local Windows services in Extended or Standard view. Select a service to see
       its description and available Start, Stop, Pause, Resume, and Restart commands.
       Double-click a service to inspect its startup settings, logon account, recovery actions, and dependencies.
@@ -82,7 +82,7 @@ Version 0.3.0 added **Services**, with `services.msc` as its reference.
   <tr>
     <td width="96" align="center" valign="top"><img src="resources/bwc.png" alt="Local Security Policy icon" width="64" /></td>
     <td valign="top">
-      <b>Local Security Policy</b> (0.4.0 development branch)<br />
+      <b>Local Security Policy</b> (since 0.4.0)<br />
       Re-implements classic <code>secpol.msc</code>, showing Local Group Policy overrides and effective
       Windows values in separate views. Administrators can edit most of its policy areas; the rest are
       read-only in this release.
@@ -93,7 +93,7 @@ Version 0.3.0 added **Services**, with `services.msc` as its reference.
 The Local Group Policy Editor has not been verified on a real Windows Home machine or on a
 non-English Windows.
 
-The 0.4.0 development branch adds **Local Security Policy**. Launch it from the Hub or run
+Version 0.4.0 adds **Local Security Policy**. Launch it from the Hub or run
 `npm run run:secpol` from a development build. It shows Local Group Policy overrides and effective
 Windows values in separate views, never merged. As an administrator you can edit account policies,
 audit policy, user rights, security options, advanced audit policy (including Global Object Access
@@ -102,7 +102,7 @@ Software Restriction Policies rules. Network List Manager Policies, IP Security 
 certificate auto-enrollment, the Data Protection and BitLocker rows under Public Key Policies, and
 creating new Software Restriction Policies are read-only. Ordinary-account GUI E2E runs against
 disposable policy data pass. Live administrator save and restore and the side-by-side comparison
-with `secpol.msc` are still pending. See the [VM test results and remaining checks](docs/audits/0.4.0.md).
+with `secpol.msc` are still open. See the [VM test results and remaining checks](docs/audits/0.4.0.md).
 
 ## Install
 
@@ -132,7 +132,7 @@ those with [my public key](https://tuxedo.rosie.run/GPG/BurntToasters_0xF2FBC20F
 
 - Open **Better Windows Config** from the Start menu to get the Hub, or open
   **Registry Editor (BWC)** or **Local Group Policy Editor (BWC)** directly.
-- On the 0.3.0 development branch, run `npm run run:services` from the repository root to open Services.
+- From a development checkout, run `npm run run:services` from the repository root to open Services.
 - To change a policy, start the Local Group Policy Editor as an administrator. Saving needs
   administrator rights, and the policy files are written only then.
 - Without administrator rights, or on Windows Home, the editor opens read-only. It shows the current
@@ -197,6 +197,8 @@ new `## Changes in` section). Replace the placeholder notes before you release.
 | --- | --- |
 | `src/Bwc.Regedit.App` | The Registry Editor app. Its engine is `src/Bwc.Registry`. |
 | `src/Bwc.Gpedit.App` | The Local Group Policy Editor app. Its engines are `src/Bwc.Policy` and `src/Bwc.Gpo`. |
+| `src/Bwc.Services.App` | The Services app. Its views are in `src/Bwc.Services`, and its service engine is `src/Bwc.Scm`. |
+| `src/Bwc.Secpol.App` | The Local Security Policy app. Its views are in `src/Bwc.Secpol`, and its engine is `src/Bwc.SecurityPolicy`. |
 | `src/Bwc.Hub` | The Hub launcher. |
 | `src/Bwc.Update` | The self-updater. |
 | `installer/` | The NSIS installer script. |

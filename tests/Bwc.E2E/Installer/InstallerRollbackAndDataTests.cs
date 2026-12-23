@@ -127,6 +127,36 @@ public sealed partial class InstallerUpdateTests
     [TestMethod]
     [TestCategory("Installer")]
     [TestCategory("E2EOnly")]
+    public void Installer_LateUpgradeFailure_RestoresSubfolderUserFile()
+    {
+        InstallerInputs? inputs = InstallerInputs.TryRead();
+        if (inputs is null)
+        {
+            Assert.Inconclusive("The installer E2E is started by scripts/test-installer-e2e.js.");
+            return;
+        }
+
+        RunUpgradeShellStateFailureCase(inputs, "latefailsub", plantUserFile: true);
+    }
+
+    [TestMethod]
+    [TestCategory("Installer")]
+    [TestCategory("E2EOnly")]
+    public void Installer_Uninstall_RemovesFinishedBackupWithMarker()
+    {
+        InstallerInputs? inputs = InstallerInputs.TryRead();
+        if (inputs is null)
+        {
+            Assert.Inconclusive("The installer E2E is started by scripts/test-installer-e2e.js.");
+            return;
+        }
+
+        RunUninstallBackupCase(inputs);
+    }
+
+    [TestMethod]
+    [TestCategory("Installer")]
+    [TestCategory("E2EOnly")]
     public void Installer_SameTargetSetupsSerializeBeforeStaging()
     {
         InstallerInputs? inputs = InstallerInputs.TryRead();
@@ -255,8 +285,11 @@ public sealed partial class InstallerUpdateTests
     }
 
     /// <summary>
-    /// Installs A, blocks a shortcut with a directory so B fails after BwcCommit, and checks that BwcRollback puts every
-    /// file of A back with its original hash and version before a rerun of B succeeds.
+    /// Installs A, holds one payload file of A open without FileShare.Delete, so B's move-out cannot rename it and B fails
+    /// in the move-out. The rollback must put back every file moved out before it, and the held file must stay in place.
+    /// The runner does not capture the setup log, so the rollback is proved by its end state: a failed move-out leaves
+    /// <install folder>.old unless the restore walk ran, and that walk also moves the manifest back. A rerun of B must succeed
+    /// once the handle is released.
     /// </summary>
     private static void RunUpgradeFailureCase(InstallerInputs inputs)
     {
@@ -273,19 +306,44 @@ public sealed partial class InstallerUpdateTests
             if (InstallSilently(run, inputs.InstallerA, inputs.VersionA, "upfail.a"))
             {
                 Dictionary<string, string> before = HashTree(run.InstallDir);
-                string blocker = Path.Combine(run.ShortcutDir, InstallerRun.ProductShortcuts[^1].Name);
-                File.Delete(blocker);
-                Directory.CreateDirectory(blocker);
+                string heldRelative = before.Keys
+                    .Where(key => !key.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("installed-files.txt", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("LICENSE", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("THIRD-PARTY-NOTICES.txt", StringComparison.OrdinalIgnoreCase))
+                    .Order(StringComparer.Ordinal)
+                    .Last();
+                string heldPath = Path.Combine(run.InstallDir, heldRelative);
+                string heldHash = before[heldRelative];
 
-                int exit = run.RunSetup(inputs.InstallerB, SetupTimeout);
+                int exit;
+                using (var held = new FileStream(heldPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    exit = run.RunSetup(inputs.InstallerB, SetupTimeout);
+                }
+
                 InstallerChecks.Record(
                     "upfail.setup.exit",
                     exit > 0,
-                    $"The failed upgrade exited {exit}; a rolled back upgrade is a non-zero exit (-1 is a timeout).");
+                    $"The upgrade with a held payload file exited {exit}; a rolled back upgrade is a non-zero exit (-1 is a timeout).");
+                bool heldInPlace = File.Exists(heldPath) && Hash(heldPath) == heldHash;
+                InstallerChecks.Record(
+                    "upfail.heldFileInPlace",
+                    heldInPlace,
+                    heldInPlace ? "The held payload file is still in place with its SHA-256." : "The held payload file was moved, removed, or changed.");
                 InstallerChecks.Record(
                     "upfail.noLeftovers",
                     !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
                     "No <install folder>.new or .old stays after the upgrade rollback.");
+                Dictionary<string, string> after = HashTree(run.InstallDir);
+                bool manifestRestored = after.TryGetValue("installed-files.txt", out string? manifestHash)
+                    && before.TryGetValue("installed-files.txt", out string? manifestBefore)
+                    && manifestHash == manifestBefore
+                    && !Directory.Exists(run.InstallDir + ".old");
+                InstallerChecks.Record(
+                    "upfail.rolledBack",
+                    manifestRestored,
+                    manifestRestored ? "The restore walk put the manifest of A back and left no .old folder." : "The manifest of A is not back in place, or .old remains.");
                 string? exeVersion = InstallerRun.VersionOf(run.HubExe);
                 InstallerChecks.Record(
                     "upfail.versionRestored",
@@ -296,7 +354,6 @@ public sealed partial class InstallerUpdateTests
                     "upfail.displayVersion",
                     displayVersion == inputs.VersionA,
                     $"Uninstall DisplayVersion is '{displayVersion}', expected '{inputs.VersionA}'.");
-                Dictionary<string, string> after = HashTree(run.InstallDir);
                 bool filesRestored = after.Count == before.Count
                     && before.All(pair => after.TryGetValue(pair.Key, out string? hash) && hash == pair.Value);
                 InstallerChecks.Record(
@@ -304,7 +361,6 @@ public sealed partial class InstallerUpdateTests
                     filesRestored,
                     $"{after.Count} of {before.Count} file(s) of version A match SHA-256 after rollback.");
 
-                Directory.Delete(blocker, recursive: true);
                 _ = InstallSilently(run, inputs.InstallerB, inputs.VersionB, "upfail.rerun");
             }
         }
@@ -323,9 +379,10 @@ public sealed partial class InstallerUpdateTests
     /// <summary>
     /// Forces B to fail immediately after changing DisplayVersion. Rollback must restore the complete HKCU registration,
     /// including an unknown value, every previous shortcut byte, and A's payload; a failure before this point would not
-    /// exercise the late rollback path.
+    /// exercise the late rollback path. With <paramref name="plantUserFile"/>, a user file is planted in a payload subfolder
+    /// of A first. The rollback cannot remove that folder, and the restore walk must still bring every file of A back.
     /// </summary>
-    private static void RunUpgradeShellStateFailureCase(InstallerInputs inputs)
+    private static void RunUpgradeShellStateFailureCase(InstallerInputs inputs, string prefix = "latefail", bool plantUserFile = false)
     {
         E2EConfig config = GuiGate.Config;
         E2EGuards.RequireE2EOnlyFlavor(config);
@@ -336,10 +393,23 @@ public sealed partial class InstallerUpdateTests
         var stopwatch = Stopwatch.StartNew();
         try
         {
-            using InstallerRun run = InstallerRun.Create(config, "latefail");
-            if (InstallSilently(run, inputs.InstallerA, inputs.VersionA, "latefail.a"))
+            using InstallerRun run = InstallerRun.Create(config, prefix);
+            if (InstallSilently(run, inputs.InstallerA, inputs.VersionA, prefix + ".a"))
             {
                 run.SetRollbackMarker("preserve the entire key");
+                string? userFile = null;
+                string userHash = string.Empty;
+                if (plantUserFile)
+                {
+                    string subfolder = Directory.EnumerateDirectories(run.InstallDir, "*", SearchOption.AllDirectories)
+                        .Order(StringComparer.Ordinal)
+                        .FirstOrDefault()
+                        ?? throw new InvalidOperationException("The installed version has no payload subfolder for the user file.");
+                    userFile = Path.Combine(subfolder, "user.txt");
+                    WriteBytes(userFile, 128);
+                    userHash = Hash(userFile);
+                }
+
                 Dictionary<string, string> registrationBefore = SnapshotRegistration(run);
                 Dictionary<string, string> shortcutsBefore = HashTree(run.ShortcutDir);
                 Dictionary<string, string> filesBefore = HashTree(run.InstallDir);
@@ -351,41 +421,50 @@ public sealed partial class InstallerUpdateTests
                     {
                         ["BWC_E2E_INSTALLER_FAIL_AFTER_DISPLAY_VERSION"] = "1",
                     });
-                InstallerChecks.Record("latefail.setup.exit", exit > 0, $"The injected late failure exited {exit} (a refusal is non-zero; -1 is a timeout).");
+                InstallerChecks.Record(prefix + ".setup.exit", exit > 0, $"The injected late failure exited {exit} (a refusal is non-zero; -1 is a timeout).");
 
                 Dictionary<string, string> registrationAfter = SnapshotRegistration(run);
                 bool registrationRestored = DictionaryEqual(registrationBefore, registrationAfter);
                 InstallerChecks.Record(
-                    "latefail.registrationRestored",
+                    prefix + ".registrationRestored",
                     registrationRestored,
                     registrationRestored ? "Every registry value and type, including RollbackMarker, matches the previous registration." : "The uninstall registration differs after rollback.");
 
                 Dictionary<string, string> shortcutsAfter = HashTree(run.ShortcutDir);
                 bool shortcutsRestored = DictionaryEqual(shortcutsBefore, shortcutsAfter);
                 InstallerChecks.Record(
-                    "latefail.shortcutsRestored",
+                    prefix + ".shortcutsRestored",
                     shortcutsRestored,
                     shortcutsRestored ? "Every previous shortcut file is byte-identical after rollback." : "The shortcut inventory or bytes differ after rollback.");
 
                 Dictionary<string, string> filesAfter = HashTree(run.InstallDir);
                 bool filesRestored = DictionaryEqual(filesBefore, filesAfter)
                     && InstallerRun.VersionOf(run.HubExe) == inputs.VersionA;
-                InstallerChecks.Record("latefail.filesRestored", filesRestored, $"A's files and Hub version are restored ({InstallerRun.VersionOf(run.HubExe)}).");
+                InstallerChecks.Record(prefix + ".filesRestored", filesRestored, $"A's files and Hub version are restored ({InstallerRun.VersionOf(run.HubExe)}).");
+                if (userFile is not null)
+                {
+                    bool userKept = File.Exists(userFile) && Hash(userFile) == userHash;
+                    InstallerChecks.Record(
+                        prefix + ".userFileKept",
+                        userKept,
+                        userKept ? "The user file in the payload subfolder is unchanged after rollback." : "The user file in the payload subfolder was removed or changed.");
+                }
+
                 InstallerChecks.Record(
-                    "latefail.noLeftovers",
+                    prefix + ".noLeftovers",
                     !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old"),
                     "The failed upgrade left no .new or .old folder.");
 
-                _ = InstallSilently(run, inputs.InstallerB, inputs.VersionB, "latefail.rerun");
+                _ = InstallSilently(run, inputs.InstallerB, inputs.VersionB, prefix + ".rerun");
             }
         }
         catch (Exception ex)
         {
-            InstallerChecks.Record("latefail.exception", false, ex.GetType().Name + ": " + ex.Message);
+            InstallerChecks.Record(prefix + ".exception", false, ex.GetType().Name + ": " + ex.Message);
         }
         finally
         {
-            InstallerChecks.Duration("latefail", stopwatch.ElapsedMilliseconds);
+            InstallerChecks.Duration(prefix, stopwatch.ElapsedMilliseconds);
         }
 
         AssertNoFailures(start);
@@ -829,6 +908,50 @@ public sealed partial class InstallerUpdateTests
         finally
         {
             InstallerChecks.Duration("uninstallClean", stopwatch.ElapsedMilliseconds);
+        }
+
+        AssertNoFailures(start);
+    }
+
+    /// <summary>
+    /// A finished upgrade left <install folder>.old, and the cleanup marker is in the install folder (the finish step writes
+    /// the marker before it removes the backup). The uninstall removes the backup together with the install folder.
+    /// </summary>
+    private static void RunUninstallBackupCase(InstallerInputs inputs)
+    {
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireE2EOnlyFlavor(config);
+        RequireFile(inputs.InstallerA);
+
+        int start = InstallerChecks.Count;
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            using InstallerRun run = InstallerRun.Create(config, "uninstallBackup");
+            if (InstallSilently(run, inputs.InstallerA, inputs.VersionA, "uninstallBackup.a"))
+            {
+                string backup = run.InstallDir + ".old";
+                WriteBytes(Path.Combine(backup, "previous", "kept.dat"), 256);
+                File.WriteAllText(
+                    Path.Combine(run.InstallDir, "upgrade-cleanup-pending"),
+                    "The upgrade finished. The backup folder can be removed.\r\n");
+
+                bool gone = run.Uninstall(UninstallTimeout);
+                InstallerChecks.Record("uninstallBackup.files", gone, gone ? "The install folder is gone." : "Left: " + Leftovers(run.InstallDir));
+                bool backupRemoved = !Directory.Exists(backup);
+                InstallerChecks.Record(
+                    "uninstallBackup.oldRemoved",
+                    backupRemoved,
+                    backupRemoved ? "The backup of the finished upgrade was removed with the marker." : "The backup of the finished upgrade was left behind: " + Leftovers(backup));
+            }
+        }
+        catch (Exception ex)
+        {
+            InstallerChecks.Record("uninstallBackup.exception", false, ex.GetType().Name + ": " + ex.Message);
+        }
+        finally
+        {
+            InstallerChecks.Duration("uninstallBackup", stopwatch.ElapsedMilliseconds);
         }
 
         AssertNoFailures(start);

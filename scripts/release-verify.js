@@ -14,6 +14,7 @@ import {
   createTempDirectory,
   displayGh,
   downloadAssetToFile,
+  draftTargetCommit,
   ghDownloadAssetArgs,
   ghGetReleaseArgs,
   ghListReleasesArgs,
@@ -31,7 +32,6 @@ import {
 } from "./lib/release-bundle.js";
 import { prepareReleaseContext } from "./lib/release-context.js";
 import { readTrustedKeysFile } from "./lib/trusted-keys.js";
-import { git } from "./lib/release-policy.js";
 
 const SCRIPT = "scripts/release-verify.js";
 
@@ -49,6 +49,7 @@ Options:
   --trusted-key <path>     Public release key. Repeatable. Default: the keys embedded in TrustedKeys.cs.
   --repo <owner/name>      Default GH_REPO, then GH_REPO_OWNER and GH_REPO_NAME, then BurntToasters/better-windows-config.
   --commit <rev>           Default HEAD.
+  --root <dir>             Repository root. Default: the checkout this script is in.
   --allow-detached         Allow a detached HEAD contained in the expected branch.
   --allow-published        With --apply: compare the assets of an already published release (rerun of publish).
   --skip-preflight         Dry run only.
@@ -63,7 +64,7 @@ Exit codes: 0 verified or plan printed, 1 refused, 2 usage, 3 missing input,
 
 function parseOptions(argv) {
   const parsed = parseArguments(argv, {
-    values: ["version", "channel", "dir", "session", { name: "trusted-key", multi: true }, "repo", "commit", "max-age-hours"],
+    values: ["root", "version", "channel", "dir", "session", { name: "trusted-key", multi: true }, "repo", "commit", "max-age-hours"],
     flags: ["apply", "dry-run", "skip-preflight", "skip-session", "allow-detached", "allow-published", "json", "help"],
   });
   if (parsed.has("help")) return { help: true };
@@ -88,6 +89,7 @@ function parseOptions(argv) {
     trustedKeys: parsed.all("trusted-key"),
     repo: parsed.get("repo"),
     commit: parsed.get("commit"),
+    root: parsed.get("root"),
     maxAgeHours: maxAgeHours === undefined ? 24 : Number(maxAgeHours),
     apply,
     skipPreflight: parsed.has("skip-preflight"),
@@ -97,13 +99,6 @@ function parseOptions(argv) {
     allowPublished: parsed.has("allow-published"),
     json: parsed.has("json"),
   };
-}
-
-function resolveCommitish(root, value) {
-  if (typeof value !== "string" || value.length === 0) return null;
-  if (/^[0-9a-f]{40}$/i.test(value)) return value.toLowerCase();
-  const resolved = git(root, ["rev-parse", `${value}^{commit}`], { allowFailure: true });
-  return resolved && /^[0-9a-f]{40}$/i.test(resolved) ? resolved.toLowerCase() : null;
 }
 
 function verificationCommands(context) {
@@ -155,8 +150,8 @@ async function applyVerify(context, options) {
   }
 
   const release = selected.release;
-  const target = resolveCommitish(context.root, release.target_commitish);
-  if (target !== context.commit) {
+  const target = draftTargetCommit(release.target_commitish);
+  if (target === null || target !== context.commit) {
     console.error(
       `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
         `not HEAD ${context.commit}`,

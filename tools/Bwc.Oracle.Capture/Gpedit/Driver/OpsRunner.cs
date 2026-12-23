@@ -185,12 +185,7 @@ internal static class OpsRunner
         root["okCount"] = ok;
         root["failedCount"] = failed;
         root["skippedCount"] = skipped;
-        string json = Report.Redact(root.ToJsonString(new System.Text.Json.JsonSerializerOptions
-        {
-            WriteIndented = true,
-            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        }).Replace("\r\n", "\n")) + "\n";
-        Util.WriteUtf8NoBom(path, json);
+        Util.WriteUtf8NoBom(path, Report.ToRedactedJson(root));
     }
 
     private static JsonObject Snapshot(GpeditPaths paths, string label)

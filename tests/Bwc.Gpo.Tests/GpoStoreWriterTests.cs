@@ -247,6 +247,21 @@ public sealed class GpoStoreWriterTests
     }
 
     [TestMethod]
+    public void PruneBackups_NeverRemovesTheBackupJustMade()
+    {
+        using var fx = new SandboxGpoFixture();
+        fx.PutRawFile(fx.GptPath, [1]);
+        fx.PutRawFile(Path.Combine(fx.BackupRoot, "29990101-000000-000", "f"), [1]);
+
+        var current = fx.Seeder.BackupFiles([fx.GptPath]);
+        var failure = fx.Seeder.PruneBackups(1);
+
+        Assert.IsNull(failure);
+        Assert.IsTrue(Directory.Exists(current), "the backup of this save is never pruned, even when a later-named folder exists");
+        CollectionAssert.DoesNotContain(fx.BackupFolders(), "29990101-000000-000");
+    }
+
+    [TestMethod]
     public void PruneBackups_OfAJunction_RemovesTheLinkAndNeverTheTarget()
     {
         using var fx = new SandboxGpoFixture();

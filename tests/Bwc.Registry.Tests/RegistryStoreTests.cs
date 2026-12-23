@@ -330,6 +330,33 @@ public sealed class RegistryStoreTests
     }
 
     [TestMethod]
+    public void CaseOnlyRenameRefusedByPolicyKeepsTheValue()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        byte[] data = Encoding.Unicode.GetBytes("target\0");
+
+        try
+        {
+            // SandboxWritePolicy refuses REG_LINK values, so the write under the new spelling is refused. The fixture
+            // seeds the link value, which the writer itself will not write.
+            var store = new RegistryStore(new SandboxWritePolicy(runRoot));
+            store.CreateKey(runRoot);
+            RegistryLinkFixture.WriteValue(RelativeOf(runRoot), "Target", (uint)RegistryValueType.Link, data);
+
+            var error = Assert.ThrowsExactly<RegistryOperationException>(
+                () => store.RenameValue(runRoot, "Target", "TARGET"));
+
+            Assert.AreEqual(5, error.Win32Error);
+            AssertValue(store.GetValue(runRoot, "Target"), "Target", RegistryValueType.Link, data);
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    [TestMethod]
     public void RenameValueReportsBothErrorsWhenRollbackAlsoFails()
     {
         string runId = NewRunId();
@@ -441,6 +468,9 @@ public sealed class RegistryStoreTests
             DeleteRunRoot(runId);
         }
     }
+
+    /// <summary>The path of <paramref name="path"/> relative to HKEY_CURRENT_USER, for the native fixture.</summary>
+    private static string RelativeOf(RegistryPath path) => string.Join('\\', path.Components);
 
     private static string NewRunId() => "store-" + Guid.NewGuid().ToString("N");
 

@@ -105,6 +105,7 @@ public sealed class RegFileImporterTests
                 "Windows Registry Editor Version 5.00\r\n\r\n"
                 + "[" + WithoutComputerPrefix(target) + "]\r\n"
                 + "\"Name=missing-quote\r\n"
+                + "tail\"\r\n"
                 + "\"After\"=\"kept\"\r\n";
             File.WriteAllBytes(file, EncodeV5(text));
 

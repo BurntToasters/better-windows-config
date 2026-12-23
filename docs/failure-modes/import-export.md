@@ -427,6 +427,23 @@ Failure mode: `/e file.reg /s` (a second operation after a valid one) is read as
 `/s` and the export runs. Guard: a second operation switch is a usage error (exit 2, usage only, string 43 not
 used), as before. E2E: the same test checks that the exit code is 2 and the export file is not written.
 
+### 18.4 A switch taken as the filename
+
+Failure mode: `/e /m` takes the next switch as the file name, so `/m` becomes the export target `C:\m` and the whole
+registry is exported there. Guard: when the argument where a filename is expected starts with `/` or `-` and is not a
+file (18.5), `RegeditCommandLine` reports string 43 and exits 2 before any file is opened. A quoted or relative path
+still works. E2E: `CommandLine_SwitchFollowedBySwitchReportsStringFortyThree` runs `/s`, `/e` and `/a` each followed by
+`/m`, and checks the exit code is 2, string 43 is on standard error, and the sandbox value is unchanged.
+
+### 18.5 A file name with a leading dash taken as a switch
+
+Failure mode: `BwcRegedit.exe /s -x.reg` takes `-x.reg` for a switch, prints string 43 with the usage line, and exits 2
+without importing the file. Guard: where a filename is expected, an argument is a file when it ends in `.reg`
+(case-insensitive) or names an existing file, even if it starts with `/` or `-`. Other `/` and `-` arguments stay
+switches. A file that does not exist and does not end in `.reg` is still a switch. E2E:
+`CommandLine_SilentImportAcceptsDashedRegFileName` runs `/s -x.reg` from the folder that holds `-x.reg`, and checks exit
+0, the sandbox value written, and that standard error has neither string 43 nor the usage line.
+
 ## 19. Binary registry file on the silent import (MSG-062, MSG-071, F2a)
 
 A binary registry hive ("regf" signature at offset 0) is not a registry script. Classic regedit text 123 is "Cannot
@@ -532,4 +549,20 @@ text (`ImportExportWindows.WaitForResult`), dismiss it with Enter
 (`AppServicesSupport.DismissMessage`), and wait for the main window enabled. Record the message, the
 dismissal, and the enabled owner as three distinct checks. E2E: `importprogress.dark.result`,
 `importprogress.dark.dismissed`, and `importprogress.dark.main-enabled`.
+
+## 22. Import result icon
+
+The result of a .reg import is shown with `ErrorDialog.ForMessage`, which takes the icon kind. A message that
+reports a success is information. A refused file, a rejected write, and a file that cannot be read keep the
+error icon, so the kind follows the outcome and not the caller.
+
+### 22.1 A successful import shows the error icon
+
+Failure mode: the message after a successful import (string 228, or the remote success text) is built with the
+error icon, so a success looks like a failure. Guard: `ImportExportCommands` shows the message with
+`ErrorDialog.ForMessage(caption, message, icon)`. The icon is Information when `RegFileImportReport.IsFailure` is
+false and Error when it is true. The missing-file and access messages stay on the error icon. E2E: the
+malformed-line test checks that `DialogIcon` is named Information on the success message, and the denied and
+refused tests check that it is named Error (`importresult.malformed.icon`, `importresult.denied.icon`,
+`importresult.refused.icon`) in `tests/Bwc.E2E/ImportExport/ImportResultTests.cs`.
 

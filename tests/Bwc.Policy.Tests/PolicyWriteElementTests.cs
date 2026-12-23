@@ -356,14 +356,7 @@ public sealed class PolicyWriteElementTests
 
         Apply("Pol_List_Additive", document, PolicyEdit.Enabled(("AdditiveList", ElementValue.FromList(ListEntry.Of("a")))));
 
-        if (PolicyRules.AdditiveListKeepsOtherValues)
-        {
-            AssertBytes(document, RecSz(key, "keep", "keep"), RecSz(key, "a", "a"));
-        }
-        else
-        {
-            AssertBytes(document, Rec(key, "**delvals.", 1, [0x20, 0x00, 0x00, 0x00]), RecSz(key, "a", "a"));
-        }
+        AssertBytes(document, RecSz(key, "keep", "keep"), RecSz(key, "a", "a"));
     }
 
     [TestMethod]
@@ -422,14 +415,11 @@ public sealed class PolicyWriteElementTests
 
         Apply("Pol_Value_EnabledListOnly", document, PolicyEdit.Disabled);
 
-        if (PolicyRules.DisabledClearsElementsWithDelete)
-        {
-            AssertBytes(document, Del(def, "ListItemOne"), Del(def, "ListItemThree"), Del(over, "ListItemTwo"));
+        AssertBytes(document, Del(def, "ListItemOne"), Del(def, "ListItemThree"), Del(over, "ListItemTwo"));
 
-            // D7, B/Pol_Value_EnabledListOnly step 2: a policy that declares an enabled list reads its delete instructions as
-            // Not Configured, and Not Configured over that state (step 3) writes nothing.
-            Assert.AreEqual(PolicyState.NotConfigured, Read("Pol_Value_EnabledListOnly", document).State);
-        }
+        // D7, B/Pol_Value_EnabledListOnly step 2: a policy that declares an enabled list reads its delete instructions as
+        // Not Configured, and Not Configured over that state (step 3) writes nothing.
+        Assert.AreEqual(PolicyState.NotConfigured, Read("Pol_Value_EnabledListOnly", document).State);
 
         var result = Apply("Pol_Value_EnabledListOnly", document, PolicyEdit.NotConfigured);
         Assert.IsFalse(result.Changed);

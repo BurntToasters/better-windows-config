@@ -69,13 +69,15 @@ public sealed class GpeditInteropTests
             if (located)
             {
                 OpenAndSet(run, checks, "bwc.enable", GpeditDialog.Enabled, "Enabled");
-                checks.Note("bwc.applied.enabled", "After OK, to let the save settle: " + WaitForModeNumber(5).Describe());
+                ModeResult applied = WaitForModeNumber(5);
+                checks.Record("bwc.applied.enabled", applied.Matches, "After OK, to let the save settle: " + applied.Describe());
 
                 string enabled = ReadClassicState();
                 checks.Record("classic.enabled.state", enabled == "Enabled", "Classic shows the state '" + enabled + "', expected Enabled.");
 
                 OpenAndSet(run, checks, "bwc.notConfigured", GpeditDialog.NotConfigured, "Not Configured");
-                checks.Note("bwc.applied.removed", "After Not Configured, to let the save settle: " + WaitForModeNumber(null).Describe());
+                ModeResult removed = WaitForModeNumber(null);
+                checks.Record("bwc.applied.removed", removed.Matches, "After Not Configured, to let the save settle: " + removed.Describe());
 
                 string notConfigured = ReadClassicState();
                 checks.Record("classic.notConfigured.state", notConfigured == "Not Configured", "Classic shows the state '" + notConfigured + "', expected Not Configured.");

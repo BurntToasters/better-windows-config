@@ -3,6 +3,7 @@ using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 
 using FlaUI.Core.Definitions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.E2E.Icons;
 
@@ -11,8 +12,9 @@ namespace Bwc.E2E.Icons;
 /// window with HKEY_CURRENT_USER expanded. It runs inside the GUI gate that the whole test run holds.
 /// The process starts through AppSession, which sets __COMPAT_LAYER=RunAsInvoker on the child only, so
 /// no UAC prompt is raised. Classic regedit writes LastKey and other applet values when it exits, so
-/// those values are snapshotted before launch and put back after it has exited. The capture is
-/// recorded as a check only when both files were written by this run. Otherwise it is a note.
+/// those values are snapshotted before launch and put back after it has exited. The capture is a
+/// passing check only when both files were written by this run. A capture that was requested and failed
+/// is a failed check. A missing regedit.exe makes the test Inconclusive, with the reason.
 /// </summary>
 internal static class ClassicRegeditCapture
 {
@@ -39,8 +41,10 @@ internal static class ClassicRegeditCapture
 
         if (!File.Exists(RegeditPath))
         {
-            E2EResults.Note(CaptureCheckId, $"Not captured: {RegeditPath} is missing. The check is not recorded.");
-            return;
+            // The environment cannot make the capture, so no classic oracle exists to compare with.
+            string reason = $"Classic regedit is missing at {RegeditPath}, so the classic captures were not taken.";
+            E2EResults.Note(CaptureCheckId, reason);
+            Assert.Inconclusive(reason);
         }
 
         AppletState before;
@@ -51,7 +55,10 @@ internal static class ClassicRegeditCapture
         catch (Exception ex)
         {
             // Without a snapshot there is no exact restore, so classic regedit is not started.
-            E2EResults.Note(CaptureCheckId, $"Not captured: the applet values could not be read ({ex.Message}). The check is not recorded.");
+            E2EResults.Record(
+                CaptureCheckId,
+                false,
+                $"Not captured: the applet values could not be read ({ex.GetType().Name}: {ex.Message}).");
             return;
         }
 
@@ -79,9 +86,7 @@ internal static class ClassicRegeditCapture
             return;
         }
 
-        E2EResults.Note(
-            CaptureCheckId,
-            $"Not captured: {failure ?? "a capture file was not written"}. The check is not recorded.");
+        E2EResults.Record(CaptureCheckId, false, $"Not captured: {failure ?? "a capture file was not written"}.");
     }
 
     // Null when the applet state matches the snapshot afterwards, otherwise the first difference.
@@ -101,7 +106,7 @@ internal static class ClassicRegeditCapture
     private static void CaptureWindows(E2EConfig config, string initialPath, string expandedPath)
     {
         // The session closes classic regedit on dispose. Classic regedit writes its applet values on exit.
-        using var session = new AppSession(config, RegeditPath);
+        using var session = new AppSession(config, RegeditPath, arguments: "-m");
 
         if (!ControlTestSupport.WaitUntil(() => FindTreeItem(session, ComputerRow) is not null, ItemTimeout))
         {

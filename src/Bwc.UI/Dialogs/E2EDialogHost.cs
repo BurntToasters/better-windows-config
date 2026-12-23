@@ -100,7 +100,10 @@ internal static class E2EDialogHost
         "grid2" => new GridDialog(["Value name", "Value"], [["alpha", "1"], ["beta", "2"]]),
         "grid1" => new GridDialog(["Value"], []),
         "kinds" => new ControlKindsDialog(),
+        "focus-collapsed" => new FocusDialog(),
         "sheet" => new SheetDialog(CreateSheetDefinition()),
+        "sheet-apply-disables" => new SheetDialog(CreateSheetDefinition(), disablesOnApply: true),
+        "sheet-apply-throws" => new SheetDialog(CreateSheetDefinition(), throwsOnApply: true),
         "sheet-duplicate-id" => new SheetDialog(CreateSheetDefinition(duplicatePageAutomationId: true)),
         "sheet-mnemonic-collision" => new SheetDialog(CreateSheetDefinition(frameMnemonicCollision: true)),
         _ => throw new ArgumentException("Unknown dialog host scenario '" + scenario + "'."),
@@ -569,16 +572,50 @@ internal static class E2EDialogHost
         }
     }
 
+    /// <summary>A collapsed check box, access keys on the controls around it, and a column list at the end.</summary>
+    private sealed class FocusDialog : HostDialog
+    {
+        internal FocusDialog()
+            : base(new ClassicDialogDefinition(
+                "E2E Focus",
+                "E2E host",
+                200,
+                130,
+                [
+                    Edit("FocusEdit", 7, 7, 186, 12),
+                    new(ClassicControlKind.CheckBox, 1500, "FocusVisible", "&Visible", 7, 27, 80, 10) { TabStop = true },
+                    new(ClassicControlKind.CheckBox, 1501, "FocusHidden", "&Hidden", 7, 43, 80, 10) { TabStop = true },
+                    new(ClassicControlKind.CheckBox, 1502, "FocusGamma", "&Gamma", 7, 59, 80, 10) { TabStop = true },
+                    new(ClassicControlKind.ColumnList, 1503, "FocusColumns", "Columns", 7, 75, 186, 30)
+                    {
+                        TabStop = true,
+                        Columns = ["Name", "Value"],
+                    },
+                    .. OkCancel(88, 109),
+                ]))
+        {
+            // The template order still lists the collapsed check box. Only its visibility keeps Tab and its key away.
+            RequireControl<CheckBox>("FocusHidden").Visibility = Visibility.Collapsed;
+        }
+
+        protected override void Describe(Dictionary<string, object?> report) =>
+            report["hiddenChecked"] = RequireControl<CheckBox>("FocusHidden").IsChecked == true;
+    }
+
     /// <summary>The shared property sheet surface, with reports for its frame and page hooks.</summary>
     private sealed class SheetDialog : ClassicPropertySheet
     {
         private readonly List<int> _appliedPages = [];
         private int _cancelCount;
         private int _okCount;
+        private readonly bool _disablesOnApply;
+        private readonly bool _throwsOnApply;
 
-        internal SheetDialog(ClassicPropertySheetDefinition definition)
+        internal SheetDialog(ClassicPropertySheetDefinition definition, bool disablesOnApply = false, bool throwsOnApply = false)
             : base(definition)
         {
+            _disablesOnApply = disablesOnApply;
+            _throwsOnApply = throwsOnApply;
             RequireControl<TextBox>("PageOneEdit").TextChanged += (_, _) => SetPageDirty(0);
             RequireControl<TextBox>("PageTwoEdit").TextChanged += (_, _) => SetPageDirty(1);
             Closed += OnSheetClosed;
@@ -586,7 +623,19 @@ internal static class E2EDialogHost
 
         protected override bool OnApplyPage(int pageIndex)
         {
+            if (_throwsOnApply && pageIndex == 1)
+            {
+                // The second page fails to apply. The sheet must select that page and show the message.
+                throw new InvalidOperationException("E2E apply failure on the second page.");
+            }
+
             _appliedPages.Add(pageIndex);
+            if (_disablesOnApply)
+            {
+                // The apply turns one radio button off, and the sheet must keep it off when the pages are released.
+                SetControlEnabled("PageOneRadioB", false);
+            }
+
             return true;
         }
 

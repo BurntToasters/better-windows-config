@@ -18,8 +18,10 @@ import { fileURLToPath } from "node:url";
 import {
   auditNsisSource,
   buildPayloadNsh,
+  parseArgs,
   publishSigningTargets,
   REQUIRED_PUBLISH_FILES,
+  removeFileOnFailure,
   SIGNING_DEFINE_NAMES,
   signingDefines,
   signingPathProblem,
@@ -785,6 +787,66 @@ function checkDryRuns() {
   }
 }
 
+/** S6: a setup EXE that fails its signature check is removed, and a failed action still throws. */
+function checkSetupRemovedOnFailure(workDir) {
+  const name = "build-installer: a setup EXE that fails its signature check is deleted";
+  const failing = path.join(workDir, "failing-setup.exe");
+  fs.writeFileSync(failing, "unsigned setup stand-in\n");
+  let threw = false;
+  try {
+    removeFileOnFailure(failing, () => {
+      throw new Error("Authenticode verification failed for failing-setup.exe");
+    });
+  } catch {
+    threw = true;
+  }
+  const kept = path.join(workDir, "kept-setup.exe");
+  fs.writeFileSync(kept, "verified setup stand-in\n");
+  removeFileOnFailure(kept, () => {});
+  if (!threw || fs.existsSync(failing)) {
+    fail(name, `threw ${threw}, file still present ${fs.existsSync(failing)}`);
+  } else if (!fs.existsSync(kept)) {
+    fail(name, "a file that passed the check was deleted");
+  } else {
+    pass(name, "the failing file is removed and the error is rethrown; a passing file is kept");
+  }
+}
+
+/** S6: a ship build refuses a --version that differs from package.json; an e2e build may use it. */
+function checkShipVersionGate() {
+  const name = "build-installer: a ship build refuses --version that differs from package.json";
+  const argv = (...extra) => ["node", BUILD_INSTALLER, "--rid", "win-x64", ...extra];
+  const refusesShip = (() => {
+    try {
+      parseArgs(argv("--version", "9.9.9"), "0.4.1");
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  const acceptsE2e = (() => {
+    try {
+      parseArgs(argv("--flavor", "e2e", "--version", "9.9.9"), "0.4.1");
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const acceptsSame = (() => {
+    try {
+      parseArgs(argv("--version", "0.4.1"), "0.4.1");
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  if (refusesShip && acceptsE2e && acceptsSame) {
+    pass(name, "a ship build with another version is refused; e2e and the package version are accepted");
+  } else {
+    fail(name, `ship refused ${refusesShip}, e2e accepted ${acceptsE2e}, same version accepted ${acceptsSame}`);
+  }
+}
+
 function checkSignSkip(fixtureFile) {
   const name = "sign: SKIP_WIN_CODESIGN=1 skips without touching the file";
   const before = fs.readFileSync(fixtureFile);
@@ -956,6 +1018,8 @@ function main() {
       checkPathGuard,
       () => checkNsisSource(publishDir),
       checkDryRuns,
+      checkShipVersionGate,
+      () => checkSetupRemovedOnFailure(workDir),
     ];
     for (const check of checks) {
       try {

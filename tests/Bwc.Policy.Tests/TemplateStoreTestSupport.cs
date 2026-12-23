@@ -123,6 +123,13 @@ internal sealed class TemplateStoreSandbox : IDisposable
         info.SetAccessControl(security);
     }
 
+    /// <summary>True when the test process holds the Administrators role (the ship rules can then be applied).</summary>
+    internal static bool IsElevated()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
     internal static IReadOnlyList<string> FilesBelow(string folder) =>
         Directory.Exists(folder)
             ? Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Select(p => Path.GetRelativePath(folder, p)).Order(StringComparer.Ordinal).ToArray()

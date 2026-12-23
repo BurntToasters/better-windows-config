@@ -19,7 +19,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
     private const int NextButtonId = 3;
     private const int FinishButtonId = 4;
     private readonly ISecurityPolicyProvider _provider;
-    private readonly SecurityPolicyFamilySnapshot _snapshot;
+    private SecurityPolicyFamilySnapshot _snapshot;
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
     private readonly string _direction;
     private readonly TextBlock _status;
@@ -50,7 +50,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         SecurityPolicyFamilySnapshot snapshot,
         Action<SecurityPolicyFamilySnapshot> snapshotUpdated,
         string direction)
-        : base(CreateDefinition())
+        : base(CreateDefinition(direction))
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
@@ -144,6 +144,12 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 
         object? focused = FocusManager.GetFocusedElement(Content.XamlRoot);
         if (focused is TextBox { AcceptsReturn: true } || focused is ComboBox { IsDropDownOpen: true })
+        {
+            return false;
+        }
+
+        // A focused button takes Enter as its own press (Cancel, Next or Finish), as in every ClassicDialog.
+        if (focused is Button)
         {
             return false;
         }
@@ -262,7 +268,9 @@ internal sealed class FirewallRuleWizard : ClassicDialog
             SecurityPolicyApplyResult result = await _provider.ApplyAsync(changes, CancellationToken.None);
             if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
             {
-                SetStatus(SecpolStrings.Get("FirewallRuleStaleStatus"));
+                // The policy changed after the wizard read it. Read the current revision so the next Finish can succeed.
+                await RereadPolicyAsync();
+                SetStatus(SecpolStrings.Get("FirewallWizardPolicyChangedStatus"));
                 return;
             }
 
@@ -296,6 +304,23 @@ internal sealed class FirewallRuleWizard : ClassicDialog
             _busy = false;
             _next.IsEnabled = _step < 4;
             _finish.IsEnabled = _step == 4;
+        }
+    }
+
+    /// <summary>Replaces the snapshot, and so its revision, with the current policy. A failed read keeps the old one.</summary>
+    private async Task RereadPolicyAsync()
+    {
+        try
+        {
+            SecurityPolicyFamilySnapshot latest = await _provider.ReadAsync(
+                new SecurityPolicyReadRequest(SecurityPolicyFamily.Firewall),
+                CancellationToken.None);
+            _snapshot = latest;
+            _snapshotUpdated(latest);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            FirewallApplyDiagnostics.LogFailure("revision reread", error);
         }
     }
 
@@ -382,14 +407,6 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         SetControlEnabled("SecpolFirewallWizardService", SelectedId(_type) == "Custom");
     }
 
-    private void SetControlEnabled(string automationId, bool enabled)
-    {
-        if (FindControl<Control>(automationId) is { } control)
-        {
-            control.IsEnabled = enabled;
-        }
-    }
-
     private List<UIElement> FindControls(IEnumerable<string> ids) =>
         ids.Select(id => FindControl<UIElement>(id) ?? throw new InvalidOperationException($"The wizard template is missing '{id}'."))
             .ToList();
@@ -431,7 +448,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         }
     }
 
-    private static ClassicDialogDefinition CreateDefinition()
+    private static ClassicDialogDefinition CreateDefinition(string direction)
     {
         var controls = new List<ClassicControlDefinition>
         {
@@ -466,7 +483,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
             Label(6526, "SecpolFirewallRuleWizardStatus", string.Empty, 7, 150, 457, 36, wrap: true),
         };
         return new ClassicDialogDefinition(
-            SecpolStrings.Get("FirewallWizardCaption"),
+            SecpolStrings.Get(direction == "outbound" ? "FirewallWizardOutboundCaption" : "FirewallWizardCaption"),
             "BWC Firewall rule creation wizard",
             472,
             300,

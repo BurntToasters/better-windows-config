@@ -64,7 +64,7 @@ public sealed class SecpolPublicKeyUiTests
                 "secpol.public-key.ui-wizard-follows-welcome-and-select-resource-104-103",
                 selectPage && run.DialogControlVisible("SecpolPublicKeyWizardBrowseDirectory") &&
                     run.DialogControlVisible("SecpolPublicKeyWizardBrowseFolders") &&
-                    !run.DialogControlEnabled("SecpolPublicKeyWizardBrowseDirectory") &&
+                    run.DialogControlDisabled("SecpolPublicKeyWizardBrowseDirectory") &&
                     run.PublicKeyWizardDirectoryScopeReason.Length > 0,
                 $"Editor={editorOpened}; Welcome page={wizardOpened}; Select page={selectPage}; Directory disabled={run.DialogControlEnabled("SecpolPublicKeyWizardBrowseDirectory") is false}; directory scope reason='{run.PublicKeyWizardDirectoryScopeReason}'.");
 
@@ -175,7 +175,7 @@ public sealed class SecpolPublicKeyUiTests
             bool wizardCanceled = futureRejected && run.ClickDialogButton("SecpolPublicKeyWizardCancel") &&
                 run.WaitForDialog("SecpolPublicKeyRecoveryStatus", WaitTimeout) &&
                 run.DialogListItems("SecpolPublicKeyRecoveryAgents").Count == 0 &&
-                !run.DialogButtonEnabled("SecpolPublicKeyApply") &&
+                run.DialogControlDisabled("SecpolPublicKeyApply") &&
                 SecpolPublicKeyFixture.Hash(fixture.RegistryPolPath) == before;
             E2EResults.Record(
                 "secpol.public-key.ui-invalid-date-selection-never-dirties-outer-editor",
@@ -300,7 +300,7 @@ public sealed class SecpolPublicKeyUiTests
             bool firstWizardCancelled = openCancelled && run.ClickDialogButton("SecpolPublicKeyWizardCancel") &&
                 run.WaitForDialog("SecpolPublicKeyRecoveryStatus", WaitTimeout) &&
                 run.DialogListItems("SecpolPublicKeyRecoveryAgents").Count == 0 &&
-                !run.DialogButtonEnabled("SecpolPublicKeyApply") &&
+                run.DialogControlDisabled("SecpolPublicKeyApply") &&
                 SecpolPublicKeyFixture.Hash(fixture.RegistryPolPath) == before;
             E2EResults.Record(
                 "secpol.public-key.ui-open-dialog-cancel-is-wizard-no-op",
@@ -317,7 +317,7 @@ public sealed class SecpolPublicKeyUiTests
                 run.ClickDialogButton("SecpolPublicKeyWizardCancel") &&
                 run.WaitForDialog("SecpolPublicKeyRecoveryStatus", WaitTimeout) &&
                 run.DialogListItems("SecpolPublicKeyRecoveryAgents").Count == 0 &&
-                !run.DialogButtonEnabled("SecpolPublicKeyApply") &&
+                run.DialogControlDisabled("SecpolPublicKeyApply") &&
                 SecpolPublicKeyFixture.Hash(fixture.RegistryPolPath) == before;
             E2EResults.Record(
                 "secpol.public-key.ui-wizard-cancel-after-selection-discards-staged-file",

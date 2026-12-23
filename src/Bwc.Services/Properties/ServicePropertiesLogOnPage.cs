@@ -75,7 +75,7 @@ internal sealed class ServicePropertiesLogOnPage
         _account.TextChanged += (_, _) => OnEdited();
         _password.PasswordChanged += (_, _) => OnEdited();
         _confirmation.PasswordChanged += (_, _) => OnEdited();
-        _browse.Click += async (_, _) => await BrowseAsync();
+        _browse.Click += async (_, _) => await RunGuardedAsync(BrowseAsync, "account browse");
         UpdateEnablement();
     }
 
@@ -161,6 +161,11 @@ internal sealed class ServicePropertiesLogOnPage
             var change = new ServiceConfigurationChange(Account: account);
             await Task.Run(() => _sheet.ServiceManager.ChangeConfiguration(_data.Service.ServiceName, change));
         }
+        catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
+        {
+            await _sheet.ReloadAfterPartialUpdateAsync(exception);
+            return false;
+        }
         catch (ScmException exception)
         {
             _validationFailed = true;
@@ -173,7 +178,7 @@ internal sealed class ServicePropertiesLogOnPage
             Bwc.Core.Log.Warn($"Services logon configuration failed ({exception.GetType().Name}).");
             _validationFailed = true;
             _sheet.OnLogOnChanged();
-            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"), "ServicesPropertiesErrorText");
+            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("LogOnApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
         finally
@@ -238,6 +243,54 @@ internal sealed class ServicePropertiesLogOnPage
 
         _ = interactionChanged;
         return true;
+    }
+
+    /// <summary>Replaces the account state with the configuration the service holds after a partly applied write.</summary>
+    internal void Reload(ServicePropertiesData data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        _data = data;
+        if (data.Configuration is not { } configuration)
+        {
+            return;
+        }
+
+        _initialAccount = configuration.Account;
+        _initialInteractWithDesktop = configuration.InteractWithDesktop;
+        bool isLocalSystem = IsLocalSystem(_initialAccount);
+        _suppressEdits = true;
+        try
+        {
+            _localSystem.IsChecked = isLocalSystem;
+            _thisAccount.IsChecked = !isLocalSystem;
+            _interactWithDesktop.IsChecked = _initialInteractWithDesktop;
+            _account.Text = isLocalSystem ? string.Empty : _initialAccount;
+            ClearPasswords();
+        }
+        finally
+        {
+            _suppressEdits = false;
+        }
+
+        _validationFailed = false;
+        UpdateEnablement();
+        _sheet.OnLogOnChanged();
+    }
+
+    internal void RefreshEnablement() => UpdateEnablement();
+
+    private async Task RunGuardedAsync(Func<Task> action, string name)
+    {
+        // An exception that escapes an async event handler would end the app, so it is logged and shown here.
+        try
+        {
+            await action();
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Bwc.Core.Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
+            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("PageActionFailed"), "ServicesPropertiesErrorText");
+        }
     }
 
     private void OnAccountModeChanged()

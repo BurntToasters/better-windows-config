@@ -167,3 +167,46 @@ Guard: Refresh keeps the selected key path and expanded nodes. E2E: the sandbox 
 Failure mode: the out-of-band write lands in a different key from the one listed, and a stale row is taken for a refresh.
 Guard: the test writes only under the run root, and it checks the listed row by name in the sandbox key. Cleanup removes the
 run key.
+
+## Tree rebuild after a change
+
+### Rebuild dropped by navigation
+
+Failure mode: a new key, a delete, a rename, an import, or a hive load or unload rebuilds the tree, and the rebuild is
+dropped when the user navigates while it runs, so the tree keeps the nodes from before the change. Guard: a change rebuild
+passes `mutation: true` to `RefreshTreeAsync`. It always rebuilds, and when the user navigated meanwhile it selects the key the
+user chose, not the key that changed. F5 keeps the navigation check, so a refresh still yields to navigation (E2E:
+`Navigation_RefreshDoesNotRestoreASelectionThatMovedWhileReading`). E2E for the change path:
+`Navigation_TreeRebuildShowsNewKeyAfterNavigatingAway` in `tests/Bwc.E2E/Navigation/TreeRebuildTests.cs`. It creates a key
+under an expanded parent, holds the rebuild with `BWC_E2E_DELAY_TREE_REFRESH_MS`, navigates to a sibling during the hold, and
+checks the new key row after navigating back (checks `rebuild.*`). Before the fix the rebuild was dropped, so the row was
+missing.
+
+### Pending rows applied to another key
+
+Failure mode: F5 stores the list rows and the scroll position to restore. If the user navigates before the old key's value
+load ends, those rows are selected in the new key's list. Guard: `PendingListView` records the key it was made for, and the
+load applies it only when the loaded key is that key. A load of another key drops it. E2E:
+`ListKeyIdentity_PendingRowsStayWithTheirKey` in `tests/Bwc.E2E/List/ListKeyIdentityTests.cs` holds key A's load with
+`BWC_E2E_DELAY_VALUE_LOAD`, then navigates to B.
+
+### Dialog gate after an exception or a refused dialog
+
+Failure mode: an exception in a registry write could leave `DialogOpen` set, so every later dialog and command was refused.
+A dialog refused because another one was open was never closed, so its window leaked. Guard: the write path sets and
+restores `DialogOpen` in a `finally`, and a refused dialog is closed before the request returns false. E2E:
+`Navigation_DialogGateReopensAfterCancelAndWrite` in `tests/Bwc.E2E/Navigation/DialogGateTests.cs` (checks `gate.*`). It is a
+regression guard for the dialog gate, not a check of the N10 fix. The harness cannot reach a refused dialog deterministically
+(the owner window is disabled while a dialog or write runs), so the refusal branch has no E2E check. The test cancels a
+Delete Key prompt through its Cancel button and completes a delete, then requires Edit > Find to open after each. It passes
+on the pre-fix code too.
+
+## Window settings on exit
+
+### File > Exit and the deferred close skip the settings save
+
+Failure mode: File > Exit, and a close deferred behind a registry write, called `Window.Close`, which skips
+`AppWindow.Closing`, so the window size and position were not saved. Guard: both paths post `WM_CLOSE` (`RequestClose`), so
+the closing handler saves once. A close that arrives during a write is cancelled once and replayed after the write ends,
+and the replayed close is not cancelled again. E2E: `Navigation_ExitThroughFileMenuSavesWindowSize` in
+`tests/Bwc.E2E/Navigation/ExitWindowSettingsTests.cs`.

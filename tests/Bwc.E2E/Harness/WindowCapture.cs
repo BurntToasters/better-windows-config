@@ -35,6 +35,8 @@ internal static class WindowCapture
     private const double UnpaintedBlackShare = 0.40;
     private const string DumpEnvironmentVariable = "BWC_E2E_DUMP_JUDGED";
     internal const string UnsettledNoteId = "harness.capture.unsettled";
+    private const string UnpaintedStateNoteId = "harness.capture.unpainted-state";
+    private const int DwmwaCloaked = 14;
     private static readonly TimeSpan SettleWait = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan SettleInterval = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(10);
@@ -152,8 +154,14 @@ internal static class WindowCapture
             if (DateTime.UtcNow >= deadline)
             {
                 previous?.Dispose();
-                string text = UnsettledText(area, unpainted, black, identicalRun);
+                string text = UnsettledText(area, unpainted, black, identicalRun) + " " + SaveUnsettled(area, current);
                 E2EResults.Note(UnsettledNoteId, text);
+                if (unpainted)
+                {
+                    IntPtr target = UnpaintedTarget(area, reassertTarget);
+                    E2EResults.Note(UnpaintedStateNoteId, DescribeWindowState(target));
+                }
+
                 t_unsettled = true;
                 current.Dispose();
                 throw new NotJudgedException(text);
@@ -272,6 +280,49 @@ internal static class WindowCapture
     }
 
     /// <summary>
+    /// The window a stuck black capture belongs to: the re-assert target when the caller gave one, else the top-level
+    /// window at the centre of the area. Section 60 of docs/failure-modes/e2e-harness.md.
+    /// </summary>
+    private static IntPtr UnpaintedTarget(Rectangle area, IntPtr reassertTarget)
+    {
+        if (reassertTarget != IntPtr.Zero)
+        {
+            return reassertTarget;
+        }
+
+        IntPtr hit = WindowFromPoint(new Point(area.Left + (area.Width / 2), area.Top + (area.Height / 2)));
+        IntPtr root = hit == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hit, GaRoot);
+        return root == IntPtr.Zero ? hit : root;
+    }
+
+    /// <summary>
+    /// One line of window state for a capture that stayed black: visibility, minimized, DWM cloak, rectangles and the
+    /// foreground window. A call that fails is written as failed. The verdict does not depend on it.
+    /// </summary>
+    private static string DescribeWindowState(IntPtr target)
+    {
+        if (target == IntPtr.Zero || !Win32.IsWindow(target))
+        {
+            return "no target window is known.";
+        }
+
+        string cloak = DwmGetWindowAttribute(target, DwmwaCloaked, out int cloaked, sizeof(int)) == 0
+            ? cloaked.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "failed";
+        string window = Win32.GetWindowRect(target, out Win32.NativeRect rect)
+            ? $"{rect.Left},{rect.Top},{rect.Right},{rect.Bottom}"
+            : "failed";
+        string client = GetClientRect(target, out Win32.NativeRect inner)
+            ? $"{inner.Right - inner.Left}x{inner.Bottom - inner.Top}"
+            : "failed";
+        IntPtr foreground = Win32.GetForegroundWindow();
+        uint foregroundPid = foreground == IntPtr.Zero ? 0 : Win32.ProcessIdOf(foreground);
+        return $"target=0x{target.ToInt64():X} pid={Win32.ProcessIdOf(target)} visible={IsWindowVisible(target)} " +
+            $"iconic={IsIconic(target)} cloaked={cloak} window={window} client={client} " +
+            $"foreground=0x{foreground.ToInt64():X} foregroundPid={foregroundPid} foregroundIsTarget={foreground == target}.";
+    }
+
+    /// <summary>
     /// When the environment variable is 1, writes the copy a check is about to judge to artifacts/e2e/judged. It is a
     /// diagnostic only: the judged pixels do not change. Each file is numbered, so a run keeps every judged copy.
     /// </summary>
@@ -288,6 +339,27 @@ internal static class WindowCapture
         bitmap.Save(
             Path.Combine(dir, $"{sequence:D4}-{area.Left}-{area.Top}-{area.Width}x{area.Height}.png"),
             ImageFormat.Png);
+    }
+
+    /// <summary>
+    /// Keeps the copy that did not settle, so a blank or half painted window can be told from a slow one. Returns a
+    /// sentence that names the file, or says why there is none. A failed save never changes the verdict.
+    /// </summary>
+    private static string SaveUnsettled(Rectangle area, Bitmap bitmap)
+    {
+        try
+        {
+            string dir = Path.Combine(GuiGate.Config.ArtifactsDir, "unsettled", GuiGate.Config.RunId);
+            Directory.CreateDirectory(dir);
+            int sequence = Interlocked.Increment(ref _dumpSequence);
+            string path = Path.Combine(dir, $"{sequence:D4}-{area.Left}-{area.Top}-{area.Width}x{area.Height}.png");
+            bitmap.Save(path, ImageFormat.Png);
+            return $"Copy: {path}.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+        {
+            return $"The copy was not saved ({ex.GetType().Name}).";
+        }
     }
 
     /// <summary>
@@ -498,7 +570,24 @@ internal static class WindowCapture
         return new NotJudgedException($"The capture of {area} is covered by '{foreignName}', so no pixel check is judged.");
     }
 
-#pragma warning disable SYSLIB1054 // Two user32 calls; LibraryImport plumbing is not needed.
+    // SWP_NOMOVE, SWP_NOZORDER and SWP_NOACTIVATE: only the size changes.
+
+#pragma warning disable SYSLIB1054 // A few user32 and dwmapi calls; LibraryImport plumbing is not needed.
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(IntPtr hwnd, out Win32.NativeRect rect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(IntPtr hwnd);
+
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(Point point);
 

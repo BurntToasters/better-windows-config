@@ -108,8 +108,61 @@ public sealed class RegFileLenientReaderTests
             + "\"Name\"=\"unterminated\r\n"
             + "\"Good\"=\"yes\"\r\n");
 
+        // The quote that opens "Good" closes the open string, so the rest of that line is skipped.
         Assert.AreEqual(4, Assert.ContainsSingle(document.Problems).Line);
+        Assert.AreEqual(0, document.Keys[0].Values.Count);
+    }
+
+    [TestMethod]
+    public void UnterminatedStringSkipsToItsClosingQuote()
+    {
+        RegFileDocument document = LenientV5(
+            Section + "\r\n"
+            + "\"Name\"=\"unterminated\r\n"
+            + "[-HKEY_CURRENT_USER\\Software\\Gone]\r\n"
+            + "@=dword:00000001\r\n"
+            + "tail\"\r\n"
+            + "\"Good\"=\"yes\"\r\n");
+
+        RegFileProblem problem = Assert.ContainsSingle(document.Problems);
+        Assert.AreEqual(4, problem.Line);
+        Assert.AreEqual(1, document.Keys.Count);
+        Assert.IsFalse(document.Keys[0].Delete);
+        RegFileValue value = Assert.ContainsSingle(document.Keys[0].Values);
+        Assert.AreEqual("Good", value.Name);
+        CollectionAssert.AreEqual(Encoding.Unicode.GetBytes("yes\0"), value.Data);
+    }
+
+    [TestMethod]
+    public void UnterminatedNameSkipsToItsClosingQuote()
+    {
+        RegFileDocument document = LenientV5(
+            Section + "\r\n"
+            + "\"Bad\r\n"
+            + "[-HKEY_CURRENT_USER\\Software\\Gone]\r\n"
+            + "end\"=dword:00000001\r\n"
+            + "\"Good\"=\"yes\"\r\n");
+
+        RegFileProblem problem = Assert.ContainsSingle(document.Problems);
+        Assert.AreEqual(4, problem.Line);
+        Assert.AreEqual(1, document.Keys.Count);
+        Assert.IsFalse(document.Keys[0].Delete);
         Assert.AreEqual("Good", Assert.ContainsSingle(document.Keys[0].Values).Name);
+    }
+
+    [TestMethod]
+    public void UnterminatedStringWithoutClosingQuoteSkipsToEndOfFile()
+    {
+        RegFileDocument document = LenientV5(
+            Section + "\r\n"
+            + "\"Name\"=\"unterminated\r\n"
+            + "[-HKEY_CURRENT_USER\\Software\\Gone]\r\n"
+            + "@=dword:00000001\r\n");
+
+        Assert.AreEqual(4, Assert.ContainsSingle(document.Problems).Line);
+        Assert.AreEqual(1, document.Keys.Count);
+        Assert.IsFalse(document.Keys[0].Delete);
+        Assert.AreEqual(0, document.Keys[0].Values.Count);
     }
 
     [TestMethod]

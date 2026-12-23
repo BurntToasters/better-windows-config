@@ -159,7 +159,7 @@ by subkeys, which is the defect this section fixes.
   propagate SACLs (section 22), so the check box would have nothing to do.
 - `SI_OWNER_RECURSE` is not offered. The classic inventory has no owner-recursion text (MSG-176 to
   MSG-179 cover only permission and audit replacement), so classic regedit does not show it.
-- Test: `PermissionsPropagationTests` opens Advanced on the sandbox key and checks the inheritance
+- Test: `PermissionsTests` opens Advanced on the sandbox key and checks the inheritance
   list and the replace check box exist.
 
 ## 17. Inherit types (`GetInheritTypes`)
@@ -174,7 +174,7 @@ entries. The list is now three entries, with ACE flags from `RegistryInheritance
 Failure: a flag value that does not match the ACE constants gives an ACE that a subkey does not
 inherit, or that applies to the key itself when only subkeys were chosen. Test:
 `InheritModesUseTheWin32AceFlags`. The `GetInheritTypes` COM method returns `S_OK` with
-the same three entries. Test: `PermissionsPropagationTests` checks the Advanced page lists them.
+the same three entries. Test: `PermissionsTests` checks the Advanced page lists them.
 
 ## 18. Propagation semantics (classic "Replace all child object permission entries")
 
@@ -802,3 +802,36 @@ Effective access (BEH-026):
   reference, so the proof of that call is this E2E test and the review of section 38.
 - Limit: the mask BWC computes comes from the DACL. It does not resolve groups of SIDs other than the current user
   (section 38), so the check covers the current user only.
+
+## 44. Subkey names with a NUL in a security walk (R7)
+
+The registry can hold a subkey whose name has an embedded NUL. `EnumerateSubKeyNames` returns it, and
+`RegistryPath.AppendEnumeratedName` refuses it with `ArgumentException`. The propagation walk and the
+owner walk built the child path before their `try`, so the exception aborted the walk with the keys
+after that child unchanged. Intended behavior: the child path is built inside the guarded part, the
+key is recorded as a failure with error 123 (`ERROR_INVALID_NAME`), and the walk goes on with its
+siblings. The walk then throws `RegistrySecurityWalkException`, which lists the failure, so the
+result is not reported as complete. The keys that changed keep their new descriptor, as in section 33.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| A NUL-named child aborts propagation, and its later siblings keep the old DACL | The child is listed with error 123, the siblings are changed, and the exception lists the child |
+| A NUL-named child aborts the owner walk | The same as propagation, for the owner |
+| The failure is reported as an `ArgumentException` | It is a `RegistryOperationException` with error 123 and the parent path |
+| The walk is reported as complete when a child was skipped | `RegistrySecurityWalkException` is thrown after the walk |
+
+Tests: `PropagationRecordsAnInvalidNameAndGoesOn` and `OwnerWalkRecordsAnInvalidNameAndGoesOn` in
+`RegistryDotNamedKeyTests`, with the NUL-named key created by `RegistryLinkFixture.CreateKeyWithCountedName`
+(the native `NtCreateKey` takes a counted name, and the managed API does not).
+
+## 45. Descriptor size between the two reads (R8)
+
+`ReadSecurityDescriptor` asks for the size, then reads into a buffer of that size. The second call can
+return a smaller descriptor when the key's security changed between the calls, and the second call
+reports the size it used. Before this change the reader returned the whole buffer, so the result had
+trailing bytes that the declared length did not cover, and the self-relative check failed on a key that
+was valid. Intended behavior: the descriptor is the first `size` bytes that the second call returned,
+and the declared length must match that count. The size comes from the call's `ref` argument, as
+`RegistryReader.GetKeySecurity` does. The read takes its native call as
+a delegate, so `ReadSecurityDescriptorReturnsTheSizeTheSecondCallReported` can make the second call
+report a smaller size without a real key. Test: `ReadSecurityDescriptorReturnsTheSizeTheSecondCallReported`.

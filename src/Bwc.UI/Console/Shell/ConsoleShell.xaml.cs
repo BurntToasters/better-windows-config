@@ -469,6 +469,11 @@ public sealed partial class ConsoleShell : UserControl
         var accelerators = new List<string>();
         foreach (MenuFlyoutItemBase entry in items)
         {
+            if (entry is not (MenuFlyoutItem or MenuFlyoutSubItem) || ((FrameworkElement)entry).Visibility != Visibility.Visible)
+            {
+                continue;
+            }
+
             if (entry is MenuFlyoutItem leaf)
             {
                 labels.Add(leaf.Text ?? string.Empty);

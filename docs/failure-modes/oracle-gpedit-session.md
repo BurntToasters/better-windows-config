@@ -292,3 +292,16 @@ rows.
   visible list holds the probe rows. If not, it navigates again once and records that it had to
   (`notes`: "re-navigated ..."), with the selection and row state before and after.
 - If the rows are still missing, the open fails with the list dump from section 20.
+
+## 25. A case reset closes an mmc.exe that the session did not record
+
+The matrix runner closes stray consoles before each case and in its watchdog (matrix document, section 22). That close may only touch a
+process that this session started, so it uses the same record as restore (section 4).
+
+- The only source of process ids is the manifest's `Processes` list, exposed as `GpeditContext.StartedProcesses`. Each entry is written to
+  the manifest on disk before `StartMmc` returns.
+- An entry closes a live process only when pid, process name and start time in UTC ticks all match. A mismatch is skipped, so a pid that
+  another program reused is never killed.
+- An entry with no usable pid or start time refuses the close. No process is killed, the case fails with a message that names the
+  manifest, and the manifest stays, so `gpedit restore` still sees it.
+- A console the user opened by hand is not in the manifest and is never closed.

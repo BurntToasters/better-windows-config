@@ -101,21 +101,32 @@ internal sealed class KeyCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(parent.DisplayOf(created));
-        BeginTreeRenameSoon();
+        string createdDisplay = parent.DisplayOf(created);
+        await _context.RefreshTreeAsync(createdDisplay, mutation: true);
+        BeginTreeRenameSoon(createdDisplay);
     }
 
     /// <summary>
     /// Starts the inline editor on the next dispatcher turn. A command invoked from a menu flyout can
-    /// otherwise lose the rename box to the focus restoration the closing flyout performs.
+    /// otherwise lose the rename box to the focus restoration the closing flyout performs. The box opens only
+    /// when the created key is still the selected node, so a selection moved in the meantime is left alone.
     /// </summary>
-    private void BeginTreeRenameSoon()
+    private void BeginTreeRenameSoon(string createdDisplayPath)
     {
-        if (!_context.Shell.DispatcherQueue.TryEnqueue(
-                DispatcherQueuePriority.Low,
-                _context.Shell.TreeContent.BeginRenameSelected))
+        void BeginIfCreatedKeySelected()
         {
-            _context.Shell.TreeContent.BeginRenameSelected();
+            if (string.Equals(
+                    _context.Shell.TreeContent.SelectedNode?.RegistryPath,
+                    createdDisplayPath,
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                _context.Shell.TreeContent.BeginRenameSelected();
+            }
+        }
+
+        if (!_context.Shell.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, BeginIfCreatedKeySelected))
+        {
+            BeginIfCreatedKeySelected();
         }
     }
 
@@ -165,13 +176,13 @@ internal sealed class KeyCommands
         {
             // RegDeleteTree can remove some subkeys and then fail on the key. Rebuild the tree from the registry first,
             // with the failed key still selected, so no removed subkey stays on screen behind the error box.
-            await _context.RefreshTreeAsync(location.DisplayOf(path));
+            await _context.RefreshTreeAsync(location.DisplayOf(path), mutation: true);
             await _context.ShowRegistryErrorAsync(ex, RegistryAction.DeleteKey, RegeditContext.DefaultSubject(path));
             return;
         }
 
         string parentPath = path.Parent is null ? "Computer" : location.DisplayOf(path.Parent);
-        await _context.RefreshTreeAsync(parentPath);
+        await _context.RefreshTreeAsync(parentPath, mutation: true);
     }
 
     private async Task RenameKeyCoreAsync(KeyLocation location, string newName)
@@ -200,7 +211,7 @@ internal sealed class KeyCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(location.DisplayOf(target));
+        await _context.RefreshTreeAsync(location.DisplayOf(target), mutation: true);
     }
 
     /// <summary>

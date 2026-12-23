@@ -120,7 +120,8 @@ public sealed class RegistryFindQuery
 
     /// <summary>
     /// Provisional because OQ-10 records that regedit's checkbox default and exact effect are
-    /// unknown. When false, only each starting key is searched and no child keys are visited.
+    /// unknown. The flag is kept so the FindFlags codec round-trips, but the finder does not read it:
+    /// every search visits the child keys of each starting key, whatever this property holds.
     /// </summary>
     public bool SearchInSubtree { get; }
 

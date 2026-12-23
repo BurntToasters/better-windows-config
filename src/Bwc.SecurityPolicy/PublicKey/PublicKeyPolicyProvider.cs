@@ -570,7 +570,6 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
         }
 
         bool stale = false;
-        bool changed = false;
         GpoSaveResult? save = null;
         try
         {
@@ -593,8 +592,6 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
                 {
                     EfsRecoveryPolicyCodec.RemovePolicy(edit.Pol);
                 }
-
-                changed = true;
             }, cancellationToken);
         }
         catch (OperationCanceledException)
@@ -607,7 +604,8 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            return Failed(changes, "WriteEfsRecoveryPolicy", EfsRecoveryAgentsEntryId, error, wrote: save?.Wrote ?? changed);
+            return Failed(changes, "WriteEfsRecoveryPolicy", EfsRecoveryAgentsEntryId, error,
+                wrote: error is GpoStoreException { WrittenFiles.Count: > 0 });
         }
 
         if (stale)

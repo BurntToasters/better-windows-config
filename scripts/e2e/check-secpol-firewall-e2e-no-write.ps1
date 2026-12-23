@@ -74,7 +74,7 @@ try {
     $flavorMetadata = $metadata | Where-Object { $_.ConstructorArguments.Count -ge 2 -and $_.ConstructorArguments[0].Value -eq "BwcFlavor" } | Select-Object -First 1
     $flavor = if ($null -ne $flavorMetadata) { [string]$flavorMetadata.ConstructorArguments[1].Value } else { $null }
     $artifact.assemblyFlavor = $flavor
-    Add-Comparison "assembly-is-e2e-flavor" "E2E" $flavor ($flavor -eq "E2E")
+    if ($flavor -ne "E2E") { throw "This check requires the BwcFlavor=E2E assembly; found '$flavor'." }
 
     $providerType = $assembly.GetType("Bwc.SecurityPolicy.Firewall.FirewallPolicyProvider", $true)
     $sessionType = $assembly.GetType("Bwc.SecurityPolicy.Firewall.LocalNetSecurityCimSession", $true)

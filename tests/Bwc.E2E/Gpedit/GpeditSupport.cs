@@ -20,6 +20,14 @@ namespace Bwc.E2E.Gpedit;
 /// <summary>One list row as UI Automation shows it: the index, the row name and the cell texts.</summary>
 internal sealed record GpeditRow(int Index, string Name, string[] Cells);
 
+/// <summary>One record of a Registry.pol file as the test reads it: the key, value name, type and data bytes.</summary>
+internal sealed record GpeditPolRecord(string Key, string Name, uint Type, byte[] Data)
+{
+    /// <summary>True when the record has exactly this key, value name, type and data.</summary>
+    internal bool Is(string key, string name, uint type, byte[] data) =>
+        Key == key && Name == name && Type == type && Data.AsSpan().SequenceEqual(data);
+}
+
 /// <summary>
 /// The files one Gpedit tree or list test runs on, all inside the scope's run data root: a sandbox policy object (the real
 /// folder is never named), the template folder (the F1 fixture, or a copy with broken templates added) and the import
@@ -32,6 +40,9 @@ internal sealed class GpeditSandbox
     internal const string BasicsKey = @"Software\Policies\BWC-Oracle\Basics";
     internal const string AdditiveListKey = @"Software\Policies\BWC-Oracle\Lists\Additive";
     internal const string ExplicitListKey = @"Software\Policies\BWC-Oracle\Lists\Explicit";
+
+    // The signature PReg and the version 1 of a Registry.pol file.
+    private static readonly byte[] PolHeader = [0x50, 0x52, 0x65, 0x67, 0x01, 0x00, 0x00, 0x00];
 
     private GpeditSandbox(string scope)
     {
@@ -217,6 +228,105 @@ internal sealed class GpeditSandbox
         }
 
         return map;
+    }
+
+    /// <summary>
+    /// Reads the Registry.pol file of a side of the sandbox with a parser of its own, not the product's: the header PReg and
+    /// version 1, then the records <c>[key;value;type;size;data]</c> in UTF-16LE. The key and the value name end in a NUL,
+    /// the type and the size are little endian DWORDs, and the data is <c>size</c> bytes. An absent file has no records; a
+    /// file that does not follow the format throws, so a test cannot pass on it.
+    /// </summary>
+    internal List<GpeditPolRecord> ReadRecords(GpoSide side)
+    {
+        string path = GpoFileNames.PolPath(GpoRoot, side);
+        var records = new List<GpeditPolRecord>();
+        if (!File.Exists(path))
+        {
+            return records;
+        }
+
+        byte[] bytes = File.ReadAllBytes(path);
+        if (bytes.Length < 8 || !bytes.AsSpan(0, 8).SequenceEqual(PolHeader))
+        {
+            throw new InvalidDataException("The policy file has no PReg version 1 header: " + path);
+        }
+
+        int offset = 8;
+        while (offset < bytes.Length)
+        {
+            ExpectUnit(bytes, ref offset, '[', path);
+            string key = ReadUtf16String(bytes, ref offset, path);
+            ExpectUnit(bytes, ref offset, ';', path);
+            string name = ReadUtf16String(bytes, ref offset, path);
+            ExpectUnit(bytes, ref offset, ';', path);
+            uint type = ReadDword(bytes, ref offset, path);
+            ExpectUnit(bytes, ref offset, ';', path);
+            uint size = ReadDword(bytes, ref offset, path);
+            ExpectUnit(bytes, ref offset, ';', path);
+            if (size > bytes.Length - offset)
+            {
+                throw new InvalidDataException("A record of the policy file is cut short: " + path);
+            }
+
+            byte[] data = bytes.AsSpan(offset, (int)size).ToArray();
+            offset += (int)size;
+            ExpectUnit(bytes, ref offset, ']', path);
+            records.Add(new GpeditPolRecord(key, name, type, data));
+        }
+
+        return records;
+    }
+
+    /// <summary>
+    /// True when the records hold the record that classic writes for a Disabled class flag of the Basics key: the REG_SZ
+    /// value " " (a space and its NUL) under the name <c>**del.</c> and the flag name, as the golden A/Machine_Disabled holds.
+    /// </summary>
+    internal static bool HasDisabledFlagRecord(IReadOnlyList<GpeditPolRecord> records, string flagName) =>
+        records.Any(record => record.Is(BasicsKey, "**del." + flagName, 1u, [0x20, 0x00, 0x00, 0x00]));
+
+    private static void ExpectUnit(byte[] bytes, ref int offset, char unit, string path)
+    {
+        if (offset + 2 > bytes.Length || bytes[offset] != unit || bytes[offset + 1] != 0)
+        {
+            throw new InvalidDataException($"The policy file has no '{unit}' where a record needs it: {path}");
+        }
+
+        offset += 2;
+    }
+
+    private static string ReadUtf16String(byte[] bytes, ref int offset, string path)
+    {
+        int start = offset;
+        while (true)
+        {
+            if (offset + 2 > bytes.Length)
+            {
+                throw new InvalidDataException("A string of the policy file has no terminator: " + path);
+            }
+
+            if (bytes[offset] == 0 && bytes[offset + 1] == 0)
+            {
+                break;
+            }
+
+            offset += 2;
+        }
+
+        string text = System.Text.Encoding.Unicode.GetString(bytes, start, offset - start);
+        offset += 2;
+        return text;
+    }
+
+    private static uint ReadDword(byte[] bytes, ref int offset, string path)
+    {
+        if (offset + 4 > bytes.Length)
+        {
+            throw new InvalidDataException("A DWORD of the policy file is cut short: " + path);
+        }
+
+        uint value = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset, 4));
+        offset += 4;
+        return value;
     }
 
     /// <summary>Writes bytes that are not a valid policy file as the policy file of a side, after the seed.</summary>

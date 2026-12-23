@@ -300,6 +300,9 @@ function Convert-PolicyValueCanonical {
 function Convert-TemplateValueCanonical {
     param([string]$EntryId, $TemplateEntry)
 
+    # A literal -1 is the "never" or "until an administrator unlocks" value. An existing 0 is read the same
+    # way, so files written by 0.4.0 stay readable. The template reader returns -1 as a forever value.
+    $indefinite = $false
     if ($TemplateEntry.Key.Section -eq [Bwc.Gpo.SecurityTemplates.SecurityTemplateSection]::RegistryValues) {
         if ($TemplateEntry.Value -isnot [Bwc.Gpo.SecurityTemplates.SecurityTemplateRegistryValue] -or
             $TemplateEntry.Value.Kind -ne [Bwc.Gpo.SecurityTemplates.SecurityTemplateRegistryValueKind]::Dword -or
@@ -309,10 +312,19 @@ function Convert-TemplateValueCanonical {
         $raw = [ulong]$TemplateEntry.Value.DwordValue
     }
     else {
-        if ($TemplateEntry.Value -isnot [Bwc.Gpo.SecurityTemplates.SecurityTemplateIntegerValue]) {
+        if ($TemplateEntry.Value -is [Bwc.Gpo.SecurityTemplates.SecurityTemplateIntegerValue]) {
+            $raw = [ulong]$TemplateEntry.Value.Value
+        }
+        elseif ($null -ne $TemplateEntry.Value -and [string]$TemplateEntry.Value.GetType().Name -match 'Forever|Indefinite') {
+            $indefinite = $true
+            $raw = [ulong]0
+        }
+        else {
             throw "The account override '$EntryId' did not read as a System Access integer."
         }
-        $raw = [ulong]$TemplateEntry.Value.Value
+    }
+    if ($indefinite -and $EntryId -notin @("password.maximum-age", "lockout.duration")) {
+        throw "The account override '$EntryId' cannot be indefinite."
     }
 
     switch ($EntryId) {
@@ -321,7 +333,7 @@ function Convert-TemplateValueCanonical {
             return ConvertTo-Json -InputObject ([ordered]@{ type = "Boolean"; value = ($raw -eq 1) }) -Compress -Depth 4
         }
         "password.maximum-age" {
-            if ($raw -eq 0) { return '{"type":"IndefiniteDuration","value":"Forever"}' }
+            if ($indefinite -or $raw -eq 0) { return '{"type":"IndefiniteDuration","value":"Forever"}' }
             $duration = [TimeSpan]::FromDays($raw)
             return ConvertTo-Json -InputObject ([ordered]@{ type = "Duration"; ticks = [long]$duration.Ticks }) -Compress -Depth 4
         }
@@ -330,7 +342,7 @@ function Convert-TemplateValueCanonical {
             return ConvertTo-Json -InputObject ([ordered]@{ type = "Duration"; ticks = [long]$duration.Ticks }) -Compress -Depth 4
         }
         "lockout.duration" {
-            if ($raw -eq 0) { return '{"type":"IndefiniteDuration","value":"Forever"}' }
+            if ($indefinite -or $raw -eq 0) { return '{"type":"IndefiniteDuration","value":"Forever"}' }
             $duration = [TimeSpan]::FromMinutes($raw)
             return ConvertTo-Json -InputObject ([ordered]@{ type = "Duration"; ticks = [long]$duration.Ticks }) -Compress -Depth 4
         }
@@ -432,7 +444,7 @@ function Add-ReferenceComparison {
     $parsed = Convert-NetAccountsInteger $raw $ReferenceKey
     $outcome = Get-Outcome $Snapshot $EntryId
     $entry = $outcome.Entry
-    $expected = if ($ZeroIsIndefinite -and $parsed -eq 0) { "Forever" } else { $parsed * $Multiplier }
+    $expected = if ($ZeroIsIndefinite -and ($parsed -eq 0 -or $parsed -eq -1)) { "Forever" } else { $parsed * $Multiplier }
     $actual = $null
     $passed = $false
     if ($null -ne $entry -and $entry.Effective.Availability.ToString() -eq "Available") {

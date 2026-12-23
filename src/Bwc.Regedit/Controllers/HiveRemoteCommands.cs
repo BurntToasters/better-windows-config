@@ -193,7 +193,7 @@ internal sealed class HiveRemoteCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(target.ToDisplayString());
+        await _context.RefreshTreeAsync(target.ToDisplayString(), mutation: true);
         _context.FocusTreeAfterDialog();
     }
 
@@ -270,7 +270,7 @@ internal sealed class HiveRemoteCommands
             return;
         }
 
-        await _context.RefreshTreeAsync(path.Parent!.ToDisplayString());
+        await _context.RefreshTreeAsync(path.Parent!.ToDisplayString(), mutation: true);
         _context.FocusTreeAfterDialog();
     }
 

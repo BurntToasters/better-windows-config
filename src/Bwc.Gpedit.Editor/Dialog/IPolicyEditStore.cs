@@ -30,7 +30,11 @@ internal static class PolicyEditDirtyState
         PolicyState baselineState,
         string baselineComment,
         bool recoveryPending) =>
-        recoveryPending || selectedState != baselineState || !string.Equals(comment, baselineComment, StringComparison.Ordinal) || optionsDirty;
+        // The options are saved only with the Enabled state, so a touched option is no change in another state (W23).
+        recoveryPending
+        || selectedState != baselineState
+        || !string.Equals(comment, baselineComment, StringComparison.Ordinal)
+        || (optionsDirty && selectedState == PolicyState.Enabled);
 }
 
 /// <summary>

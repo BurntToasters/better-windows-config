@@ -6,6 +6,7 @@ using System.Text;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
 
 namespace Bwc.E2E.Dialogs;
@@ -88,9 +89,17 @@ internal static class DialogContrast
         }
         catch (WindowCapture.NotJudgedException ex)
         {
-            // Covered by another process: the pixels are not the dialog's, so neither contrast check is judged.
-            E2EResults.Note(checkId + ".background", $"not judged: {ex.Message}");
-            E2EResults.Note(checkId + ".text-contrast", $"not judged: {ex.Message}");
+            // A capture that cannot be judged is never a pass. A dialog that is on screen fails its checks, because its
+            // pixels were not read. A dialog that is not visible makes the test inconclusive, with the reason.
+            if (Win32.IsVisible(hwnd))
+            {
+                const string reason = "the capture was not judged while the dialog was visible: ";
+                _ = E2EResults.Record(checkId + ".background", false, reason + ex.Message);
+                _ = E2EResults.Record(checkId + ".text-contrast", false, reason + ex.Message);
+                return;
+            }
+
+            Assert.Inconclusive("The contrast capture was not judged and the dialog is not visible: " + ex.Message);
             return;
         }
 

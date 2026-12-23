@@ -21,6 +21,7 @@ public sealed class RemoteRegistryWriteTests
     private const int ErrorAccessDenied = 5;
     private const int ErrorAlreadyExists = 183;
     private const int ErrorNotSupported = 50;
+    private const int ErrorInvalidName = 123;
 
     [TestMethod]
     public void ShippingPolicyAllowsRemoteWrites()
@@ -695,6 +696,45 @@ public sealed class RemoteRegistryWriteTests
         }
     }
 
+    /// <summary>
+    /// A routed copy meets a subkey whose name has a NUL after its siblings. The copy must still copy the siblings,
+    /// then fail with error 123, so it is not reported complete. The rename by copy must keep the source.
+    /// </summary>
+    [TestMethod]
+    public void RoutedCopyReportsAnInvalidNameAfterCopyingTheSiblings()
+    {
+        EnsureSandboxBase();
+        string runId = NewRunId();
+        RegistryPath runRoot = RemoteRunRoot(runId);
+        RegistryPath source = runRoot.Append("Source");
+        RegistryPath localSource = LocalRunRoot(runId).Append("Source");
+        const string BadName = "Bad\0Name";
+
+        try
+        {
+            using RemoteRegistryConnection connection = RoutedLoopback();
+            RegistryStore store = connection.CreateStore(new SandboxWritePolicy(LocalRunRoot(runId)));
+            BuildSourceTree(store, source);
+            RegistryLinkFixture.CreateKeyWithCountedName(RelativeOf(localSource), BadName);
+            store.CreateKey(runRoot.Append("Copy"));
+
+            var error = Assert.ThrowsExactly<RegistryOperationException>(() => store.CopyTree(source, runRoot.Append("Copy")));
+            Assert.AreEqual(ErrorInvalidName, error.Win32Error);
+            Assert.AreEqual("nested", RegistryValueCodec.DecodeString(RequireValue(store, runRoot.Append("Copy").Append("Sub"), "Text").Data));
+
+            var renameError = Assert.ThrowsExactly<RegistryOperationException>(
+                () => store.Writer.RenameKeyByCopy(source, "Dst"));
+            Assert.AreEqual(ErrorInvalidName, renameError.Win32Error);
+            Assert.IsTrue(store.Reader.KeyExists(source), "A failed copy must not lead to the source being deleted.");
+            Assert.IsFalse(store.Reader.KeyExists(runRoot.Append("Dst")), "The partial destination is removed.");
+        }
+        finally
+        {
+            RegistryLinkFixture.RemoveKeyWithCountedName(RelativeOf(localSource), BadName);
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
     private static void ExerciseEveryWriteOperation(RegistryStore store, string runId)
     {
         RegistryPath runRoot = RemoteRunRoot(runId);
@@ -819,6 +859,9 @@ public sealed class RemoteRegistryWriteTests
     private static RegistryPath LocalSandboxBase() => RegistryPath.Parse($@"HKCU\{SandboxBase}");
 
     private static RegistryPath LocalRunRoot(string runId) => LocalSandboxBase().Append(runId);
+
+    /// <summary>The path of <paramref name="path"/> relative to HKEY_CURRENT_USER, for the native fixture.</summary>
+    private static string RelativeOf(RegistryPath path) => string.Join('\\', path.Components);
 
     private static RegistryPath RemoteRunRoot(string runId) =>
         RegistryPath.Parse($@"HKU\{CurrentSid()}\{SandboxBase}").Append(runId);

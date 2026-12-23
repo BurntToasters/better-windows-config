@@ -79,6 +79,13 @@ Data that cannot be written in quoted form is written as `hex(1):` instead, with
   rule. Recorded as unverified against classic regedit.
 - A `REG_SZ` with an embedded NUL keeps the classic truncation: the text stops at the first NUL. The
   golden `EmbeddedNul` exports as `"abc"`, so this is classic behavior and is not changed.
+- A `REG_SZ` with an unpaired UTF-16 surrogate, up to the first NUL. Quoted text cannot hold it: the
+  UTF-16 and ANSI encoders would replace it with U+FFFD or `?`, so the export would lose the bytes.
+  The writer checks the raw code units before it chooses the quoted form, so the value is written as
+  `hex(1):` and round-trips byte for byte in the v5 format. REGEDIT4 converts `hex(1)` to ANSI, so
+  the unpaired surrogate becomes `?` there, as any character outside the code page does. Check:
+  `UnpairedSurrogateIsWrittenAsHexOne` and `StreamWriterMatchesDocumentWriterForUnpairedSurrogate`
+  in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
 - A value name containing a NUL, a line feed, or a carriage return has no quoted form and no `hex`
   form. The exporter refuses it with `ExportValueName` (Win32 123) and the writer refuses to write
   it. The NUL rule is the existing one in `export.md` section 7.
@@ -105,9 +112,29 @@ The writer follows the golden behavior deliberately: it decodes with `DecodeStri
 at the first NUL. The model does not preserve bytes past that NUL for type 1 export. A caller
 that needs a lossless copy must use the registry APIs, not a `.reg` file.
 
-Value names may contain an embedded NUL in the model, but the writer emits `\0` for it. Windows
-cannot open a value whose name contains a NUL through the wide-string API, so such a document is
-syntactically expressible but not applicable to the registry.
+Value names may contain an embedded NUL in the model, but the format cannot hold one. The exporter
+refuses it with `ExportValueName` and the writer throws (section 5). Windows also cannot open such a
+value through the wide-string API.
+
+A value name or a key path with an unpaired UTF-16 surrogate has no hex form and no escape in the
+.reg format. Writing it with U+FFFD would name a different value or key, so it is never written
+changed. The exporter refuses such a value name with `ExportValueName` (Win32 123), as it refuses a
+NUL name, and the writer throws `ArgumentException` for it. A subkey whose name has one is skipped
+with its whole subtree, reported as `KeySkipped` on that key's path, and the rest of the export is
+written. A start key whose path has one is refused with `ExportKeyName` (Win32 123) before any
+section is written. The writer throws `ArgumentException` for a key path with one, so a document
+built in code cannot emit U+FFFD for it. Check: `ExportRefusesUnpairedSurrogateValueName`,
+`ExportSkipsSubtreeWithUnpairedSurrogateKeyName`, and `ExportRefusesStartKeyWithUnpairedSurrogate` in
+`tests/Bwc.Registry.Tests/RegFileSurrogateExportTests.cs`, and `WriterRefusesUnpairedSurrogateInNameOrPath`
+in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
+
+REGEDIT4 converts hex(1), hex(2), and hex(7) data to the code page, and a character outside it
+becomes `?`. On the reference machine, code page 1252, a check mark in `hex(2):` data is written as
+`3f`. Classic regedit's output for the same character is not captured, so this is a known limit
+pending a classic capture, not a verified rule. The writer keeps the `?`; there is no behavior
+change. The same encoder turns a quoted string and a key or value name into `?`, as the golden in
+section 1 shows. Check: `Regedit4HexDataWritesUnrepresentableCharacterAsQuestionMark` in
+`tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
 
 ## 7. Line wrapping
 
@@ -143,7 +170,7 @@ The number inside `hex(...)` is hexadecimal, not decimal. `hex(a)` is type 10, `
 zeros. The reader accepts either case.
 
 `hex:` with no parentheses means type 3 (`REG_BINARY`). A four-byte type 4 value is written as
-`dword:XXXXXXXX` with exactly eight lowercase hex digits. A type 4 value of any other length is
+`dword:` with exactly eight lowercase hex digits. A type 4 value of any other length is
 written as `hex(4):`, so a three-byte DWORD survives the round trip as three bytes. Type 11 is
 always written as `hex(b):` and its bytes are dumped in the stored little-endian order; the
 writer does not swap them. Type 2 is written as `hex(2):` in both formats, matching the goldens,
@@ -184,6 +211,19 @@ throws from the lenient entry points, with `RegFileParseException.Refusal` set t
 - a comma at end of line without a continuation
 - a continuation at end of file
 - a `dword:` with the wrong number of digits
+
+A quoted value name or quoted string data with no closing quote on its line is the one malformed
+value that can hide the lines after it. A lenient entry point reports one problem at the line where
+the string starts and writes no value for it. It then skips forward to the first quote that closes
+the string, honoring the escapes in section 5, and skips the rest of that line, because its meaning
+is unknown. With no closing quote in the rest of the file, it skips to the end of the file. A line
+inside the open string, such as `[-HKEY_CURRENT_USER\...]` or `@=dword:00000001`, is therefore never
+read as a key section or a value. A string with an unknown escape and no closing quote on its line
+is handled the same way. The strict entry points still throw at the end of the line, as before.
+Check: `UnterminatedStringSkipsToItsClosingQuote`, `UnterminatedNameSkipsToItsClosingQuote`, and
+`UnterminatedStringWithoutClosingQuoteSkipsToEndOfFile` in
+`tests/Bwc.Registry.Tests/RegFileLenientReaderTests.cs`, and `UnterminatedStringThrowsWhenStrict` in
+`tests/Bwc.Registry.Tests/RegFileReaderTests.cs`.
 
 Argument problems (a null stream or path) raise `ArgumentNullException`. File system failures
 from `ParseFile` and `ParseFileLenient` propagate as the original I/O exception and are not wrapped

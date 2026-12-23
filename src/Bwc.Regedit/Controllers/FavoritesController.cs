@@ -163,9 +163,10 @@ internal sealed class FavoritesController
             return;
         }
 
+        IReadOnlyList<string> failed;
         try
         {
-            _context.Favorites.Remove(dialog.SelectedNames);
+            failed = _context.Favorites.Remove(dialog.SelectedNames);
         }
         catch (RegistryOperationException ex)
         {
@@ -181,6 +182,14 @@ internal sealed class FavoritesController
         }
 
         await RefreshFavoritesAfterChangeAsync();
+        if (failed.Count > 0)
+        {
+            // Every name was tried. The failed ones are listed together in one report.
+            string failedNames = string.Join(Environment.NewLine, failed);
+            await _context.ShowErrorAsync(ErrorDialog.ForMessage(
+                Get("DialogFavoriteCaption"),
+                Get("DialogFavoriteRemoveFailed") + Environment.NewLine + failedNames));
+        }
         _context.FocusTreeAfterDialog();
     }
 

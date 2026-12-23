@@ -85,22 +85,65 @@ function isAllowedName(name, followedByUsers) {
   );
 }
 
-// Returns { hits: [{ file, line }], scanned } for the relative paths under root. A file with a NUL byte near the
-// start is binary and is skipped.
+// Returns the text of a file, or null when it is binary. UTF-16 text is decoded: with a byte order mark (either order),
+// or little-endian without one, where every other byte of ASCII text is NUL.
+function decodeText(buffer) {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer.subarray(2).toString("utf16le");
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = buffer.subarray(2, buffer.length - ((buffer.length - 2) % 2));
+    const swapped = Buffer.from(body);
+    swapped.swap16();
+    return swapped.toString("utf16le");
+  }
+  const sample = buffer.subarray(0, BINARY_SAMPLE_BYTES);
+  if (!sample.includes(0)) {
+    return buffer.toString("utf8");
+  }
+  return looksLikeUtf16Le(sample) ? buffer.toString("utf16le") : null;
+}
+
+function looksLikeUtf16Le(sample) {
+  const pairs = Math.floor(sample.length / 2);
+  let oddNul = 0;
+  let evenNul = 0;
+  for (let index = 0; index < sample.length; index += 1) {
+    if (sample[index] === 0) {
+      if (index % 2 === 1) oddNul += 1;
+      else evenNul += 1;
+    }
+  }
+  return pairs > 0 && oddNul >= pairs * 0.3 && evenNul <= pairs * 0.05;
+}
+
+// Returns { hits: [{ file, line }], scanned, missing } for the relative paths under root. A binary file is skipped.
+// A tracked file that is missing from the working tree is listed in missing, not skipped silently.
 function scanFiles(root, relatives) {
   const hits = [];
+  const missing = [];
   let scanned = 0;
   for (const relative of relatives) {
-    const buffer = readFileSync(path.join(root, ...relative.split("/")));
-    if (buffer.subarray(0, BINARY_SAMPLE_BYTES).includes(0)) {
+    let buffer;
+    try {
+      buffer = readFileSync(path.join(root, ...relative.split("/")));
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        missing.push(relative);
+        continue;
+      }
+      throw error;
+    }
+    const text = decodeText(buffer);
+    if (text === null) {
       continue;
     }
     scanned += 1;
-    for (const line of findProfilePathLines(buffer.toString("utf8"))) {
+    for (const line of findProfilePathLines(text)) {
       hits.push({ file: relative, line });
     }
   }
-  return { hits, scanned };
+  return { hits, scanned, missing };
 }
 
 function trackedFiles(root) {
@@ -195,10 +238,34 @@ function runSelfTest() {
     );
     relatives.push(binaryRelative);
 
-    const { hits, scanned } = scanFiles(temporaryRoot, relatives);
+    // UTF-16 text is scanned: with a byte order mark, and little-endian without one.
+    writeFileSync(
+      path.join(temporaryRoot, "fail", "utf16-bom.txt"),
+      Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from(`ok line\r\n${profilePath("\\", "alice")}\r\n`, "utf16le"),
+      ]),
+    );
+    writeFileSync(
+      path.join(temporaryRoot, "fail", "utf16-nobom.txt"),
+      Buffer.from(`${profilePath("/", "alice")}\n`, "utf16le"),
+    );
+    relatives.push("fail/utf16-bom.txt", "fail/utf16-nobom.txt");
+    expectedLines.set("fail/utf16-bom.txt", [2]);
+    expectedLines.set("fail/utf16-nobom.txt", [1]);
+
+    // A tracked file that is missing from the working tree is reported by name, not skipped.
+    const missingRelative = "fail/deleted.txt";
+    relatives.push(missingRelative);
+
+    const { hits, scanned, missing } = scanFiles(temporaryRoot, relatives);
     const problems = [];
-    if (scanned !== relatives.length - 1) {
-      problems.push(`expected ${relatives.length - 1} text files scanned, got ${scanned}`);
+    const expectedScanned = relatives.length - 2;
+    if (scanned !== expectedScanned) {
+      problems.push(`expected ${expectedScanned} text files scanned, got ${scanned}`);
+    }
+    if (JSON.stringify(missing) !== JSON.stringify([missingRelative])) {
+      problems.push(`expected missing [${missingRelative}], got [${missing}]`);
     }
     const byFile = new Map();
     for (const hit of hits) {
@@ -223,7 +290,7 @@ function runSelfTest() {
     }
 
     console.log(
-      `check-tracked-paths self-test: ${Object.keys(failing).length} planted profile paths detected in backslash, JSON-escaped, and slash styles; placeholders, Public, Default, All Users, the example name, and a binary file passed.`,
+      `check-tracked-paths self-test: ${Object.keys(failing).length} planted profile paths detected in backslash, JSON-escaped, and slash styles; UTF-16 files (with and without a byte order mark) scanned; a missing tracked file reported; placeholders, Public, Default, All Users, the example name, and a binary file passed.`,
     );
     return 0;
   } finally {
@@ -263,6 +330,14 @@ function main() {
     return 1;
   }
 
+  // A deletion that is not yet staged leaves the file tracked but absent. Its content cannot be scanned here, so it
+  // is named, and the scan of the other files goes on.
+  for (const relative of result.missing) {
+    console.error(
+      `check-tracked-paths: ${relative} is tracked but missing from the working tree, so it was not scanned. Restore it, or stage its deletion with git add.`,
+    );
+  }
+
   if (result.hits.length > 0) {
     for (const hit of result.hits) {
       console.error(`${hit.file}:${hit.line}`);
@@ -273,7 +348,8 @@ function main() {
     return 1;
   }
 
-  console.log(`check-tracked-paths: ok (${result.scanned} tracked text file(s), no absolute user-profile path).`);
+  const missingNote = result.missing.length > 0 ? ` ${result.missing.length} missing file(s) were not scanned (named above).` : "";
+  console.log(`check-tracked-paths: ok (${result.scanned} tracked text file(s), no absolute user-profile path).${missingNote}`);
   return 0;
 }
 

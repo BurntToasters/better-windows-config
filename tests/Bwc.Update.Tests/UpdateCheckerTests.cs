@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -103,6 +105,35 @@ public sealed class UpdateCheckerTests
         var outcome = await new UpdateChecker(s.Options()).CheckAsync(s.Request(), CancellationToken.None);
 
         Expect.Fails(outcome, UpdateFailure.ManifestSignatureDownload);
+    }
+
+    [TestMethod]
+    public async Task Manifest_Changed_After_Signing_Is_Signature_Invalid()
+    {
+        await using var s = new Scenario();
+        s.AddInstaller(Architectures.X64);
+        s.Publish();
+        var original = Encoding.UTF8.GetString(s.ManifestBytes);
+        var changed = original.Replace("https://example.invalid/notes", "https://example.invalid/other", StringComparison.Ordinal);
+        Assert.AreNotEqual(original, changed, "the test edits the signed manifest");
+        s.Server.Map(Scenario.ManifestPath, new Route(Body: Encoding.UTF8.GetBytes(changed)));
+
+        var outcome = await new UpdateChecker(s.Options()).CheckAsync(s.Request(), CancellationToken.None);
+
+        Expect.Fails(outcome, UpdateFailure.ManifestSignatureInvalid);
+    }
+
+    [TestMethod]
+    public async Task Manifest_Not_Found_Reports_ManifestDownload()
+    {
+        await using var s = new Scenario();
+        s.AddInstaller(Architectures.X64);
+        s.Publish();
+        s.Server.Map(Scenario.ManifestPath, new Route(Status: 404, Body: []));
+
+        var outcome = await new UpdateChecker(s.Options()).CheckAsync(s.Request(), CancellationToken.None);
+
+        Expect.Fails(outcome, UpdateFailure.ManifestDownload);
     }
 
     [TestMethod]
@@ -369,6 +400,60 @@ public sealed class UpdateCheckerTests
         Assert.AreEqual(1, s.Server.Hits("/bwc/win-x64.exe"), "the locked folder is not reused, so the installer is downloaded");
     }
 
+    // U3: a staged receipt that the strict reader cannot take as text is unusable. Its folder is not reused, and the
+    // download goes on.
+    [TestMethod]
+    [DataRow(true, "")]
+    [DataRow(false, "\"bad\\ud800name\":1")]
+    public async Task Download_Receipt_Lone_Surrogate_Is_Unusable(bool inComment, string extraProperty)
+    {
+        await using var s = new Scenario();
+        var payload = s.AddInstaller(Architectures.X64);
+        s.Publish();
+        var folder = Path.Combine(s.StagingRoot, "fedcba9876543210fedcba9876543210");
+        Directory.CreateDirectory(folder);
+        File.WriteAllBytes(Path.Combine(folder, "installer.exe"), payload.Bytes);
+        var comment = inComment ? "bad\\ud800" : payload.Comment.Replace("\t", "\\t", StringComparison.Ordinal);
+        var receipt = "{\"schema\":1,\"version\":\"" + s.Version + "\",\"channel\":\"beta\",\"architecture\":\"win-x64\","
+            + "\"size\":" + payload.Bytes.Length + ",\"sha256\":\"" + payload.Sha256 + "\",\"signature\":\"" + payload.Envelope
+            + "\",\"trustedComment\":\"" + comment + "\"" + (extraProperty.Length > 0 ? "," + extraProperty : string.Empty) + "}";
+        File.WriteAllText(Path.Combine(folder, UpdateReceipt.FileName), receipt);
+
+        var outcome = await new UpdateChecker(s.Options()).DownloadAsync(s.Request(), CancellationToken.None);
+
+        Assert.IsTrue(outcome.Ok, $"{outcome.Failure}: {outcome.Detail}");
+        Assert.AreEqual(1, s.Server.Hits("/bwc/win-x64.exe"), "the unusable receipt is not reused, so the installer is downloaded");
+        Assert.AreNotEqual(folder, Path.GetDirectoryName(outcome.Value!.InstallerPath));
+    }
+
+    // U3: pruning is housekeeping. A staging root that cannot be listed does not turn a verified download into a failure.
+    [TestMethod]
+    public async Task Download_Prune_Failure_Does_Not_Fail_Download()
+    {
+        await using var s = new Scenario();
+        s.AddInstaller(Architectures.X64);
+        s.Publish();
+        Directory.CreateDirectory(s.StagingRoot);
+        var root = new DirectoryInfo(s.StagingRoot);
+        var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        var security = root.GetAccessControl();
+        security.AddAccessRule(deny);
+        root.SetAccessControl(security);
+        try
+        {
+            var outcome = await new UpdateChecker(s.Options()).DownloadAsync(s.Request(), CancellationToken.None);
+
+            Assert.IsTrue(outcome.Ok, $"{outcome.Failure}: {outcome.Detail}");
+            Assert.IsTrue(File.Exists(outcome.Value!.InstallerPath));
+        }
+        finally
+        {
+            var restore = root.GetAccessControl();
+            restore.RemoveAccessRule(deny);
+            root.SetAccessControl(restore);
+        }
+    }
+
     [TestMethod]
     public async Task Download_Reports_Progress()
     {
@@ -395,14 +480,21 @@ public sealed class UpdateCheckerTests
     public async Task Cancellation_Removes_Partial_File()
     {
         await using var s = new Scenario();
-        var payload = s.AddInstaller(Architectures.X64);
+        s.AddInstaller(Architectures.X64, size: 300 * 1024);
         s.Publish();
-        s.Server.Map("/bwc/win-x64.exe", new Route(Body: payload.Bytes, TrickleDelay: TimeSpan.FromMilliseconds(50)));
-        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
+        using var cancel = new CancellationTokenSource();
+        var reports = 0;
 
-        var outcome = await new UpdateChecker(s.Options()).DownloadAsync(s.Request(), cancel.Token);
+        // The callback runs after the first chunk is on disk. Cancelling there stops the download before the next read.
+        var progress = new SynchronousProgress(_ =>
+        {
+            reports++;
+            cancel.Cancel();
+        });
+        var outcome = await new UpdateChecker(s.Options()).DownloadAsync(s.Request(), cancel.Token, progress);
 
         Expect.Fails(outcome, UpdateFailure.Canceled);
+        Assert.AreEqual(1, reports, "the download stops at the first report");
         Assert.AreEqual(0, StagingEntries(s));
     }
 
@@ -547,28 +639,19 @@ public sealed class UpdateCheckerTests
     }
 
     [TestMethod]
-    public async Task Shipped_Key_List_Fails_Closed_Until_A_Release_Key_Is_Embedded()
+    public async Task Shipped_Key_List_Refuses_Manifest_From_Unlisted_Key()
     {
         await using var s = new Scenario();
         s.AddInstaller(Architectures.X64);
         s.Publish();
         var options = s.Options() with { TrustedPublicKeys = TrustedKeys.Embedded };
 
-        // Read through a method, not the constant, so both shipped states compile without unreachable-code warnings.
-        if (TrustedKeys.IsPlaceholderList(TrustedKeys.Embedded))
-        {
-            Assert.IsFalse(MinisignVerifier.ValidatePublicKeys(TrustedKeys.Embedded).Ok, "the shipped placeholder must not validate as a key");
-            var outcome = await new UpdateChecker(options).CheckAsync(s.Request(), CancellationToken.None);
-            Expect.Fails(outcome, UpdateFailure.TrustedKeysNotConfigured);
-        }
-        else
-        {
-            // A release key is embedded (scripts/embed-update-key.js). Every embedded key must validate, and a
-            // manifest signed by another key (this scenario's test key) must still be refused.
-            Assert.IsTrue(MinisignVerifier.ValidatePublicKeys(TrustedKeys.Embedded).Ok, "every embedded release key must validate");
-            var outcome = await new UpdateChecker(options).CheckAsync(s.Request(), CancellationToken.None);
-            Assert.IsFalse(outcome.Ok, "a manifest signed by a key that is not embedded must be refused");
-        }
+        // A release key is embedded (scripts/embed-update-key.js). Every embedded key must validate, and a
+        // manifest signed by another key (this scenario's test key) must be refused as an invalid signature.
+        Assert.IsTrue(MinisignVerifier.ValidatePublicKeys(TrustedKeys.Embedded).Ok, "every embedded release key must validate");
+        var outcome = await new UpdateChecker(options).CheckAsync(s.Request(), CancellationToken.None);
+
+        Expect.Fails(outcome, UpdateFailure.ManifestSignatureInvalid);
     }
 
     [TestMethod]

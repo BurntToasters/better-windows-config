@@ -26,10 +26,28 @@ public sealed partial class RegistryWriter
             EnsureSubtreeHasNoSymbolicLinks(destinationHandle, destination.ToAbbreviatedString(), operation, destination, depth: 0);
         }
 
-        CopyKeyContents(reader, source, destination, depth: 0, operation);
+        var failures = new List<RegistryOperationException>();
+        CopyKeyContents(reader, source, destination, depth: 0, operation, failures);
+
+        // The walk reached every sibling first. The copy is still incomplete, so it is not reported as done. The caller
+        // then removes the partial copy and keeps the source.
+        if (failures.Count > 0)
+        {
+            throw new RegistryOperationException(
+                operation,
+                destination,
+                ErrorInvalidName,
+                $"The copy is incomplete: {failures.Count} subkey name(s) below the source cannot hold a NUL or a separator.");
+        }
     }
 
-    private void CopyKeyContents(RegistryReader reader, RegistryPath source, RegistryPath destination, int depth, string operation)
+    private void CopyKeyContents(
+        RegistryReader reader,
+        RegistryPath source,
+        RegistryPath destination,
+        int depth,
+        string operation,
+        List<RegistryOperationException> failures)
     {
         if (depth >= MaxSubtreeDepth)
         {
@@ -47,10 +65,26 @@ public sealed partial class RegistryWriter
 
         foreach (string name in reader.EnumerateSubKeyNames(source))
         {
-            RegistryPath sourceChild = source.AppendEnumeratedName(name);
-            RegistryPath destinationChild = destination.AppendEnumeratedName(name);
+            RegistryPath sourceChild;
+            RegistryPath destinationChild;
+            try
+            {
+                sourceChild = source.AppendEnumeratedName(name);
+                destinationChild = destination.AppendEnumeratedName(name);
+            }
+            catch (ArgumentException)
+            {
+                // A name the path cannot hold, such as one with a NUL (error 123). The siblings are still copied.
+                failures.Add(new RegistryOperationException(
+                    operation,
+                    destination,
+                    ErrorInvalidName,
+                    "A subkey name that the registry path cannot hold was not copied."));
+                continue;
+            }
+
             CreateKey(destinationChild, reader.GetKeyInfo(sourceChild).ClassName);
-            CopyKeyContents(reader, sourceChild, destinationChild, depth + 1, operation);
+            CopyKeyContents(reader, sourceChild, destinationChild, depth + 1, operation, failures);
         }
 
         // The owner is written before the DACL, and the DACL is written last. A restrictive copied DACL then cannot stop

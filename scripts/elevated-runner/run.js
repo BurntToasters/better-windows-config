@@ -276,6 +276,11 @@ async function main(argv) {
     printInstallHelp(`the task "${TASK_NAME}" is disabled.`);
     return EXIT_SETUP;
   }
+  if (state === "Running") {
+    console.error(`NOT RUN: the task "${TASK_NAME}" is already running.`);
+    console.error("Wait for that run to finish, then run this again. Two runs at once would share one checkout.");
+    return EXIT_SETUP;
+  }
 
   if (!fs.existsSync(CONFIG_PATH)) {
     printInstallHelp(`${CONFIG_PATH} is missing, so the task was not installed by install.ps1.`);

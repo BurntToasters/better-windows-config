@@ -195,10 +195,11 @@ public sealed class FavoritesStore
     }
 
     /// <summary>
-    /// Removes each named favorite. A value that disappeared between the read and the delete is
-    /// treated as already removed; other write failures propagate.
+    /// Removes each named favorite and returns the names that could not be removed. Every name is tried, so one
+    /// failure does not stop the rest. A value that disappeared between the read and the delete is treated as
+    /// already removed.
     /// </summary>
-    public void Remove(IEnumerable<string> names)
+    public IReadOnlyList<string> Remove(IEnumerable<string> names)
     {
         ArgumentNullException.ThrowIfNull(names);
 
@@ -211,9 +212,10 @@ public sealed class FavoritesStore
         if (!_reader.KeyExists(FavoritesKeyPath))
         {
             _favorites = Array.Empty<Favorite>();
-            return;
+            return Array.Empty<string>();
         }
 
+        var failed = new List<string>();
         foreach (string name in names)
         {
             if (string.IsNullOrWhiteSpace(name))
@@ -230,9 +232,15 @@ public sealed class FavoritesStore
                 // The value vanished after the reload. It is already in the desired state.
                 Log.Info($"Registry Editor favorite '{name}' was already removed.");
             }
+            catch (RegistryOperationException ex)
+            {
+                Log.Warn($"Registry Editor could not remove favorite '{name}': Win32 {ex.Win32Error} ({ex.Message}).");
+                failed.Add(name);
+            }
         }
 
         Reload();
+        return failed;
     }
 
     private void EnsureKeyExists()

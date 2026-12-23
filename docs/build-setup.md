@@ -71,16 +71,17 @@ A minimal self-contained WinUI app published this way is about 280 MB (x64) and 
 The shared steps run once, in this order:
 
 - Static checks: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
-  `policy-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
-  `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
-  `e2e-timing-selftest`, `changelog-version`, and `comment-lint`.
+  `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
+  `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
+  `oracle-selftest`, `e2e-timing-selftest`, `changelog-version`, and `comment-lint`.
 - Release tooling self-tests: `release-selftest`, `release-flow-selftest`, `release-assets-selftest`,
   `embed-key-selftest`, and `signing-selftest`.
 - Builds: `build-arm64` and `build-x64`.
 - Test projects: `test-core` (`Bwc.Core.Tests`), `test-gpo` (`Bwc.Gpo.Tests`), `test-policy`
   (`Bwc.Policy.Tests`), `test-registry-e2e` (`Bwc.Registry.Tests`), `test-registry-shipping`
-  (`Bwc.Registry.Shipping.Tests`), `test-update` (`Bwc.Update.Tests`), and `test-update-e2e`
-  (`Bwc.Update.Tests` compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
+  (`Bwc.Registry.Shipping.Tests`), `test-update` (`Bwc.Update.Tests`), `test-update-e2e`
+  (`Bwc.Update.Tests` compiled in the E2E flavor), `test-scm` (`Bwc.Scm.Tests`), and `test-scm-e2e`
+  (`Bwc.Scm.Tests` compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
   `ReleaseGate`.
 `--quick` runs only the shared steps. Without it, each RID then runs
 `publish-ship`, `verify-flavor-ship`, `e2e-ship`, `publish-e2e`, `verify-flavor-e2e`, and `e2e-flavor`.
@@ -107,6 +108,7 @@ Each run removes the previous run's outputs first, then writes:
 |---|---|
 | `artifacts/gate/result.json` | Gate result, schema 2 (fields below) |
 | `artifacts/gate/logs/<NN>-<step>.log` | Full stdout and stderr of one step, with a header (step, RID, command, start time) and a footer (exit code, duration, pass) |
+| `artifacts/gate/e2e-proof.json` | Copy of a passing full gate result. A stable release from a quick gate needs it for the same commit. A full run deletes the old copy at its start; a quick run never changes it. |
 
 Schema 2 fields of `result.json`:
 
@@ -129,7 +131,7 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
 - Every managed `Bwc*` and `BetterWindowsConfig*` `.dll` or `.exe` must carry exactly the
   folder's value: `publish/<rid>` expects `ship`, and `publish/<rid>-e2e` expects `E2E`.
   A missing value, a value from the other flavor, or two values fails the check.
-- The four managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`) must be
+- The five managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`) must be
   present.
 - Native apphost `.exe` files have no managed metadata and are listed as skipped.
 - The self-contained runtime must be there: `hostfxr.dll`, `hostpolicy.dll`, `coreclr.dll`, `System.Private.CoreLib.dll`, and
@@ -146,10 +148,10 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
   unexpected-error log line (`src/Bwc.Update/Cli/BuildFlavor.cs`), so the trimmer keeps it. The folder
   must hold exactly its own value. In a ship folder the exe is also searched for `BWC_E2E_UPDATE_` as
   UTF-8 and UTF-16LE.
-- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`,
+- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
   `BetterWindowsConfig.exe`, `BwcUpdate.exe`) must declare one `requestedExecutionLevel`. In `publish/<rid>-e2e` it must be
   `asInvoker`. In `publish/<rid>` it must be the level in that project's source manifest:
-  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, and `src/Bwc.Services.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
+  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, `src/Bwc.Services.App/app.manifest`, and `src/Bwc.Secpol.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
   and `asInvoker` (`src/Bwc.Update/app.manifest`). The check reads the manifest bytes
   in both ASCII and UTF-16LE. It ignores closing tags.
 
@@ -184,7 +186,7 @@ Elevated-only runs skip this preparation.
 ### E2E flavor never elevates
 
 The E2E flavor must not raise UAC when an agent or developer starts an exe directly.
-`src/Bwc.Regedit.App/Bwc.Regedit.App.csproj`, `src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj`, `src/Bwc.Services.App/Bwc.Services.App.csproj`, and `src/Bwc.Update/Bwc.Update.csproj` select
+`src/Bwc.Regedit.App/Bwc.Regedit.App.csproj`, `src/Bwc.Gpedit.App/Bwc.Gpedit.App.csproj`, `src/Bwc.Services.App/Bwc.Services.App.csproj`, `src/Bwc.Secpol.App/Bwc.Secpol.App.csproj`, and `src/Bwc.Update/Bwc.Update.csproj` select
 `app.e2e.manifest` (asInvoker) instead of their ship manifest when `BwcFlavor` is `E2E`. The NativeAOT
 linker copies the manifest from the managed build output into `BwcUpdate.exe`, and the manifest check
 below reads it back from the exe.
@@ -241,7 +243,7 @@ described in [elevated-runner.md](elevated-runner.md).
 ## App icons
 
 Each app has a 1024x1024 PNG source in `resources/` and a generated `.ico` beside it.
-The Hub uses `bwc.ico`. The Registry Editor uses `bwc-regedit.ico`, the Local Group Policy Editor uses
+The Hub uses `bwc.ico`, and Local Security Policy shares it until a dedicated icon is approved. The Registry Editor uses `bwc-regedit.ico`, the Local Group Policy Editor uses
 `bwc-gpo.ico`, and Services uses `bwc-services.ico`; each exe embeds its icon (the installer shortcuts read it from the exe) and its window loads it. `npm run icons:normalize` rebuilds every `.ico` with ImageMagick (`magick` on PATH or
 under `C:\Program Files\ImageMagick-*`; nothing is downloaded). Each `.ico` holds 256, 128, 96, 72,
 64, 48, 40, 32, 24, 20, and 16 px images. `npm run icons:normalize -- --check` fails when an `.ico` is
@@ -286,7 +288,7 @@ extra, or repeated entry is reported by name. The failure modes behind this are 
 | `npm run oracle` | `scripts/oracle.js` (regenerates the classic regedit captures) |
 | `npm run sync-version` | `scripts/sync-version.js` |
 | `npm run icons:normalize`, `-- --check` | `scripts/normalize-icons.js` (regenerates or verifies the app `.ico` files) |
-| `npm run validate` | em dash check, changelog version check, comment lint |
+| `npm run validate` | em dash check, changelog version check, comment lint, regedit strings, tracked paths, oracle JSON, E2E timing self-test, the registry, policy, and SCM writer guards, and `sync-version --check` |
 
 `npm run oracle` and the oracle files are described in
 [docs/parity/oracle/README.md](parity/oracle/README.md). The installer is described in

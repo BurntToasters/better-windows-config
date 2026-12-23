@@ -62,7 +62,7 @@ public static class RegeditCommandLine
 
             if (IsSwitch(argument, "/s"))
             {
-                if (operation == Operation.None && index + 1 >= arguments.Count)
+                if (operation == Operation.None && !HasFilenameAfter(arguments, index))
                 {
                     return MissingFilenameError(out exitCode);
                 }
@@ -80,7 +80,7 @@ public static class RegeditCommandLine
 
             if (IsSwitch(argument, "/e") || IsSwitch(argument, "/a"))
             {
-                if (operation == Operation.None && index + 1 >= arguments.Count)
+                if (operation == Operation.None && !HasFilenameAfter(arguments, index))
                 {
                     return MissingFilenameError(out exitCode);
                 }
@@ -320,7 +320,7 @@ public static class RegeditCommandLine
     /// given, so the extension does not matter; the import reads the file as a registry file.
     /// </summary>
     public static bool IsPositionalPath(string argument) =>
-        !string.IsNullOrWhiteSpace(argument) && !LooksLikeSwitch(argument);
+        !string.IsNullOrWhiteSpace(argument) && (NamesFile(argument) || !LooksLikeSwitch(argument));
 
     /// <summary>The file given on the command line for a window launch, or null.</summary>
     public static string? StartupRegFile(IReadOnlyList<string> arguments)
@@ -336,8 +336,32 @@ public static class RegeditCommandLine
         return arguments.Any(argument => IsSwitch(argument ?? string.Empty, "/m"));
     }
 
+    /// <summary>True when the argument after the switch at <paramref name="index"/> is a file name, not a switch.</summary>
+    private static bool HasFilenameAfter(IReadOnlyList<string> arguments, int index)
+    {
+        if (index + 1 >= arguments.Count)
+        {
+            return false;
+        }
+
+        string next = arguments[index + 1] ?? string.Empty;
+        return NamesFile(next) || !LooksLikeSwitch(next);
+    }
+
     private static bool IsSwitch(string argument, string expected) =>
         string.Equals(argument, expected, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsKnownSwitch(string argument) =>
+        IsSwitch(argument, "/s") || IsSwitch(argument, "/e") || IsSwitch(argument, "/a") || IsSwitch(argument, "/m");
+
+    /// <summary>
+    /// True when a dash- or slash-led argument is a file: it ends in ".reg" or names an existing file. The known
+    /// switches are never files, so a file that happens to be named like one cannot take its place.
+    /// </summary>
+    private static bool NamesFile(string argument) =>
+        !string.IsNullOrWhiteSpace(argument) &&
+        !IsKnownSwitch(argument) &&
+        (argument.EndsWith(".reg", StringComparison.OrdinalIgnoreCase) || File.Exists(argument));
 
     private static bool LooksLikeSwitch(string argument) =>
         argument.StartsWith('/') || argument.StartsWith('-');

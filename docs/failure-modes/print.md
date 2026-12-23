@@ -75,8 +75,10 @@ printer exists. Windows may show its own message box first. When `PrintDlgW` ret
 and no error dialog. A nonzero common dialog error, including `CDERR_NODEFAULTPRN` (0x0008), is
 returned as a failure with that code. The view then shows the standard error dialog with the
 selected key path and the code. No GDI job is started, so a missing printer cannot leave a partial
-document. The E2E test treats "no print dialog, no crash, main window usable" as an informational
-pass when the environment has no printer, because a test machine cannot be assumed to have one.
+document. When the environment has no printer, the E2E test does not pass "no print dialog, no crash, main
+window usable". It is Inconclusive with the reason, because a test machine cannot be assumed to have a
+printer and the dialog was never shown. A missing dialog with a printer present, or with the main window
+no longer usable, is a failed check.
 
 ## Dialog ownership, modality, and cancel
 
@@ -213,8 +215,10 @@ window is disabled, which is the modality contract the operating system provides
 It also records `print.menu.computer-enabled` and `print.menu.key-enabled` for the command state.
 It never presses OK, so no spooler job is created and no PDF path is automated even when
 "Microsoft Print to PDF" is the default printer. If the dialog does not appear because the machine
-has no printer, the test records an informational skip with the observed state and still checks that
-the application is alive and the main window is enabled. The session is disposed in a finally
+has no printer, the test is Inconclusive with the observed state. The application must still be alive with
+the main window enabled, or the dialog check fails. The same Inconclusive result applies when the system
+dialog host closes itself before a cancel with no default printer. A failed check recorded earlier in the
+test still fails it. The session is disposed in a finally
 block, the run subtree is removed, and the shared assembly cleanup removes the empty
 `HKCU\Software\BWC-E2E` parent when possible. A stuck `BwcRegedit` process is killed by the session
 dispose path, and the test never targets HKLM or another user hive.

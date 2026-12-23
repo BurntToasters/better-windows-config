@@ -260,15 +260,25 @@ Failure modes, each with the classic rule the list must match:
   in 192 characters, then stops. Sixty strings `s00` to `s59` show `s00 ... s47 ` (192 characters) with
   no ellipsis. Classic does not cut a string in the middle here.
 - **A 16,383-character value name is not listed by classic.** Classic shows only the synthetic (Default)
-  row for a key whose only value has that name, so the case is recorded as a note
-  (`valuedisplay.longname`), not a pass. The BWC row keeps the full name.
+  row for a key whose only value has that name, so the case is recorded as the known gap
+  `valuedisplay.longname` (RF1), not a pass. The BWC row keeps the full name.
 - **Strings stop at the first NUL.** Unchanged from section 5 (text after the first NUL is not shown).
 - **Numbers keep the oracle widths.** DWORD and QWORD use `0x%08x (%u)` (section 1 and 2), and an
   invalid length uses the oracle invalid-length strings. Classic's invalid-length display is not
-  measured; the E2E check records it as a note when the row differs.
+  measured, and no E2E case compares it yet.
 - **Name column.** The default value shows `(Default)`. A literal `(Default)` shows its own name. Both
   rows exist when both exist (see `list.md`, section 8).
 
 Tests: `tests/Bwc.E2E/ValueDisplay/ValueDisplayTests.cs` (`ValueDisplay_ListMatchesClassicForEveryValueType`,
 `ValueDisplay_ListMatchesClassicForLongNameAndData`, `ValueDisplay_ListMatchesClassicForLongestValueName`).
 Each run writes its compared rows, from both lists, to `artifacts/e2e/value-display/classic-compare-<case>-<rid>.json`.
+
+## 19. How the E2E compares the list with classic regedit
+
+- **A difference is a failed check** unless this document names it. The check fails with the counts and
+  the artifact path. Every other case (types, long values, long data) is a plain check.
+- **A documented difference is a known gap**, recorded with its id through `RecordOrKnownGap`, so a later
+  fix turns it into a pass. The only one today is `valuedisplay.longname` (RF1, section 18).
+- **Classic shows no rows** (its list cannot be read, or it stays empty for the whole read window) is not a
+  difference. The case is Inconclusive with the reason, and no check or gap is recorded for it. A BWC list
+  with no rows still fails, because an empty comparison proves nothing.

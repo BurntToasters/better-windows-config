@@ -127,7 +127,7 @@ public sealed class SecpolFrameTests
             && historyConfigured == "Unknown"
             && MeaningfulPolicyState(historyEffective)
             && run.DialogControlEnabled("SecpolPropertyIntegerValue")
-            && !run.DialogButtonEnabled("SecpolPropertiesApply");
+            && run.DialogControlDisabled("SecpolPropertiesApply");
         E2EResults.Record(
             "secpol.frame.account-properties-use-local-override-and-effective-snapshot",
             accountPropertiesBoundToProvider,
@@ -198,7 +198,7 @@ public sealed class SecpolFrameTests
                 run.DialogValue("SecpolPropertyConfiguredLabel").Contains("Local GPO override", StringComparison.OrdinalIgnoreCase) &&
                 run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                 run.DialogValue("SecpolPropertyEffectiveValue") == "24" &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply");
+                run.DialogControlDisabled("SecpolPropertiesApply");
             E2EResults.Record(
                 "secpol.account.no-local-override-properties-source",
                 propertiesDistinguishSource,
@@ -313,7 +313,7 @@ public sealed class SecpolFrameTests
                 bool lockoutChoiceVisible = run.DialogControlVisible("SecpolPropertyBooleanChoice");
                 bool lockoutChoiceEnabled = run.DialogControlEnabled("SecpolPropertyBooleanChoice");
                 bool lockoutRemoveVisible = run.DialogControlVisible("SecpolPropertyRemoveOverride");
-                bool lockoutRemoveDisabled = !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                bool lockoutRemoveDisabled = run.DialogControlDisabled("SecpolPropertyRemoveOverride");
                 bool lockoutFirstDefinition = false;
                 if (lockoutPropertiesOpened && lockoutConfigured == "No local GPO override")
                 {
@@ -324,7 +324,7 @@ public sealed class SecpolFrameTests
                                 (passwordFlags.AllowAdministratorLockout.Value ? "True" : "False") &&
                             lockoutChoiceVisible && lockoutChoiceEnabled &&
                             run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                            !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                            run.DialogControlDisabled("SecpolPropertiesApply") &&
                             lockoutRemoveVisible && lockoutRemoveDisabled;
                     }
                     else if (passwordFlags.AllowAdministratorLockoutSupport == SecpolSamLockoutFlagSupport.Supported &&
@@ -332,7 +332,7 @@ public sealed class SecpolFrameTests
                     {
                         lockoutFirstDefinition = ContainsAccessDenial(lockoutPropertyEffective, run.DialogStatus) &&
                             !lockoutChoiceVisible &&
-                            !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                            run.DialogControlDisabled("SecpolPropertiesApply") &&
                             lockoutRemoveVisible && lockoutRemoveDisabled;
                     }
                     else if (passwordFlags.AllowAdministratorLockoutSupport != SecpolSamLockoutFlagSupport.Supported ||
@@ -340,7 +340,7 @@ public sealed class SecpolFrameTests
                     {
                         lockoutFirstDefinition = lockoutPropertyEffective == "Unknown" &&
                             !lockoutChoiceEnabled &&
-                            !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                            run.DialogControlDisabled("SecpolPropertiesApply") &&
                             lockoutRemoveVisible && lockoutRemoveDisabled;
                     }
                 }

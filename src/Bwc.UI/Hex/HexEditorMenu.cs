@@ -50,7 +50,9 @@ public sealed partial class HexEditor
         flyout.ShowAt(this, point);
     }
 
-    /// <summary>Copies the selection and then removes it, as Cut does.</summary>
+    /// <summary>
+    /// Copies the selection and then removes it, as Cut does. A refused copy leaves the bytes in place.
+    /// </summary>
     private void CutSelection()
     {
         if (_isReadOnly || _selectionLength <= 0)
@@ -58,8 +60,10 @@ public sealed partial class HexEditor
             return;
         }
 
-        CopySelection();
-        DeleteSelectionOrCaret(backspace: false);
+        if (CopySelection())
+        {
+            DeleteSelectionOrCaret(backspace: false);
+        }
     }
 
     /// <summary>Shift+F10 and the Apps key open the menu at the row of the caret.</summary>

@@ -19,6 +19,7 @@ internal sealed class ContextMenuDriver : IDisposable
     internal const string ContextPrefix = "ContextMenuCommand_";
 
     private static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan TargetTimeout = TimeSpan.FromSeconds(5);
 
     private readonly AppSession _session;
     private readonly UIA3Automation _automation;
@@ -90,7 +91,8 @@ internal sealed class ContextMenuDriver : IDisposable
     /// <summary>
     /// Right clicks a target once and returns the menu that opens. A classic menu opens on the first
     /// right click, so there is no retry: a click that does not open the menu returns null and the
-    /// caller fails. The target is read once, right before the click.
+    /// caller fails. Only the lookup of the target waits: the automation tree can lack the row for a
+    /// moment after a dialog closes.
     /// </summary>
     internal MenuSnapshot? RightClickForMenu(
         Func<AutomationElement?> target,
@@ -98,6 +100,12 @@ internal sealed class ContextMenuDriver : IDisposable
         TimeSpan? timeout = null)
     {
         AutomationElement? element = target();
+        if (element is null)
+        {
+            bool found = ControlTestSupport.WaitUntil(() => (element = target()) is not null, TargetTimeout);
+            E2EResults.Note("context-menu.target-late", $"The first lookup found no target; found by waiting={found}.");
+        }
+
         if (element is null || !RightClick(element))
         {
             E2EResults.Note("context-menu.first-click", "The right click was not sent: the target was not found.");

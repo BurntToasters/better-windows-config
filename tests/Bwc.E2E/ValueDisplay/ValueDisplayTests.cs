@@ -16,6 +16,11 @@ public sealed class ValueDisplayTests
 {
     private static int _checkStart;
 
+    /// <summary>Known gap valuedisplay.longname: classic lists only the (Default) row for a 16,383-character name.</summary>
+    private static readonly DocumentedGap LongNameGap = new(
+        "RF1",
+        "Classic regedit lists only the synthetic (Default) row for a key whose only value has a 16,383-character name.");
+
     [ClassInitialize]
     public static void ClassInitialize(TestContext testContext)
     {
@@ -64,7 +69,7 @@ public sealed class ValueDisplayTests
     [TestCategory("Mutating")]
     public void ValueDisplay_ListMatchesClassicForLongestValueName()
     {
-        RunCase("long-name", "LongName", (_, sandbox, key) => SeedLongName(sandbox, key), "valuedisplay.longname", noteWhenDifferent: true);
+        RunCase("long-name", "LongName", (_, sandbox, key) => SeedLongName(sandbox, key), "valuedisplay.longname", LongNameGap);
         FailIfNeeded();
     }
 
@@ -124,7 +129,7 @@ public sealed class ValueDisplayTests
         string childKey,
         Action<E2EConfig, SandboxRegistry, string> seed,
         string checkId,
-        bool noteWhenDifferent = false)
+        DocumentedGap? documentedGap = null)
     {
         _checkStart = E2EResults.CheckCount;
         var config = GuiGate.Config;
@@ -168,7 +173,7 @@ public sealed class ValueDisplayTests
             }
 
             ValueRow[] classic = ClassicValueCompare.ReadClassicRows(config, ClassicValueCompare.DisplayPathFor(config, childKey));
-            _ = ClassicValueCompare.Compare(config, caseId, checkId, bwc, classic, noteWhenDifferent);
+            _ = ClassicValueCompare.Compare(config, caseId, checkId, bwc, classic, documentedGap);
         }
         finally
         {

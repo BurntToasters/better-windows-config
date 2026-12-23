@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Windows.Graphics;
@@ -9,7 +11,7 @@ namespace Bwc.UI.Shell;
 /// default size, tracks the normal rectangle while the window is restored, and captures the rectangle for the save.
 /// The head applies the placement before it activates the window.
 /// </summary>
-public sealed class ToolWindowPlacement : IDisposable
+public sealed partial class ToolWindowPlacement : IDisposable
 {
     /// <summary>The default window width in DIP, scaled to the monitor on the first Loaded.</summary>
     public const int DefaultWidthDip = 1000;
@@ -67,7 +69,10 @@ public sealed class ToolWindowPlacement : IDisposable
         scaleSource.Loaded += OnSizeSourceLoaded;
     }
 
-    /// <summary>Starts keeping the normal rectangle up to date from <c>AppWindow.Changed</c>. Idempotent.</summary>
+    /// <summary>
+    /// Starts keeping the normal rectangle up to date from <c>AppWindow.Changed</c>. The normal rectangle is seeded
+    /// first, so a window that is already maximized or minimized has a normal size before its first change. Idempotent.
+    /// </summary>
     public void StartTracking()
     {
         if (_tracking)
@@ -75,6 +80,7 @@ public sealed class ToolWindowPlacement : IDisposable
             return;
         }
 
+        SeedNormalBounds();
         _appWindow.Changed += OnAppWindowChanged;
         _tracking = true;
     }
@@ -98,7 +104,7 @@ public sealed class ToolWindowPlacement : IDisposable
     public WindowBounds Capture(out bool maximized)
     {
         bool restored = _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored };
-        WindowBounds bounds = restored ? CurrentBounds() : _normalBounds ?? CurrentBounds();
+        WindowBounds bounds = restored ? CurrentBounds() : _normalBounds ?? RestoreBounds() ?? CurrentBounds();
         maximized = _appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
         return bounds;
     }
@@ -146,6 +152,64 @@ public sealed class ToolWindowPlacement : IDisposable
         }
     }
 
+    /// <summary>
+    /// Sets the normal rectangle when tracking starts. A restored window gives its current rectangle. A maximized or
+    /// minimized window gives its restore rectangle, and keeps the loaded value when Windows has none that is usable.
+    /// </summary>
+    private void SeedNormalBounds()
+    {
+        if (_appWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
+        {
+            _normalBounds = CurrentBounds();
+            return;
+        }
+
+        _normalBounds = RestoreBounds() ?? _normalBounds;
+    }
+
+    /// <summary>The restore rectangle of a maximized or minimized window, or null when it is not usable.</summary>
+    private WindowBounds? RestoreBounds()
+    {
+        IntPtr hwnd = Win32Interop.GetWindowFromWindowId(_appWindow.Id);
+        if (hwnd == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var placement = new NativeWindowPlacement { Length = (uint)Marshal.SizeOf<NativeWindowPlacement>() };
+        if (!GetWindowPlacement(hwnd, ref placement))
+        {
+            return null;
+        }
+
+        var bounds = new WindowBounds(
+            placement.NormalLeft,
+            placement.NormalTop,
+            placement.NormalRight - placement.NormalLeft,
+            placement.NormalBottom - placement.NormalTop);
+        return WindowPlacement.IsUsable(bounds) ? bounds : null;
+    }
+
     private WindowBounds CurrentBounds() =>
         new(_appWindow.Position.X, _appWindow.Position.Y, _appWindow.Size.Width, _appWindow.Size.Height);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeWindowPlacement
+    {
+        public uint Length;
+        public uint Flags;
+        public uint ShowCmd;
+        public int MinX;
+        public int MinY;
+        public int MaxX;
+        public int MaxY;
+        public int NormalLeft;
+        public int NormalTop;
+        public int NormalRight;
+        public int NormalBottom;
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowPlacement(nint hwnd, ref NativeWindowPlacement placement);
 }

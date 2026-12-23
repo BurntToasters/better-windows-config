@@ -25,12 +25,17 @@ public sealed class AppSession : IDisposable
     private bool _foregroundRecorded;
     private readonly int _timingId;
     private readonly List<(string Name, Action Action)> _onDispose = new();
+    private readonly string _dataRoot;
+    private bool _expectExit;
+    private bool? _exitedBeforeClose;
+    private bool _endJudged;
 
     public AppSession(
         E2EConfig config,
         string exePath,
         TimeSpan? windowTimeout = null,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? arguments = null)
     {
         _config = config;
         _exePath = exePath;
@@ -41,6 +46,11 @@ public sealed class AppSession : IDisposable
             UseShellExecute = false,
             WorkingDirectory = config.PublishDir,
         };
+        if (!string.IsNullOrWhiteSpace(arguments))
+        {
+            // Passed to the program unchanged, for example -m for a classic Registry Editor that may not share an instance.
+            startInfo.Arguments = arguments;
+        }
         // Keeps a highestAvailable manifest from raising a UAC prompt.
         startInfo.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
 
@@ -54,6 +64,8 @@ public sealed class AppSession : IDisposable
                 startInfo.Environment[pair.Key] = pair.Value;
             }
         }
+
+        _dataRoot = startInfo.Environment[E2EConfig.DataRootEnvironmentVariable] ?? config.DataRoot;
 
         long startedAt = E2ETimings.Now();
         var process = Process.Start(startInfo)
@@ -105,6 +117,12 @@ public sealed class AppSession : IDisposable
     public int? ExitCodeIfExited => _process.HasExited ? _process.ExitCode : null;
 
     public bool IsEnabled => Win32.IsWindowEnabled(MainHwnd);
+
+    /// <summary>
+    /// Marks the end of this app as intended: a File > Exit, a second instance that hands over, or a kill by the test.
+    /// Call it before the close. An intended end is not judged, so its exit code and early exit record nothing.
+    /// </summary>
+    public void ExpectExit() => _expectExit = true;
 
     /// <summary>
     /// Looks up an automation id below the current main window. The root element is re-acquired
@@ -277,6 +295,9 @@ public sealed class AppSession : IDisposable
     {
         long started = E2ETimings.Now();
         bool killed = false;
+
+        // The first close decides whether the app had already ended by itself. Later closes only see it gone.
+        _exitedBeforeClose ??= _process.HasExited;
         try
         {
             killed = CloseCore();
@@ -284,6 +305,51 @@ public sealed class AppSession : IDisposable
         finally
         {
             E2ETimings.Current.SessionClosed(_timingId, started, killed, viaClose);
+        }
+
+        JudgeEnd();
+    }
+
+    /// <summary>Judges the end of this process once, after it has exited. The exit code is read only then.</summary>
+    private void JudgeEnd()
+    {
+        if (_endJudged || !_process.HasExited)
+        {
+            return;
+        }
+
+        _endJudged = true;
+        uint? exitCode = null;
+        try
+        {
+            exitCode = unchecked((uint)_process.ExitCode);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // The code is not readable, so the end is noted and not judged.
+        }
+
+        var ended = new SessionExit.EndedSession(
+            _exeName,
+            ProcessId,
+            exitCode,
+            ExitedBeforeClose: _exitedBeforeClose ?? false,
+            Expected: _expectExit,
+            SecondsAlive: SecondsAlive(),
+            Test: E2ETimings.Current.CurrentTest,
+            DataRoot: _dataRoot);
+        SessionExit.Finish(_config, ended);
+    }
+
+    private double? SecondsAlive()
+    {
+        try
+        {
+            return (_process.ExitTime - _process.StartTime).TotalSeconds;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return null;
         }
     }
 
@@ -305,6 +371,8 @@ public sealed class AppSession : IDisposable
 
         if (!_process.WaitForExit(TimeSpan.FromSeconds(10)))
         {
+            // The harness ends a window that did not close. A kill is not a crash, so its exit code is not judged.
+            ExpectExit();
             Kill(_process);
             _process.WaitForExit(TimeSpan.FromSeconds(5));
             return true;

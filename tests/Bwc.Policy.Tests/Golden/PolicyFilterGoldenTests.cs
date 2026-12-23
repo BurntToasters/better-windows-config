@@ -117,7 +117,7 @@ public sealed class PolicyFilterGoldenTests
     private static bool RowNamesExist(int index) => GoldenCase.Load(CaseId).Ops.Any(o => o.Index == index && o.Kind == "readList");
 
     [TestMethod]
-    public void FC0_TheEngineStateOfTheFourSavesShowsTheUnfilteredList()
+    public void FC15_TheEngineStateOfTheFourSavesShowsTheUnfilteredList()
     {
         var golden = GoldenCase.Load(CaseId);
         var expected = RowNames(golden, 5);

@@ -463,8 +463,21 @@ internal sealed class SafeDataFolder
         attributes = info.FileAttributes;
         links = info.NumberOfLinks;
         long write = ((long)info.LastWriteTime.High << 32) | info.LastWriteTime.Low;
-        facts = new FileFacts(((long)info.FileSizeHigh << 32) | info.FileSizeLow, DateTime.FromFileTimeUtc(write));
+        facts = new FileFacts(((long)info.FileSizeHigh << 32) | info.FileSizeLow, LastWriteOrMissing(write));
         return true;
+    }
+
+    /// <summary>The last write as a UTC time. A time outside the range of <see cref="DateTime"/> is missing.</summary>
+    private static DateTime LastWriteOrMissing(long fileTime)
+    {
+        try
+        {
+            return DateTime.FromFileTimeUtc(fileTime);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return default;
+        }
     }
 
     private static bool FinalPathMatches(SafeFileHandle handle, string expected)

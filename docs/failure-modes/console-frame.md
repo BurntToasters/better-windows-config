@@ -286,6 +286,45 @@ nothing behind. No E2E check yet: reaching the failure needs the overwrite confi
 dialog asks before it returns an existing path) and a file the process cannot write, and no driver for that confirmation
 exists in the harness. This section is open for the code piece or the manager to close with a driver or a seam.
 
+## 14. An access denial is reported as read-only (ConsoleListExport)
+
+- A save to a file the user may not write, without the read-only attribute (a denied ACL, a protected folder), says the
+  file is read-only. The user then looks for an attribute that is not set.
+- Handling: `ReadOnly` is returned after a denied write only when the target has the read-only attribute, and
+  `CannotWrite` for every other access denial. The pre-write check that returns `ReadOnly` for a read-only target is
+  unchanged.
+- Test: `Console_Export_DeniedWriteSaysCannotWrite` (ConsoleExportTests), checks `console.frame.denied.message` and
+  `.noFile` (with `.pressed`, `.saved`, `.dismissed`; the cleanup and the count of temporary files left are notes:
+  the deny on DELETE also refuses the product's delete of its temporary file, so a leftover is expected here). The test folder lets
+  the user create the temporary file but denies the rename of it (DELETE on the file and FILE_DELETE_CHILD on the
+  folder), so the rename fails with an access denial while the chosen file does not exist: no overwrite prompt is needed
+  and no read-only attribute is set. Before
+  the fix that access denial returned `ReadOnly`, so the error box said "The file is read-only." instead of
+  "The file could not be written.". A denied create of the temporary file is not used: it returns "could not be
+  created" before and after the fix, so it cannot separate the two.
+
+## 15. A popup is wider than its shown items (ConsoleShell flyout width)
+
+- A menu whose widest item is collapsed stays as wide as that item, so the popup has a gap on the right.
+- Handling: `ApplyFlyoutWidth` measures only items whose visibility is `Visible`, the same check the classic window shell
+  makes in its own `ApplyFlyoutWidth`. Collapsed items keep their minimum width unchanged.
+- Test: not testable here. The collapsed item exists (Export List in the Action menu of a policy row, set by
+  `SetCommandVisible` in `GpeditRootView.Commands.cs`), but it is not shown to be the widest label, and every visible
+  item is set to the popup width (`MinWidth`), so the rectangles of the visible items cannot show the excess without the
+  measured label width.
+
+## 16. Back does nothing once after a removed history entry (ConsoleNavigationHistory)
+
+- A history entry that the owner cannot show is removed. When its two neighbors are equal, the history keeps both, so Back
+  selects the same entry twice and the second press does nothing.
+- Handling: after the removal, an entry equal to the one before it is dropped, and the selected position stays on the
+  same entry. The broken doc comment of `ConsoleOptionsDialog` is repaired in the same piece (a doc comment only).
+- Test: `Console_History_MergesAfterRemoval` (ConsoleHistoryTests, blind-tree sandbox), checks `console.history.merge.expand`,
+  `.computer`, `.user`, `.oracle`, `.userAgain`, `.collapsed`, `.backEnabled`, `.refused` and `.secondBack`. Collapsing
+  Computer Configuration hides BWC Oracle, which is still in the history; the first Back drops that entry, and the second
+  Back must reach Computer Configuration. Before the fix the two User Configuration entries stayed side by side, so the
+  second Back selected User Configuration again and `secondBack` fails.
+
 ## Safety
 
 - Every file the tests create is inside the run data root of the test (`BWC_DATA_ROOT` scope `console-<name>`): the

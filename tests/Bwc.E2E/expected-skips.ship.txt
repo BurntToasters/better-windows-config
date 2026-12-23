@@ -1,0 +1,2 @@
+# Tests that may be skipped in the ship flavor without failing the run. One <class>.<method> per line.
+# A test that is listed here and runs is still judged. Add a line only with the reason for the skip.

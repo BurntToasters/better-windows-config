@@ -1,4 +1,5 @@
 using Bwc.Gpo.Pol;
+using Bwc.Policy.Admx;
 using Bwc.Policy.Model;
 using static Bwc.Policy.Tests.PolicyModelTestSupport;
 
@@ -180,6 +181,43 @@ public sealed class PolicyReadStateTests
 
         Assert.AreEqual(PolicyState.Enabled, snapshot.State);
         Assert.AreEqual(2, snapshot.Elements.Count);
+    }
+
+    [TestMethod]
+    public void Boolean_LongDecimalValues_ReadBackFromTheEightByteRecord()
+    {
+        using var templates = new TempTemplates();
+        templates.AddSimple(
+            "LongBool",
+            "T.LongBool",
+            """
+            <policy name="LongBool" class="Machine" displayName="$(string.LongBool)" key="Software\T">
+              <parentCategory ref="Root" /><supportedOn ref="SUP" />
+              <elements>
+                <boolean id="LongFlag" valueName="LongFlag">
+                  <trueValue><longDecimal value="5000000000" /></trueValue>
+                  <falseValue><longDecimal value="0" /></falseValue>
+                </boolean>
+              </elements>
+            </policy>
+            """,
+            """<string id="LongBool">Long boolean</string>""");
+        var policy = templates.Load().FindPolicy("T.LongBool", "LongBool") ?? throw new AssertFailedException("LongBool");
+        const string key = @"Software\T";
+        var document = NewDocument();
+
+        var on = PolicyStateWriter.Apply(policy, document, PolicyEdit.Enabled(("LongFlag", new BooleanValue(true))));
+        Assert.IsTrue(on.IsValid, string.Join(", ", on.Problems));
+        AssertBytes(document, Rec(key, "LongFlag", 11, Qw(5000000000)));
+        var checkedRead = PolicyStateReader.Read(policy, Reload(document));
+        Assert.AreEqual(PolicyState.Enabled, checkedRead.State);
+        Assert.AreEqual(new BooleanValue(true), checkedRead.Elements["LongFlag"]);
+
+        // An unchecked box is no evidence of Enabled in an elements-only policy, so the state is Disabled only when the eight
+        // byte zero reads as the false side.
+        PolicyStateWriter.Apply(policy, document, PolicyEdit.Enabled(("LongFlag", new BooleanValue(false))));
+        AssertBytes(document, Rec(key, "LongFlag", 11, Qw(0)));
+        Assert.AreEqual(PolicyState.Disabled, PolicyStateReader.Read(policy, Reload(document)).State);
     }
 
     [TestMethod]

@@ -47,7 +47,7 @@ public sealed class SecpolSoftwareRestrictionTests
             initialEffective = run.ListCellValue("Default security level", 2);
             initialStatus = run.PageStatus;
             bool defaultRowSelected = run.SelectPolicyRow("Default security level", requirePropertiesEnabled: false);
-            bool propertyActionDisabled = defaultRowSelected && !run.PropertiesEnabled;
+            bool propertyActionDisabled = defaultRowSelected && run.PropertiesDisabled;
             bool commandState = run.SoftwareRestrictionCommandVisible("SecpolSoftwareRestrictionCreate") &&
                 run.SoftwareRestrictionCommandEnabled("SecpolSoftwareRestrictionCreate") &&
                 new[] { "SecpolSoftwareRestrictionNewPathRule", "SecpolSoftwareRestrictionNewHashRule", "SecpolSoftwareRestrictionNewZoneRule" }
@@ -189,7 +189,7 @@ public sealed class SecpolSoftwareRestrictionTests
 
             bool vendorRuleSheet = edited && run.SelectPolicyRow("Edited path sample") && run.ClickProperties() &&
                 run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
-            vendorRemovalRefused = vendorRuleSheet && !run.DialogButtonEnabled("SecpolSoftwareRestrictionRemoveRule") &&
+            vendorRemovalRefused = vendorRuleSheet && run.DialogControlDisabled("SecpolSoftwareRestrictionRemoveRule") &&
                 run.SoftwareRestrictionDialogStatus.Contains("unrecognized", StringComparison.OrdinalIgnoreCase);
             E2EResults.Record("secpol.srp.vendor-bearing-rule-removal-refused", vendorRemovalRefused,
                 $"Sheet opened={vendorRuleSheet}; Remove enabled={run.DialogButtonEnabled("SecpolSoftwareRestrictionRemoveRule")}; status='{run.SoftwareRestrictionDialogStatus}'.");
@@ -344,6 +344,103 @@ public sealed class SecpolSoftwareRestrictionTests
             $"Edited vendor rule retained={editedVendorRulePreserved}; known target removed={removalTargetKey is not null && !after.EnumerateRecords().Any(record => record.Key.Equals(removalTargetKey, StringComparison.OrdinalIgnoreCase))}; sibling='{siblingKey}' exact records retained={siblingKey is not null && SameRecords(siblingRecordsBeforeRemoval, CaptureRecords(after, siblingKey))}; outside='{unknownValue}'.");
         AssertNoFailuresSince(checkStart, "Software Restriction Policy sparse authoring failed.");
     }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSoftwareRestriction_OkStoresEditAndClosesSheet()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        SecpolSoftwareRestrictionFixture.FixturePaths fixture = SecpolSoftwareRestrictionFixture.Create(
+            GuiGate.Config.DataRootFor("secpol-software-restriction-ok-applies"));
+
+        bool closedAfterOk = false;
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: EnvironmentFor(fixture)))
+        {
+            bool opened = run.OpenSoftwareRestriction();
+            bool editSheet = opened && run.SelectPolicyRow(SecpolSoftwareRestrictionFixture.RuleDescription) && run.ClickProperties()
+                && run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
+            bool staged = editSheet && run.SetDialogValue("SecpolSoftwareRestrictionPathDescription", "OK edited path sample");
+            bool pressedOk = staged && run.ClickDialogButton("SecpolSoftwareRestrictionOk");
+            closedAfterOk = pressedOk && run.WaitForDialogGone("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
+            E2EResults.Record(
+                "secpol.srp.ok-closes-sheet",
+                closedAfterOk,
+                $"Staged={staged}; OK pressed={pressedOk}; sheet closed={closedAfterOk}.");
+        }
+
+        PolDocument after = PolDocument.Parse(File.ReadAllBytes(fixture.RegistryPolPath));
+        string storedDescription = after.GetValue(SecpolSoftwareRestrictionFixture.PathRuleKey, "Description") is { } description
+            ? System.Text.Encoding.Unicode.GetString(description.Data.Span).TrimEnd('\0')
+            : string.Empty;
+        bool editStored = closedAfterOk && storedDescription == "OK edited path sample";
+        E2EResults.Record(
+            "secpol.srp.ok-stores-edit",
+            editStored,
+            $"Stored description='{storedDescription}'; sheet closed={closedAfterOk}.");
+        AssertNoFailuresSince(checkStart, "Software Restriction Policy OK did not store the staged edit and close the sheet.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSoftwareRestriction_CreateThenChangeLevelLeavesOneRule()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        SecpolSoftwareRestrictionFixture.FixturePaths fixture = SecpolSoftwareRestrictionFixture.Create(
+            GuiGate.Config.DataRootFor("secpol-software-restriction-create-relevel"));
+        const string createdDescription = "W3 created rule";
+
+        bool created = false;
+        bool releveled = false;
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: EnvironmentFor(fixture)))
+        {
+            bool opened = run.OpenSoftwareRestriction();
+            bool commandReady = opened && run.WaitForSoftwareRestrictionCommandState(
+                "SecpolSoftwareRestrictionNewPathRule", visible: true, enabled: true, WaitTimeout);
+            bool newRule = commandReady && run.ClickSoftwareRestrictionNewPathRule()
+                && run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
+            bool stagedCreate = newRule && run.SetDialogValue("SecpolSoftwareRestrictionPathDescription", createdDescription)
+                && run.SetDialogValue("SecpolSoftwareRestrictionPathValue", @"%SYSTEM32%\WORDPAD.EXE")
+                && run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Unrestricted");
+            created = stagedCreate && run.ClickDialogButton("SecpolSoftwareRestrictionApply")
+                && run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout)
+                && run.WaitForRowsContaining(createdDescription, WaitTimeout);
+            E2EResults.Record(
+                "secpol.srp.create-first-apply-readback",
+                created,
+                $"Staged={stagedCreate}; status='{run.SoftwareRestrictionDialogStatus}'.");
+
+            bool stagedRelevel = created && run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Basic User")
+                && run.WaitForSoftwareRestrictionDialogStatus("Changes are staged", WaitTimeout);
+            releveled = stagedRelevel && run.ClickDialogButton("SecpolSoftwareRestrictionApply")
+                && run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout);
+            E2EResults.Record(
+                "secpol.srp.create-relevel-second-apply-readback",
+                releveled,
+                $"Staged={stagedRelevel}; status='{run.SoftwareRestrictionDialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolSoftwareRestrictionCancel");
+            _ = run.WaitForDialogGone("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
+        }
+
+        PolDocument after = PolDocument.Parse(File.ReadAllBytes(fixture.RegistryPolPath));
+        List<string> createdKeys = FindRuleKeys(after, createdDescription, "Paths");
+        bool exactlyOne = createdKeys.Count == 1;
+        bool atNewLevel = exactlyOne && createdKeys[0].Contains(@"\131072\Paths\{", StringComparison.OrdinalIgnoreCase);
+        E2EResults.Record(
+            "secpol.srp.create-relevel-leaves-one-rule-at-new-level",
+            created && releveled && atNewLevel,
+            $"Rules with the description={createdKeys.Count}; keys=[{string.Join(" | ", createdKeys)}].");
+        AssertNoFailuresSince(checkStart, "Software Restriction Policy re-level after create left a second rule or failed.");
+    }
+
+    private static List<string> FindRuleKeys(PolDocument document, string description, string collection) =>
+        document.GetKeys().Where(key => key.Contains("\\" + collection + "\\{", StringComparison.OrdinalIgnoreCase) &&
+            document.GetValue(key, "Description") is { Type: (uint)PolValueType.String } record &&
+            System.Text.Encoding.Unicode.GetString(record.Data.Span).TrimEnd('\0').Equals(description, StringComparison.Ordinal))
+            .ToList();
 
     private static string? FindRuleKey(PolDocument document, string description, string collection)
     {

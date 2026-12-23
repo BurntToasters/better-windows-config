@@ -199,3 +199,16 @@ The synthetic help texts must not exist in a ship build, and a malformed value m
 Not covered by an E2E check: a live DPI change (section 9), the real system high contrast switch (the harness uses the
 fixed palette), copying with the keyboard on a text selected by the mouse (selection by mouse drag is not driven here; the
 copy of the whole pane text with Ctrl+C on the scroller is checked in `Console_Extended_DescriptionPane`).
+
+## 14. The copied pane text mixes line endings
+
+The text copied from the pane must use CR LF for every line break. Help text with LF or a lone CR was copied with LF
+inside it, while the title and labels had CR LF, so a paste into a CRLF editor showed a mix of line ends.
+
+- Handling: `ConsoleDescriptionPane.AllText` normalizes each line to LF and writes every line with CR LF, the title, the
+  labels and the text alike. The on-screen text is unchanged.
+- Test: `Console_Extended_CopyLineEnds` (ConsoleExtendedTests), checks `console.extended.copy.focus`, `.clipboard`,
+  `.noBareLf`, `.noBareCr` and `.markupLines`. The markup seam is short, so the scroller is not a Tab stop; the test gives
+  it the focus with UI Automation, then Ctrl+C copies the whole pane. Before the fix the Description text went through
+  `Normalize` and `AppendLine`, so its inner breaks were LF and the copy had bare LF (`noBareLf` and `markupLines` fail).
+  The title and labels already had CR LF.

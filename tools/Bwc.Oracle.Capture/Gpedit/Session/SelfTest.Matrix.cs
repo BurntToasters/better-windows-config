@@ -7,7 +7,8 @@ using Bwc.Oracle.Capture.Gpedit.Probe;
 namespace Bwc.Oracle.Capture.Gpedit.Session;
 
 // The matrix decisions that need no classic: how a refused start is judged, what a refused golden holds, that no timing or dialog text
-// reaches a golden, and that --resume decides before any session. Failure modes 33 (driver document) and 20 (matrix document).
+// reaches a golden, that --resume decides before any session, and which mmc.exe a case reset may close (no process is started).
+// Failure modes 33 (driver document), 20 (matrix document) and 22 (matrix document).
 // These cases were written before the code they check.
 internal static partial class SelfTest
 {
@@ -256,6 +257,32 @@ internal static partial class SelfTest
             (int all, int none, _) = Run(false, _ => true);
             Expect(all == 1 + hCount + kCount, $"without --resume {all} sessions were opened, wanted {1 + hCount + kCount}");
             Expect(none == 0, "cases were skipped without --resume");
+        });
+
+        Case("stray close: only a recorded mmc.exe with the same pid, name and start time may be closed", () =>
+        {
+            const long started = 600_000_000;
+            var recorded = new StartedProcess { Pid = 4242, Name = "mmc", StartUtcTicks = started };
+            Expect(StrayMmc.MayClose(recorded, "mmc", started), "the recorded mmc.exe may not be closed");
+            Expect(StrayMmc.MayClose(recorded, "MMC", started), "the process name is compared case-sensitively");
+            Expect(!StrayMmc.MayClose(recorded, "mmc", started + 1), "a reused pid with another start time may be closed");
+            Expect(!StrayMmc.MayClose(recorded, "notepad", started), "a process of another name may be closed");
+            Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 0, Name = "mmc", StartUtcTicks = started }, "mmc", started), "pid 0 may be closed");
+            Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 4242, Name = "mmc", StartUtcTicks = 0 }, "mmc", 0), "an entry with no start time may be closed");
+            Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 4242, Name = "notepad", StartUtcTicks = started }, "mmc", started), "an entry of another name may be closed");
+            Expect(!StrayMmc.IsUsable(new StartedProcess { Pid = -1, Name = "mmc", StartUtcTicks = started }), "a negative pid counts as usable");
+            Expect(StrayMmc.IsUsable(recorded), "a complete entry does not count as usable");
+        });
+
+        Case("stray close: an entry with no usable id refuses before any process is looked up", () =>
+        {
+            var manifest = new Manifest();
+            manifest.Processes.Add(new StartedProcess { Pid = 0, Name = "mmc", StartUtcTicks = 0 });
+            var refusing = new GpeditContext(paths, "selftest", manifest, CancellationToken.None);
+            Expect(Throws(() => StrayMmc.Close(refusing)), "an entry with no usable pid did not refuse the close");
+
+            var empty = new GpeditContext(paths, "selftest", new Manifest(), CancellationToken.None);
+            Expect(StrayMmc.Close(empty) == 0, "a session that started no mmc.exe closed something");
         });
     }
 

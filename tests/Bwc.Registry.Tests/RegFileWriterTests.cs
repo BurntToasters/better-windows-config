@@ -180,6 +180,104 @@ public sealed class RegFileWriterTests
         Assert.IsTrue(text.Contains("\"Name\"=\"value\"", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public void UnpairedSurrogateIsWrittenAsHexOne()
+    {
+        // 'a', an unpaired high surrogate U+D800, 'b', and the terminator.
+        byte[] data = { 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00, 0x00, 0x00 };
+        var document = new RegFileDocument(
+            RegFileFormat.V5,
+            new[]
+            {
+                new RegFileKey(
+                    @"HKEY_CURRENT_USER\Software\Bwc\Surrogate",
+                    new[] { new RegFileValue("Text", 1, data) }),
+            });
+
+        using var stream = new MemoryStream();
+        RegFileWriter.WriteV5(document, stream);
+        byte[] bytes = stream.ToArray();
+
+        Assert.AreEqual(
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\Bwc\\Surrogate]\r\n"
+            + "\"Text\"=hex(1):61,00,00,d8,62,00,00,00\r\n\r\n",
+            Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2));
+
+        RegFileDocument parsed = RegFileReader.Parse(new MemoryStream(bytes));
+        CollectionAssert.AreEqual(data, parsed.Keys[0].Values[0].Data);
+    }
+
+    [TestMethod]
+    public void StreamWriterMatchesDocumentWriterForUnpairedSurrogate()
+    {
+        byte[] data = { 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00, 0x00, 0x00 };
+        var key = new RegFileKey(
+            @"HKEY_CURRENT_USER\Software\Bwc\Surrogate",
+            new[] { new RegFileValue("Text", 1, data) });
+        var document = new RegFileDocument(RegFileFormat.V5, new[] { key });
+
+        using var whole = new MemoryStream();
+        RegFileWriter.WriteV5(document, whole);
+
+        using var streamed = new MemoryStream();
+        var writer = new RegFileStreamWriter(streamed, RegFileFormat.V5);
+        writer.WriteKey(key);
+        writer.Finish();
+
+        CollectionAssert.AreEqual(whole.ToArray(), streamed.ToArray());
+    }
+
+    [TestMethod]
+    public void WriterRefusesUnpairedSurrogateInNameOrPath()
+    {
+        byte[] data = Encoding.Unicode.GetBytes("x\0");
+
+        foreach (RegFileFormat format in new[] { RegFileFormat.V5, RegFileFormat.Regedit4 })
+        {
+            var badPath = new RegFileKey("HKEY_CURRENT_USER\\Software\\Bwc\\Bad\uD800", Array.Empty<RegFileValue>());
+            var badName = new RegFileKey(
+                @"HKEY_CURRENT_USER\Software\Bwc\Names",
+                new[] { new RegFileValue("Bad\uDC00", 1, data) });
+
+            foreach (RegFileKey key in new[] { badPath, badName })
+            {
+                var document = new RegFileDocument(format, new[] { key });
+
+                using var stream = new MemoryStream();
+                Assert.ThrowsExactly<ArgumentException>(() => RegFileWriter.Write(document, stream), format.ToString());
+                Assert.AreEqual(0L, stream.Length, format.ToString());
+
+                using var streamed = new MemoryStream();
+                var writer = new RegFileStreamWriter(streamed, format);
+                Assert.ThrowsExactly<ArgumentException>(() => writer.WriteKey(key), format.ToString());
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Regedit4HexDataWritesUnrepresentableCharacterAsQuestionMark()
+    {
+        // U+2713 is outside the reference code page, so the ANSI conversion writes '?' (0x3F) for it.
+        var document = new RegFileDocument(
+            RegFileFormat.Regedit4,
+            new[]
+            {
+                new RegFileKey(
+                    @"HKEY_CURRENT_USER\Software\Bwc\Test",
+                    new[] { new RegFileValue("Expand", 2, Encoding.Unicode.GetBytes("a\u2713b\0")) }),
+            });
+
+        using var stream = new MemoryStream();
+        RegFileWriter.WriteRegedit4(document, stream);
+
+        Assert.AreEqual(
+            "REGEDIT4\r\n\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\Bwc\\Test]\r\n"
+            + "\"Expand\"=hex(2):61,3f,62,00\r\n\r\n",
+            AnsiEncoding.GetString(stream.ToArray()));
+    }
+
     private static string WriteV5Text(RegFileDocument document)
     {
         using var stream = new MemoryStream();

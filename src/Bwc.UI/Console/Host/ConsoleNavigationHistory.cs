@@ -68,8 +68,27 @@ public sealed class ConsoleNavigationHistory<T> where T : class
 
         _entries.RemoveAt(index);
         Index = index < Index ? Index - 1 : Math.Min(Index, _entries.Count - 1);
+        MergeDuplicateAt(index);
         onNotShown?.Invoke(target, before);
         return false;
+    }
+
+    /// <summary>
+    /// Drops the entry at <paramref name="at"/> when it equals the entry before it, which a removal can leave behind. The
+    /// selected position moves back with it, so it stays on the same entry.
+    /// </summary>
+    private void MergeDuplicateAt(int at)
+    {
+        if (at <= 0 || at >= _entries.Count || !EqualityComparer<T>.Default.Equals(_entries[at - 1], _entries[at]))
+        {
+            return;
+        }
+
+        _entries.RemoveAt(at);
+        if (Index >= at)
+        {
+            Index--;
+        }
     }
 
     /// <summary>Runs a tree change without recording its selection event.</summary>

@@ -268,9 +268,89 @@ read-only check must avoid.
   is the value the wizard drafts and compares. A non-null value is read unchanged. A property that is absent
   from the instance, or whose value has the wrong type, still reads as unknown or failed exactly as before.
   Detection: the create reread compares the drafted `Any` with the observed configured `Any`. Containment:
-  only the firewall family and only these five fields change; the program, package, protocol, icmp-type,
+  only the firewall family and only these five fields change; the package, protocol, icmp-type,
   interface, and security filter fields keep their null handling, and connection security rules, which share
-  the read helpers, keep theirs.
+  the read helpers, keep theirs. The program field (`AppPath`) follows F84.
+- **F84. A rule for any program fails its reread on a NULL `AppPath`.** The NetSecurity application filter
+  reports Any as a present `AppPath` property with a NULL value; 88 of 576 application filters on the
+  reference host do. The create reread of a Port or Custom rule with Program `Any` therefore compared
+  `program` with an unknown entry and reported `ReadbackMismatch` for a rule that exists. The firewall read
+  maps a present NULL `AppPath` to the configured `Any`, under the rule of F83; a missing property or a
+  non-string value keeps its current result. Detection: the create reread compares the drafted `Any` with
+  the observed `Any`. Containment: only the firewall `program` field changes. Existing E2E: none reads a NULL
+  `AppPath` from CIM. `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters` uses a fixture that
+  stores the text `Any`, so it does not cover the NULL case.
+- **F85. A NULL `Protocol` is read as Any.** The protocol-port filter reports Any as the text `Any`. Of the
+  first 400 rules on the reference host, read through their associated port filters, 17 filters reported
+  `Any` and none reported a NULL protocol. The protocol field therefore keeps its text read, and a NULL
+  protocol stays Unknown. The class metadata allows NULL for `Protocol`, but no observed state needs it.
+  Existing E2E: none; the port-wizard test drafts `TCP`, not `Any`.
+- **F86. Connection-security Mode uses the wrong native values.** `NetSecurity.IPsecMode` in the installed
+  `NetIPsecRule` CDXML is None 0, Tunnel 2 and Transport 3. The provider maps 0 to `none`, 2 to `tunnel`
+  and 3 to `transport`; a value outside the map keeps its Unsupported read with the native number. The
+  provider has no label-to-native direction for Mode, because connection-security mutations are refused,
+  so the map is read-only. Existing E2E: `SecpolFirewall_ConnectionSecurityRowsShowConfiguredDetailsAndUnknownEffectiveValues`
+  checks the `Mode: Tunnel` label from a fixture that stores `tunnel`; none reads a native Mode number.
+- **F87. A string-list field is compared in Windows order and case.** Windows may return the members of an
+  address, port or interface list in another order or case, so an ordinal sequence compare reported a
+  mismatch for the same set. The readback compares each string-list field as a set with case-insensitive
+  members. Scalar fields keep their exact comparison, `profiles` keeps the set rule of F80, and the
+  integer `interface-types` field is a scalar and stays exact. Containment: a missing or extra member still
+  mismatches. Existing E2E: none; the port-wizard and Program/Custom wizard tests read fixtures that keep the
+  drafted order.
+- **F88. A rule delete is confirmed by a failed rule read.** The delete check treated a snapshot without rule
+  entries as proof of removal. A failed rule enumeration (`firewall.rules.enumeration` Failed, which the rule
+  read and the session failure both produce) has no rule entries, so a failed re-read was reported as removed.
+  The delete check now accepts absence only when that enumeration entry is Read; otherwise it reports
+  `ReadbackMismatch` with `observed=unverified` and the apply is PartialFailure. Existing E2E:
+  `SecpolFirewall_EnableDisableAndDeleteTargetOneSelectedRule` covers a successful delete readback only; none
+  forces a failed re-read.
+- **F89. Enter on a focused Cancel button advances or creates the rule.** The wizard's key hook took Enter on
+  every page as Next or Finish, so with Cancel focused the wizard moved on, and on the last page it could write.
+  Enter on a focused button presses that button, as `ClassicDialog` does for every dialog, and Enter in a field
+  still presses Next or Finish. Detection: Enter with Cancel focused closes the wizard and the fixture is
+  unchanged. Containment: only the wizard's Enter hook changes; the Cancel, Next and Finish commands are as before.
+  Existing E2E: none presses Enter on a focused button; the wizard tests use `ClickDialogButton`. Added:
+  `SecpolFirewall_WizardEnterOnCancelClosesWithoutWrite`. The wizard has no Back button, so no Back check exists.
+- **F90. A late firewall render writes into a page the user has left.** `ApplyFirewallRuleChangesAsync` wrote the
+  status and rendered the snapshot after its awaits without checking that the view, the current node and the
+  current provider were still those the command started with. The open-wizard failure path had the same gap.
+  Each await that precedes a UI write now returns, or skips the write, when the view is closed
+  or the page has changed. Detection: the guard is the same condition the modal slot already uses. Containment:
+  only the firewall command and open paths of `SecpolRootView.Firewall.cs` change. Existing E2E: none leaves a page while a command is pending.
+- **F91. A refused rule save wipes the properties draft.** A stale or failed apply reloaded the whole sheet from
+  the latest snapshot, so the values the user had typed were replaced by the configured values. The sheet now
+  keeps the draft, updates the snapshot and revision, and reloads only after a success or when the rule is gone.
+  Detection: a stale apply shows the message and the staged action is still Block. Containment: only the save
+  paths of `FirewallRulePropertiesSheet` change; a successful save still reloads. Existing E2E:
+  `SecpolFirewall_StaleRuleEditIsRefusedBeforeWrite` checks the status and that nothing was written, not the draft.
+  Added: `SecpolFirewall_RefusedRuleSaveKeepsDraftSelection`.
+- **F92. The wizard cannot create the rule after a stale revision.** The wizard kept the revision it read when it
+  opened, so every Finish after a policy change returned a stale result. After a stale result the wizard now reads
+  the current snapshot, keeps it for the next Finish, and says that the policy changed. Detection: the status
+  names the change and the second Finish creates the rule once. Containment: only the create path in the wizard
+  changes; a failed reread leaves the wizard open with the same message. Existing E2E: none forces a stale create.
+  Added: `SecpolFirewall_WizardStaleRevisionRereadsAndFinishSucceeds`, using `AdvanceFirewallRuleRevision`.
+- **F93. The outbound rule wizard is titled as an inbound rule.** The wizard caption was a single string, so an
+  outbound rule created from the Outbound Rules page showed "New Inbound Rule". The caption now follows the
+  direction the wizard was opened with. Detection: the window title is checked on both pages. Containment: only
+  the caption and its string change. Existing E2E: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`
+  creates an outbound rule but does not read the title. Added: `SecpolFirewall_WizardTitleFollowsRuleDirection`.
+- **F94. The E2E fixture stores the "Any" program as a real value.** A Port or Custom wizard rule with no
+  program sends `Program` = "Any", and the fixture echoed it as configured text, so the readback looked like
+  a stored program. Windows stores no value there (NULL `AppPath`). The fixture now stores an absent program
+  as `NotConfigured`, so the readback shows an unset program. Detection: the Custom wizard case checks that the
+  `program` entry status is `NotConfigured`. Containment: only `AddFirewallRule` in
+  `E2ESecpolFixtureProvider.cs` changes. The engine still passes the literal "Any" on create
+  (`FirewallPolicyProvider.CreateNativeValues`); that is outside this piece and is reported, not changed.
+  Corrected: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`.
+- **F95. The E2E fixture refuses a second rule with an existing display name.** Windows allows two rules with
+  one display name, each with its own internal name. The fixture took the native identity from the display name
+  and refused the create when a rule had that name, so a valid create was reported as a validation refusal. The
+  fixture now gives each created rule a generated native key and no longer checks names; the identity check on
+  the request entry ID stays. Detection: `SecpolFirewall_WizardCreatesRuleWithDuplicateDisplayName` creates a
+  rule named like the sample and reads two entries with that name. Containment: `ValidateChanges`,
+  `HasFirewallRuleName` and the key in `AddFirewallRule` only.
 
 ## Rule authoring acceptance cases written before implementation
 

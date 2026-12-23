@@ -124,17 +124,17 @@ public sealed class ConsoleDescriptionPane : UserControl
         }
 
         var text = new StringBuilder();
-        text.AppendLine(_model.Title);
+        AppendCrLfLine(text, _model.Title);
         foreach (ConsoleDescriptionSection section in _model.Sections)
         {
             if (section.Label.Length > 0)
             {
-                text.AppendLine(section.Label);
+                AppendCrLfLine(text, section.Label);
             }
 
             if (section.Text.Length > 0)
             {
-                text.AppendLine(Normalize(section.Text));
+                AppendCrLfLine(text, section.Text);
             }
         }
 
@@ -158,6 +158,10 @@ public sealed class ConsoleDescriptionPane : UserControl
     }
 
     internal static string Normalize(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+    /// <summary>Appends the text as lines that all end with CR LF, whatever line breaks the text holds.</summary>
+    private static void AppendCrLfLine(StringBuilder text, string line) =>
+        text.Append(Normalize(line).Replace("\n", "\r\n", StringComparison.Ordinal)).Append("\r\n");
 
     /// <summary>
     /// Splits text into blocks of at most <see cref="ConsoleExtendedMetrics.MaxParagraphLength"/> characters. Whole lines

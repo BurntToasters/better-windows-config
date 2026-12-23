@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace Bwc.Oracle.Capture;
@@ -20,28 +21,108 @@ internal static class Report
 
     internal static void WriteJson(string path, JsonNode node)
     {
-        string json = Redact(node.ToJsonString(Options).Replace("\r\n", "\n")) + "\n";
-        Util.WriteUtf8NoBom(path, json);
+        Util.WriteUtf8NoBom(path, ToRedactedJson(node));
         Console.WriteLine($"wrote {path}");
     }
 
-    // The user's SID and this machine's name never reach an output file, tracked or local. The SID is what the
-    // HKEY_USERS node is named after, and the machine name appears in the remote node's label.
-    internal static string Redact(string text)
+    // The JSON text of a tracked or local output, redacted in its string values only (see RedactValues).
+    internal static string ToRedactedJson(JsonNode node) =>
+        RedactValues(node, CurrentTokens()).ToJsonString(Options).Replace("\r\n", "\n") + "\n";
+
+    // The user's SID and this machine's name never reach an output file, tracked or local. The SID is what the HKEY_USERS
+    // node is named after, the machine name appears in the remote node's label, and the short user name in profile paths.
+    internal static List<(string Value, string Replacement)> CurrentTokens()
     {
+        var tokens = new List<(string Value, string Replacement)>();
         string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? string.Empty;
         if (sid.Length > 0)
         {
-            text = text.Replace(sid, "<SID>", StringComparison.Ordinal);
+            tokens.Add((sid, "<SID>"));
         }
 
         string machine = Environment.MachineName;
         if (machine.Length > 0)
         {
-            text = text.Replace(machine, "<COMPUTER>", StringComparison.OrdinalIgnoreCase);
+            tokens.Add((machine, "<COMPUTER>"));
         }
 
-        return text;
+        string user = Environment.UserName;
+        if (user.Length > 0)
+        {
+            tokens.Add((user, "<USER>"));
+        }
+
+        return tokens;
+    }
+
+    // Replaces each token only where it is a whole token: no letter or digit right before or right after it, and the case
+    // is ignored. Where two tokens could match at one place, the longer one wins. A token with a dot or a hyphen is literal.
+    internal static string RedactTokens(string text, IReadOnlyList<(string Value, string Replacement)> tokens)
+    {
+        List<(string Value, string Replacement)> ordered = tokens
+            .Where(token => token.Value.Length > 0)
+            .GroupBy(token => token.Value, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .OrderByDescending(token => token.Value.Length)
+            .ToList();
+        if (ordered.Count == 0)
+        {
+            return text;
+        }
+
+        Dictionary<string, string> replacements = ordered.ToDictionary(
+            token => token.Value,
+            token => token.Replacement,
+            StringComparer.OrdinalIgnoreCase);
+        string alternatives = string.Join("|", ordered.Select(token => Regex.Escape(token.Value)));
+        var matcher = new Regex(
+            $"(?<![\\p{{L}}\\p{{N}}])(?:{alternatives})(?![\\p{{L}}\\p{{N}}])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            TimeSpan.FromSeconds(1));
+        return matcher.Replace(text, match => replacements[match.Value]);
+    }
+
+    // A copy of the tree with the string values redacted. Property names, numbers, booleans and nulls are copied as they are,
+    // so a short name never changes a key or a number.
+    internal static JsonNode RedactValues(JsonNode node, IReadOnlyList<(string Value, string Replacement)> tokens)
+    {
+        JsonNode copy = node.DeepClone();
+        RedactChildren(copy, tokens);
+        return copy;
+    }
+
+    private static void RedactChildren(JsonNode node, IReadOnlyList<(string Value, string Replacement)> tokens)
+    {
+        if (node is JsonObject obj)
+        {
+            foreach (string key in obj.Select(property => property.Key).ToArray())
+            {
+                JsonNode? child = obj[key];
+                if (child is JsonValue value && value.TryGetValue(out string? text))
+                {
+                    obj[key] = JsonValue.Create(RedactTokens(text ?? string.Empty, tokens));
+                }
+                else if (child is not null)
+                {
+                    RedactChildren(child, tokens);
+                }
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            for (int index = 0; index < array.Count; index++)
+            {
+                JsonNode? child = array[index];
+                if (child is JsonValue value && value.TryGetValue(out string? text))
+                {
+                    array[index] = JsonValue.Create(RedactTokens(text ?? string.Empty, tokens));
+                }
+                else if (child is not null)
+                {
+                    RedactChildren(child, tokens);
+                }
+            }
+        }
     }
 
     // Tracked reasons must not change between runs, so the process and window list that a timeout message carries

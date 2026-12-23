@@ -162,4 +162,30 @@ public sealed class RegistryValueCodecTests
         CollectionAssert.AreEqual(values, decoded.Strings.ToArray());
         Assert.IsTrue(decoded.HasDoubleNullTerminator);
     }
+
+    [TestMethod]
+    public void MultiStringWithOddTrailingByteKeepsEveryString()
+    {
+        // The stray byte is not part of the terminator, so the double NUL is still seen.
+        byte[] data = Encoding.Unicode.GetBytes("one\0two\0\0").Append((byte)0x5A).ToArray();
+
+        MultiStringDecodeResult decoded = RegistryValueCodec.DecodeMultiString(data);
+
+        CollectionAssert.AreEqual(new[] { "one", "two" }, decoded.Strings.ToArray());
+        Assert.IsTrue(decoded.HasDoubleNullTerminator);
+    }
+
+    [TestMethod]
+    public void EncodeMultiStringKeepsTheOddByteAfterAnEdit()
+    {
+        byte[] original = Encoding.Unicode.GetBytes("one\0two\0\0").Append((byte)0x5A).ToArray();
+
+        byte[] unchanged = RegistryValueCodec.EncodeMultiString(new[] { "one", "two" }, original);
+        byte[] edited = RegistryValueCodec.EncodeMultiString(new[] { "one", "three" }, original);
+
+        CollectionAssert.AreEqual(original, unchanged);
+        CollectionAssert.AreEqual(
+            Encoding.Unicode.GetBytes("one\0three\0\0").Append((byte)0x5A).ToArray(),
+            edited);
+    }
 }

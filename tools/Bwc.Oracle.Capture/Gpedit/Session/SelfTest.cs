@@ -269,6 +269,27 @@ internal static partial class SelfTest
             Expect(!GpeditRegistry.Exists(paths.RegistryTargets[0]), "the self test key exists after a reset");
         });
 
+        Case("redaction: whole tokens in string values only, never in property names", () =>
+        {
+            var tokens = new List<(string Value, string Replacement)> { ("ARC", "<COMPUTER>"), ("Ann", "<USER>"), ("a.b", "<DOT>") };
+            Expect(Report.RedactTokens("ARC", tokens) == "<COMPUTER>", "a whole machine name was not replaced");
+            Expect(Report.RedactTokens("arc", tokens) == "<COMPUTER>", "the match is case-sensitive");
+            Expect(Report.RedactTokens("Architecture ARC", tokens) == "Architecture <COMPUTER>", "a name inside a word was replaced");
+            Expect(Report.RedactTokens("ARC1 xARC \u00e9ARC", tokens) == "ARC1 xARC \u00e9ARC", "a name next to a letter or digit was replaced");
+            Expect(Report.RedactTokens("ARC-1", tokens) == "<COMPUTER>-1", "a name followed by a hyphen was not replaced");
+            Expect(Report.RedactTokens(@"C:\Users\" + @"Ann\AppData", tokens) == @"C:\Users\<USER>\AppData", "the user name in a profile path was not replaced");
+            Expect(Report.RedactTokens("axb a.b", tokens) == "axb <DOT>", "a token with a dot matched as a pattern");
+
+            JsonNode node = JsonNode.Parse("{\"ARC\": \"ARC here\", \"Architecture\": \"Ann and ARC\", \"n\": 5, \"list\": [\"ARC\", true]}")!;
+            JsonNode redacted = Report.RedactValues(node, tokens);
+            JsonObject root = redacted.AsObject();
+            Expect(root.ContainsKey("ARC") && root["ARC"]!.GetValue<string>() == "<COMPUTER> here", "a property name or its value was changed wrongly");
+            Expect(root.ContainsKey("Architecture") && root["Architecture"]!.GetValue<string>() == "<USER> and <COMPUTER>", "a property name was changed or a value was not redacted");
+            Expect(root["n"]!.GetValue<int>() == 5, "a number was changed");
+            Expect(root["list"]![0]!.GetValue<string>() == "<COMPUTER>" && root["list"]![1]!.GetValue<bool>(), "an array value was not redacted or a boolean was changed");
+            Expect(node["ARC"]!.GetValue<string>() == "ARC here", "the input node was changed in place");
+        });
+
         MatrixCases(repo, paths, Case);
         CheckBoxCases(repo, Case);
         PushButtonCases(repo, Case);

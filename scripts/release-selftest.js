@@ -47,7 +47,8 @@ import {
   UPDATE_STALE_FILES,
 } from "./flavor-metadata.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
-import { buildManifest, installerTrustedComment, manifestFileName, serializeManifest } from "./lib/update-manifest.js";
+import { buildManifest, installerTrustedComment, manifestFileName, serializeManifest, validateManifestBuffer } from "./lib/update-manifest.js";
+import * as githubRelease from "./lib/github-release.js";
 import {
   captureUploadInventory,
   expectedAssetNames,
@@ -59,8 +60,11 @@ import {
   verifyUploadInventory,
 } from "./lib/release-bundle.js";
 import { SIGNING_REQUIRED_VARIABLES } from "./release-policy.js";
+import * as releasePublish from "./release-publish.js";
 import { publishedReleaseMismatch } from "./release-publish.js";
+import { probeWritableFolder } from "./release-preflight.js";
 import { runClient, verdictOf } from "./updater-client-live.js";
+import { parsePackageVersion } from "./sync-version-helpers.js";
 
 const SCRIPT = "scripts/release-selftest.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
@@ -117,6 +121,27 @@ function write(filePath, value) {
 
 function writeText(filePath, value) {
   write(filePath, value);
+}
+
+// The requestedExecutionLevel element a ship setup EXE carries (checkSetupManifestLevel reads it as text).
+const SHIP_SETUP_MANIFEST = Buffer.from('<requestedExecutionLevel level="requireAdministrator" uiAccess="false" />\n', "latin1");
+
+/** Writes the build record that build-installer.js leaves beside a setup EXE (the same name, .json). */
+function writeSetupRecord(exePath, { rid, version, flavor = "ship", pass = true, sha256Value = null }) {
+  const bytes = fs.readFileSync(exePath);
+  const record = {
+    schema: 1,
+    product: "Better Windows Config",
+    version,
+    rid,
+    flavor,
+    pass,
+    size: bytes.length,
+    sha256: sha256Value ?? sha256(bytes),
+  };
+  const recordPath = exePath.replace(/\.exe$/i, ".json");
+  writeText(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  return recordPath;
 }
 
 function manifestComment(version, channel, expires) {
@@ -192,10 +217,14 @@ async function buildFixture(temp) {
   }
   const keyEPublic = fs.readFileSync(path.join(encryptedDir, "minisign.pub"), "utf8");
 
-  const installerBytes = Buffer.from(Array.from({ length: 4096 }, (_, index) => (index * 31 + 7) & 0xff));
+  const installerBytes = Buffer.concat([
+    SHIP_SETUP_MANIFEST,
+    Buffer.from(Array.from({ length: 4096 }, (_, index) => (index * 31 + 7) & 0xff)),
+  ]);
   const installerName = `BetterWindowsConfig-${VERSION}-win-x64-setup.exe`;
   const installerPath = path.join(temp, "fixtures", installerName);
   write(installerPath, installerBytes);
+  writeSetupRecord(installerPath, { rid: "win-x64", version: VERSION });
   const installerSignature = await signFile(
     installerPath,
     keyA.secretKeyText,
@@ -1222,7 +1251,11 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   writeText(publicPath, fixture.keyEPublic);
 
   const installerPath = path.join(temp, "nolegacy-fixtures", `BetterWindowsConfig-${VERSION_UNDER_TEST}-win-x64-setup.exe`);
-  write(installerPath, Buffer.from(Array.from({ length: 2048 }, (_, index) => (index * 17 + 3) & 0xff)));
+  write(
+    installerPath,
+    Buffer.concat([SHIP_SETUP_MANIFEST, Buffer.from(Array.from({ length: 2048 }, (_, index) => (index * 17 + 3) & 0xff))]),
+  );
+  writeSetupRecord(installerPath, { rid: "win-x64", version: VERSION_UNDER_TEST });
 
   expectCheck(
     "feed names carry the v2 suffix",
@@ -1437,20 +1470,20 @@ function git(temp, args) {
 }
 
 /** Writes the minimal repository the release tooling reads. TrustedKeys.cs embeds the given keys. */
-function writeRepository(temp, { placeholder = false, embedded = [] } = {}) {
-  writeText(path.join(temp, "package.json"), `${JSON.stringify({ name: "release-selftest", version: VERSION }, null, 2)}\n`);
+function writeRepository(temp, { placeholder = false, embedded = [], version = VERSION } = {}) {
+  writeText(path.join(temp, "package.json"), `${JSON.stringify({ name: "release-selftest", version }, null, 2)}\n`);
   writeText(
     path.join(temp, "Directory.Build.props"),
-    `<Project>\n  <PropertyGroup>\n    <Version>${VERSION}</Version>\n    <FileVersion>0.1.0.1</FileVersion>\n  </PropertyGroup>\n</Project>\n`,
+    `<Project>\n  <PropertyGroup>\n    <Version>${version}</Version>\n    <FileVersion>${parsePackageVersion(version).fileVersion}</FileVersion>\n  </PropertyGroup>\n</Project>\n`,
   );
   writeText(
     path.join(temp, "CHANGELOG.md"),
     [
       "# ⬇️ Downloads",
       "",
-      `[x64](https://github.com/example/bwc/releases/download/v${VERSION}/BetterWindowsConfig-${VERSION}-win-x64-setup.exe)`,
+      `[x64](https://github.com/example/bwc/releases/download/v${version}/BetterWindowsConfig-${version}-win-x64-setup.exe)`,
       "",
-      `## Changes in \`v${VERSION}:\``,
+      `## Changes in \`v${version}:\``,
       "",
       "- **Testing:** Release tooling self-test.",
       "",
@@ -1476,6 +1509,7 @@ function writeRepository(temp, { placeholder = false, embedded = [] } = {}) {
 }
 
 const GATE_PATH = path.join("artifacts", "gate", "result.json");
+const E2E_PROOF_PATH = path.join("artifacts", "gate", "e2e-proof.json");
 
 /** The result of one e2e step of a full gate, shaped like a test-all.js step entry. */
 function e2eGateStep(name, rid, flavor, overrides = {}) {
@@ -1506,10 +1540,13 @@ function fullGateRids(rids = ["win-arm64", "win-x64"]) {
   };
 }
 
-/** Writes artifacts/gate/result.json. Fields not given describe a passing full gate for both rids on HEAD. */
-function writeGate(repo, fields = {}) {
+/**
+ * Writes artifacts/gate/result.json, or the given file. Fields not given describe a passing full gate for both rids
+ * on HEAD.
+ */
+function writeGate(repo, fields = {}, file = GATE_PATH) {
   const head = git(repo, ["rev-parse", "HEAD"]);
-  writeJson(path.join(repo, GATE_PATH), {
+  writeJson(path.join(repo, file), {
     schema: 1,
     rid: "all",
     quick: false,
@@ -1823,28 +1860,26 @@ async function runReadinessCases(temp, fixture, cases) {
   expectReason(cases, "readiness RP13: a relative AFTER_PACK_LOC refuses after-pack-loc-invalid", readiness(root, fixture, { ...stable, ...withPack("mirror-out") }), "after-pack-loc-invalid", 1);
   expectReason(cases, "readiness RP13: a drive root refuses after-pack-loc-invalid", readiness(root, fixture, { ...stable, ...withPack(path.parse(temp).root) }), "after-pack-loc-invalid", 1);
   expectReason(cases, "readiness RP13: a folder inside the repository refuses after-pack-loc-invalid", readiness(root, fixture, { ...stable, ...withPack(path.join(root, "mirror")) }), "after-pack-loc-invalid", 1);
+  // RP11 runs the real probe. An unmapped drive is used when one exists; otherwise a folder that does not exist.
   const unmapped = unmappedDriveRoot();
-  if (unmapped) {
-    let threw = null;
-    let unmappedResult = null;
-    try {
-      unmappedResult = readiness(root, fixture, {
-        ...stable,
-        ...withPack(unmapped),
-        deps: { probeDirectory: (value) => ({ ok: false, reason: "after-pack-loc-unavailable", detail: `${value} is not mapped` }) },
-      });
-    } catch (error) {
-      threw = error;
-    }
-    cases.push({
-      name: "readiness RP11: an unmapped drive is reported as a reason, never thrown",
-      pass: threw === null && unmappedResult?.reasons.includes("after-pack-loc-unavailable") === true,
-      exitCode: null,
-      detail: threw ? String(threw.message) : JSON.stringify(unmappedResult?.reasons ?? []),
+  const unavailable = unmapped ?? path.join(temp, "missing-pack-loc");
+  let threw = null;
+  let unavailableResult = null;
+  try {
+    unavailableResult = readiness(root, fixture, {
+      ...stable,
+      ...withPack(unavailable),
+      deps: { probeDirectory: probeWritableFolder },
     });
-  } else {
-    cases.push({ name: "readiness RP11: unmapped drive case (every drive letter Q to Z is mapped; skipped)", pass: true, exitCode: null, detail: "skipped" });
+  } catch (error) {
+    threw = error;
   }
+  cases.push({
+    name: `readiness RP11: an unavailable AFTER_PACK_LOC (${unmapped ? "unmapped drive" : "missing folder"}) is a reason, never thrown`,
+    pass: threw === null && unavailableResult?.reasons.includes("after-pack-loc-unavailable") === true,
+    exitCode: null,
+    detail: threw ? String(threw.message) : JSON.stringify(unavailableResult?.reasons ?? []),
+  });
   expectReason(cases, "readiness RP12: a folder that is not writable refuses after-pack-loc-unwritable", readiness(root, fixture, { ...stable, ...withPack(abs), deps: { probeDirectory: () => ({ ok: false, reason: "after-pack-loc-unwritable", detail: "denied" }) } }), "after-pack-loc-unwritable", 1);
 
   // signing environment and tools (RP14 to RP16)
@@ -1934,6 +1969,84 @@ function runReadinessCliCases(temp, fixture, cases) {
   expectRefusal("preflight --require-trusted-key reports the missing GPG key in the same run", result, ["key-id-missing"], cases);
   const plain = run("scripts/release-preflight.js", ["--root", repo, "--version", VERSION, "--channel", "beta", "--trusted-key", path.join(fixture.keys, "a.pub")]);
   expectPass("preflight without --require-trusted-key keeps the existing checks only", plain, cases, "no readiness checks");
+}
+
+const STABLE_VERSION = "0.1.0";
+
+/**
+ * Stable session cases for a quick gate. The release needs artifacts/gate/e2e-proof.json for HEAD (Q17 to Q22 in
+ * docs/failure-modes/release.md). A full gate needs no proof file.
+ */
+async function runStableE2eProofCases(temp, fixture, cases) {
+  const repo = path.join(temp, "stable-repo");
+  fs.mkdirSync(repo, { recursive: true });
+  git(repo, ["init", "-q", "-b", "main"]);
+  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText], version: STABLE_VERSION });
+  commitAll(repo, "stable fixture");
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const session = path.join(repo, "artifacts", "release", "session.json");
+  const common = ["--root", repo, "--version", STABLE_VERSION, "--channel", "stable", "--trusted-key", path.join(fixture.keys, "a.pub")];
+  const create = (extra = []) => run("scripts/release-session.js", ["create", ...common, ...extra]);
+  const skippedRids = fullGateRids().rids.map((entry) => ({ ...entry, status: "skipped" }));
+  writeGate(repo, {
+    quick: true,
+    releaseGate: true,
+    rid: "all",
+    rids: skippedRids,
+    steps: [{ name: "validate", rid: null, pass: true, exitCode: 0, e2eResult: null }, releaseGateStep()],
+  });
+
+  expectRefusal("stable quick gate without an E2E proof is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  expectCheck("a refused stable session writes no session file", !fs.existsSync(session), "", cases);
+  writeGate(repo, { git: { commit: "f".repeat(40), dirty: false } }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof for another commit is refused (gate-commit-mismatch)", create(), ["gate-commit-mismatch"], cases);
+  writeGate(repo, { git: { commit: head, dirty: true } }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof recorded on a dirty tree is refused (gate-dirty-tree)", create(), ["gate-dirty-tree"], cases);
+  writeGate(repo, { quick: true, rids: skippedRids }, E2E_PROOF_PATH);
+  expectRefusal("E2E proof that is itself a quick run is refused, even with passing steps (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const failedE2e = fullGateRids(["win-x64"]);
+  failedE2e.steps.find((step) => step.name === "e2e-ship").pass = false;
+  writeGate(repo, failedE2e, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a failed e2e-ship step is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const missingE2e = fullGateRids(["win-x64"]);
+  missingE2e.steps = missingE2e.steps.filter((step) => step.name !== "e2e-flavor");
+  writeGate(repo, missingE2e, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a missing e2e-flavor step is refused (gate-e2e-not-run)", create(), ["gate-e2e-not-run"], cases);
+  const failedOther = fullGateRids(["win-x64"]);
+  failedOther.steps.find((step) => step.name === "validate").pass = false;
+  writeGate(repo, failedOther, E2E_PROOF_PATH);
+  expectRefusal("E2E proof with a failed non-E2E step is refused (gate-failed)", create(), ["gate-failed"], cases);
+  expectCheck("no refused stable session writes a session file", !fs.existsSync(session), "", cases);
+
+  writeGate(repo, fullGateRids(["win-x64"]), E2E_PROOF_PATH);
+  expectPass("a stable quick gate with a valid x64-only E2E proof creates a session", create(), cases, "e2e proof recorded");
+  const recorded = JSON.parse(fs.readFileSync(session, "utf8")).qualityGate;
+  expectCheck(
+    "the recorded stable quick gate has mode quick, e2e passed, e2eRids win-x64 and the proof source",
+    recorded?.mode === "quick" &&
+      recorded?.e2e === "passed" &&
+      JSON.stringify(recorded?.e2eRids) === '["win-x64"]' &&
+      recorded?.e2eSource === "artifacts/gate/e2e-proof.json",
+    JSON.stringify(recorded),
+    cases,
+  );
+  expectPass(
+    "session verify accepts the stable quick gate with its E2E proof",
+    run("scripts/release-session.js", ["verify", ...common]),
+    cases,
+    "gate present",
+  );
+
+  fs.rmSync(path.join(repo, E2E_PROOF_PATH), { force: true });
+  writeGate(repo);
+  expectPass("a stable full gate needs no E2E proof file", create(["--force"]), cases, "full gate recorded");
+  const recordedFull = JSON.parse(fs.readFileSync(session, "utf8")).qualityGate;
+  expectCheck(
+    "the recorded stable full gate is mode full with e2e passed and no e2eSource",
+    recordedFull?.mode === "full" && recordedFull?.e2e === "passed" && recordedFull?.e2eSource === undefined,
+    JSON.stringify(recordedFull),
+    cases,
+  );
 }
 
 /** Session and gate cases. Every session refusal is listed in docs/failure-modes/release.md. */
@@ -2461,8 +2574,8 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
   );
   const scmSteps = plainQuickPlan.steps.filter((step) => step.name === "test-scm" || step.name === "test-scm-e2e");
   expectCheck(
-    "the clean quick plan has 34 steps and tests both SCM flavors",
-    plainQuickPlan.steps.length === 34 &&
+    "the clean quick plan has 36 steps and tests both SCM flavors",
+    plainQuickPlan.steps.length === 36 &&
       scmSteps.length === 2 &&
       scmSteps.every((step) => step.project === "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj") &&
       scmSteps.some((step) => step.name === "test-scm" && !step.args.includes("-p:BwcFlavor=E2E")) &&
@@ -2800,6 +2913,198 @@ function runDiscardDraftCases(temp, cases) {
   );
 }
 
+/**
+ * S5 (release.md D15 to D17): assemble-bundle signs an installer only with a matching -setup.json (ship, rid, version,
+ * sha256 of the bytes) and a requireAdministrator manifest.
+ */
+async function runSetupRecordCases(temp, fixture, cases) {
+  const repo = path.join(temp, "setup-record-repo");
+  writeRepository(repo, { embedded: [fixture.keyEPublic] });
+  const exeName = `BetterWindowsConfig-${VERSION}-win-x64-setup.exe`;
+  const shipBytes = fs.readFileSync(fixture.installerPath);
+  const stage = (name, bytes) => {
+    const file = path.join(temp, "setup-record", name, exeName);
+    write(file, bytes);
+    return file;
+  };
+  const assemble = (name, installer) =>
+    run("scripts/assemble-bundle.js", [
+      "--root", repo,
+      "--version", VERSION,
+      "--installer-win-x64", installer,
+      "--secret-key", fixture.encryptedDir,
+      "--password-env", PASSWORD_ENV,
+      "--pub-date", PUBDATE,
+      "--expires-hours", "87600",
+      "--out", path.join(temp, "setup-record-out", name),
+    ], { env: { [PASSWORD_ENV]: PASSWORD } });
+
+  expectRefusal("D15 an installer with no -setup.json beside it is refused setup-record-missing", assemble("no-record", stage("no-record", shipBytes)), ["setup-record-missing"], cases);
+
+  const badSha = stage("bad-sha", shipBytes);
+  writeSetupRecord(badSha, { rid: "win-x64", version: VERSION, sha256Value: "0".repeat(64) });
+  expectRefusal("D16 a setup record whose sha256 is not the installer's bytes is refused", assemble("bad-sha", badSha), ["setup-record-mismatch"], cases);
+
+  const e2eFlavor = stage("e2e-flavor", shipBytes);
+  writeSetupRecord(e2eFlavor, { rid: "win-x64", version: VERSION, flavor: "e2e" });
+  expectRefusal("D16 an e2e setup record is refused as a release installer", assemble("e2e-flavor", e2eFlavor), ["setup-record-mismatch"], cases);
+
+  const otherRid = stage("other-rid", shipBytes);
+  writeSetupRecord(otherRid, { rid: "win-arm64", version: VERSION });
+  expectRefusal("D16 a setup record for another rid is refused", assemble("other-rid", otherRid), ["setup-record-mismatch"], cases);
+
+  const failedRecord = stage("failed-record", shipBytes);
+  writeSetupRecord(failedRecord, { rid: "win-x64", version: VERSION, pass: false });
+  expectRefusal("D16 a setup record that did not pass is refused", assemble("failed-record", failedRecord), ["setup-record-mismatch"], cases);
+
+  const asInvoker = stage("as-invoker", Buffer.from('<requestedExecutionLevel level="asInvoker" uiAccess="false" />\nE2E body\n'));
+  writeSetupRecord(asInvoker, { rid: "win-x64", version: VERSION });
+  expectRefusal("D17 a setup that requests asInvoker is refused setup-level-mismatch", assemble("as-invoker", asInvoker), ["setup-level-mismatch"], cases);
+
+  const matching = stage("matching", shipBytes);
+  writeSetupRecord(matching, { rid: "win-x64", version: VERSION });
+  expectPass("D16 a matching ship record and a requireAdministrator setup are assembled", assemble("matching", matching), cases);
+}
+
+/**
+ * S1 (release.md D13, D14): the dry run never deletes a signed channel folder, deletes only the files it writes, and
+ * its help names the default folder artifacts/release/dry-run.
+ */
+function runDryRunFolderCases(temp, cases) {
+  const help = run("scripts/release-dry-run.js", ["--help"]);
+  expectCheck(
+    "D13 the dry-run help names the default output artifacts/release/dry-run",
+    help.status === EXIT.OK && help.stdout.includes("artifacts/release/dry-run"),
+    `exit ${help.status}`,
+    cases,
+  );
+
+  const signedMarkers = ["publish-result.json", "draft-result.json", "bwc-beta-v2.json.asc", "assembly.json"];
+  for (const marker of signedMarkers) {
+    const out = path.join(temp, "dry-run-signed", marker.replace(/[^a-z0-9]/gi, "-"));
+    const channelDir = path.join(out, VERSION, "beta");
+    const guarded = path.join(channelDir, marker);
+    const kept = path.join(channelDir, "keep.txt");
+    writeText(guarded, marker === "assembly.json" ? `${JSON.stringify({ schema: 1, key: { testKey: false } })}\n` : "signed release\n");
+    writeText(kept, "not a dry-run file\n");
+    const result = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", out]);
+    expectCheck(
+      `D13 a dry run into a folder with ${marker} is refused real-release-folder and deletes nothing`,
+      result.status === EXIT.REFUSED && result.stderr.includes("[real-release-folder]") && fs.existsSync(guarded) && fs.existsSync(kept),
+      `exit ${result.status}: ${result.stderr.slice(0, 200)}`,
+      cases,
+    );
+  }
+
+  const own = path.join(temp, "dry-run-own");
+  const first = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", own]);
+  expectPass("D14 a first dry run into an empty folder passes", first, cases);
+  const ownChannel = path.join(own, VERSION, "beta");
+  writeText(path.join(ownChannel, "notes.txt"), "a file the dry run did not create\n");
+  const second = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", own]);
+  expectPass("D14 a second dry run passes over the files it wrote (assembly.json with testKey true)", second, cases);
+  expectCheck(
+    "D14 a second dry run keeps a file it did not create",
+    fs.existsSync(path.join(ownChannel, "notes.txt")),
+    "notes.txt was deleted",
+    cases,
+  );
+}
+
+/**
+ * S2 (release.md V30): the signed expiry is exclusive. At the expiry instant the manifest is expired, as in the C#
+ * client (UpdateChecker uses >=).
+ */
+async function runExpiryBoundaryCases(temp, fixture, cases) {
+  const expires = "2030-01-01T00:00:00Z";
+  const manifestPath = path.join(temp, "fixtures", "expiry-boundary", "manifest.json");
+  write(manifestPath, serializeManifest(fixture.manifest));
+  const signature = await signFile(manifestPath, fixture.keyA.secretKeyText, manifestComment(VERSION, "beta", expires));
+  const bytes = fs.readFileSync(manifestPath);
+  const options = { signature, trustedKeys: [fixture.keyA.publicKeyText], channel: "beta", version: VERSION };
+  const atExpiry = await validateManifestBuffer(bytes, { ...options, now: new Date(Date.parse(expires)) });
+  const reasonsAtExpiry = atExpiry.errors.map((entry) => entry.reason);
+  expectCheck(
+    "V30 a manifest whose signed expiry equals the clock is refused expired",
+    reasonsAtExpiry.includes("expired"),
+    `reasons: ${reasonsAtExpiry.join(", ") || "none"}`,
+    cases,
+  );
+  const beforeExpiry = await validateManifestBuffer(bytes, { ...options, now: new Date(Date.parse(expires) - 1000) });
+  expectCheck(
+    "V30 one second before the signed expiry the manifest is not expired",
+    !beforeExpiry.errors.some((entry) => entry.reason === "expired"),
+    `reasons: ${beforeExpiry.errors.map((entry) => entry.reason).join(", ") || "none"}`,
+    cases,
+  );
+}
+
+/** S3 (release.md G21, G22): a draft target is a 40-hex commit, and the publish snapshot covers target and prerelease. */
+function runDraftTargetCases(cases) {
+  const targetOf = typeof githubRelease.draftTargetCommit === "function" ? githubRelease.draftTargetCommit : () => "missing helper";
+  expectCheck("G21 a branch name is not an accepted draft target", targetOf("main") === null, `main -> ${targetOf("main")}`, cases);
+  expectCheck(
+    "G21 a short SHA is not an accepted draft target",
+    targetOf(FAKE_COMMIT.slice(0, 12)) === null,
+    `short -> ${targetOf(FAKE_COMMIT.slice(0, 12))}`,
+    cases,
+  );
+  expectCheck(
+    "G21 a full 40-hex commit is accepted in lower case",
+    targetOf(FAKE_COMMIT.toUpperCase()) === FAKE_COMMIT,
+    `upper -> ${targetOf(FAKE_COMMIT.toUpperCase())}`,
+    cases,
+  );
+
+  const snapshot = typeof releasePublish.assetSnapshot === "function" ? releasePublish.assetSnapshot : () => ({ text: "missing" });
+  const release = {
+    id: 7,
+    target_commitish: FAKE_COMMIT,
+    prerelease: false,
+    assets: [{ id: 1, name: "bwc-beta-v2.json", size: 10, digest: `sha256:${"a".repeat(64)}`, state: "uploaded" }],
+  };
+  const base = snapshot(release).text;
+  expectCheck(
+    "G22 the publish snapshot changes when the draft target changes",
+    snapshot({ ...release, target_commitish: "main" }).text !== base,
+    "the snapshot did not change",
+    cases,
+  );
+  expectCheck(
+    "G22 the publish snapshot changes when the prerelease flag changes",
+    snapshot({ ...release, prerelease: true }).text !== base,
+    "the snapshot did not change",
+    cases,
+  );
+}
+
+/** S4 (release.md G24): release:publish gives its verify child the repository root it checks. */
+function runPublishVerifyArgCases(cases) {
+  const args = typeof releasePublish.verifyArgs === "function"
+    ? releasePublish.verifyArgs(
+      { root: "C:\\repo", dir: "C:\\repo\\artifacts\\release\\0.1.0\\beta", sessionFile: "C:\\repo\\artifacts\\release\\session.json", trustedKeySource: "embedded", trustedKeys: [] },
+      {},
+    )
+    : [];
+  const at = args.indexOf("--root");
+  expectCheck("G24 release:publish passes its root to the verify child", at !== -1 && args[at + 1] === "C:\\repo", args.join(" "), cases);
+}
+
+/** S4 (release.md S11): sign-update-manifest exits 1 for a failure that is not a usage error, and 2 for usage. */
+function runSignExitCodeCases(temp, cases) {
+  const blocker = path.join(temp, "sign-blocker");
+  writeText(blocker, "a file where a folder is expected\n");
+  const writeFailure = run("scripts/sign-update-manifest.js", ["keygen", "--out", blocker, "--test-key"]);
+  expectCheck(
+    "S11 a write failure in keygen exits 1, not the usage code 2",
+    writeFailure.status === EXIT.REFUSED,
+    `exit ${writeFailure.status}: ${writeFailure.stderr.slice(0, 200)}`,
+    cases,
+  );
+  const usage = run("scripts/sign-update-manifest.js", ["sign", blocker]);
+  expectCheck("S11 a missing argument still exits 2", usage.status === EXIT.USAGE, `exit ${usage.status}`, cases);
+}
+
 async function main() {
   const started = Date.now();
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-release-selftest-"));
@@ -2809,11 +3114,18 @@ async function main() {
     const fixture = await buildFixture(temp);
     await runValidatorCases(temp, fixture, cases);
     await runAssembleCases(temp, fixture, cases);
+    await runSetupRecordCases(temp, fixture, cases);
+    await runExpiryBoundaryCases(temp, fixture, cases);
+    runDryRunFolderCases(temp, cases);
+    runDraftTargetCases(cases);
+    runPublishVerifyArgCases(cases);
+    runSignExitCodeCases(temp, cases);
     await runNoLegacyFeedCases(temp, fixture, cases);
     await runEnvironmentKeyCases(temp, fixture, cases);
     await runHardeningCases(temp, fixture, cases);
     await runPolicyCases(temp, fixture, cases);
     await runSessionGateCases(temp, fixture, cases);
+    await runStableE2eProofCases(temp, fixture, cases);
     runDetachedBranchCases(temp, cases);
     runGateProofAndUrlCases(cases);
     runPublishReuseCases(temp, cases);
@@ -2823,13 +3135,25 @@ async function main() {
     await runRestrictedLaunchCases(cases);
     runRestrictedSyncAndGatePlanCases(temp, cases);
     runDiscardDraftCases(temp, cases);
+    // G25: the dry run prints one JSON summary with apply false. A refused flag or --root gives no summary or a usage exit.
     expectCheck(
-      "release-verify accepts --allow-published (the publish rerun check)",
+      "release-verify accepts --allow-published and --root (the publish rerun check)",
       (() => {
-        const result = run("scripts/release-verify.js", ["--allow-published", "--json"]);
-        return result.status !== EXIT.USAGE && !result.stderr.includes("unrecognized option");
+        const result = run("scripts/release-verify.js", ["--root", REPO_ROOT, "--allow-published", "--json"]);
+        let summary = null;
+        try {
+          summary = JSON.parse(result.stdout);
+        } catch {
+          summary = null;
+        }
+        return (
+          summary?.schema === 1 &&
+          summary.apply === false &&
+          result.status !== EXIT.USAGE &&
+          !result.stderr.includes("unrecognized option")
+        );
       })(),
-      "the flag is refused as an unknown option",
+      "no JSON summary, or the flag or --root was refused",
       cases,
     );
   } catch (error) {

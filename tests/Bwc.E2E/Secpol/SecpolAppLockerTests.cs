@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -148,6 +149,134 @@ public sealed class SecpolAppLockerTests
         (bool nativeDecisions, string details) = SecpolAppLockerFixture.CheckNativeDecisions(fixture.OracleRoot);
         E2EResults.Record("secpol.applocker.native-xml-policy-decisions", nativeDecisions, details);
         AssertNoFailuresSince(checkStart, "AppLocker sparse save or native XML decision verification failed.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAppLocker_OkAppliesEditAndClosesSheet()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-applocker-ok-applies");
+        SecpolAppLockerFixture.FixturePaths fixture = SecpolAppLockerFixture.Create(dataRoot);
+
+        bool closedAfterOk = false;
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool opened = run.OpenAppLockerCollection("Executable Rules");
+            bool ruleProperties = opened && run.SelectPolicyRow("Path sample") && run.ClickProperties()
+                && run.WaitForDialog("SecpolAppLockerRuleProperties", WaitTimeout);
+            bool staged = ruleProperties && run.SetDialogValue("SecpolAppLockerRuleName", "E2E OK edited")
+                && run.WaitForAppLockerText("SecpolAppLockerRuleName", "E2E OK edited", WaitTimeout);
+            bool pressedOk = staged && run.ClickDialogButton("SecpolAppLockerOk");
+            closedAfterOk = pressedOk && run.WaitForDialogGone("SecpolAppLockerRuleProperties", WaitTimeout);
+            E2EResults.Record(
+                "secpol.applocker.ok-closes-sheet",
+                closedAfterOk,
+                $"Staged={staged}; OK pressed={pressedOk}; sheet closed={closedAfterOk}; status='{run.AppLockerDialogStatus}'.");
+        }
+
+        string persistedXml = File.ReadAllText(fixture.PolicyXmlPath);
+        bool editStored = persistedXml.Contains("E2E OK edited", StringComparison.Ordinal);
+        E2EResults.Record(
+            "secpol.applocker.ok-stores-edit",
+            closedAfterOk && editStored,
+            $"Edited name in the store={editStored}; sheet closed={closedAfterOk}.");
+        AssertNoFailuresSince(checkStart, "AppLocker OK did not store the staged rule edit and close the sheet.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAppLocker_OkWithInvalidInputKeepsSheetOpen()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-applocker-ok-invalid");
+        SecpolAppLockerFixture.FixturePaths fixture = SecpolAppLockerFixture.Create(dataRoot);
+
+        bool stillOpen = false;
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool opened = run.OpenAppLockerCollection("Executable Rules");
+            bool ruleProperties = opened && run.SelectPolicyRow("Path sample") && run.ClickProperties()
+                && run.WaitForDialog("SecpolAppLockerRuleProperties", WaitTimeout);
+            bool staged = ruleProperties && run.SetDialogValue("SecpolAppLockerRuleDescription", "kept after refused OK")
+                && run.SetDialogValue("SecpolAppLockerRuleName", string.Empty);
+            bool pressedOk = staged && run.ClickDialogButton("SecpolAppLockerOk");
+            bool refused = pressedOk && run.WaitForAppLockerDialogStatus("Enter a valid rule name", WaitTimeout);
+            stillOpen = refused && run.WaitForDialog("SecpolAppLockerRuleProperties", WaitTimeout);
+            bool editsKept = stillOpen && string.Equals(
+                run.DialogValue("SecpolAppLockerRuleDescription"), "kept after refused OK", StringComparison.Ordinal);
+            E2EResults.Record(
+                "secpol.applocker.ok-invalid-keeps-sheet-and-edits",
+                stillOpen && editsKept,
+                $"Staged={staged}; OK pressed={pressedOk}; refused status={refused}; sheet open={stillOpen}; edits kept={editsKept}; status='{run.AppLockerDialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolAppLockerCancel");
+            _ = run.WaitForDialogGone("SecpolAppLockerRuleProperties", WaitTimeout);
+        }
+
+        string persistedXml = File.ReadAllText(fixture.PolicyXmlPath);
+        bool storeUnchanged = !persistedXml.Contains("kept after refused OK", StringComparison.Ordinal) &&
+            persistedXml.Contains("Path sample", StringComparison.Ordinal);
+        E2EResults.Record(
+            "secpol.applocker.ok-invalid-leaves-store-unchanged",
+            stillOpen && storeUnchanged,
+            $"Refused edit absent from the store={storeUnchanged}; sheet open={stillOpen}.");
+        AssertNoFailuresSince(checkStart, "AppLocker OK with invalid input closed the sheet or wrote the store.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAppLocker_AddExceptionKeepsPrimaryConditionAndStoresException()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-applocker-add-exception");
+        SecpolAppLockerFixture.FixturePaths fixture = SecpolAppLockerFixture.Create(dataRoot);
+
+        bool exceptionApplied = false;
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool opened = run.OpenAppLockerCollection("Executable Rules");
+            bool ruleProperties = opened && run.SelectPolicyRow("Path sample") && run.ClickProperties()
+                && run.WaitForDialog("SecpolAppLockerRuleProperties", WaitTimeout);
+            bool promptShown = ruleProperties && run.ClickDialogButton("SecpolAppLockerAddException")
+                && run.WaitForDialog("SecpolAppLockerExceptionKind", WaitTimeout);
+            bool promptStaged = promptShown && run.SetDialogEnum("SecpolAppLockerExceptionKind", "Path")
+                && run.SetDialogValue("SecpolAppLockerExceptionPath", @"%SYSTEM32%\CALC.EXE");
+            bool promptClosed = promptStaged && run.ClickDialogButton("SecpolAppLockerExceptionOk")
+                && run.WaitForDialogGone("SecpolAppLockerExceptionKind", WaitTimeout);
+            bool listed = promptClosed && run.WaitForAppLockerDialogValueContaining(
+                "SecpolAppLockerRuleExceptionsText", @"CALC.EXE", WaitTimeout);
+            exceptionApplied = listed && run.ClickDialogButton("SecpolAppLockerApply")
+                && run.WaitForAppLockerDialogStatus("Applied and verified", WaitTimeout);
+            E2EResults.Record(
+                "secpol.applocker.add-exception-applied",
+                exceptionApplied,
+                $"Prompt shown={promptShown}; staged={promptStaged}; prompt closed={promptClosed}; listed={listed}; status='{run.AppLockerDialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolAppLockerCancel");
+            _ = run.WaitForDialogGone("SecpolAppLockerRuleProperties", WaitTimeout);
+        }
+
+        XDocument document = XDocument.Parse(File.ReadAllText(fixture.PolicyXmlPath));
+        XElement? rule = document.Descendants().FirstOrDefault(element =>
+            element.Name.LocalName == "FilePathRule" && (string?)element.Attribute("Name") == "Path sample");
+        bool primaryKept = rule?.Element("Conditions")?.Element("FilePathCondition") is { } primary &&
+            (string?)primary.Attribute("Path") == @"%SYSTEM32%\NOTEPAD.EXE";
+        bool exceptionStored = rule?.Element("Exceptions")?.Element("FilePathCondition") is { } exception &&
+            (string?)exception.Attribute("Path") == @"%SYSTEM32%\CALC.EXE";
+        E2EResults.Record(
+            "secpol.applocker.exception-keeps-primary-condition",
+            exceptionApplied && primaryKept,
+            $"Primary path condition unchanged={primaryKept}; exception applied={exceptionApplied}.");
+        E2EResults.Record(
+            "secpol.applocker.exception-stored",
+            exceptionApplied && exceptionStored,
+            $"Exception path stored={exceptionStored}.");
+        AssertNoFailuresSince(checkStart, "AppLocker Add Exception overwrote the primary condition or was not stored.");
     }
 
     private static void AssertNoFailuresSince(int start, string message)

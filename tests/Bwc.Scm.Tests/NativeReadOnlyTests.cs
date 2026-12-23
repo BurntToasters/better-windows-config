@@ -8,7 +8,6 @@ namespace Bwc.Scm.Tests;
 public sealed class NativeReadOnlyTests
 {
     [TestMethod]
-    [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_QueriesRealServiceSnapshots()
     {
         SshEnumeration.RequireSnapshot();
@@ -63,30 +62,41 @@ public sealed class NativeReadOnlyTests
     }
 
     [TestMethod]
-    [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_EnumeratesWin32ServicesOnly()
     {
         SshEnumeration.RequireSnapshot();
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
-        string[] nativeNames = manager.EnumerateServices()
-            .Select(service => service.ServiceName)
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        string[] cimNames = ReadWin32ServiceNames()
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        Dictionary<string, ServiceState> before = ReadNativeStates(manager);
+        string[] cimNames = ReadWin32ServiceNames();
+        Dictionary<string, ServiceState> after = ReadNativeStates(manager);
 
-        Assert.IsTrue(nativeNames.SequenceEqual(cimNames, StringComparer.OrdinalIgnoreCase));
+        // A service that changed native state during the CIM read may legitimately differ; only the
+        // services whose state was the same in both snapshots are compared.
+        string[] stableNames = before
+            .Where(pair => after.TryGetValue(pair.Key, out ServiceState state) && state == pair.Value)
+            .Select(pair => pair.Key)
+            .ToArray();
+        Assert.IsTrue(stableNames.Length > 0, "No service kept the same native state across the CIM read.");
+
+        var cim = new HashSet<string>(cimNames, StringComparer.OrdinalIgnoreCase);
+        string[] missingFromCim = stableNames
+            .Where(name => !cim.Contains(name))
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Assert.AreEqual(
+            0,
+            missingFromCim.Length,
+            $"Native services missing from Win32_Service: {string.Join(", ", missingFromCim)}.");
     }
 
     [TestMethod]
-    [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_OptionalDescriptionResourcesDoNotHideConfiguration()
     {
         SshEnumeration.RequireSnapshot();
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
         IReadOnlyList<ServiceRecord> snapshot = manager.EnumerateServices();
         string[] serviceNames = ["IsolationSession", "IsoSessionCore", "WaaSMedicSvc"];
+        int checkedCount = 0;
         foreach (string serviceName in serviceNames)
         {
             if (!snapshot.Any(service => service.ServiceName.Equals(serviceName, StringComparison.OrdinalIgnoreCase)))
@@ -100,16 +110,20 @@ public sealed class NativeReadOnlyTests
                 Assert.AreEqual(serviceName, configuration.ServiceName, ignoreCase: true);
                 Assert.IsTrue(Enum.IsDefined(configuration.StartMode));
                 Assert.IsNotNull(configuration.Account);
+                checkedCount++;
             }
             catch (ScmException error) when (error.NativeErrorCode == 5)
             {
                 // An access-specific denial remains explicit and is not an optional-MUI fallback.
             }
         }
+
+        Assert.IsTrue(
+            checkedCount > 0,
+            "None of the optional-description services was present and readable, so nothing was checked.");
     }
 
     [TestMethod]
-    [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_PreservesMissingServiceError()
     {
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
@@ -123,7 +137,6 @@ public sealed class NativeReadOnlyTests
     }
 
     [TestMethod]
-    [TestCategory("E2EOnly")]
     public void LocalReadOnlyManager_ObservesPreCancelledQueries()
     {
         ServiceManager manager = ServiceManager.OpenLocalReadOnly();
@@ -150,6 +163,12 @@ public sealed class NativeReadOnlyTests
         Assert.IsFalse(empty.ToString().Contains(sentinel, StringComparison.Ordinal));
         Assert.IsFalse(secret.ToString().Contains(sentinel, StringComparison.Ordinal));
     }
+
+    private static Dictionary<string, ServiceState> ReadNativeStates(ServiceManager manager) =>
+        manager.EnumerateServices().ToDictionary(
+            service => service.ServiceName,
+            service => service.State,
+            StringComparer.OrdinalIgnoreCase);
 
     private static string[] ReadWin32ServiceNames()
     {

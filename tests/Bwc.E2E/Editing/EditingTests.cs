@@ -143,6 +143,7 @@ public sealed class EditingTests
             editor && rowSelected,
             $"renameBox={editor}, text='{firstText}', rowSelected={rowSelected}.");
         _ = RecordRenameGeometry(session, TreeRenameBox, DefaultNewKey1, "editing.newkey.geometry");
+        _ = RecordRenameOnNewKeyItem(session, "editing.newkey.onitem");
         _ = SaveVisual(session, "new-key-inline", "editing.newkey.screenshot");
 
         bool escaped = editor && driver.TypeKeys("Escape");
@@ -564,6 +565,42 @@ public sealed class EditingTests
             TimeSpan.FromSeconds(10));
 
     /// <summary>
+    /// After New Key, the rename box centre lies on the new key's tree item, and that item is selected.
+    /// A box drawn on another row fails the centre test.
+    /// </summary>
+    private static bool RecordRenameOnNewKeyItem(AppSession session, string checkId)
+    {
+        AutomationElement? box = session.Find(TreeRenameBox);
+        AutomationElement? item = ControlTestSupport.FindRowByName(
+            session,
+            ControlTestSupport.TreeControl,
+            ControlType.TreeItem,
+            DefaultNewKey1);
+        if (box is null || item is null)
+        {
+            E2EResults.Record(
+                checkId,
+                false,
+                $"rename box found={box is not null}, new key item found={item is not null}.");
+            return false;
+        }
+
+        System.Drawing.Rectangle bounds = box.BoundingRectangle;
+        System.Drawing.Rectangle row = item.BoundingRectangle;
+        int centerX = bounds.Left + (bounds.Width / 2);
+        int centerY = bounds.Top + (bounds.Height / 2);
+        bool onItem = row.Width > 0
+            && row.Top <= centerY && centerY < row.Bottom
+            && row.Left <= centerX && centerX < row.Right;
+        bool selected = ControlTestSupport.IsSelected(item);
+        E2EResults.Record(
+            checkId,
+            onItem && selected,
+            $"box centre=({centerX},{centerY}), new key item={row}, selected={selected}.");
+        return onItem && selected;
+    }
+
+    /// <summary>
     /// Records the rename box bounding rectangle, its text, and the E2E geometry trace. The box must
     /// start at or left of the label text and be at least as wide as the visible label.
     /// </summary>
@@ -591,7 +628,30 @@ public sealed class EditingTests
         bool textOk = string.Equals(text, expectedText, StringComparison.Ordinal);
         bool boxInWindow = bounds.Width > 0 && bounds.Height > 0 && windowBounds.Contains(bounds);
         bool boxInRow = !row.IsEmpty && row.Top <= centerY && centerY < row.Bottom && bounds.Left >= row.Left - 1;
-        InkExtent ink = MeasureInkInside(session.MainHwnd, bounds);
+        InkExtent ink;
+        try
+        {
+            ink = MeasureInkInside(session.MainHwnd, bounds);
+        }
+        catch (WindowCapture.NotJudgedException ex)
+        {
+            // A capture that is not judged is never a pass. A visible window fails this check, as DialogContrast does.
+            // The edit and delete steps run in every case, so the caller does not stop here.
+            if (Win32.IsVisible(session.MainHwnd))
+            {
+                E2EResults.Record(
+                    checkId,
+                    false,
+                    "the geometry capture was not judged while the window was visible: " + ex.Message);
+            }
+            else
+            {
+                E2EResults.Note(checkId, "the geometry capture was not judged and the window is not visible: " + ex.Message);
+            }
+
+            return false;
+        }
+
         bool inkVisible = ink.Count >= MinimumInkPixels;
         bool startsAtText = inkVisible && ink.Left >= bounds.Left && ink.Left - bounds.Left <= MaximumTextInset;
         bool notClipped = inkVisible && ink.Right < bounds.Right - 2;
@@ -680,7 +740,7 @@ public sealed class EditingTests
         }
         catch (WindowCapture.NotJudgedException)
         {
-            // Covered by another process: the ink is not judged, so the test is inconclusive. It is never a fail.
+            // Covered by another process: the ink is not judged. The caller records the check, so it is never a pass.
             throw;
         }
         catch (Exception)

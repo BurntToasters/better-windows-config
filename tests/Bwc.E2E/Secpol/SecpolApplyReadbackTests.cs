@@ -138,7 +138,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyConfiguredValue") == "Forever"
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool maximumFinite = maximumInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -152,18 +152,18 @@ public sealed class SecpolApplyReadbackTests
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && ControlTestSupport.WaitUntil(
-                    () => HasTemplateInteger(store, "MaximumPasswordAge", 0),
+                    () => HasTemplateForever(store, "MaximumPasswordAge"),
                     TimeSpan.FromSeconds(10));
             bool maximumZero = maximumZeroWritten
                 && ControlTestSupport.WaitUntil(
                     () => run.DialogValue("SecpolPropertyConfiguredValue") == "Forever",
                     TimeSpan.FromSeconds(5))
                 && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
-            bool maximumZeroPersisted = maximumZero && HasTemplateInteger(store, "MaximumPasswordAge", 0);
+            bool maximumZeroPersisted = maximumZero && HasTemplateForever(store, "MaximumPasswordAge");
             E2EResults.Record(
                 "secpol.account.zero-duration.maximum-age-toggle",
                 maximumInitial && maximumFinitePersisted && maximumZeroPersisted,
-                $"Initial indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; zero applied={maximumZero}, persisted={maximumZeroPersisted}.");
+                $"Initial indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; never applied={maximumZero}, persisted as -1={maximumZeroPersisted}.");
             bool maximumClosed = maximumZero
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesCancel", TimeSpan.FromSeconds(3))
                 && run.ClickDialogButton("SecpolPropertiesCancel")
@@ -177,7 +177,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
                 && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(0)
                 && !run.DialogToggleValue("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyForever")
+                && run.DialogControlDisabled("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds");
             bool minimumFinite = minimumEditor
                 && run.SetDialogValue("SecpolPropertyDurationSeconds", (998 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
@@ -205,7 +205,7 @@ public sealed class SecpolApplyReadbackTests
                 && run.DialogValue("SecpolPropertyForever") == lockoutIndefinite
                 && run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyForever")
-                && !run.DialogControlEnabled("SecpolPropertyDurationSeconds");
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
             bool lockoutFinite = lockoutInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
@@ -219,26 +219,26 @@ public sealed class SecpolApplyReadbackTests
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && ControlTestSupport.WaitUntil(
-                    () => HasTemplateInteger(store, "LockoutDuration", 0),
+                    () => HasTemplateForever(store, "LockoutDuration"),
                     TimeSpan.FromSeconds(10));
             bool lockoutZero = lockoutZeroWritten
                 && ControlTestSupport.WaitUntil(
                     () => run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite,
                     TimeSpan.FromSeconds(5))
                 && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
-            bool lockoutZeroPersisted = lockoutZero && HasTemplateInteger(store, "LockoutDuration", 0);
+            bool lockoutZeroPersisted = lockoutZero && HasTemplateForever(store, "LockoutDuration");
             E2EResults.Record(
                 "secpol.account.zero-duration.lockout-toggle",
                 lockoutInitial && lockoutFinitePersisted && lockoutZeroPersisted,
-                $"Initial indefinite='{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; zero persisted={lockoutZeroPersisted}.");
+                $"Initial indefinite='{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; never persisted as -1={lockoutZeroPersisted}.");
             _ = run.ClickDialogButton("SecpolPropertiesCancel");
             _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
         }
 
         string templateText = ReadTemplateText(templatePath);
-        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "0")
+        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "-1")
             && HasExactInfAssignment(templateText, "MinimumPasswordAge", "998")
-            && HasExactInfAssignment(templateText, "LockoutDuration", "0")
+            && HasExactInfAssignment(templateText, "LockoutDuration", "-1")
             && HasExactInfAssignment(templateText, "MinimumPasswordLength", "8")
             && HasExactInfAssignment(templateText, "PasswordHistorySize", "12")
             && HasExactInfAssignment(templateText, "LockoutBadCount", "5")
@@ -246,8 +246,123 @@ public sealed class SecpolApplyReadbackTests
         E2EResults.Record(
             "secpol.account.zero-duration.persisted-native-units",
             unchangedSiblings,
-            "MaximumPasswordAge is exact days, MinimumPasswordAge remains finite days, LockoutDuration is exact minutes, and sibling settings are intact.");
+            "MaximumPasswordAge and LockoutDuration are -1 for never, MinimumPasswordAge remains finite days, and sibling settings are intact.");
         AssertNoFailuresSince(checkStart, "Account duration zero/finite transitions were incorrect.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAccount_ForeverSentinelReadsIndefiniteAndToggles()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-account-forever-sentinel");
+        string gpoRoot = Path.Combine(dataRoot, "sandbox-gpo");
+        string templatePath = GpoFileNames.SecurityTemplatePath(gpoRoot);
+        var sandbox = new SandboxGpoStorePolicy(gpoRoot, dataRoot, Path.Combine(dataRoot, "sandbox-backups"));
+        SeedForeverSentinelAccountTemplate(sandbox, templatePath);
+        var store = new SecurityTemplateStore(sandbox);
+        const string lockoutIndefinite = "Until an administrator unlocks the account";
+        const long oneDaySeconds = 24 * 60 * 60;
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
+        {
+            bool passwordPage = run.OpenPasswordPolicy()
+                && run.WaitForRowsContaining("Maximum password age", TimeSpan.FromSeconds(8));
+            bool maximumInitial = passwordPage
+                && HasTemplateForever(store, "MaximumPasswordAge")
+                && run.ListCellValue("Maximum password age", 1) == "Forever"
+                && run.SelectPolicyRow("Maximum password age")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "Forever"
+                && run.DialogToggleValue("SecpolPropertyForever")
+                && run.DialogControlEnabled("SecpolPropertyForever")
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
+            bool maximumFinite = maximumInitial
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
+                && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", (999 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(999 * oneDaySeconds);
+            bool maximumFinitePersisted = maximumFinite && HasTemplateInteger(store, "MaximumPasswordAge", 999);
+            bool maximumNeverWritten = maximumFinite
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && ControlTestSupport.WaitUntil(
+                    () => HasTemplateForever(store, "MaximumPasswordAge"),
+                    TimeSpan.FromSeconds(10));
+            bool maximumNever = maximumNeverWritten
+                && ControlTestSupport.WaitUntil(
+                    () => run.DialogValue("SecpolPropertyConfiguredValue") == "Forever",
+                    TimeSpan.FromSeconds(5))
+                && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            E2EResults.Record(
+                "secpol.account.forever-sentinel.maximum-age-toggle",
+                maximumInitial && maximumFinitePersisted && maximumNever,
+                $"Seeded -1 read indefinite={maximumInitial}; finite 999 days applied={maximumFinite}, persisted={maximumFinitePersisted}; never applied={maximumNever}, persisted as -1={HasTemplateForever(store, "MaximumPasswordAge")}.");
+            bool maximumClosed = maximumNever
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesCancel", TimeSpan.FromSeconds(3))
+                && run.ClickDialogButton("SecpolPropertiesCancel")
+                && run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
+
+            bool lockoutPage = maximumClosed
+                && run.OpenLockoutPolicy()
+                && run.WaitForRowsContaining("Account lockout duration", TimeSpan.FromSeconds(8));
+            bool lockoutInitial = lockoutPage
+                && HasTemplateForever(store, "LockoutDuration")
+                && run.ListCellValue("Account lockout duration", 1) == lockoutIndefinite
+                && run.SelectPolicyRow("Account lockout duration")
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite
+                && run.DialogToggleValue("SecpolPropertyForever")
+                && run.DialogControlEnabled("SecpolPropertyForever")
+                && run.DialogControlDisabled("SecpolPropertyDurationSeconds");
+            bool lockoutFinite = lockoutInitial
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
+                && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "1800")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(30 * 60);
+            bool lockoutFinitePersisted = lockoutFinite && HasTemplateInteger(store, "LockoutDuration", 30);
+            bool lockoutNeverWritten = lockoutFinite
+                && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && ControlTestSupport.WaitUntil(
+                    () => HasTemplateForever(store, "LockoutDuration"),
+                    TimeSpan.FromSeconds(10));
+            bool lockoutNever = lockoutNeverWritten
+                && ControlTestSupport.WaitUntil(
+                    () => run.DialogValue("SecpolPropertyConfiguredValue") == lockoutIndefinite,
+                    TimeSpan.FromSeconds(5))
+                && run.DialogStatus.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase);
+            E2EResults.Record(
+                "secpol.account.forever-sentinel.lockout-toggle",
+                lockoutInitial && lockoutFinitePersisted && lockoutNever,
+                $"Seeded -1 read as '{lockoutIndefinite}'={lockoutInitial}; finite 30 minutes persisted={lockoutFinitePersisted}; never applied={lockoutNever}, persisted as -1={HasTemplateForever(store, "LockoutDuration")}.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+            _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
+        }
+
+        string templateText = ReadTemplateText(templatePath);
+        bool unchangedSiblings = HasExactInfAssignment(templateText, "MaximumPasswordAge", "-1")
+            && HasExactInfAssignment(templateText, "LockoutDuration", "-1")
+            && HasExactInfAssignment(templateText, "MinimumPasswordAge", "0")
+            && HasExactInfAssignment(templateText, "MinimumPasswordLength", "8")
+            && HasExactInfAssignment(templateText, "PasswordHistorySize", "12")
+            && HasExactInfAssignment(templateText, "LockoutBadCount", "5")
+            && HasExactInfAssignment(templateText, "ResetLockoutCount", "10");
+        E2EResults.Record(
+            "secpol.account.forever-sentinel.persisted-native-units",
+            unchangedSiblings,
+            "MaximumPasswordAge and LockoutDuration end as -1 for never, and sibling settings are intact.");
+        AssertNoFailuresSince(checkStart, "Account forever-sentinel transitions were incorrect.");
     }
 
     [TestMethod]
@@ -379,7 +494,7 @@ public sealed class SecpolApplyReadbackTests
                     (ContainsUnavailable(unsupportedEffective) || ContainsAccessDenial(unsupportedEffective, unsupportedStatus)) &&
                     !string.Equals(unsupportedEffective, "True", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(unsupportedEffective, "False", StringComparison.OrdinalIgnoreCase) &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 cancelNoWrite = opened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                     originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -419,16 +534,16 @@ public sealed class SecpolApplyReadbackTests
             bool firstChoiceVisible = complexityOpened && run.DialogControlVisible("SecpolPropertyBooleanChoice");
             bool firstChoiceEnabled = complexityOpened && run.DialogControlEnabled("SecpolPropertyBooleanChoice");
             bool freshRemoveVisible = complexityOpened && run.DialogControlVisible("SecpolPropertyRemoveOverride");
-            bool freshRemoveDisabled = complexityOpened && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+            bool freshRemoveDisabled = complexityOpened && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool complexityUnselected = complexityOpened &&
                 run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                 run.DialogValue("SecpolPropertyEffectiveValue") == complexityExpectedEffective &&
                 run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                run.DialogControlDisabled("SecpolPropertiesApply") &&
                 firstChoiceVisible && firstChoiceEnabled && freshRemoveVisible && freshRemoveDisabled;
             string complexityConfigured = run.DialogValue("SecpolPropertyConfiguredValue");
             string complexityEffective = run.DialogValue("SecpolPropertyEffectiveValue");
-            bool applyInitiallyDisabled = complexityOpened && !run.DialogButtonEnabled("SecpolPropertiesApply");
+            bool applyInitiallyDisabled = complexityOpened && run.DialogControlDisabled("SecpolPropertiesApply");
             bool cancelNoWrite = complexityOpened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                 run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                 originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -472,9 +587,9 @@ public sealed class SecpolApplyReadbackTests
                 run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
                 !run.DialogControlVisible("SecpolPropertyBooleanValue") &&
                 run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                run.DialogControlDisabled("SecpolPropertiesApply") &&
                 run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool falseAfterRemoval = sameSheetChoiceReady &&
                 run.SetDialogEnum("SecpolPropertyBooleanChoice", "False") &&
                 run.ClickDialogButton("SecpolPropertiesApply") &&
@@ -502,7 +617,7 @@ public sealed class SecpolApplyReadbackTests
             E2EResults.Record(
                 "secpol.account.first-definition.remove-then-false-on-same-sheet",
                 sameSheetChoiceReady && sameSheetFalsePersisted,
-                $"After removal, configured/effective='{removedConfiguredText}'/'{removedEffectiveText}'; choice visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}; Remove visible/disabled={run.DialogControlVisible("SecpolPropertyRemoveOverride")}/{!run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; Apply disabled={sameSheetChoiceReady && !run.DialogButtonEnabled("SecpolPropertiesApply")}; same-sheet false applied={falseAfterRemoval}; configured checkbox visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanValue")}/{run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Remove reenabled={run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; read status={falseAfterRemovalEntry.ReadStatus}, override={falseAfterRemovalEntry.OverridePresent}, value={Describe(falseAfterRemovalEntry.Value)}.");
+                $"After removal, configured/effective='{removedConfiguredText}'/'{removedEffectiveText}'; choice visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}; Remove visible/disabled={run.DialogControlVisible("SecpolPropertyRemoveOverride")}/{run.DialogControlDisabled("SecpolPropertyRemoveOverride")}; Apply disabled={sameSheetChoiceReady && run.DialogControlDisabled("SecpolPropertiesApply")}; same-sheet false applied={falseAfterRemoval}; configured checkbox visible/enabled={run.DialogControlVisible("SecpolPropertyBooleanValue")}/{run.DialogControlEnabled("SecpolPropertyBooleanValue")}; Remove reenabled={run.DialogControlEnabled("SecpolPropertyRemoveOverride")}; read status={falseAfterRemovalEntry.ReadStatus}, override={falseAfterRemovalEntry.OverridePresent}, value={Describe(falseAfterRemovalEntry.Value)}.");
             if (run.WaitForDialog("SecpolPropertiesCancel", TimeSpan.FromMilliseconds(150)))
             {
                 _ = run.ClickDialogButton("SecpolPropertiesCancel");
@@ -535,7 +650,7 @@ public sealed class SecpolApplyReadbackTests
                     (nativeFlags.AccessDenied
                         ? ContainsAccessDenial(run.DialogValue("SecpolPropertyEffectiveValue"), run.DialogStatus)
                         : ContainsUnavailable(run.DialogValue("SecpolPropertyEffectiveValue"))) &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 bool cancelNoWrite = propertiesOpened && run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
                     originalBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
@@ -584,10 +699,10 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
                     run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
                     run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
-                string initialState = $"configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={!run.DialogButtonEnabled("SecpolPropertiesApply")}";
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride");
+                string initialState = $"configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'; effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; choice visible/enabled and unselected={run.DialogControlVisible("SecpolPropertyBooleanChoice")}/{run.DialogControlEnabled("SecpolPropertyBooleanChoice")}/{run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0}; Apply disabled={run.DialogControlDisabled("SecpolPropertiesApply")}";
                 bool cancelNoWrite = initialUnselected &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -625,9 +740,9 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
                     run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
                     run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride") &&
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride") &&
                     HasNoInfAssignment(ReadTemplateText(templatePath), "AllowAdministratorLockout");
 
                 bool falseAfterRemoval = removalRestoresChoice &&
@@ -666,7 +781,7 @@ public sealed class SecpolApplyReadbackTests
                     run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                     ContainsAccessDenial(effective, run.DialogStatus) &&
                     !run.DialogControlVisible("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply");
+                    run.DialogControlDisabled("SecpolPropertiesApply");
                 bool cancelNoWrite = deniedAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -699,10 +814,10 @@ public sealed class SecpolApplyReadbackTests
                 bool unknownAndNotEditable = opened &&
                     run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                     effective == "Unknown" &&
-                    !run.DialogControlEnabled("SecpolPropertyBooleanChoice") &&
-                    !run.DialogButtonEnabled("SecpolPropertiesApply") &&
+                    run.DialogControlDisabled("SecpolPropertyBooleanChoice") &&
+                    run.DialogControlDisabled("SecpolPropertiesApply") &&
                     run.DialogControlVisible("SecpolPropertyRemoveOverride") &&
-                    !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+                    run.DialogControlDisabled("SecpolPropertyRemoveOverride");
                 bool cancelNoWrite = unknownAndNotEditable &&
                     run.ClickDialogButton("SecpolPropertiesCancel") &&
                     run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8)) &&
@@ -787,7 +902,7 @@ public sealed class SecpolApplyReadbackTests
             bool initialState = opened && run.DialogValue("SecpolPropertyIntegerValue").Length == 0 &&
                 run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
                 run.DialogValue("SecpolPropertyEffectiveValue") == "Unknown" &&
-                !run.DialogButtonEnabled("SecpolPropertiesApply");
+                run.DialogControlDisabled("SecpolPropertiesApply");
 
             bool blankRejected = opened && run.SetDialogValue("SecpolPropertyIntegerValue", "10") &&
                 run.SetDialogValue("SecpolPropertyIntegerValue", string.Empty) &&
@@ -893,7 +1008,7 @@ public sealed class SecpolApplyReadbackTests
         bool choiceReady = dialogSeen &&
             run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyBooleanChoice", TimeSpan.FromSeconds(3));
         bool removeVisible = choiceReady && run.DialogControlVisible("SecpolPropertyRemoveOverride");
-        bool removeDisabled = removeVisible && !run.DialogControlEnabled("SecpolPropertyRemoveOverride");
+        bool removeDisabled = removeVisible && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
         steps = $"rows found={rowsFound}; row selected={rowSelected}; Properties invoked={propertiesInvoked}; dialog seen={dialogSeen}; choice visible and enabled={choiceReady}; Remove override visible={removeVisible}; Remove override disabled={removeDisabled}";
         return removeDisabled;
     }
@@ -923,7 +1038,7 @@ public sealed class SecpolApplyReadbackTests
             run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override" &&
             run.DialogValue("SecpolPropertyEffectiveValue") == expectedEffectiveValue &&
             run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0 &&
-            !run.DialogButtonEnabled("SecpolPropertiesApply");
+            run.DialogControlDisabled("SecpolPropertiesApply");
         string choice = selectedValue ? "True" : "False";
         bool applied = initiallyUnselected && run.SetDialogEnum("SecpolPropertyBooleanChoice", choice) &&
             run.ClickDialogButton("SecpolPropertiesApply") &&
@@ -1049,6 +1164,31 @@ public sealed class SecpolApplyReadbackTests
         WriteTemplate(sandbox, templatePath, text);
     }
 
+    private static void SeedForeverSentinelAccountTemplate(SandboxGpoStorePolicy sandbox, string templatePath)
+    {
+        string text = string.Join("\r\n",
+            "[Unicode]",
+            "Unicode=yes",
+            string.Empty,
+            "[Version]",
+            "signature=\"$CHICAGO$\"",
+            "Revision=1",
+            string.Empty,
+            "[System Access]",
+            "MinimumPasswordAge=0",
+            "MaximumPasswordAge=-1",
+            "MinimumPasswordLength=8",
+            "PasswordComplexity=1",
+            "PasswordHistorySize=12",
+            "LockoutBadCount=5",
+            "ResetLockoutCount=10",
+            "LockoutDuration=-1",
+            "AllowAdministratorLockout=0",
+            "ClearTextPassword=0",
+            string.Empty);
+        WriteTemplate(sandbox, templatePath, text);
+    }
+
     private static void SeedMalformedMaximumAgeTemplate(SandboxGpoStorePolicy sandbox, string templatePath)
     {
         string text = string.Join("\r\n",
@@ -1076,6 +1216,13 @@ public sealed class SecpolApplyReadbackTests
         SecurityTemplateEntry entry = store.Read().Get(SecurityTemplateSettingKey.SystemAccess(key));
         return entry.ReadStatus == SecurityTemplateReadStatus.Read && entry.OverridePresent &&
             entry.Value is SecurityTemplateIntegerValue integer && integer.Value == value;
+    }
+
+    private static bool HasTemplateForever(SecurityTemplateStore store, string key)
+    {
+        SecurityTemplateEntry entry = store.Read().Get(SecurityTemplateSettingKey.SystemAccess(key));
+        return entry.ReadStatus == SecurityTemplateReadStatus.Read && entry.OverridePresent &&
+            entry.Value is SecurityTemplateForeverValue;
     }
 
     private static string FormatDuration(long seconds) =>

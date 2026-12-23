@@ -3,3 +3,8 @@ docs/parity/oracle/gpedit/goldens/** -text
 docs/parity/oracle/gpedit/fixture/** -text
 # E2E export fixtures are compared byte for byte with the exported file (CRLF, UTF-16LE with BOM).
 tests/Bwc.E2E/Console/ExportFixtures/** -text
+# Oracle exports are byte-exact captures of the classic tools, so git must not convert their line endings.
+docs/parity/oracle/exports/** -text
+# Hooks and shell scripts run under sh, which needs LF line endings.
+.githooks/* text eol=lf
+*.sh text eol=lf

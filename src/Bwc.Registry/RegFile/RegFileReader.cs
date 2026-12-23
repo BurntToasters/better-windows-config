@@ -141,6 +141,7 @@ public static class RegFileReader
         private readonly bool _strict;
         private readonly int[] _lineStarts;
         private int _index;
+        private bool _skippedString;
 
         internal Parser(string text, RegFileFormat format, bool strict)
         {
@@ -228,7 +229,16 @@ public static class RegFileReader
                 catch (RegFileParseException error) when (!_strict && error.Refusal == RegFileRefusal.None)
                 {
                     problems.Add(ToProblem(error));
-                    SkipLogicalValue(valueStart);
+
+                    // A string that failed has already been skipped to its closing quote.
+                    if (_skippedString)
+                    {
+                        _skippedString = false;
+                    }
+                    else
+                    {
+                        SkipLogicalValue(valueStart);
+                    }
                 }
             }
 
@@ -566,6 +576,39 @@ public static class RegFileReader
         }
 
         private string ParseQuotedString(string what)
+        {
+            int start = _index;
+
+            try
+            {
+                return ReadQuotedString(what);
+            }
+            catch (RegFileParseException) when (!_strict)
+            {
+                SkipPastString(start);
+                _skippedString = true;
+                throw;
+            }
+        }
+
+        // Lenient reading only. Moves past the closing quote of a string that did not parse, honoring
+        // the escape rules, and then past the rest of that line. Without a closing quote, the rest of
+        // the file is skipped, so no line inside an open string runs as a key or a value.
+        private void SkipPastString(int quote)
+        {
+            int position = quote + 1;
+
+            while (position < _text.Length && _text[position] != '"')
+            {
+                position += _text[position] == '\\' ? 2 : 1;
+            }
+
+            _index = Math.Min(position + 1, _text.Length);
+            _index = FindLineEnd();
+            ConsumeLineEnding();
+        }
+
+        private string ReadQuotedString(string what)
         {
             int start = _index;
             Advance();

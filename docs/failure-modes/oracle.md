@@ -454,3 +454,28 @@ resource-only rule applies to `--tool gpedit` and `--tool services`.
   `artifacts/oracle/oracle-selftest.json`.
 - The real `node scripts/oracle.js --only resources` run record must contain only the resource-project build and the
   `resources` step. This check reads Windows resources only; it does not start the capture project or take the GUI mutex.
+
+## 26. Machine and user names redacted inside other words, or in property names
+
+Tracked JSON passes through `Report` before it is written, and the OpsRunner result does the same. The first version replaced the
+machine name as a substring of the serialized text, so a short machine name changed property names and unrelated words (audit finding O3).
+
+| Failure | Required result |
+|---------|-----------------|
+| A machine or user name is part of a longer word, such as a property name or a word in a value | Redact a name only as a whole token: not preceded and not followed by a letter or digit, ignoring case. `Report.RedactTokens` is the pure rule; the gpedit self test checks it with no desktop. |
+| A property name holds a name or a SID | Property names are never rewritten. Redaction walks the string values of a copy of the JSON tree, so every key is written as the code wrote it. |
+| A number, boolean or null is changed | Only JSON string values are rewritten. Other values stay as they are. |
+| The user name in a profile path (`C:\Users\<name>\...`) reaches a tracked file | The short user name is a token too and becomes `<USER>`, so the path keeps its shape without the name. |
+| The SID occurs inside a longer identifier | The SID is a token under the same rule, so only a whole SID is replaced. |
+
+## 27. The Export dialog step posts OK to a window it did not check
+
+The text export (`ExportTextCapture`) finds the File type list item and then posts IDOK (`WM_COMMAND` with the OK id) to the Export
+dialog. The first version found the list item by name over the whole desktop, and posted IDOK without checking the target again
+(audit finding O4).
+
+| Failure | Required result |
+|---------|-----------------|
+| A list item with the same name in another program is selected | The UI Automation search is scoped to the process id that the capture started, so only items of that process are found. |
+| The combo box that holds the item belongs to another process | The combo must belong to the owned process before the item is searched for. Otherwise the step fails with a message. |
+| The Export dialog changed between the search and the post | Right before `PostMessageW` the target is checked again: its process id is the owned process, its class is `#32770`, the main window is its owner or its parent (the test `OwnedDialogs` applies), and the window still exists. If any check fails, nothing is posted and the capture fails with a message. |

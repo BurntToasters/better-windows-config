@@ -46,6 +46,7 @@ public sealed class GpoFileWriter
 
     private readonly IGpoStorePolicy _policy;
     private readonly Action<GpoWriteEvent>? _observer;
+    private string? _lastBackupFolder;
 
     /// <summary>Creates a writer bound to a policy.</summary>
     /// <param name="policy">The write policy; asked before every operation.</param>
@@ -256,13 +257,15 @@ public sealed class GpoFileWriter
             throw GpoStoreException.FromIo("Backup", folder, e, GpoStoreFailure.BackupFailed);
         }
 
+        _lastBackupFolder = folder;
         return folder;
     }
 
     /// <summary>
     /// Removes the oldest backup folders so that <paramref name="keep"/> remain. Only folders named like a backup
-    /// (<c>yyyyMMdd-HHmmss-fff</c>, optional <c>-n</c>) are considered. A reparse point is removed as a link only.
-    /// A folder that cannot be removed does not stop the others.
+    /// (<c>yyyyMMdd-HHmmss-fff</c>, optional <c>-n</c>) are considered. The folder made last by <see cref="BackupFiles"/>
+    /// is never removed and counts toward <paramref name="keep"/>, even when its name sorts among the oldest. A reparse
+    /// point is removed as a link only. A folder that cannot be removed does not stop the others.
     /// </summary>
     /// <param name="keep">How many to keep, newest first.</param>
     /// <returns>The first removal failure, or null.</returns>
@@ -293,10 +296,15 @@ public sealed class GpoFileWriter
             return byStamp != 0 ? byStamp : a.Suffix.CompareTo(b.Suffix);
         });
 
+        // The folder made last is never a removal candidate; it takes one of the places that <paramref name="keep"/> allows.
+        var current = _lastBackupFolder is null ? null : Path.GetFullPath(_lastBackupFolder);
+        var others = candidates.Where(candidate => !string.Equals(candidate.Path, current, StringComparison.OrdinalIgnoreCase)).ToList();
+        var keepOthers = Math.Max(keep - (others.Count < candidates.Count ? 1 : 0), 0);
+
         GpoStoreException? firstFailure = null;
-        for (var i = 0; i < candidates.Count - Math.Max(keep, 0); i++)
+        for (var i = 0; i < others.Count - keepOthers; i++)
         {
-            var directory = candidates[i].Path;
+            var directory = others[i].Path;
             _policy.EnsureRemoveAllowed(directory);
             try
             {

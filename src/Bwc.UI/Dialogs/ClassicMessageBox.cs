@@ -59,6 +59,7 @@ public class ClassicMessageBox : ClassicDialog
     private const int ButtonWidthDlu = 50;
     private const int ButtonHeightDlu = 14;
     private const int MinimumWidthDlu = 170;
+    private const string IconAutomationId = "DialogIcon";
 
     private readonly TextBlock _text;
     private readonly Grid _layout;
@@ -135,9 +136,9 @@ public class ClassicMessageBox : ClassicDialog
                 new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
             },
         };
-        FrameworkElement iconElement = CreateIcon(icon);
+        FrameworkElement holder = CreateIcon(icon);
         _stockKind = StockKindFor(icon);
-        if (_stockKind is not null && iconElement is Grid iconGrid)
+        if (_stockKind is not null && holder is Grid iconGrid)
         {
             // The system stock icon replaces the vector fallback once it has been drawn at the window DPI.
             _stockIcon = new Image
@@ -150,6 +151,7 @@ public class ClassicMessageBox : ClassicDialog
             iconGrid.Children.Add(_stockIcon);
         }
 
+        FrameworkElement iconElement = WrapIcon(holder, icon);
         Grid.SetColumn(iconElement, 0);
         Grid.SetColumn(_text, 1);
         _text.Margin = new Thickness(icon == ClassicMessageIcon.None ? 0 : IconGapDip, 0, 0, 0);
@@ -341,6 +343,42 @@ public class ClassicMessageBox : ClassicDialog
 
         _stockIcon.Visibility = Visibility.Visible;
     }
+
+    /// <summary>
+    /// Gives the icon an automation id and the name of its kind. A grid has no automation peer, so the icon is hosted in a
+    /// content control, which does. The icon is not a tab stop and takes no input.
+    /// </summary>
+    private static FrameworkElement WrapIcon(FrameworkElement holder, ClassicMessageIcon icon)
+    {
+        if (icon == ClassicMessageIcon.None)
+        {
+            return holder;
+        }
+
+        var host = new ContentControl
+        {
+            Content = holder,
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            VerticalAlignment = VerticalAlignment.Top,
+            IsTabStop = false,
+        };
+        AutomationProperties.SetAutomationId(host, IconAutomationId);
+        AutomationProperties.SetName(host, KindNameOf(icon));
+        return host;
+    }
+
+    private static string KindNameOf(ClassicMessageIcon icon) => icon switch
+    {
+        ClassicMessageIcon.Information => "Information",
+        ClassicMessageIcon.Warning => "Warning",
+        ClassicMessageIcon.Error => "Error",
+        ClassicMessageIcon.Question => "Question",
+        _ => string.Empty,
+    };
 
     private static FrameworkElement CreateIcon(ClassicMessageIcon icon)
     {

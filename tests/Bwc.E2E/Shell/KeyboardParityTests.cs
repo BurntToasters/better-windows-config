@@ -21,7 +21,8 @@ namespace Bwc.E2E.Shell;
 /// </summary>
 /// <remarks>
 /// The measurements are docs/parity/oracle/regedit-keys.json and regedit-context.json. Each test starts its own
-/// Registry Editor process and only navigates; the only write is the rename box, which is cancelled with Escape.
+/// Registry Editor process. The tests that can open a rename box run on a key below the run sandbox, and the rename
+/// box is cancelled with Escape.
 /// Results go to the E2E result artifact under the keyboard.* and contextmenu.keyboard.* ids.
 /// </remarks>
 [TestClass]
@@ -34,6 +35,8 @@ public sealed class KeyboardParityTests
     private const string TreeRenameBoxId = "TreeRenameBox";
     private const string ListRenameBoxId = "ListRenameBox";
     private const string ValueName = "KeyboardString";
+    private const string SandboxKeyName = "KeyboardKey";
+    private const string SandboxSubKeyName = "Inner";
     private const string HkcuPath = @"Computer\HKEY_CURRENT_USER";
     private const string SoftwarePath = @"Computer\HKEY_CURRENT_USER\Software";
     private const int CopyKeyNameCommand = 675;
@@ -343,54 +346,61 @@ public sealed class KeyboardParityTests
 
     [TestMethod]
     [TestCategory("Keyboard")]
+    [TestCategory("Mutating")]
     public void Keyboard_SlowSecondClickStartsRename()
     {
         var checks = new Checks("keyboard");
-        using var session = OpenBwc(checks, "keyboard-slowclick");
-        using var automation = new UIA3Automation();
+        RunWithSandboxValue("keyboard-slowclick", checks, (session, automation, sandbox) =>
+        {
+            // The sandbox key is selected in the tree and has the focus. The rename box can only open on it.
+            _ = EnsurePane(session, automation, "tree", "TAB", 6);
+            AutomationElement? row = FindTreeRow(session, SandboxKeyName);
+            ControlTestSupport.Select(row);
+            _ = WaitUntil(() => ControlTestSupport.IsSelected(FindTreeRow(session, SandboxKeyName)), UiTimeout);
 
-        // Navigating to the key expands its parents, so the Software row is in the tree and has the focus.
-        _ = NavigateTo(session, automation, SoftwarePath);
-        _ = EnsurePane(session, automation, "tree", "TAB", 6);
-        AutomationElement? row = FindTreeRow(session, "Software");
-        ControlTestSupport.Select(row);
-        _ = WaitUntil(() => ControlTestSupport.IsSelected(FindTreeRow(session, "Software")), UiTimeout);
+            // A second click after the double-click time, without moving, starts the rename (BEH-010).
+            Thread.Sleep(DoubleClickSettle);
+            E2EGuards.RequireSandboxSelection(session, sandbox, "keyboard.slowClick.sandbox");
+            FindTreeRow(session, SandboxKeyName)?.Click();
+            bool renaming = WaitUntil(() => session.Find(TreeRenameBoxId) is not null, TimeSpan.FromSeconds(3));
+            checks.Record("slowClick.startsRename", renaming, $"The slow second click opened the rename box={renaming}.");
+            Send(session, "ESCAPE");
+        }, SandboxKeyName);
 
-        // A second click after the double-click time, without moving, starts the rename (BEH-010).
-        Thread.Sleep(DoubleClickSettle);
-        FindTreeRow(session, "Software")?.Click();
-        bool renaming = WaitUntil(() => session.Find(TreeRenameBoxId) is not null, TimeSpan.FromSeconds(3));
-        checks.Record("slowClick.startsRename", renaming, $"The slow second click opened the rename box={renaming}.");
-        Send(session, "ESCAPE");
         checks.AssertAllPassed();
     }
 
     [TestMethod]
     [TestCategory("Keyboard")]
+    [TestCategory("Mutating")]
     public void Keyboard_DoubleClickOnSelectedKeyTogglesWithoutRename()
     {
         var checks = new Checks("keyboard");
-        using var session = OpenBwc(checks, "keyboard-dblkey");
-        using var automation = new UIA3Automation();
+        RunWithSandboxValue("keyboard-dblkey", checks, (session, automation, sandbox) =>
+        {
+            _ = EnsurePane(session, automation, "tree", "TAB", 6);
+            string before = ExpandState(FindTreeRow(session, SandboxKeyName));
+            Thread.Sleep(DoubleClickSettle);
 
-        _ = NavigateTo(session, automation, HkcuPath);
-        _ = EnsurePane(session, automation, "tree", "TAB", 6);
-        string before = ExpandState(FindTreeRow(session, "HKEY_CURRENT_USER"));
-        Thread.Sleep(DoubleClickSettle);
+            // The key is selected and the tree has the focus, so the first click of the double-click is a slow click.
+            E2EGuards.RequireSandboxSelection(session, sandbox, "keyboard.doubleClickKey.sandbox");
+            FindTreeRow(session, SandboxKeyName)?.DoubleClick();
+            Thread.Sleep(DoubleClickSettle);
+            string after = ExpandState(FindTreeRow(session, SandboxKeyName));
+            bool renameOpened = session.Find(TreeRenameBoxId) is not null;
+            checks.Record(
+                "doubleClickKey.toggles",
+                before != after,
+                $"Double-click on the selected key: expand state {before} then {after}.");
+            checks.Record(
+                "doubleClickKey.noRename",
+                !renameOpened,
+                $"Double-click on the selected key opened the rename box={renameOpened}.");
 
-        // The key is selected and the tree has the focus, so the first click of the double-click is a slow click.
-        FindTreeRow(session, "HKEY_CURRENT_USER")?.DoubleClick();
-        Thread.Sleep(DoubleClickSettle);
-        string after = ExpandState(FindTreeRow(session, "HKEY_CURRENT_USER"));
-        bool renameOpened = session.Find(TreeRenameBoxId) is not null;
-        checks.Record(
-            "doubleClickKey.toggles",
-            before != after,
-            $"Double-click on the selected key: expand state {before} then {after}.");
-        checks.Record(
-            "doubleClickKey.noRename",
-            !renameOpened,
-            $"Double-click on the selected key opened the rename box={renameOpened}.");
+            // Cancels a rename box that opened by mistake, so the sandbox key is never renamed.
+            Send(session, "ESCAPE");
+        }, SandboxKeyName);
+
         checks.AssertAllPassed();
     }
 
@@ -400,7 +410,7 @@ public sealed class KeyboardParityTests
     public void Keyboard_DoubleClickOnSelectedValueOpensEditorWithoutRename()
     {
         var checks = new Checks("keyboard");
-        RunWithSandboxValue("keyboard-dblvalue", checks, (session, automation) =>
+        RunWithSandboxValue("keyboard-dblvalue", checks, (session, automation, _) =>
         {
             AutomationElement? row = FindListRow(session, ValueName);
             row?.Click();
@@ -426,7 +436,7 @@ public sealed class KeyboardParityTests
     public void Keyboard_ClickOnSelectedListRowFromTreeFocusDoesNotRename()
     {
         var checks = new Checks("keyboard");
-        RunWithSandboxValue("keyboard-treefocus", checks, (session, automation) =>
+        RunWithSandboxValue("keyboard-treefocus", checks, (session, automation, _) =>
         {
             AutomationElement? row = FindListRow(session, ValueName);
             row?.Click();
@@ -450,19 +460,33 @@ public sealed class KeyboardParityTests
         checks.AssertAllPassed();
     }
 
-    /// <summary>Seeds one string value in the sandbox key, opens that key, runs the body, and removes the sandbox.</summary>
-    private static void RunWithSandboxValue(string scope, Checks checks, Action<AppSession, UIA3Automation> body)
+    /// <summary>
+    /// Seeds one string value in the run sandbox, or in a key below it when <paramref name="childKey"/> is given,
+    /// opens that key, runs the body, and removes the sandbox. A child key gets a subkey, so it can expand. The body
+    /// gets the sandbox, so it can prove the selection before each input that can start a rename.
+    /// </summary>
+    private static void RunWithSandboxValue(
+        string scope,
+        Checks checks,
+        Action<AppSession, UIA3Automation, SandboxRegistry> body,
+        string? childKey = null)
     {
         E2EConfig config = GuiGate.Config;
         E2EGuards.RequireMutatingFlavor(config);
         config.EnsureExecutablesExist();
 
         var sandbox = new SandboxRegistry(config);
+        string keyPath = childKey ?? string.Empty;
         string? dataRoot = null;
         try
         {
             sandbox.Cleanup();
-            sandbox.SetString(string.Empty, ValueName, "before");
+            sandbox.SetString(keyPath, ValueName, "before");
+            if (childKey is not null)
+            {
+                sandbox.CreateKey(childKey + @"\" + SandboxSubKeyName);
+            }
+
             dataRoot = HexEditingTests.CreateFreshDataRoot(config, scope);
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -472,14 +496,14 @@ public sealed class KeyboardParityTests
 
             using var session = new AppSession(config, config.RegeditExePath, environment: environment);
             using var automation = new UIA3Automation();
-            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config, childKey);
             bool seeded = ControlTestSupport.WaitUntil(
                 () => ControlTestSupport.ListRowNames(session).Contains(ValueName, StringComparer.OrdinalIgnoreCase),
                 UiTimeout);
             E2EGuards.RequireSandboxNavigation(session, sandbox, navigated && seeded, scope + ".sandbox.navigate");
-            body(session, automation);
+            body(session, automation, sandbox);
 
-            string after = sandbox.ReadString(string.Empty, ValueName) ?? string.Empty;
+            string after = sandbox.ReadString(keyPath, ValueName) ?? string.Empty;
             checks.Record("value.unchanged", after == "before", $"The value after the test is [{after}], expected [before].");
         }
         finally

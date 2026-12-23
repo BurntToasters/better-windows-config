@@ -1173,3 +1173,21 @@ What can go wrong and the guard of each:
   an unhelpful `InvalidCastException`.
 - A cancellation arrives while waiting for the main window, tree, or stable list. The wait checks the shared token and throws cancellation;
   no operation result is reported as a successful read.
+
+## 48. Keys sent by the probe and by the list writer without a check before each key
+
+The probe (`gpedit probe`) and the list writer (`PolicyDialog.Lists.cs`) send physical keys with SendInput. A window that takes the focus
+between one check and the next key would receive that key. The audit (finding O2) found the probe checked focus once per operation, and the
+list writer once per row, so a key could reach another window.
+
+- Every key and chord the probe sends is preceded by `DriverInput.RequireForeground` for the window it targets (the main window or a
+  dialog) and the mmc pid. `ProbeInput.Key` and `ProbeInput.AltKey` take that window and pid and run the check themselves, so a key cannot
+  be sent without it.
+- Every key of the list writer is preceded by the check: Ctrl+Home, each Down or Right of the cell walk, F2, Ctrl+A, Enter, Shift+Space and
+  Delete. Typed text is checked before each character through the `beforeEach` callback of `DriverInput.TypeText`.
+- A lost foreground stops the action with a `DriverException` that names the foreground window and says no key was sent. The action is not
+  retried with the same keys.
+- A mouse click is not a key. Its guard is `ProbeClickGuard` (session document, section 23).
+- Residual risk: the check reads the foreground window and then sends the key, so a window that takes the focus in that gap still gets the
+  key. The session mutex keeps the other oracle tools away, but another program on the VM desktop can still do it. The check narrows the
+  window to that gap; it does not close it.

@@ -26,6 +26,14 @@ public static class RegistryValueDisplay
         ArgumentNullException.ThrowIfNull(value);
         ArgumentOutOfRangeException.ThrowIfNegative(maxChars);
 
+        if (maxChars == 0)
+        {
+            return string.Empty;
+        }
+
+        // Only the first maxChars + 1 characters are formatted. The extra one tells a value that fits
+        // from one that is cut, so the data beyond what the result can show is never read.
+        int limit = maxChars == int.MaxValue ? maxChars : maxChars + 1;
         string text;
 
         switch (value.Type)
@@ -35,13 +43,14 @@ public static class RegistryValueDisplay
             case (uint)RegistryValueType.Link:
                 text = value.DataLength == 0
                     ? ValueNotSet
-                    : RegistryValueCodec.DecodeString(value.Data);
+                    : RegistryValueCodec.DecodeString(Head(value.Data, (long)limit * 2));
                 break;
 
             case (uint)RegistryValueType.MultiString:
+                // The terminator strips at most two characters from the end, which lie past the shown text.
                 text = value.DataLength == 0
                     ? ValueNotSet
-                    : FormatMultiString(value.Data);
+                    : FormatMultiString(Head(value.Data, ((long)limit + 2) * 2));
                 break;
 
             case (uint)RegistryValueType.Dword:
@@ -57,11 +66,11 @@ public static class RegistryValueDisplay
                 break;
 
             case (uint)RegistryValueType.Binary:
-                text = value.DataLength == 0 ? ZeroLengthBinary : FormatHex(value.Data);
+                text = value.DataLength == 0 ? ZeroLengthBinary : FormatHex(Head(value.Data, limit / 3 + 2L));
                 break;
 
             default:
-                text = value.DataLength == 0 ? ZeroLengthBinary : FormatHex(value.Data);
+                text = value.DataLength == 0 ? ZeroLengthBinary : FormatHex(Head(value.Data, limit / 3 + 2L));
                 break;
         }
 
@@ -99,13 +108,17 @@ public static class RegistryValueDisplay
         return "0x" + hex + " (" + decimalText + ")";
     }
 
-    private static string FormatMultiString(byte[] data)
+    // The first count bytes of the value, or all of them when it is shorter. Nothing is copied.
+    private static ReadOnlySpan<byte> Head(byte[] data, long count) =>
+        data.AsSpan(0, (int)Math.Min(count, data.Length));
+
+    private static string FormatMultiString(ReadOnlySpan<byte> data)
     {
         MultiStringDecodeResult decoded = RegistryValueCodec.DecodeMultiString(data);
         return string.Join(' ', decoded.Strings);
     }
 
-    private static string FormatHex(byte[] data)
+    private static string FormatHex(ReadOnlySpan<byte> data)
     {
         StringBuilder builder = new(data.Length * 3);
 

@@ -1279,6 +1279,51 @@ public sealed class RegistryFinderTests
         Assert.AreEqual(matchedText, hit.MatchedText, "MatchedText");
     }
 
+    /// <summary>
+    /// A link to an ancestor makes the walk descend without end unless the walk has a depth cap. Every "Loop" key
+    /// is a link back to Alpha. With a cap of 4 levels below the root, the search reports the Loop keys at levels 2
+    /// to 4 and nothing deeper. The production cap is RegistryExportLimits.MaxSubtreeDepth, the same as the export.
+    /// </summary>
+    [TestMethod]
+    public void FinderStopsAtTheDepthCapOnALinkLoop()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        RegistryPath alpha = runRoot.Append("Alpha");
+        const int Cap = 4;
+        const int MaxHits = 600;
+
+        try
+        {
+            var writer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            writer.CreateKey(runRoot);
+            writer.CreateKey(alpha);
+            RegistryLinkFixture.CreateLink(RelativeOf(alpha), "Loop", RelativeOf(alpha));
+
+            var finder = new RegistryFinder(new RegistryReader(), Cap);
+            var query = new RegistryFindQuery("Loop", lookAtKeys: true, roots: new[] { runRoot });
+            int hits = 0;
+            RegistryFindHit? hit = finder.Find(query, null);
+            while (hit is not null)
+            {
+                hits += 1;
+                Assert.IsTrue(
+                    hits <= MaxHits,
+                    "The search kept descending through the link loop. The finder has no depth cap.");
+                hit = finder.FindNext(query, hit);
+            }
+
+            Assert.AreEqual(Cap - 1, hits, "Levels 2 to 4 below the root each hold one Loop key.");
+        }
+        finally
+        {
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
+    /// <summary>The path of <paramref name="path"/> relative to HKEY_CURRENT_USER, for the native fixture.</summary>
+    private static string RelativeOf(RegistryPath path) => string.Join('\\', path.Components);
+
     private static string NewRunId() => "find-" + Guid.NewGuid().ToString("N");
 
     private static RegistryPath RunRoot(string runId) =>

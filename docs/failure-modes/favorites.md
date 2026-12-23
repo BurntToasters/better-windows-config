@@ -42,8 +42,19 @@ classic regedit edit.
 Remove opens one dialog with a multi-select list. The selected names are removed one at a time.
 Deleting a name that disappeared between the read and the delete is treated as already removed, so
 a partial race does not leave the dialog stuck or stop the remaining names. Any real write failure
-is reported through the standard registry error dialog and the menu is refreshed from disk, which
-keeps the view honest even after a partial removal.
+does not stop the loop. The remaining names are still removed, the names that failed are listed in an error dialog,
+and the menu is refreshed from disk, which keeps the view honest even after a partial removal.
+
+### Multi-remove stops at the first failure
+
+Failure mode: `Remove` threw at the first real write failure, so the favorites after it were neither removed nor named to
+the user. Guard: `Remove` tries every selected name, logs each failed name with its Win32 error, reloads the list, and
+returns the names that failed. The controller lists those names in one error dialog. E2E:
+`Favorites_MultiRemoveContinuesPastAFailure` in `tests/Bwc.E2E/Favorites/FavoritesMultiRemoveTests.cs` (checks `favfail.*`).
+Registry values have no per-value ACL, so one favorite cannot be made to fail alone with the existing seams. The test denies
+SetValue on the sandbox Favorites key, so every selected favorite fails. It proves each name is attempted and listed in the
+error dialog, and that none is removed. Before the fix the first failure threw, so the list was never shown. It does not prove
+that a favorite after a failing one is still removed.
 
 ## Paths and navigation
 
@@ -137,20 +148,20 @@ Failure mode: `FavoritesStore` compared names with `CurrentCultureIgnoreCase`. C
 treats some different strings as equal, such as `ab` and `a` + soft hyphen + `b`, so a new favorite
 was refused as a duplicate of an existing one that it does not match. Names now compare with
 `OrdinalIgnoreCase`, the same rule the value list uses for duplicate names. Test:
-`FavoritesFixes_SoftHyphenNameIsNotADuplicate`.
+`FavoritesFixes_DefaultValueWhitespaceAndCulture` in `tests/Bwc.E2E/Favorites/FavoritesFixesTests.cs`, which adds the soft-hyphen name.
 
 ### A default value under the Favorites key
 
 Failure mode: a value with an empty name under the Favorites key loaded as a favorite named empty, so
 the menu showed an entry with no name and the list ordering and removal treated it as a favorite.
 The default value is not a favorite and is ignored on load with a log entry. Test:
-`FavoritesFixes_DefaultValueIsNotAFavorite`.
+`FavoritesFixes_DefaultValueWhitespaceAndCulture` (the same test as the culture row above).
 
 ### A whitespace-only name can be added but never removed
 
 Failure mode: the add prompt accepted a name made only of spaces. `Remove` skips whitespace names,
 so the entry could be seen but never deleted. Add now refuses a whitespace-only name with the
-same message as an empty name, so no such value is written. Test: `FavoritesFixes_WhitespaceNameIsRefused`.
+same message as an empty name, so no such value is written. Test: `FavoritesFixes_DefaultValueWhitespaceAndCulture` (the same test as the culture row above).
 
 ## Add to Favorites template (DLG-024, DLG-025, K1b)
 

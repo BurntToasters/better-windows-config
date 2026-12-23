@@ -248,6 +248,9 @@ Error code: {1} (0x{1:X8})
   <data name="DialogFavoriteRemote" xml:space="preserve">
     <value>A key on a connected computer cannot be added to favorites yet. Select a key on this computer.</value>
   </data>
+  <data name="DialogFavoriteRemoveFailed" xml:space="preserve">
+    <value>These favorites could not be removed:</value>
+  </data>
   <data name="DialogFavoriteNone" xml:space="preserve">
     <value>There are no favorites to remove.</value>
   </data>
@@ -432,7 +435,7 @@ Error code: {1} (0x{1:X8})
     <value>Enter a single key name without separators. The name cannot be empty, cannot be "." or "..", cannot contain NUL characters, and cannot be longer than 255 characters.</value>
   </data>
   <data name="DialogLoadHiveNameExists" xml:space="preserve">
-    <value>A key with that name already exists under HKEY_LOCAL_MACHINE. Choose another name.</value>
+    <value>A key with that name already exists here. Choose another name.</value>
   </data>
   <data name="DialogUnloadHiveTitle" xml:space="preserve">
     <value>Unload Hive</value>

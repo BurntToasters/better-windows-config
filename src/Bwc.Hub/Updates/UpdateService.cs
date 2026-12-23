@@ -59,10 +59,11 @@ internal sealed class UpdateService
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromMinutes(3);
 
     /// <summary>
-    /// The download: the manifest pair (2 minutes) plus the helper's installer limit (30 minutes), with a margin.
-    /// The helper gives up first, so the Hub only kills a helper that has stopped responding.
+    /// The download: the manifest pair (2 minutes) plus the helper's installer limit (30 minutes) is 32 minutes, so a
+    /// 32 minute limit left none. 35 gives the helper's own limits the first word, and the Hub kills only a helper
+    /// that has stopped responding.
     /// </summary>
-    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(32);
+    private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(35);
 
     public static string HelperPath => Path.Combine(AppContext.BaseDirectory, HelperFileName);
 

@@ -833,6 +833,7 @@ public sealed class StoreBlindTests
         using var w = new World();
         var store = Path.Combine(w.Host.Root, "shipstore");
         var writer = new TemplateStoreWriter(store, w.Sys.Root, ProtectedAcl.Ship());
+        var elevated = TemplateStoreSandbox.IsElevated();
         try
         {
             writer.EnsureStore();
@@ -842,7 +843,15 @@ public sealed class StoreBlindTests
             Assert.IsTrue(ex.Reason is TemplateStoreFailure.AccessDenied or TemplateStoreFailure.OwnerNotAllowed, ex.Reason.ToString());
             Assert.IsTrue(ex.Win32Error is 5 or 1307 or 1308, "Win32 " + ex.Win32Error);
             Assert.IsFalse(Directory.Exists(store), "nothing is left behind");
+            return;
         }
+
+        if (elevated)
+        {
+            Assert.Inconclusive("The test process is elevated, so the refusal path cannot be reached.");
+        }
+
+        Assert.Fail("A process that is not elevated created a store with the ship rules instead of refusing.");
     }
 
     [TestMethod]

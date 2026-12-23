@@ -56,6 +56,27 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
 - **AL14. A sandbox path reaches the live local GPO.** Ship uses only the fixed system policy source;
   E2E writes require an explicit `SandboxGpoStorePolicy` strictly below the run data root. Tests never
   import, refresh or otherwise change live AppLocker policy or service state.
+- **AL15. The native setter reports an error, or the rollback fails, after the requested XML is already live.**
+  The apply reads the live XML again before it returns. When that read shows the requested XML, the write reached
+  the local policy, so the result reports `wrote: true` on every early return: the reread before rollback is
+  missing, the rollback write throws an AppLocker error, and the rollback throws a GPO store error. Reporting
+  `wrote: false` there tells the caller that nothing changed when the local policy did change. Test:
+  `AppLockerPolicyStoreNativeTests`.
+- **AL16. OK on the rule sheet is treated as Cancel, so staged edits are lost.** OK runs the same path
+  as Apply. The sheet closes when the apply succeeded or when nothing changed. A refused or failed apply,
+  including invalid input, keeps the sheet open with its message and its staged edits. Cancel drops the
+  edits, and a second OK while an apply runs does nothing. Tests:
+  `SecpolAppLocker_OkAppliesEditAndClosesSheet` and `SecpolAppLocker_OkWithInvalidInputKeepsSheetOpen`.
+- **AL17. Add Exception overwrites the primary condition.** The exception is entered in its own prompt,
+  validated with the same rules as the primary condition, and staged in the exception list. The primary
+  condition fields keep their values, and Apply writes the primary condition and every staged exception.
+  Test: `SecpolAppLocker_AddExceptionKeepsPrimaryConditionAndStoresException`.
+- **AL18. A rollback that is refused after the requested XML is live reports nothing written.** When the
+  reread before rollback no longer shows the requested XML, the rollback is refused and no overwrite is
+  attempted. The requested XML had already reached the local policy, so the refused result reports
+  `wrote: true`, the same rule AL15 applies to the other early returns. The refusal keeps its status and
+  error: Failed when the original XML is back, PartialFailure otherwise. Test:
+  `AppLockerPolicyStoreNativeTests`.
 
 ## E2E acceptance written before product code
 

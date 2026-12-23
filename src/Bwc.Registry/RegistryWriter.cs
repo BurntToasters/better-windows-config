@@ -133,7 +133,12 @@ public sealed partial class RegistryWriter
         return error;
     }
 
-    public void SetValue(RegistryPath key, string valueName, uint type, ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Runs the refusals that <see cref="SetValue"/> makes before any native call: the name, the path policy, and the
+    /// link-type refusal. A store calls it before it deletes a value it is about to write under another spelling, so a
+    /// refused write leaves the old value in place.
+    /// </summary>
+    internal void EnsureValueWriteAllowed(RegistryPath key, string valueName, uint type)
     {
         ArgumentNullException.ThrowIfNull(key);
         ValidateValueName(valueName);
@@ -145,6 +150,12 @@ public sealed partial class RegistryWriter
         {
             throw new RegistryOperationException(Operation, key, ErrorAccessDenied);
         }
+    }
+
+    public void SetValue(RegistryPath key, string valueName, uint type, ReadOnlySpan<byte> data)
+    {
+        const string Operation = nameof(RegistryWriteOperation.SetValue);
+        EnsureValueWriteAllowed(key, valueName, type);
 
         using SafeRegistryKeyHandle handle = OpenKey(
             key,

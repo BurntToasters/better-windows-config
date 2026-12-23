@@ -5,14 +5,18 @@ namespace Bwc.Update;
 /// Hub's old launch set __COMPAT_LAYER=RunAsInvoker, and the helper, the installer, and the relaunched Hub would all
 /// inherit it. It also never passes on the .NET host and runtime switches (DOTNET_*, COREHOST_*, CORECLR_*, COMPlus_*):
 /// a startup hook, a profiler, or a host trace set by a medium process would otherwise run inside the elevated helper,
-/// or in the installer it starts. A switch that was already honored before Main (the profiler, the host trace) cannot be
-/// taken back; update-elevation.md (HE5) records that as an open risk.
+/// or in the installer it starts. The helper is NativeAOT, so it reads none of those switches (update-elevation.md HE1
+/// and HE5). The system names (SystemRoot, windir, PATH, ComSpec, PATHEXT, SystemDrive) are never taken from the caller
+/// either: their values come from Windows (HE6).
 /// </summary>
 public static class ChildEnvironment
 {
     public const string CompatibilityLayer = "__COMPAT_LAYER";
 
     private static readonly string[] RuntimePrefixes = ["DOTNET_", "COREHOST_", "CORECLR_", "COMPlus_"];
+
+    private static readonly HashSet<string> SystemNames =
+        new(["SystemRoot", "windir", "SystemDrive", "PATH", "PATHEXT", "ComSpec"], StringComparer.OrdinalIgnoreCase);
 
     public static void RemoveCompatibilityLayer() =>
         Environment.SetEnvironmentVariable(CompatibilityLayer, null, EnvironmentVariableTarget.Process);
@@ -66,8 +70,37 @@ public static class ChildEnvironment
     }
 
     /// <summary>
-    /// The installer's environment block: no compatibility layer, no runtime variables, and the temp folder of the
-    /// protected copy as TEMP and TMP, so the installer never unpacks anything into a user-writable folder.
+    /// The values of the system names, taken from the Windows folder and the system folder, which Windows fixes. Neither comes
+    /// from the environment, so a caller cannot plant them (HE6).
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> SystemValues()
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["SystemRoot"] = windows,
+            ["windir"] = windows,
+            ["SystemDrive"] = Path.GetPathRoot(windows)!.TrimEnd('\\'),
+            ["PATH"] = string.Join(';', system, windows, Path.Combine(system, "Wbem"), Path.Combine(system, "WindowsPowerShell", "v1.0")),
+            ["PATHEXT"] = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC",
+            ["ComSpec"] = Path.Combine(system, "cmd.exe"),
+        };
+    }
+
+    /// <summary>Sets the system names of this process from <see cref="SystemValues"/>. Each elevated mode calls it.</summary>
+    public static void SetSystemValuesInProcess()
+    {
+        foreach (var pair in SystemValues())
+        {
+            Environment.SetEnvironmentVariable(pair.Key, pair.Value, EnvironmentVariableTarget.Process);
+        }
+    }
+
+    /// <summary>
+    /// The installer's environment block: no compatibility layer, no runtime variables, the system names from Windows (HE6),
+    /// and the temp folder of the protected copy as TEMP and TMP, so the installer never unpacks anything into a user-writable
+    /// folder.
     /// </summary>
     public static void ForInstaller(IDictionary<string, string?> environment, string tempFolder)
     {
@@ -75,10 +108,16 @@ public static class ChildEnvironment
         ArgumentException.ThrowIfNullOrWhiteSpace(tempFolder);
         foreach (var name in environment.Keys.ToList())
         {
-            if (IsRuntimeVariable(name) || string.Equals(name, CompatibilityLayer, StringComparison.OrdinalIgnoreCase))
+            if (IsRuntimeVariable(name) || SystemNames.Contains(name)
+                || string.Equals(name, CompatibilityLayer, StringComparison.OrdinalIgnoreCase))
             {
                 _ = environment.Remove(name);
             }
+        }
+
+        foreach (var pair in SystemValues())
+        {
+            environment[pair.Key] = pair.Value;
         }
 
         environment["TEMP"] = tempFolder;

@@ -27,7 +27,7 @@ or losing focus to another application leaves the registry untouched.
 `SetData` copies the incoming memory into one `byte[]`, so memory stays O(n). A zero-length value
 has zero rows but one append position at offset 0. Typing a hex pair or an ASCII character there
 appends the byte, as classic regedit does. Delete does nothing. A value that is not
-a multiple of sixteen has a short final row; cells past the length are never selectable and edits
+a multiple of eight has a short final row; cells past the length are never selectable and edits
 clamp to the last real byte.
 
 ## Selection and nibbles
@@ -35,7 +35,7 @@ clamp to the last real byte.
 ### Selection is byte based
 
 Selection is one contiguous range of byte offsets. Clicking the hex or ASCII column selects one
-byte. Shift click extends from the anchor. Arrows move one byte, Up and Down move sixteen bytes,
+byte. Shift click extends from the anchor. Arrows move one byte, Up and Down move eight bytes (one row),
 Page Up and Page Down move one visible page, Home and End move to the start and end of the current
 row, and Ctrl+Home and Ctrl+End move to the first and last byte. Space moves one byte forward in the
 hex column. Ctrl+A selects every byte. A selection that is longer than the data is clamped.
@@ -68,8 +68,9 @@ same physical key can therefore mean `0x0A` or the letter `A` depending on where
 
 Overwrite is the default. Insert mode inserts a zero byte before applying the high nibble, or
 inserts the ASCII byte, which grows the buffer and shifts the remainder right. The Insert key
-toggles the mode when editable. Insert mode is preserved by `SetData` and is not reset by a new
-dialog. Typing into an empty buffer or past the last byte appends in both modes.
+toggles the mode when editable and no Ctrl, Shift, or Alt is down. Insert mode is kept by `SetData`.
+A new dialog creates a new editor, which starts in Overwrite. Typing into an empty buffer or past the
+last byte appends in both modes.
 
 ### Append position
 
@@ -114,7 +115,8 @@ Ctrl+V accepts hexadecimal text with optional spaces and commas. Every remaining
 a hex digit; otherwise the paste is ignored and the help text records an invalid clipboard. If
 overwrite mode writes the bytes over the buffer from the selection start or caret and appends past
 the end when necessary. Insert mode removes any selection and inserts the bytes, shifting the
-remainder right. A pasted block raises one `DataChanged`, not one per byte.
+remainder right. A pasted block raises one `DataChanged`, not one per byte. The digits must come in
+pairs: an odd count is refused with no change, as other invalid text is.
 
 ## Registry integration
 
@@ -191,56 +193,114 @@ hex digits (`0000`, `0008`, ...), and each row is the hex pairs followed by the 
 
 The offset column is sized for four hex digits, and the text is `X4`. An offset above `FFFF` needs
 more digits, so the column grows to fit the digits the current length needs and is never clipped.
-Test: `OffsetColumnFourDigits` and `OffsetColumnGrowsAbove64K`.
+Test: none by name. `UpdateColumns` holds the rule; no E2E check reads an offset above `FFFF`.
 
 ### Row width not eight bytes
 
 `BytesPerRow` is 8. A 16-byte row would make the offsets and the ASCII column disagree with the
-classic dialog. Test: `RowHoldsEightBytes`.
+classic dialog. Test: none. `hexedit.dialog.content` checks only the start of row 0, not the width.
 
 ### Append at the end
 
 Typing or pasting at the end of the buffer appends. In overwrite mode the caret after the last byte
 is not an overwrite target, so the append inserts; in insert mode it inserts too. Test:
-`AppendAtEnd`.
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys` (check `hexfix.append`).
 
 ### Editing an empty value
 
 An empty value has no row. Typing a hex pair into an empty value appends one byte, and paste
 appends too. Failure mode: the first typed digit is dropped, so the user cannot enter any byte
-without a clipboard. Test: `HexEditingFixes_TypeIntoEmptyValue`.
+without a clipboard. Test: `hexfix.empty` in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Typing past the last byte
 
 Failure mode: after the last byte is completed, the caret clamps to that byte, so the next typed
-pair overwrites it and the value can never grow by typing. Test: `HexEditingFixes_TypeAppendsAtEnd`.
+pair overwrites it and the value can never grow by typing. Test: `hexfix.append` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Backspace removes the byte under the caret
 
 Failure mode: a single selected byte was treated as a selection, so Backspace removed the byte
-under the caret instead of the byte before it. Test: `HexEditingFixes_BackspaceDeletesBeforeCaret`.
+under the caret instead of the byte before it. Test: `hexfix.backspace` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Paste in overwrite mode inserts
 
 Failure mode: overwrite-mode paste removed the selection and inserted, so the bytes after the
-caret shifted right instead of being replaced. Test: `HexEditingFixes_PasteOverwritesInOverwriteMode`.
+caret shifted right instead of being replaced. Test: `hexfix.paste` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Shift selection and mouse selection
 
 Shift+Left, Shift+Right, Shift+Up, Shift+Down, and a shift-click extend the selection from the
-anchor. A drag and a shift-click select the same range. The E2E test uses raw `keybd_event` so the
-modifier reaches the control as the real key state. Test: `ShiftArrowSelection`.
+anchor. A drag and a shift-click select the same range. The rule is held by `OnKeyDown` and
+`HandleBytePressed`. Test: none. No E2E check sends a shift-modified arrow to the editor.
 
 ### Copy and paste of hex text
 
 Ctrl+C copies the selection as hex pairs separated by spaces. Ctrl+V reads hex pairs from the
 clipboard and ignores separators. Text that is not hex is not pasted, and the clipboard issue is
-reported in the status, not in the value. Test: `CopyPasteHexText`.
+reported in the status, not in the value. Test: the copy format is checked by
+`HexEditing_EditsCancelsAndCopies` (`hexedit.clipboard.original`, `hexedit.clipboard.afteredit`);
+the paste by `hexfix.paste`.
 
 ### Backspace and Delete
 
 Delete and Backspace follow the rules in "Delete and Backspace" above, with the offset column
-kept at its width. Test: `BackspaceDeleteKeys`.
+kept at its width. Test: `HexEditing_EditsCancelsAndCopies` (check `hexedit.insert.delete`).
+
+## Edit fixes (0.4.1)
+
+### Delete of the last byte
+
+Failure mode: Delete or Backspace removed the last byte, and the caret clamped to the new last byte,
+so the next typed pair overwrote that byte instead of appending. When the removed range ends at the
+end of the value, the caret now goes to the append position; otherwise it goes to the start of the
+range. Test: `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys` (check `hexfix.delete`).
+
+### Cut when the copy fails
+
+Failure mode: Cut deleted the selection even when the copy to the clipboard failed, for example when
+another process held the clipboard, so the bytes were lost and nothing was copied. Cut now deletes
+only after the copy succeeds, and the selection stays when the copy fails. Test: `hexcut.blocked` and
+`hexcut.free` in `HexCutTests`. The test process holds the clipboard open with `OpenClipboard`, so the
+editor's copy fails and the help text reports `Clipboard=unavailable`; the bytes must then equal the
+original on OK. A second dialog with the clipboard free proves that Cut still removes and copies.
+
+### Insert-mode paste of a block
+
+Failure mode: an insert-mode paste inserted one byte at a time, and each insert copied the whole
+buffer, so a large paste was quadratic and blocked the UI. The block is now inserted with one resize
+and one shift, with the same bytes and the same caret. Test: `hexfix.insertpaste` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`. The single `DataChanged` is not counted by a test.
+
+### Backspace on a half-typed byte
+
+Failure mode: after the high digit of a byte was typed, Backspace removed the byte before the caret,
+so a byte the user did not touch was lost, and the half-typed byte stayed changed. Backspace now
+drops the typed digit and restores the byte's value from before the first digit. In insert mode the
+inserted zero byte stays, as the insert itself made it. Test: `hexfix.halfbyte` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### Odd number of digits in a paste
+
+Failure mode: a paste of an odd number of hex digits, such as `ABC`, dropped the last digit without a
+word. The whole paste is now refused with no change, and the help text records `Clipboard=invalid`.
+A trailing zero nibble was rejected: it would be a value the user did not type. Test: `hexfix.oddpaste`
+in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### Insert key with a modifier
+
+Failure mode: Ctrl+Insert, Shift+Insert, and Alt+Insert toggled Insert mode, so a copy shortcut
+switched the editor into insert mode. Insert now toggles the mode only when no Ctrl, Shift, or Alt is
+down. Test: `hexfix.insertkey` in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### Hex grid GetItem for a missing cell
+
+Failure mode: `HexEditorAutomationPeer.GetItem` returned the grid peer itself for a row or column that
+does not exist, where the grid contract wants null, so a client read the grid as a cell. It returns
+null now, as `DetailsListAutomationPeer.GetItem` does (`list.md`, section 12). A row in range still
+returns a cell, realized or not. Test: none; no E2E check calls `GetItem` with an out of range index.
 
 ## Double-click on a selected value row
 

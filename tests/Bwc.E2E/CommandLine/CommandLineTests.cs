@@ -749,6 +749,11 @@ public sealed class CommandLineTests
             ?? throw new InvalidOperationException(
                 $"Process.Start returned no process for '{config.RegeditExePath}'.");
 
+        // Read both pipes while the process runs. A full pipe would block the process, and a read after the wait could
+        // then never finish.
+        Task<string> standardErrorRead = process.StandardError.ReadToEndAsync();
+        _ = process.StandardOutput.ReadToEndAsync();
+
         bool sawWindow = false;
         DateTime deadline = DateTime.UtcNow.AddSeconds(10);
         while (!process.HasExited && DateTime.UtcNow < deadline)
@@ -772,9 +777,9 @@ public sealed class CommandLineTests
         string standardError;
         try
         {
-            standardError = process.StandardError.ReadToEnd();
+            standardError = standardErrorRead.Wait(TimeSpan.FromSeconds(5)) ? standardErrorRead.Result : string.Empty;
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        catch (AggregateException ex) when (ex.InnerException is IOException or InvalidOperationException)
         {
             standardError = string.Empty;
         }

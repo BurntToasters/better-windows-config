@@ -19,9 +19,9 @@ public sealed record ConsoleOptions(bool AllowCustomizeViews)
     public static ConsoleOptions Default { get; } = new(true);
 }
 
+/// <summary>
 /// The Options dialog of the console frame (File > Options, mmc.exe RT_DIALOG 158, DLG-119): the read-only name box with
 /// the disabled Change Icon button beside it, the disabled console mode drop-down with its description, the not-saving box
-/// disabled Change Icon button beside it, the disabled console mode drop-down with its description, the not-saving box
 /// (checked and disabled), the customize-views box (the one real choice), OK and Cancel. Nothing reaches the host before
 /// OK: Cancel and Escape close the dialog and apply nothing. The window has the automation id <c>ConsoleOptions</c> and its
 /// parts <c>ConsoleOptions.&lt;Part&gt;</c> (docs/failure-modes/console-options.md).

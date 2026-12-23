@@ -26,7 +26,7 @@ public sealed class TreeRowElement : Panel
     private const double IconInset = 18;
     private const double TextInset = 37;
 
-    private static readonly FontFamily IconFont = new("Segoe Fluent Icons");
+    private static readonly FontFamily IconFont = new("Segoe Fluent Icons,Segoe MDL2 Assets");
 
     private readonly Grid _chevronHost;
     private readonly FontIcon _chevron;
@@ -38,6 +38,7 @@ public sealed class TreeRowElement : Panel
     private double _indentWidth;
     private double _rowHeight = -1;
     private double _fontSize = -1;
+    private string _faceName = string.Empty;
     private double _overlayPixel = -1;
     private double _overlayRowHeight = -1;
     private ExpandCollapseState _expandState = ExpandCollapseState.LeafNode;
@@ -278,7 +279,9 @@ public sealed class TreeRowElement : Panel
     protected override AutomationPeer OnCreateAutomationPeer() => _peer ??= new TreeRowAutomationPeer(this);
 
     private bool MetricsStale() =>
-        DenseMetrics.FontSize != _fontSize || DenseMetrics.TreeRowHeight != _rowHeight;
+        DenseMetrics.FontSize != _fontSize ||
+        DenseMetrics.FaceName != _faceName ||
+        DenseMetrics.TreeRowHeight != _rowHeight;
 
     /// <summary>
     /// Applies the font and the overlay geometry. Only call this outside a layout pass. The row's height
@@ -287,13 +290,17 @@ public sealed class TreeRowElement : Panel
     private void ApplyMetricsCore()
     {
         double fontSize = DenseMetrics.FontSize;
+        string faceName = DenseMetrics.FaceName;
         double rowHeight = DenseMetrics.TreeRowHeight;
-        if (fontSize != _fontSize)
+        if (fontSize != _fontSize || faceName != _faceName)
         {
+            // The family and the size change together, so a face change reaches a row that is already on screen.
+            _label.FontFamily = DenseMetrics.FontFamily;
             _label.FontSize = fontSize;
         }
 
         _fontSize = fontSize;
+        _faceName = faceName;
         _rowHeight = rowHeight;
         ApplyOverlayMetrics(rowHeight);
     }

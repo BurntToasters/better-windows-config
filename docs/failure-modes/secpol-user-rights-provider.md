@@ -182,3 +182,11 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   outcome; a visible picker with an unexpected owner is a failure, not an unavailable result.
 - While the native picker is open, use only the captured HWND and Win32 observations; do not
   rediscover the marker through UIA.
+
+### Canonical SID write E2E acceptance (A4)
+
+- **F-A4. A principal SID string that is not canonical is written as given.** The write now stores
+  `new SecurityIdentifier(principal.Sid).Value`, so the template holds the canonical form. Detection: not testable
+  here. The Secpol UI passes SIDs from the principal picker, which are already canonical, and the E2E write boundary
+  refuses writes without the generic fixture, which does not run this provider. Containment: the principal write in
+  `UserRightsPolicyProvider.cs` only.

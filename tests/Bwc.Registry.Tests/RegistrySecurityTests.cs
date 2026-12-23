@@ -3,6 +3,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
+using Windows.Win32.Foundation;
 
 namespace Bwc.Registry.Tests;
 
@@ -245,6 +246,36 @@ public sealed class RegistrySecurityTests
         {
             DeleteRunRoot(runId);
         }
+    }
+
+    /// <summary>
+    /// The second size query can return a smaller descriptor than the first query reported. The read must return the
+    /// bytes the second call filled, not the whole buffer, and the declared length must match that result.
+    /// </summary>
+    [TestMethod]
+    public void ReadSecurityDescriptorReturnsTheSizeTheSecondCallReported()
+    {
+        var sourceDescriptor = new RawSecurityDescriptor("O:BAG:BAD:(A;;KA;;;WD)");
+        byte[] descriptor = new byte[sourceDescriptor.BinaryLength];
+        sourceDescriptor.GetBinaryForm(descriptor, 0);
+
+        byte[] result = RegistryWriter.ReadSecurityDescriptor(
+            (byte[]? buffer, ref uint size) =>
+            {
+                if (buffer is null)
+                {
+                    size = (uint)descriptor.Length + 24;
+                    return WIN32_ERROR.ERROR_INSUFFICIENT_BUFFER;
+                }
+
+                descriptor.CopyTo(buffer, 0);
+                size = (uint)descriptor.Length;
+                return WIN32_ERROR.ERROR_SUCCESS;
+            },
+            "GetKeySecurity",
+            RegistryPath.Parse(@"HKCU\Software\BWC-E2E\security-size"));
+
+        CollectionAssert.AreEqual(descriptor, result);
     }
 
     private static byte[] FullControlDaclDescriptor()

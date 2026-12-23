@@ -257,3 +257,13 @@ Found while running the view mode tests: the menu keyboard runs the action of a 
 
 - Handling: fixed in the shared menu code (docs/failure-modes/menus.md, "action lookup by item identity"). `MenuItemActions` stores the action on the item as an attached dependency property, and `ClassicMenuKeyboard` returns the focus to the control that had it before the menu opened. The earlier host workaround (`GpeditRootView.PinMenuItems` and the focus queue in `SetViewMode`) is removed.
 - Detector: `Console_List_ViewModes` and `Console_List_ViewModesAndSelection` switch every mode with Alt+V and the access key, then check the mode, that the focused pane is the result pane and that the arrow keys still move the focus.
+
+## 20. UI Automation reports the selection mode as fixed
+
+The Selection pattern of the list must report the mode of the list (`MultiSelect`), not a fixed value. A list that
+is single select would still report multiple selection, and a screen reader would offer ranges that the list refuses.
+
+- Handling: `ConsoleListAutomationPeer.CanSelectMultiple` returns `_list.MultiSelect`.
+- Detector: `Console_List_MultiSelect` (`selectionPattern`) reads `CanSelectMultiple` of the default multi select list and
+  checks it is true. The single select value has no E2E list seam, so the false path is not checked; the check guards the
+  default mode only.

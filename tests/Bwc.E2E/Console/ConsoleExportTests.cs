@@ -1,5 +1,8 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Bwc.E2E.Controls;
+using Bwc.E2E.Editing;
 using Bwc.E2E.Gpedit;
 using Bwc.E2E.Gpedit.Commands;
 using Bwc.E2E.Gpedit.Filter;
@@ -387,6 +390,122 @@ public sealed class ConsoleExportTests
         }
 
         return common;
+    }
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
+    public void Console_Export_DeniedWriteSaysCannotWrite()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new ShellChecks("denied", FrameArea);
+        using ListRun run = ListRun.Open("frame-export-denied", 3);
+        const string cannotWrite = "The file could not be written.";
+
+        // A folder where the current user may create files but not rename one away. The export writes its temporary
+        // file there, then the rename to the chosen name is refused: a rename needs DELETE on the file or
+        // FILE_DELETE_CHILD on the folder, and both are denied. The chosen file does not exist, so the read-only
+        // attribute is not involved.
+        string folder = Path.Combine(FrameExport.FolderOf(run.Shell), "denied-" + Guid.NewGuid().ToString("N")[..8]);
+        _ = Directory.CreateDirectory(folder);
+        SecurityIdentifier user = WindowsIdentity.GetCurrent().User
+            ?? throw new InvalidOperationException("The current user has no SID.");
+        DirectorySecurity? original = null;
+        string cleanup = string.Empty;
+        try
+        {
+            var info = new DirectoryInfo(folder);
+            original = info.GetAccessControl(AccessControlSections.Access);
+            DirectorySecurity denied = info.GetAccessControl(AccessControlSections.Access);
+            denied.AddAccessRule(new FileSystemAccessRule(
+                user,
+                FileSystemRights.DeleteSubdirectoriesAndFiles,
+                InheritanceFlags.None,
+                PropagationFlags.None,
+                AccessControlType.Deny));
+            denied.AddAccessRule(new FileSystemAccessRule(
+                user,
+                FileSystemRights.Delete,
+                InheritanceFlags.ObjectInherit,
+                PropagationFlags.InheritOnly,
+                AccessControlType.Deny));
+            info.SetAccessControl(denied);
+
+            string path = Path.Combine(folder, "denied-tab.txt");
+            checks.Record("pressed", PressExport(run.Shell), "the Export List button runs.");
+            _ = FrameExport.SaveThroughDialog(run.Shell, checks, "denied", 1, path);
+
+            using var driver = new EditingDriver(run.Shell.Session);
+            bool shown = driver.WaitForDialog(TimeSpan.FromSeconds(15));
+            string message = shown ? driver.TextOf("DialogErrorText") : string.Empty;
+            checks.Record(
+                "message",
+                shown && message == cannotWrite,
+                $"error text='{message}'; a denied write expects '{cannotWrite}'.");
+            checks.Record("dismissed", shown && driver.DismissErrorBox(), "the error box closes with its OK button.");
+            checks.Record("noFile", !File.Exists(path), "no file is left under the chosen name.");
+
+            // The product deletes its temporary file after a failed rename, but the inherited deny on DELETE that makes
+            // the rename fail also refuses that delete. A leftover is expected here, so it is noted and not judged.
+            int leftovers = Directory.GetFiles(folder, "*.tmp").Length;
+            checks.Note("tempLeft", $"{leftovers} temporary file(s) left; the test's own deny on DELETE keeps them.");
+        }
+        finally
+        {
+            cleanup = RemoveDeniedFolder(folder, original, user);
+        }
+
+        checks.Note("cleanup", cleanup.Length == 0 ? "the ACL was restored and the folder removed." : cleanup);
+        checks.AssertAllPassed();
+    }
+
+    /// <summary>
+    /// Puts the folder ACL back, then removes the files in the folder and the folder. A file keeps the deny that the
+    /// folder gave it when it was created, so its ACL is reset before it is deleted. Never throws.
+    /// </summary>
+    private static string RemoveDeniedFolder(string folder, DirectorySecurity? original, SecurityIdentifier user)
+    {
+        var failures = new List<string>();
+        try
+        {
+            if (original is not null)
+            {
+                new DirectoryInfo(folder).SetAccessControl(original);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            failures.Add("folder ACL: " + ex.Message);
+        }
+
+        foreach (string file in Directory.GetFiles(folder))
+        {
+            try
+            {
+                var info = new FileInfo(file);
+                FileSecurity security = info.GetAccessControl();
+                security.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
+                security.PurgeAccessRules(user);
+                security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+                info.SetAccessControl(security);
+                info.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                failures.Add($"file '{Path.GetFileName(file)}': {ex.Message}");
+            }
+        }
+
+        try
+        {
+            Directory.Delete(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            failures.Add("folder: " + ex.Message);
+        }
+
+        return string.Join("; ", failures);
     }
 
     /// <summary>Presses the Export List toolbar button through UI Automation. False when it is missing or disabled.</summary>

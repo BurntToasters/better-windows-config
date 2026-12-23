@@ -94,6 +94,102 @@ public abstract class ScmContractTests
         Assert.AreEqual(ServiceState.Stopped, fixture.Manager.GetStatus(fixture.StoppedServiceName).State);
     }
 
+    [TestMethod]
+    public void StartModeAndDelayedAutomaticStart_RoundTripAndRestore()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+        IServiceManager manager = fixture.Manager;
+        ServiceConfigurationRecord original = manager.GetConfiguration(fixture.StoppedServiceName);
+        try
+        {
+            manager.ChangeConfiguration(
+                fixture.StoppedServiceName,
+                new ServiceConfigurationChange(StartMode: ServiceStartMode.Disabled));
+            ServiceConfigurationRecord disabled = manager.GetConfiguration(fixture.StoppedServiceName);
+            Assert.AreEqual(ServiceStartMode.Disabled, disabled.StartMode);
+            Assert.IsFalse(disabled.DelayedStart);
+
+            manager.ChangeConfiguration(
+                fixture.StoppedServiceName,
+                new ServiceConfigurationChange(StartMode: ServiceStartMode.Automatic, DelayedStart: true));
+            ServiceConfigurationRecord delayed = manager.GetConfiguration(fixture.StoppedServiceName);
+            Assert.AreEqual(ServiceStartMode.Automatic, delayed.StartMode);
+            Assert.IsTrue(delayed.DelayedStart);
+        }
+        finally
+        {
+            manager.ChangeConfiguration(
+                fixture.StoppedServiceName,
+                new ServiceConfigurationChange(StartMode: original.StartMode, DelayedStart: original.DelayedStart));
+        }
+
+        ServiceConfigurationRecord restored = manager.GetConfiguration(fixture.StoppedServiceName);
+        Assert.AreEqual(original.StartMode, restored.StartMode);
+        Assert.AreEqual(original.DelayedStart, restored.DelayedStart);
+    }
+
+    [TestMethod]
+    public void StartModeChange_LeavesDescriptionDisplayNameAndDependenciesUnchanged()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+        IServiceManager manager = fixture.Manager;
+        ServiceConfigurationRecord original = manager.GetConfiguration(fixture.RunningServiceName);
+        try
+        {
+            manager.ChangeConfiguration(
+                fixture.RunningServiceName,
+                new ServiceConfigurationChange(StartMode: ServiceStartMode.Disabled));
+
+            ServiceConfigurationRecord changed = manager.GetConfiguration(fixture.RunningServiceName);
+            Assert.AreEqual(original.Description, changed.Description);
+            Assert.AreEqual(original.DisplayName, changed.DisplayName);
+            Assert.AreEqual(original.BinaryPath, changed.BinaryPath);
+            Assert.AreEqual(original.Account, changed.Account);
+            Assert.AreEqual(original.InteractWithDesktop, changed.InteractWithDesktop);
+            CollectionAssert.AreEqual(original.Dependencies.ToArray(), changed.Dependencies.ToArray());
+        }
+        finally
+        {
+            manager.ChangeConfiguration(
+                fixture.RunningServiceName,
+                new ServiceConfigurationChange(StartMode: original.StartMode, DelayedStart: original.DelayedStart));
+        }
+
+        Assert.AreEqual(original.StartMode, manager.GetConfiguration(fixture.RunningServiceName).StartMode);
+    }
+
+    [TestMethod]
+    public void RecoveryActionsDelaysAndResetPeriod_RoundTripAndRestore()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+        IServiceManager manager = fixture.Manager;
+        ServiceRecoveryConfiguration original = manager.GetRecoveryConfiguration(fixture.StoppedServiceName);
+        // Command, reboot message, and the non-crash flag are carried through unchanged so that the
+        // full-replacement semantics of the native write and the fake agree.
+        var change = new ServiceRecoveryConfiguration(
+            [
+                new ServiceRecoveryAction(ServiceRecoveryActionKind.RestartService, TimeSpan.FromSeconds(1)),
+                new ServiceRecoveryAction(ServiceRecoveryActionKind.RestartService, TimeSpan.FromSeconds(5)),
+                new ServiceRecoveryAction(ServiceRecoveryActionKind.None, TimeSpan.Zero),
+            ],
+            TimeSpan.FromMinutes(30),
+            original.Command,
+            original.RebootMessage,
+            original.RunActionsOnNonCrashFailures);
+        try
+        {
+            manager.ChangeRecoveryConfiguration(fixture.StoppedServiceName, change);
+
+            AssertRecoveryMatches(change, manager.GetRecoveryConfiguration(fixture.StoppedServiceName));
+        }
+        finally
+        {
+            manager.ChangeRecoveryConfiguration(fixture.StoppedServiceName, original);
+        }
+
+        AssertRecoveryMatches(original, manager.GetRecoveryConfiguration(fixture.StoppedServiceName));
+    }
+
     private static void AssertErrorCode(int expectedCode, Action action)
     {
         ScmException error = Assert.ThrowsExactly<ScmException>(action);
@@ -143,8 +239,9 @@ public abstract class ScmContractTests
             Assert.AreEqual(expected.Actions[index].Delay, actual.Actions[index].Delay);
         }
         Assert.AreEqual(expected.ResetPeriod, actual.ResetPeriod);
-        Assert.AreEqual(expected.Command, actual.Command);
-        Assert.AreEqual(expected.RebootMessage, actual.RebootMessage);
+        // An unset command or reboot message may read back as null from one backend and as empty from another.
+        Assert.AreEqual(expected.Command ?? string.Empty, actual.Command ?? string.Empty);
+        Assert.AreEqual(expected.RebootMessage ?? string.Empty, actual.RebootMessage ?? string.Empty);
         Assert.AreEqual(expected.RunActionsOnNonCrashFailures, actual.RunActionsOnNonCrashFailures);
     }
 }

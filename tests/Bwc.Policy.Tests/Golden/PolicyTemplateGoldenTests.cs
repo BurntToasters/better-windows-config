@@ -124,8 +124,8 @@ public sealed class PolicyTemplateGoldenTests
         // keeps the file
         // (policy-admx.md, section 35). The failure is for the UI to show as a note, never to hide the template.
         var set = LoadBoth("UndefinedUsing");
-        Assert.IsTrue(set.Failures.All(f => f.Code == TemplateFailureCode.UndefinedUsing && UnderBad(f.FilePath, "UndefinedUsing")),
-            $"Only link-level failures of the bad folder may appear: {string.Join(", ", set.Failures.Select(f => f.Code))}");
+        Assert.IsTrue(set.Failures.Any() && set.Failures.All(f => f.Code == TemplateFailureCode.UndefinedUsing && UnderBad(f.FilePath, "UndefinedUsing")),
+            $"The loader must report the UndefinedUsing link failure, and only link-level failures of the bad folder may appear: {string.Join(", ", set.Failures.Select(f => f.Code))}");
     }
 
     [TestMethod]

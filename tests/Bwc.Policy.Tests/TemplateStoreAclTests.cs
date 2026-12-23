@@ -80,6 +80,7 @@ public sealed class TemplateStoreAclTests
     {
         using var box = new TemplateStoreSandbox();
         var writer = new TemplateStoreWriter(box.StoreFolder, box.SystemFolder, ProtectedAcl.Ship());
+        var elevated = TemplateStoreSandbox.IsElevated();
         try
         {
             writer.EnsureStore();
@@ -94,6 +95,11 @@ public sealed class TemplateStoreAclTests
             return;
         }
 
-        Assert.Inconclusive("The test process can own a folder as Administrators (it is elevated), so the refusal path was not reached.");
+        if (elevated)
+        {
+            Assert.Inconclusive("The test process is elevated, so the refusal path cannot be reached.");
+        }
+
+        Assert.Fail("A process that is not elevated created a store with the ship rules instead of refusing.");
     }
 }

@@ -358,4 +358,7 @@ Download and Install checks the update again, closes the Hub, and replaces the i
   <data name="ToolServicesDescription" xml:space="preserve">
     <value>Manage Windows services.</value>
   </data>
+  <data name="ToolSecpolDescription" xml:space="preserve">
+    <value>View and edit local security policy.</value>
+  </data>
 </root>

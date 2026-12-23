@@ -21,7 +21,8 @@ public static class RegFileExporter
     /// Exports <paramref name="startKey"/> and every readable descendant. An unreadable
     /// descendant is skipped with its subtree; an unreadable start key throws
     /// <see cref="RegistryOperationException"/>. A value or key name that cannot be written to a
-    /// .reg file also throws, and no document is returned.
+    /// .reg file also throws, and no document is returned. The exception is a subkey name with an
+    /// unpaired surrogate, which is skipped with its subtree instead.
     /// </summary>
     public static RegFileDocument Export(
         RegistryReader reader,
@@ -114,6 +115,16 @@ public static class RegFileExporter
         Action<RegFileKey> emit)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        // The start key is never skipped, so a start path that cannot be written is refused before any read.
+        if (RegFileWriter.HasUnpairedSurrogate(startKey.ToDisplayString()))
+        {
+            throw new RegistryOperationException(
+                ExportKeyNameOperation,
+                startKey,
+                ErrorInvalidName,
+                "A key path contains an unpaired surrogate and cannot be written to a .reg file.");
+        }
 
         var state = new ExportState();
         var gate = new ExportProgressGate(progress);
@@ -210,6 +221,16 @@ public static class RegFileExporter
                     "A value name contains a NUL, line feed, or carriage return and cannot be written to a .reg file.");
             }
 
+            // Refused like a NUL name. A skip would need its own progress phase, which this layer does not have.
+            if (RegFileWriter.HasUnpairedSurrogate(value.Name))
+            {
+                throw new RegistryOperationException(
+                    ExportValueNameOperation,
+                    path,
+                    ErrorInvalidName,
+                    "A value name contains an unpaired surrogate and cannot be written to a .reg file.");
+            }
+
             fileValues.Add(new RegFileValue(value.Name, value.Type, value.Data));
             state.ValuesExported += 1;
             gate.Throttled(new ExportProgress(
@@ -243,6 +264,13 @@ public static class RegFileExporter
                     path,
                     ErrorInvalidName,
                     "A key name contains a NUL, line feed, or carriage return and cannot be written to a .reg file.");
+            }
+
+            if (RegFileWriter.HasUnpairedSurrogate(subKeyName))
+            {
+                // Skipped with its subtree, as an unreadable key is. The child is not read, so its name is not written.
+                SkipKey(path.AppendEnumeratedName(subKeyName), gate, state);
+                continue;
             }
 
             Walk(source, path.AppendEnumeratedName(subKeyName), isStart: false, depth + 1, cancellationToken, gate, state, emit);

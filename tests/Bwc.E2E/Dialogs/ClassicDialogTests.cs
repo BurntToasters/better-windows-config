@@ -879,6 +879,22 @@ public sealed class ClassicDialogTests
         OwnedWindowChecks.Record(hwnd);
         _ = EnsureForeground(hwnd);
         DialogContrast.Check("dialogs.messagebox.contrast", WindowOf(dialog), hwnd, DialogContrast.FaceForSystem());
+        AutomationElement? icon = driver.WaitForElement("DialogIcon", TimeSpan.FromSeconds(2));
+        E2EResults.Record(
+            "dialogs.messagebox.icon",
+            icon?.Name == "Question",
+            $"DialogIcon name='{icon?.Name}', expected 'Question' for a confirmation.");
+
+        // Escape has no Cancel button to press on a Yes/No box, so it does nothing: the box stays open, the value is
+        // kept, and No still closes the box.
+        Keyboard.Type(VirtualKeyShort.ESCAPE);
+        Thread.Sleep(1000);
+        bool escStayed = driver.WaitForDialog(TimeSpan.FromSeconds(2));
+        bool escKept = sandbox.ReadString(string.Empty, ZebraName) == "zebra";
+        E2EResults.Record(
+            "dialogs.messagebox.escape",
+            escStayed && escKept,
+            $"box still open after Escape={escStayed}, value kept={escKept}.");
 
         bool chose = driver.Invoke("DialogSecondary");
         bool closed = driver.WaitForNoDialog();

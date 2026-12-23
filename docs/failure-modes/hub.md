@@ -23,13 +23,24 @@ file leaves the default window icon and does not stop startup.
 
 `ToolCatalog.Tools` (in `Bwc.Core`) is the registry: id, display name, executable name, and
 description. The Hub keeps no second list. The tool icon is not stored in the registry. It is read
-at run time from the tool executable's own icon through the shell thumbnail API at 32 DIP. When the
+at run time from the tool's icon file beside the exe. When that file is missing, the shell thumbnail API of
+the exe supplies the icon at the row icon size, 16 DIP scaled to the window. When the
 executable is missing or the shell returns nothing, the row shows no icon and the name and
 description still show.
 
 The Status column shows `Installed` when the executable exists beside the Hub and `Not installed`
 otherwise. The status is read when the window opens and again before each launch. A missing
 executable never removes the row, so the list has the same shape on every machine.
+
+## Tool icon scale (0.4.1)
+
+Written before the code of the 0.4.1 Hub piece (P16), per AGENTS.md. The row icon is shown at 16 DIP, so it is
+decoded in logical pixels and the bitmap follows the window's scale.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| IC1 | The icon is decoded at 16 physical pixels, so it is scaled up above 100 percent | Soft tool icons at 125, 150 and 200 percent | Code review: `HubTools.LoadIconAsync` sets `DecodePixelType.Logical` on each `BitmapImage` it creates |
+| IC2 | The shell thumbnail fallback asks for 16 physical pixels, so the fallback icon is scaled up above 100 percent | Soft fallback icons for tools with no icon file, at 125, 150 and 200 percent | Code review: `HubTools.LoadIconAsync` requests the thumbnail at the row size times the window scale, in physical pixels |
 
 ## Menu bar and keyboard
 
@@ -50,6 +61,16 @@ without a pointer.
 
 If the menu router cannot be created (the window handle is not available), the menu bar still
 works with a pointer, the Hub writes a warning to the log, and only the Alt mnemonics are lost.
+
+## Tools menu access keys (0.4.1)
+
+Written before the code of the 0.4.1 Hub piece (P16), per AGENTS.md. Each tool item takes its access key from the
+first letter of its name that no earlier tool item uses. The names come from the tool catalog, not from
+`Strings/en-US/Resources.resw`.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| MK1 | Local Group Policy Editor and Local Security Policy both take L, so Alt+T then L runs one item and the other has no key | Local Security Policy has the key P ("Local Security &Policy") | Code review: `BuildMenuBar` passes the keys already in use to `WithMnemonic`; the Tools items are R, L, S and P |
 
 ## Missing tool executable
 
@@ -131,6 +152,18 @@ bounds, so the window is sized to fit the tool list: the list is as tall as its 
 no empty band under the last row. The width is 600 DIP, and the height is measured from the layout
 after the first pass, so the client area matches the content at the current DPI.
 
+## Window close from File > Exit and the update install (0.4.1)
+
+Written before the test and the code of the 0.4.1 Hub piece (P16), per AGENTS.md. File > Exit and the close before an
+update install post `WM_CLOSE` to the window, as the Local Group Policy Editor does. The close then runs through
+`AppWindow.Closing`, which saves the window settings once, as the close button does. `Window.Close` skips that event.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| WC1 | File > Exit closes with `Window.Close`, which skips the closing handler, so the saved rectangle is not updated | After Exit and a new start, the window is back at its old place | `Hub_FileExit_SavesWindowBounds` (`hub.fileExit.menu`, `hub.fileExit.exited`, `hub.fileExit.saved`, `hub.fileExit.restored`) |
+| WC2 | The update install closes the Hub with `Window.Close`, so the session's bounds are not saved before the installer runs | After an update the Hub opens at an older rectangle | Code review: `InstallAsync` requests the close with `RequestClose`, and the save is in `OnAppWindowClosing` only |
+| WC3 | A second close request saves the settings again, or a close request reaches a window that is already gone | A second write of the same file, or a failed post | Code review: `RequestClose` does nothing once `IsClosed` is set; a `WM_CLOSE` queued behind the first is dropped when the window is destroyed |
+
 ## Update check
 
 Help > Check for Updates runs `BwcUpdate.exe --check --manifest-url <url> --signature-url <url>
@@ -183,8 +216,8 @@ Then the download step runs: `BwcUpdate.exe --download` with the same arguments 
 re-verifies the manifest, reuses a verified staged installer for the same version and SHA-256 when one
 exists, or downloads and verifies the installer. A progress window with Cancel is shown, and it shows the
 percentage from the helper's progress lines (the status line shows it too). A failed download is titled
-"Update Download Failed"; a canceled download says so and changes nothing. The download is killed after 32 minutes
-(the manifest pair plus the helper's 30 minute installer limit, with a margin). A cancel or a timeout
+"Update Download Failed"; a canceled download says so and changes nothing. The download is killed after 35 minutes
+(the manifest pair's 2 minutes plus the helper's 30 minute installer limit, with a 3 minute margin). A cancel or a timeout
 kills the helper, and the Hub then removes any staging folder without a receipt. A failure shows the
 helper's failure name and detail.
 
@@ -251,6 +284,16 @@ The E2E test adds no product seam. The install folder is the publish folder, and
 folder rules in `InstallDirectory.Validate` (absolute, no trailing separator, no quote). The stand-in reads
 `BWC_E2E_INSTALLER_RECORD`, which only a test sets, and it starts the Hub only when its command line has
 `/RELAUNCH`. A ship build reads neither.
+
+## Download time limit (0.4.1)
+
+Written before the code of the 0.4.1 Hub piece (P16), per AGENTS.md. The helper's own limits for a download are the
+manifest pair (2 minutes) and the installer (30 minutes). The Hub's limit must be longer than their sum, so the Hub
+only kills a helper that has stopped responding.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| TL1 | The Hub limit is 32 minutes, the same as the helper's total, so a download that finishes at its limit is killed | A slow download fails with the timeout message | Code review: `UpdateService.DownloadTimeout` is 35 minutes, and its comment gives the arithmetic |
 
 ## Update settings
 
@@ -536,6 +579,6 @@ Services is the third row, uses the `BwcServices.exe` icon at run time, and laun
 
 | ID | Failure | Required result | Artifact-based E2E check |
 |----|---------|-----------------|--------------------------|
-| HS1 | Services is missing from the Hub or appears in the wrong order | The Hub shows Registry Editor, Local Group Policy Editor, then Services. The Services row has its display name, description, and installed status; its icon is visible in light and dark captures | `Hub_ListsThreeToolsInCatalogOrder` (`hub.rows.order`, `hub.rows.services.name`, `.description`, `.status`); light/dark capture (`hub.main.*.icon.services`) |
+| HS1 | Services is missing from the Hub or appears in the wrong order | The Hub shows Registry Editor, Local Group Policy Editor, Services, then Local Security Policy. The Services row has its display name, description, and installed status; its icon is visible in light and dark captures | `Hub_ListsFourToolsInCatalogOrder` (`hub.rows.order`, `hub.rows.services.name`, `.description`, `.status`); light/dark capture (`hub.main.*.icon.services`) |
 | HS2 | The Services row launches another tool or no process | Enter on the Services row starts a new `BwcServices` process from the publish directory and finds its Services window; the test closes only that child process | `Hub_LaunchesServicesFromItsRow` (`hub.services.toolRow`, `.enter.precondition`, `.process`, `.window`, `.title`, `.hubClosed`) |
-| HS3 | Services is installed but shown as absent | The row reports `Installed` when `BwcServices.exe` is beside the Hub | `Hub_ListsThreeToolsInCatalogOrder` (`hub.rows.services.status`) |
+| HS3 | Services is installed but shown as absent | The row reports `Installed` when `BwcServices.exe` is beside the Hub | `Hub_ListsFourToolsInCatalogOrder` (`hub.rows.services.status`) |

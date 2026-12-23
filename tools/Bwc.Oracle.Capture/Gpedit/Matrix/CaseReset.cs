@@ -110,17 +110,38 @@ internal static class CaseReset
     }
 }
 
-// Closes mmc.exe processes that started after the matrix did, so a case that died half way cannot leave a console behind for the next one.
+// Closes the mmc.exe processes that this session started, so a case that died half way cannot leave a console
+// behind for the next one. Only the processes in the session manifest are candidates, and each must still match
+// its record by pid, name and start time.
 internal static class StrayMmc
 {
-    internal static int Close(DateTime notBefore)
+    // Whether a live process may be closed: the recorded mmc.exe itself, with the same pid and start time (not a reused pid).
+    internal static bool MayClose(StartedProcess recorded, string liveName, long liveStartUtcTicks) =>
+        IsUsable(recorded)
+        && string.Equals(recorded.Name, "mmc", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(liveName, "mmc", StringComparison.OrdinalIgnoreCase)
+        && liveStartUtcTicks == recorded.StartUtcTicks;
+
+    // A record identifies a process only with a positive pid and a positive start time.
+    internal static bool IsUsable(StartedProcess recorded) => recorded.Pid > 0 && recorded.StartUtcTicks > 0;
+
+    // Returns how many processes were closed. An entry with no usable id refuses the whole close before any process is looked up.
+    internal static int Close(GpeditContext ctx)
     {
-        int closed = 0;
-        foreach (Process process in Process.GetProcessesByName("mmc"))
+        List<StartedProcess> recorded = ctx.StartedProcesses.ToList();
+        if (recorded.Any(entry => !IsUsable(entry)))
         {
+            throw new InvalidOperationException("refused: the session manifest holds an mmc.exe with no usable pid or start time, so no process was closed.");
+        }
+
+        int closed = 0;
+        foreach (StartedProcess entry in recorded)
+        {
+            Process? process = null;
             try
             {
-                if (process.StartTime < notBefore)
+                process = Process.GetProcessById(entry.Pid);
+                if (process.HasExited || !MayClose(entry, process.ProcessName, process.StartTime.ToUniversalTime().Ticks))
                 {
                     continue;
                 }
@@ -133,13 +154,17 @@ internal static class StrayMmc
 
                 closed++;
             }
+            catch (ArgumentException)
+            {
+                // No process with that id: it already exited.
+            }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // The process ended by itself or cannot be inspected; the next case's start check will say if one is left.
             }
             finally
             {
-                process.Dispose();
+                process?.Dispose();
             }
         }
 

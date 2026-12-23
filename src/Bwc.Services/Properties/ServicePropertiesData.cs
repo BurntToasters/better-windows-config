@@ -87,4 +87,11 @@ internal sealed record ServicePropertiesData(
             "ScmErrorFormat",
             exception.NativeErrorCode,
             new Win32Exception(exception.NativeErrorCode).Message);
+
+    /// <summary>
+    /// True when the SCM stopped a write after some of its native calls had already applied. The SCM
+    /// layer names these operations with a "Partial" suffix; the applied list itself is not public.
+    /// </summary>
+    internal static bool IsPartialUpdate(ScmException exception) =>
+        exception.Operation.EndsWith("Partial", StringComparison.Ordinal);
 }

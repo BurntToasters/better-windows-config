@@ -46,6 +46,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
     private bool _busy;
     private bool _removeConfirmation;
     private bool _removed;
+    private string? _createdEntryId;
 
     public SoftwareRestrictionRulePropertiesSheet(
         ISecurityPolicyProvider provider,
@@ -113,7 +114,11 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
     protected override void OnCommand(int id, string automationId)
     {
         if (_busy) return;
-        if (id is 1 or 2)
+        if (id == 1)
+        {
+            _ = ApplyAndCloseAsync();
+        }
+        else if (id == 2)
         {
             Cancel();
         }
@@ -199,20 +204,57 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
         }
     }
 
-    private async Task ApplyRuleAsync()
+    private async Task ApplyAndCloseAsync()
+    {
+        // OK runs the Apply path. A sheet with nothing to apply (read-only, or its rule was removed) closes as is.
+        if (!_canEdit || _removed)
+        {
+            Accept();
+            return;
+        }
+
+        if (await ApplyRuleAsync())
+        {
+            Accept();
+        }
+    }
+
+    private async Task<bool> ApplyRuleAsync()
     {
         if (!_canEdit || _removed || !TryBuildRule(out SoftwareRestrictionPolicyRuleValue? value))
         {
             SetStatus(SoftwareRestrictionStrings.Get("RuleStatusInvalid"));
-            return;
+            return false;
         }
 
-        if (_original is null)
+        if (_original is not null)
         {
-            _entryId = SoftwareRestrictionPolicyProvider.GetRuleEntryId(_kind, value!.LevelId, _ruleGuid);
+            return (await ApplyChangesAsync([new SecurityPolicySetValueChange(_entryId, value!)])).Applied;
         }
 
-        await ApplyChangesAsync([new SecurityPolicySetValueChange(_entryId, value!)]);
+        // The entry ID carries the level. A new rule that changes level replaces the rule this sheet created,
+        // so the policy keeps one rule for it, not one per level.
+        string entryId = SoftwareRestrictionPolicyProvider.GetRuleEntryId(_kind, value!.LevelId, _ruleGuid);
+        var changes = ImmutableArray.CreateBuilder<SecurityPolicyEntryChange>();
+        if (_createdEntryId is not null && _createdEntryId != entryId)
+        {
+            changes.Add(new SecurityPolicyRemoveValueChange(_createdEntryId));
+        }
+
+        changes.Add(new SecurityPolicySetValueChange(entryId, value!));
+        _entryId = entryId;
+        (bool applied, bool wrote) = await ApplyChangesAsync(changes.ToImmutable());
+        if (applied || wrote)
+        {
+            _createdEntryId = entryId;
+        }
+        else if (_createdEntryId is not null)
+        {
+            // Nothing was written, so Remove still acts on the rule this sheet created.
+            _entryId = _createdEntryId;
+        }
+
+        return applied;
     }
 
     private async Task RemoveRuleAsync()
@@ -222,7 +264,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
         await ApplyChangesAsync([new SecurityPolicyRemoveValueChange(_entryId)], removing: true);
     }
 
-    private async Task ApplyChangesAsync(ImmutableArray<SecurityPolicyEntryChange> changes, bool removing = false)
+    private async Task<(bool Applied, bool Wrote)> ApplyChangesAsync(ImmutableArray<SecurityPolicyEntryChange> changes, bool removing = false)
     {
         _busy = true;
         UpdateCommandState();
@@ -241,7 +283,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
             SetStatus(SoftwareRestrictionStrings.Format("RuleStatusApplyFailedFormat", error.GetType().Name));
             _busy = false;
             UpdateCommandState();
-            return;
+            return (false, false);
         }
 
         SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty ? null : result.RefreshedSnapshots[^1];
@@ -257,7 +299,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
             SetStatus(SoftwareRestrictionStrings.Get("RuleStatusStale"));
             _busy = false;
             UpdateCommandState();
-            return;
+            return (false, false);
         }
 
         if (refreshed is null && (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp || result.Wrote))
@@ -273,6 +315,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
 
         if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp && refreshed is not null)
         {
+            bool succeeded = false;
             if (removing)
             {
                 _removed = true;
@@ -280,11 +323,13 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
                 _confirmText.Visibility = Visibility.Collapsed;
                 _confirmRemove.Visibility = Visibility.Collapsed;
                 SetStatus(SoftwareRestrictionStrings.Get("RuleStatusApplied"));
+                succeeded = true;
             }
             else if (refreshed.Entries.FirstOrDefault(item => item.EntryId == _entryId)?.Entry?.Configured.Value is SoftwareRestrictionPolicyRuleValue applied)
             {
                 _ = applied;
                 SetStatus(SoftwareRestrictionStrings.Get("RuleStatusApplied"));
+                succeeded = true;
             }
             else
             {
@@ -293,7 +338,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
 
             _busy = false;
             UpdateCommandState();
-            return;
+            return (succeeded, result.Wrote);
         }
 
         SetStatus(result.Error?.NativeErrorCode?.Code == "5"
@@ -303,6 +348,7 @@ internal sealed class SoftwareRestrictionRulePropertiesSheet : ClassicDialog
                 : SoftwareRestrictionStrings.Format("RuleStatusApplyFailedFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
         _busy = false;
         UpdateCommandState();
+        return (false, result.Wrote);
     }
 
     private bool TryBuildRule(out SoftwareRestrictionPolicyRuleValue? rule)

@@ -130,6 +130,15 @@ export function publishBody({ prerelease }) {
   return { draft: false, prerelease: Boolean(prerelease) };
 }
 
+/**
+ * The commit a draft targets, as lower-case 40-hex text, or null. A branch name, a short SHA, or any other text is
+ * null: git would resolve a moving name, so a draft is accepted only when it names the commit itself.
+ */
+export function draftTargetCommit(value) {
+  if (typeof value !== "string") return null;
+  return /^[0-9a-f]{40}$/i.test(value) ? value.toLowerCase() : null;
+}
+
 /** The folder name earlier runs wrote gh request bodies to inside the release folder. Readers skip it. */
 export const LEGACY_GH_REQUEST_DIR = "gh";
 
