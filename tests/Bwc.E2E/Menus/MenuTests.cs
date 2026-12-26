@@ -31,7 +31,7 @@ namespace Bwc.E2E.Menus;
 /// artifacts/e2e/visual/menus/.
 /// </remarks>
 [TestClass]
-public sealed class MenuTests
+public sealed partial class MenuTests
 {
     private const string ClassicRegeditPath = @"C:\Windows\regedit.exe";
     private const string MenuBarRootId = "MenuBarRoot";
@@ -460,7 +460,8 @@ public sealed class MenuTests
         using var session = OpenBwc(config, "menus-altgr");
 
         // AltGr is sent as Ctrl+Alt. Alt is tapped while Ctrl is held, and the menu bar must not start.
-        _ = ControlTestSupport.EnsureForeground(session);
+        bool foreground = ControlTestSupport.EnsureForeground(session);
+        checks.Record("foreground", foreground, $"the window is in the foreground before the keys={foreground}.");
         RawKeyboard.WithHeld(RawKeyboard.Control, () => RawKeyboard.Tap(RawKeyboard.Alt));
         Thread.Sleep(PopupSettle);
         bool barFocused = HasKeyboardFocus(TopLevelNamed(session, "File"));
@@ -471,7 +472,12 @@ public sealed class MenuTests
             "ctrlAlt",
             !barFocused && items == 0,
             $"After Ctrl+Alt, File had focus={barFocused} and a plain F showed {items} menu items; expected neither.");
-        Remember("altGr", $"barFocused={barFocused}, flyout items after a plain F={items}.");
+
+        // "No menu" is also what a window sees that gets no key at all, so the same window must open File with Alt+F.
+        RawKeyboard.WithHeld(RawKeyboard.Alt, () => RawKeyboard.Tap(KeyF));
+        bool opened = WaitUntil(() => StateOf(TopLevelNamed(session, "File")) == ExpandCollapseState.Expanded, MenuTimeout);
+        checks.Record("altStillOpens", opened, $"Alt+F after it: File ExpandCollapseState={StateOf(TopLevelNamed(session, "File"))?.ToString() ?? "(missing)"}.");
+        Remember("altGr", $"barFocused={barFocused}, flyout items after a plain F={items}, Alt+F opened File={opened}.");
         CloseBwcMenus(session);
         checks.AssertAllPassed();
     }

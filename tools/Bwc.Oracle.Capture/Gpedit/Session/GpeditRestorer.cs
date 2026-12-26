@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace Bwc.Oracle.Capture.Gpedit.Session;
 
 internal sealed class RestoreResult
@@ -16,7 +14,24 @@ internal sealed class RestoreResult
 // Idempotent. The same code runs from the finally block, the console control handler and `gpedit restore`.
 internal static class GpeditRestorer
 {
+    // Held by a restore and by every step of a session that changes what the restore puts back.
     private static readonly object RestoreLock = new();
+
+    // Runs one step of the session that changes a live folder or starts mmc.exe. The control handler restores on its own thread while the
+    // session goes on, so the step runs only when no restore is running, the session is not cancelled and the backup can still undo it.
+    internal static void ChangeLive(GpeditPaths paths, CancellationToken token, Action change)
+    {
+        lock (RestoreLock)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!File.Exists(paths.ManifestPath))
+            {
+                throw new InvalidOperationException($"refused: there is no backup manifest at {paths.ManifestPath}, so this change could not be undone.");
+            }
+
+            change();
+        }
+    }
 
     internal static RestoreResult Restore(GpeditPaths paths, Action<string> log)
     {
@@ -159,46 +174,21 @@ internal static class GpeditRestorer
         }
     }
 
-    // Closes only the mmc.exe processes the session recorded (pid and start time must both match).
+    // Closes only the processes the session recorded. One that cannot be closed or inspected fails the restore.
     private static void CloseStarted(Manifest manifest, Action<string> log, List<string> errors)
     {
         foreach (StartedProcess recorded in manifest.Processes)
         {
-            Process? process = null;
             try
             {
-                process = Process.GetProcessById(recorded.Pid);
-                if (process.HasExited
-                    || !string.Equals(process.ProcessName, recorded.Name, StringComparison.OrdinalIgnoreCase)
-                    || process.StartTime.ToUniversalTime().Ticks != recorded.StartUtcTicks)
-                {
-                    continue;
-                }
-
-                log($"restore: closing {recorded.Name} pid {recorded.Pid}");
-                process.CloseMainWindow();
-                if (!process.WaitForExit(5000))
-                {
-                    log($"restore: {recorded.Name} pid {recorded.Pid} did not close in 5 seconds, ending it");
-                    process.Kill();
-                }
-
-                if (!process.WaitForExit(10000))
+                if (StartedProcessCloser.Close(recorded, TimeSpan.FromSeconds(5), message => log("restore: " + message)) == CloseOutcome.StillRunning)
                 {
                     errors.Add($"{recorded.Name} pid {recorded.Pid} did not exit.");
                 }
             }
-            catch (ArgumentException)
-            {
-                // No process with that id: it already exited.
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 errors.Add($"close {recorded.Name} pid {recorded.Pid}: {ex.Message}");
-            }
-            finally
-            {
-                process?.Dispose();
             }
         }
     }

@@ -20,7 +20,6 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         RunningNoPauseServiceName = ServiceName(RunId, 4);
         ParentServiceName = ServiceName(RunId, 5);
         DependentServiceName = ServiceName(RunId, 6);
-        HungServiceName = ServiceName(RunId, 7);
         SlowServiceName = ServiceName(RunId, 8);
         ChainRootServiceName = ServiceName(RunId, 10);
         ChainMiddleServiceName = ServiceName(RunId, 11);
@@ -28,6 +27,8 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         DiamondServiceName = ServiceName(RunId, 13);
         CycleAServiceName = ServiceName(RunId, 14);
         CycleBServiceName = ServiceName(RunId, 15);
+        NoHintServiceName = ServiceName(RunId, 16);
+        LateReportServiceName = ServiceName(RunId, 17);
         MissingServiceName = ServiceName(RunId, 999);
         RemoteServiceName = ServiceName(RunId, 900);
 
@@ -71,6 +72,10 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
 
     public string DependentServiceName { get; }
 
+    public string NoHintServiceName { get; }
+
+    public string LateReportServiceName { get; }
+
     public string MissingServiceName { get; }
 
     public ServiceStatusRecord ExpectedRunningStatus => new(
@@ -106,8 +111,6 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         RunActionsOnNonCrashFailures: true);
 
     public IReadOnlyList<string> ExpectedParentDependents => [DependentServiceName];
-
-    internal string HungServiceName { get; }
 
     internal string SlowServiceName { get; }
 
@@ -198,7 +201,6 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         string noPause = ServiceName(runId, 4);
         string parent = ServiceName(runId, 5);
         string dependent = ServiceName(runId, 6);
-        string hung = ServiceName(runId, 7);
         string slow = ServiceName(runId, 8);
         string chainRoot = ServiceName(runId, 10);
         string chainMiddle = ServiceName(runId, 11);
@@ -206,6 +208,8 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         string diamond = ServiceName(runId, 13);
         string cycleA = ServiceName(runId, 14);
         string cycleB = ServiceName(runId, 15);
+        string noHint = ServiceName(runId, 16);
+        string lateReport = ServiceName(runId, 17);
         string otherRun = ServiceName("20261201T000000Z-01234567", 1);
         string remote = ServiceName(runId, 900);
 
@@ -217,7 +221,6 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
             BuildServiceSeed(noPause, "Running", "Manual", ["Stop"], []),
             BuildServiceSeed(parent, "Running", "Manual", ["Stop"], []),
             BuildServiceSeed(dependent, "Running", "Manual", ["Stop"], [parent]),
-            BuildServiceSeed(hung, "Stopped", "Manual", ["Stop"], [], hangOn: ["Start"], waitHintMs: 75),
             BuildServiceSeed(slow, "Stopped", "Manual", ["Stop"], [], startMs: 5000, waitHintMs: 1000),
             BuildServiceSeed("FixtureDependency", "Stopped", "Manual", ["Stop"], []),
             BuildServiceSeed(otherRun, "Stopped", "Manual", ["Stop"], []),
@@ -227,6 +230,26 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
             BuildServiceSeed(diamond, "Stopped", "Manual", ["Stop"], [chainRoot, chainMiddle]),
             BuildServiceSeed(cycleA, "Stopped", "Manual", ["Stop"], [cycleB]),
             BuildServiceSeed(cycleB, "Stopped", "Manual", ["Stop"], [cycleA]),
+            BuildServiceSeed(
+                noHint,
+                "Stopped",
+                "Manual",
+                ["Stop", "PauseContinue"],
+                [],
+                startMs: 1500,
+                stopMs: 1500,
+                pauseMs: 1500,
+                waitHintMs: 0,
+                fixedCheckpoint: true),
+            BuildServiceSeed(
+                lateReport,
+                "Stopped",
+                "Manual",
+                ["Stop", "PauseContinue"],
+                [],
+                stopMs: 100,
+                pauseMs: 100,
+                reportDelayMs: 500),
         };
         object[] remoteServices = [BuildServiceSeed(remote, "Stopped", "Manual", ["Stop"], [])];
 
@@ -251,9 +274,8 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
         int stopMs = 0,
         int pauseMs = 0,
         int waitHintMs = 100,
-        int startError = 0,
-        int startExitCode = 0,
-        string[]? hangOn = null)
+        bool fixedCheckpoint = false,
+        int reportDelayMs = 0)
     {
         return new
         {
@@ -288,10 +310,8 @@ internal sealed class FakeScmContractFixture : IScmContractFixture
                 stopMs,
                 pauseMs,
                 waitHintMs,
-                startError,
-                startExitCode,
-                hangOn = hangOn ?? Array.Empty<string>(),
-                denied = false,
+                fixedCheckpoint,
+                reportDelayMs,
             },
         };
     }

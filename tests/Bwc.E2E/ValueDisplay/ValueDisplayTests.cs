@@ -17,9 +17,15 @@ public sealed class ValueDisplayTests
     private static int _checkStart;
 
     /// <summary>Known gap valuedisplay.longname: classic lists only the (Default) row for a 16,383-character name.</summary>
+    private const string LongNameData = "long name value";
+    private static readonly string LongestName = new('N', 16383);
+    private static readonly ValueRow EmptyDefaultRow = new("(Default)", "REG_SZ", "(value not set)");
+
     private static readonly DocumentedGap LongNameGap = new(
         "RF1",
-        "Classic regedit lists only the synthetic (Default) row for a key whose only value has a 16,383-character name.");
+        "Classic regedit lists only the synthetic (Default) row for a key whose only value has a 16,383-character name.",
+        [EmptyDefaultRow, new ValueRow(LongestName, "REG_SZ", LongNameData)],
+        [EmptyDefaultRow]);
 
     [ClassInitialize]
     public static void ClassInitialize(TestContext testContext)
@@ -239,7 +245,7 @@ public sealed class ValueDisplayTests
     /// <summary>The longest value name, alone in its key, so no other row can hide it.</summary>
     private static void SeedLongName(SandboxRegistry sandbox, string key)
     {
-        sandbox.SetString(key, new string('N', 16383), "long name value");
+        sandbox.SetString(key, LongestName, LongNameData);
     }
 
     private static void SeedLongValues(E2EConfig config, SandboxRegistry sandbox, string key)

@@ -27,15 +27,15 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
 
     private static readonly ImmutableArray<AuditSetting> Settings =
     [
-        new("basic-audit.account-logon", "AuditAccountLogon", 8, "Audit account logon events", "BasicAuditAccountLogon"),
-        new("basic-audit.account-management", "AuditAccountManage", 6, "Audit account management", "BasicAuditAccountManagement"),
-        new("basic-audit.directory-service-access", "AuditDSAccess", 7, "Audit directory service access", "BasicAuditDirectoryServiceAccess"),
-        new("basic-audit.logon-events", "AuditLogonEvents", 1, "Audit logon events", "BasicAuditLogonEvents"),
-        new("basic-audit.object-access", "AuditObjectAccess", 2, "Audit object access", "BasicAuditObjectAccess"),
-        new("basic-audit.policy-change", "AuditPolicyChange", 5, "Audit policy change", "BasicAuditPolicyChange"),
-        new("basic-audit.privilege-use", "AuditPrivilegeUse", 3, "Audit privilege use", "BasicAuditPrivilegeUse"),
-        new("basic-audit.process-tracking", "AuditProcessTracking", 4, "Audit process tracking", "BasicAuditProcessTracking"),
-        new("basic-audit.system-events", "AuditSystemEvents", 0, "Audit system events", "BasicAuditSystemEvents"),
+        new("basic-audit.account-logon", "AuditAccountLogon", 8, "BasicAuditAccountLogon"),
+        new("basic-audit.account-management", "AuditAccountManage", 6, "BasicAuditAccountManagement"),
+        new("basic-audit.directory-service-access", "AuditDSAccess", 7, "BasicAuditDirectoryServiceAccess"),
+        new("basic-audit.logon-events", "AuditLogonEvents", 1, "BasicAuditLogonEvents"),
+        new("basic-audit.object-access", "AuditObjectAccess", 2, "BasicAuditObjectAccess"),
+        new("basic-audit.policy-change", "AuditPolicyChange", 5, "BasicAuditPolicyChange"),
+        new("basic-audit.privilege-use", "AuditPrivilegeUse", 3, "BasicAuditPrivilegeUse"),
+        new("basic-audit.process-tracking", "AuditProcessTracking", 4, "BasicAuditProcessTracking"),
+        new("basic-audit.system-events", "AuditSystemEvents", 0, "BasicAuditSystemEvents"),
     ];
 
     private static readonly ImmutableDictionary<string, AuditSetting> SettingsById =
@@ -71,11 +71,6 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
 
     /// <inheritdoc />
     public SecurityPolicyFamily Family => SecurityPolicyFamily.BasicAudit;
-
-    /// <summary>Gets the classic English caption for a captured policy ID.</summary>
-    public static string GetDisplayName(string entryId) => SettingsById.TryGetValue(entryId, out AuditSetting? setting)
-        ? setting.ClassicCaption
-        : throw new KeyNotFoundException($"No captured Basic Audit caption is mapped for entry '{entryId}'.");
 
     /// <summary>Gets the localized resource key for a captured row caption.</summary>
     public static string GetDisplayNameResourceKey(string entryId) => SettingsById.TryGetValue(entryId, out AuditSetting? setting)
@@ -211,7 +206,7 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
                 wrote: false, error: error);
         }
 
-        if (!string.Equals(changes.ExpectedRevision, current.Snapshot.Revision, StringComparison.Ordinal))
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, current.Snapshot.Revision))
         {
             return Result(changes, SecurityPolicyApplyStatus.StaleRevision, false,
                 snapshot: current.Snapshot,
@@ -287,6 +282,7 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
             return Result(changes, status, false, validation, storeError, storeResult.Snapshot is null ? current.Snapshot : null);
         }
 
+        bool rolledBack = storeResult.Status == SecurityTemplateApplyStatus.RolledBack;
         try
         {
             ProviderState refreshed = ReadState(cancellationToken);
@@ -302,21 +298,22 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
                 return Result(changes, status, storeResult.Wrote, validation, storeError, refreshed.Snapshot);
             }
 
-            return Result(changes, SecurityPolicyApplyStatus.PartialFailure, storeResult.Wrote, validation, storeError, refreshed.Snapshot);
+            return Result(changes, SecurityPolicyApplyStatus.PartialFailure, storeResult.Wrote, validation, storeError, refreshed.Snapshot)
+                with { RolledBack = rolledBack };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             SecurityPolicyException error = ProviderError("ReadBackEventAuditOverrides", null, "ReadbackCancelled",
                 "The save completed but its independent readback was cancelled.");
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.Cancelled,
-                storeResult.Wrote, validation, CombineErrors(storeError, error), snapshot: null);
+                storeResult.Wrote, validation, CombineErrors(storeError, error), snapshot: null) with { RolledBack = rolledBack };
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             SecurityPolicyException typed = error as SecurityPolicyException ?? ProviderError(
                 "ReadBackEventAuditOverrides", null, "ReadbackFailed", "The saved policy could not be read back.", error);
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : status,
-                storeResult.Wrote, validation, CombineErrors(storeError, typed), snapshot: null);
+                storeResult.Wrote, validation, CombineErrors(storeError, typed), snapshot: null) with { RolledBack = rolledBack };
         }
     }
 
@@ -971,11 +968,13 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
         SecurityPolicyException? lsaError,
         LegacyOverrideState legacyOverride)
     {
+        string local = string.Join(
+            '|',
+            template?.Revision ?? "template-unavailable",
+            templateError?.Operation,
+            templateError?.NativeErrorCode?.Code);
         var fields = new List<string>
         {
-            template?.Revision ?? "template-unavailable",
-            templateError?.Operation ?? string.Empty,
-            templateError?.NativeErrorCode?.Code ?? string.Empty,
             lsa?.AuditingMode.ToString(CultureInfo.InvariantCulture) ?? "lsa-unavailable",
             legacyOverride.ValuePresent ? "legacy-present" : "legacy-absent",
             legacyOverride.Value.ToString(CultureInfo.InvariantCulture),
@@ -989,7 +988,7 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
             fields.AddRange(lsa.EventOptions.Select(value => value.ToString(CultureInfo.InvariantCulture)));
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", fields))));
+        return SecurityPolicyRevision.Combine(local, string.Join('|', fields));
     }
 
     private static bool TryFromTemplateValue(ulong value, out string? choice)
@@ -1031,7 +1030,6 @@ public sealed class BasicAuditPolicyProvider : ISecurityPolicyProvider
         string Id,
         string TemplateName,
         int LsaIndex,
-        string ClassicCaption,
         string ResourceKey)
     {
         public SecurityTemplateSettingKey TemplateKey { get; } = SecurityTemplateSettingKey.EventAudit(TemplateName);

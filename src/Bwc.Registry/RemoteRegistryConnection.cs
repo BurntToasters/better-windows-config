@@ -206,27 +206,27 @@ public sealed class RemoteRegistryConnection : IDisposable
         return SafeRegistryKeyHandle.FromOwned((nint)connected.Value);
     }
 
-    private static void ValidateComputerName(string name)
+    private static void ValidateComputerName(string computerName)
     {
-        if (name.Length == 0)
+        if (computerName.Length == 0)
         {
-            throw new ArgumentException("A remote computer name is required.", "computerName");
+            throw new ArgumentException("A remote computer name is required.", nameof(computerName));
         }
 
-        if (name.Length > MaxComputerNameLength)
+        if (computerName.Length > MaxComputerNameLength)
         {
             throw new ArgumentException(
                 $"A remote computer name must be at most {MaxComputerNameLength} characters.",
-                "computerName");
+                nameof(computerName));
         }
 
-        foreach (char character in name)
+        foreach (char character in computerName)
         {
             if (character is '\0' or '\\' or '/')
             {
                 throw new ArgumentException(
                     "A remote computer name must not contain NUL, backslash, or slash.",
-                    "computerName");
+                    nameof(computerName));
             }
         }
     }

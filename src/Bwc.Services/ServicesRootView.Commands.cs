@@ -1,14 +1,10 @@
-using Bwc.UI.Console.Extended;
-using Bwc.UI.Console.Frame;
+using Bwc.Core;
+using Bwc.Services.Properties;
 using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
-using Bwc.Core;
-using Bwc.Services.Properties;
-using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
-using Windows.System;
 
 namespace Bwc.Services;
 
@@ -58,9 +54,9 @@ public sealed partial class ServicesRootView
             ServiceCommandItem(ServiceCommand.Resume, ServiceResumeCommand),
             ServiceCommandItem(ServiceCommand.Restart, ServiceRestartCommand),
             ClassicCommandItem.Separator,
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh") + "\tF5", ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh") + "\tF5", ServiceRefreshCommand, true, invoke: StartRefresh),
             ClassicCommandItem.Separator,
-            ClassicMenuBuilder.Command(ServicesConnectStrings.Get("ServicesConnectAction"), ServiceConnectCommand, true, invoke: () => _ = ConnectToAnotherComputerAsync()),
+            ClassicMenuBuilder.Command(ServicesConnectStrings.Get("ServicesConnectAction"), ServiceConnectCommand, true, invoke: StartConnect),
         ];
 
         return new ConsoleMenuExtensions
@@ -96,7 +92,7 @@ public sealed partial class ServicesRootView
             ServiceCommand.Resume => "ServicesCommandResume",
             _ => "ServicesCommandRestart",
         };
-        return ClassicMenuBuilder.Command(ServicesStrings.Commands(key), id, false, invoke: () => _ = RunServiceCommandAsync(command));
+        return ClassicMenuBuilder.Command(ServicesStrings.Commands(key), id, false, invoke: () => StartServiceCommand(command));
     }
 
     private IReadOnlyList<ClassicCommandItem> CreateServiceContextItems(bool localRoot)
@@ -105,11 +101,11 @@ public sealed partial class ServicesRootView
         bool canOpenProperties = !localRoot && SelectedServiceRecord is not null;
         List<ClassicCommandItem> tasks =
         [
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandStart"), ServiceStartCommand, capability.Start, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Start)),
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandStop"), ServiceStopCommand, capability.Stop, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Stop)),
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandPause"), ServicePauseCommand, capability.Pause, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Pause)),
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandResume"), ServiceResumeCommand, capability.Resume, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Resume)),
-            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRestart"), ServiceRestartCommand, capability.Restart, invoke: () => _ = RunServiceCommandAsync(ServiceCommand.Restart)),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandStart"), ServiceStartCommand, capability.Start, invoke: () => StartServiceCommand(ServiceCommand.Start)),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandStop"), ServiceStopCommand, capability.Stop, invoke: () => StartServiceCommand(ServiceCommand.Stop)),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandPause"), ServicePauseCommand, capability.Pause, invoke: () => StartServiceCommand(ServiceCommand.Pause)),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandResume"), ServiceResumeCommand, capability.Resume, invoke: () => StartServiceCommand(ServiceCommand.Resume)),
+            ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRestart"), ServiceRestartCommand, capability.Restart, invoke: () => StartServiceCommand(ServiceCommand.Restart)),
         ];
         List<ClassicCommandItem> items = [];
         if (localRoot)
@@ -118,13 +114,13 @@ public sealed partial class ServicesRootView
                 ServicesConnectStrings.Get("ServicesConnectAction"),
                 ServiceConnectCommand,
                 true,
-                invoke: () => _ = ConnectToAnotherComputerAsync()));
+                invoke: StartConnect));
             items.Add(ClassicCommandItem.Separator);
         }
 
         items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandAllTasks"), ServiceAllTasksCommand, true, children: tasks));
         items.Add(ClassicCommandItem.Separator);
-        items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh"), ServiceRefreshCommand, true, invoke: () => _ = RefreshServicesAsync()));
+        items.Add(ClassicMenuBuilder.Command(ServicesStrings.Commands("ServicesCommandRefresh"), ServiceRefreshCommand, true, invoke: StartRefresh));
         if (!localRoot)
         {
             items.Add(ClassicCommandItem.Separator);
@@ -143,7 +139,7 @@ public sealed partial class ServicesRootView
         switch (args.Id)
         {
             case ConsoleToolbarIds.Refresh:
-                _ = RefreshServicesAsync();
+                StartRefresh();
                 return;
             case ConsoleToolbarIds.ExportList:
                 _frameCommands.RunExport();
@@ -155,19 +151,19 @@ public sealed partial class ServicesRootView
                 OpenSelectedServiceProperties();
                 return;
             case ServiceToolbarStart:
-                _ = RunServiceCommandAsync(ServiceCommand.Start);
+                StartServiceCommand(ServiceCommand.Start);
                 return;
             case ServiceToolbarStop:
-                _ = RunServiceCommandAsync(ServiceCommand.Stop);
+                StartServiceCommand(ServiceCommand.Stop);
                 return;
             case ServiceToolbarPause:
-                _ = RunServiceCommandAsync(ServiceCommand.Pause);
+                StartServiceCommand(ServiceCommand.Pause);
                 return;
             case ServiceToolbarResume:
-                _ = RunServiceCommandAsync(ServiceCommand.Resume);
+                StartServiceCommand(ServiceCommand.Resume);
                 return;
             case ServiceToolbarRestart:
-                _ = RunServiceCommandAsync(ServiceCommand.Restart);
+                StartServiceCommand(ServiceCommand.Restart);
                 return;
         }
     }
@@ -237,7 +233,9 @@ public sealed partial class ServicesRootView
             ConsoleToolbarIds.Properties,
             SelectedServiceRecord is not null && !_modalSlot.IsReserved);
 
-    private void RunRefresh() => _ = RefreshServicesAsync();
+    private void StartRefresh() => RefreshServicesAsync().Forget("Services refresh");
 
-    private void RunHelp() => RunHelpTopics();
+    private void StartConnect() => ConnectToAnotherComputerAsync().Forget("Services connection");
+
+    private void StartServiceCommand(ServiceCommand command) => RunServiceCommandAsync(command).Forget("Services command");
 }

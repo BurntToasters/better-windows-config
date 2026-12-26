@@ -1133,120 +1133,6 @@ public sealed class ShellTests
         }
     }
 
-    /// <summary>
-    /// Finds the bottom of the list header row by scanning a screen strip for the first full-width
-    /// divider row. The header row has no automation peer, so UIA cannot report its rectangle. The strip is a
-    /// settled, verified screen copy (see <see cref="WindowCapture"/>), so a header that is still painting is not measured.
-    /// </summary>
-    private static int MeasureHeaderRowHeight(Rectangle listPane)
-    {
-        var width = Math.Min(300, listPane.Width - 2);
-        const int StripHeight = 80;
-        if (width < 20 || listPane.Width <= 0)
-        {
-            return -1;
-        }
-
-        using Bitmap strip = WindowCapture.CaptureAreaOfCurrentSession(
-            new Rectangle(listPane.Left, listPane.Top, width, StripHeight));
-        var pixels = BgraPixels(strip);
-
-        var headerColor = DominantColor(0);
-        var bodyColor = DominantColor(StripHeight - 1);
-
-        static int Distance((int Red, int Green, int Blue) left, (int Red, int Green, int Blue) right) =>
-            Math.Max(
-                Math.Abs(left.Red - right.Red),
-                Math.Max(Math.Abs(left.Green - right.Green), Math.Abs(left.Blue - right.Blue)));
-
-        if (Distance(headerColor, bodyColor) > 8)
-        {
-            // The header and body use different layer colors. The header ends at the first
-            // row where the body color becomes dominant for at least three rows in a row.
-            var run = 0;
-            for (var y = 10; y < StripHeight; y++)
-            {
-                var color = DominantColor(y);
-                if (Distance(color, bodyColor) <= 3 && Distance(color, headerColor) > 8)
-                {
-                    run++;
-                    if (run >= 3)
-                    {
-                        return y - 2;
-                    }
-                }
-                else
-                {
-                    run = 0;
-                }
-            }
-
-            return -1;
-        }
-
-        var threshold = (int)(width * 0.9);
-        var dividerStart = -1;
-        var dividerEnd = -1;
-        for (var y = 4; y < StripHeight; y++)
-        {
-            var different = 0;
-            for (var x = 0; x < width; x++)
-            {
-                var index = ((y * width) + x) * 4;
-                var distance = Math.Max(
-                    Math.Abs(pixels[index] - headerColor.Blue),
-                    Math.Max(
-                        Math.Abs(pixels[index + 1] - headerColor.Green),
-                        Math.Abs(pixels[index + 2] - headerColor.Red)));
-                if (distance > 8)
-                {
-                    different++;
-                }
-            }
-
-            var isDivider = different >= threshold;
-            if (isDivider && dividerStart < 0)
-            {
-                dividerStart = y;
-            }
-
-            if (isDivider)
-            {
-                dividerEnd = y;
-            }
-            else if (dividerStart >= 0)
-            {
-                break;
-            }
-        }
-
-        return dividerStart < 0 ? -1 : dividerEnd + 1;
-
-        (int Red, int Green, int Blue) DominantColor(int y)
-        {
-            var counts = new Dictionary<int, int>();
-            for (var x = 0; x < width; x++)
-            {
-                var index = ((y * width) + x) * 4;
-                var key = (pixels[index + 2] << 16) | (pixels[index + 1] << 8) | pixels[index];
-                counts[key] = counts.TryGetValue(key, out var count) ? count + 1 : 1;
-            }
-
-            var best = 0;
-            var bestCount = -1;
-            foreach (var pair in counts)
-            {
-                if (pair.Value > bestCount)
-                {
-                    best = pair.Key;
-                    bestCount = pair.Value;
-                }
-            }
-
-            return ((best >> 16) & 0xFF, (best >> 8) & 0xFF, best & 0xFF);
-        }
-    }
-
     /// <summary>The pixels of a 32 bit bitmap as BGRA bytes, one row after the other with no padding.</summary>
     private static byte[] BgraPixels(Bitmap bitmap)
     {
@@ -1293,13 +1179,6 @@ public sealed class ShellTests
 
         /// <summary>Information that is not a pass or fail claim.</summary>
         public void Note(string id, string text) => E2EResults.Note($"{_prefix}.{id}", text);
-
-        /// <summary>A pass when the observed value matches the oracle, otherwise a known gap.</summary>
-        public void RecordOrKnownGap(string id, bool matchesOracle, string workPackage, string oracleBehavior, string observed)
-        {
-            // A known gap is not a failure. Only a failed check adds to the test's failures.
-            _ = E2EResults.RecordOrKnownGap($"{_prefix}.{id}", matchesOracle, workPackage, oracleBehavior, observed);
-        }
 
         public void AssertAllPassed()
         {

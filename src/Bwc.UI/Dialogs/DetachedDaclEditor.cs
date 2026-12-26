@@ -1,18 +1,21 @@
-using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Security.AccessControl;
-using System.Security.Principal;
 
 namespace Bwc.UI.Dialogs;
 
 /// <summary>Runs ACLUI against an in-memory DACL using only masks present in that policy descriptor.</summary>
-public static partial class DetachedDaclEditor
+public static class DetachedDaclEditor
 {
     /// <summary>
     /// Opens the permission editor over a detached SDDL descriptor. The callback has no target handle or writer.
     /// A null result means that the user cancelled or ACLUI made no change.
     /// </summary>
+    /// <param name="ownerHwnd">The window that the editor blocks.</param>
+    /// <param name="objectName">The name of the policy, for the title.</param>
+    /// <param name="sddl">The descriptor to edit.</param>
+    /// <param name="policyId">The policy that owns the descriptor. It decides the names of the rights and is not shown.</param>
     public static string? Show(nint ownerHwnd, string objectName, string sddl, string policyId)
     {
         if (ownerHwnd == 0)
@@ -25,64 +28,34 @@ public static partial class DetachedDaclEditor
         ArgumentNullException.ThrowIfNull(sddl);
 
         using var information = new DetachedDaclSecurityInformation(objectName, policyId, sddl);
-        if (!EditSecurity(ownerHwnd, information))
-        {
-            int error = Marshal.GetLastWin32Error();
-            throw new Win32Exception(error, "The detached permission editor could not be opened.");
-        }
-
+        AclUi.Show(ownerHwnd, information, "The detached permission editor could not be opened.");
         return information.EditedSddl;
     }
-
-    [LibraryImport("aclui.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool EditSecurity(nint hwndOwner, IDetachedDaclSecurityInformation securityInformation);
-}
-
-[GeneratedComInterface]
-[Guid("965FC360-16FF-11D0-91CB-00AA00BBB723")]
-internal unsafe partial interface IDetachedDaclSecurityInformation
-{
-    [PreserveSig]
-    int GetObjectInformation(DetachedSiObjectInfo* objectInformation);
-
-    [PreserveSig]
-    int GetSecurity(uint requestedInformation, nint* securityDescriptor, int useDefault);
-
-    [PreserveSig]
-    int SetSecurity(uint securityInformation, nint securityDescriptor);
-
-    [PreserveSig]
-    int GetAccessRights(Guid* objectType, uint flags, DetachedSiAccess** access, uint* count, uint* defaultAccess);
-
-    [PreserveSig]
-    int MapGeneric(Guid* objectType, byte* aceFlags, uint* accessMask);
-
-    [PreserveSig]
-    int GetInheritTypes(DetachedSiInheritType** inheritTypes, uint* count);
-
-    [PreserveSig]
-    int PropertySheetPageCallback(nint window, uint message, uint page);
 }
 
 [GeneratedComClass]
-internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetachedDaclSecurityInformation, IDisposable
+internal sealed unsafe partial class DetachedDaclSecurityInformation : ISecurityInformation, IDisposable
 {
-    private const int SOk = 0;
-    private const int EPointer = unchecked((int)0x80004003);
-    private const int EInvalidArg = unchecked((int)0x80070057);
-    private const int EOutOfMemory = unchecked((int)0x8007000E);
-    private const uint SiEditPermissions = 0x00000001;
-    private const uint SiAdvanced = 0x00000010;
-    private const uint DaclSecurityInformation = 0x00000004;
-    private const uint ProtectedDaclSecurityInformation = 0x80000000;
-    private const uint UnprotectedDaclSecurityInformation = 0x20000000;
     private const uint SeSelfRelative = 0x8000;
     private const int ErrorInsufficientBuffer = 122;
-    private static readonly int AccessSize = Marshal.SizeOf<DetachedSiAccess>();
+    private static readonly int AccessSize = Marshal.SizeOf<SiAccess>();
+
+    // COM_RIGHTS_EXECUTE. Every DCOM right contains it, so it has no name of its own.
+    private const uint ComRightsExecute = 0x01;
+
+    // The rights that the classic page of each policy names. The DCOM bits are the COM_RIGHTS values of the COM headers.
+    private static readonly (string Policy, (uint Mask, string Name)[] Rights)[] PolicyRights =
+    [
+        (@"\DCOM\MachineAccessRestriction", [(0x02, "Local Access"), (0x04, "Remote Access")]),
+        (@"\DCOM\MachineLaunchRestriction",
+            [(0x02, "Local Launch"), (0x04, "Remote Launch"), (0x08, "Local Activation"), (0x10, "Remote Activation")]),
+        (@"\Lsa\RestrictRemoteSAM", [(uint.MaxValue, "Remote Access")]),
+        (@"\Netlogon\Parameters\VulnerableChannelAllowList", [(uint.MaxValue, "Create Vulnerable Connections")]),
+        (@"\SAM\ComputerAccountReuseAllowList", [(uint.MaxValue, "Trusted Computer Account Owners")]),
+    ];
 
     private readonly nint _objectName;
-    private readonly nint _policyId;
+    private readonly string _policyId;
     private readonly List<nint> _allocatedNames = [];
     private readonly RawSecurityDescriptor _original;
     private nint _accessArray;
@@ -92,28 +65,28 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
     public DetachedDaclSecurityInformation(string objectName, string policyId, string sddl)
     {
         _objectName = Marshal.StringToCoTaskMemUni(objectName);
-        _policyId = Marshal.StringToCoTaskMemUni(policyId);
+        _policyId = policyId;
         _currentSddl = sddl;
         _original = new RawSecurityDescriptor(sddl);
     }
 
     public string? EditedSddl { get; private set; }
 
-    public int GetObjectInformation(DetachedSiObjectInfo* objectInformation)
+    public int GetObjectInformation(SiObjectInfo* objectInformation)
     {
         if (objectInformation is null)
         {
-            return EPointer;
+            return AclUi.EPointer;
         }
 
-        *objectInformation = new DetachedSiObjectInfo
+        *objectInformation = new SiObjectInfo
         {
-            Flags = SiEditPermissions | SiAdvanced,
+            // No SI_EDIT_OWNER: the owner of the policy string is not edited here.
+            Flags = AclUi.SiAdvanced,
             ObjectName = _objectName,
-            PageTitle = _policyId,
             ObjectType = Guid.Empty,
         };
-        return SOk;
+        return AclUi.SOk;
     }
 
     public int GetSecurity(uint requestedInformation, nint* securityDescriptor, int useDefault)
@@ -121,46 +94,36 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         _ = useDefault;
         if (securityDescriptor is null)
         {
-            return EPointer;
+            return AclUi.EPointer;
         }
 
         *securityDescriptor = 0;
         if (requestedInformation == 0)
         {
-            return EInvalidArg;
+            return AclUi.EInvalidArg;
         }
 
         try
         {
-            RawSecurityDescriptor descriptor = new(_currentSddl);
-            byte[] bytes = new byte[descriptor.BinaryLength];
-            descriptor.GetBinaryForm(bytes, 0);
-            nint buffer = LocalAlloc(0, (nuint)bytes.Length);
-            if (buffer == 0)
-            {
-                return EOutOfMemory;
-            }
-
-            Marshal.Copy(bytes, 0, buffer, bytes.Length);
-            *securityDescriptor = buffer;
-            return SOk;
+            *securityDescriptor = AclUi.CopyToLocalMemory(new RawSecurityDescriptor(_currentSddl));
+            return *securityDescriptor == 0 ? AclUi.EOutOfMemory : AclUi.SOk;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or OutOfMemoryException)
         {
-            return error is OutOfMemoryException ? EOutOfMemory : EInvalidArg;
+            return error is OutOfMemoryException ? AclUi.EOutOfMemory : AclUi.EInvalidArg;
         }
     }
 
     public int SetSecurity(uint securityInformation, nint securityDescriptor)
     {
-        const uint allowed = DaclSecurityInformation | ProtectedDaclSecurityInformation | UnprotectedDaclSecurityInformation;
+        const uint allowed = AclUi.DaclSecurityInformation | AclUi.ProtectedDaclSecurityInformation | AclUi.UnprotectedDaclSecurityInformation;
         if (securityDescriptor == 0 ||
-            (securityInformation & DaclSecurityInformation) == 0 ||
+            (securityInformation & AclUi.DaclSecurityInformation) == 0 ||
             (securityInformation & ~allowed) != 0 ||
-            (securityInformation & ProtectedDaclSecurityInformation) != 0 &&
-            (securityInformation & UnprotectedDaclSecurityInformation) != 0)
+            (securityInformation & AclUi.ProtectedDaclSecurityInformation) != 0 &&
+            (securityInformation & AclUi.UnprotectedDaclSecurityInformation) != 0)
         {
-            return EInvalidArg;
+            return AclUi.EInvalidArg;
         }
 
         nint relativeBuffer = 0;
@@ -168,32 +131,27 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         {
             if (!TryGetSelfRelativeDescriptor(securityDescriptor, out relativeBuffer, out int byteLength))
             {
-                return EInvalidArg;
+                return AclUi.EInvalidArg;
             }
 
             byte[] bytes = new byte[byteLength];
             Marshal.Copy(relativeBuffer, bytes, 0, byteLength);
             RawSecurityDescriptor submitted = new(bytes, 0);
-            if (!SameSid(_original.Owner, submitted.Owner) ||
-                !SameSid(_original.Group, submitted.Group) ||
-                !AclEquals(_original.SystemAcl, submitted.SystemAcl))
-            {
-                return EInvalidArg;
-            }
 
-            ControlFlags daclControlFlags =
+            // ACLUI submits only the part that the flags name, so the owner, the group and the SACL are absent here and come
+            // from the original. It also always asks for automatic inheritance. That is a request to the function that
+            // stores a descriptor on an object with a parent, and a policy string has none, so the original flags stay.
+            const ControlFlags daclControlFlags =
                 ControlFlags.DiscretionaryAclPresent |
                 ControlFlags.DiscretionaryAclDefaulted |
-                ControlFlags.DiscretionaryAclAutoInheritRequired |
-                ControlFlags.DiscretionaryAclAutoInherited |
                 ControlFlags.DiscretionaryAclProtected;
             ControlFlags mergedFlags = (_original.ControlFlags & ~daclControlFlags) |
                 (submitted.ControlFlags & daclControlFlags);
-            if ((securityInformation & ProtectedDaclSecurityInformation) != 0)
+            if ((securityInformation & AclUi.ProtectedDaclSecurityInformation) != 0)
             {
                 mergedFlags |= ControlFlags.DiscretionaryAclProtected;
             }
-            else if ((securityInformation & UnprotectedDaclSecurityInformation) != 0)
+            else if ((securityInformation & AclUi.UnprotectedDaclSecurityInformation) != 0)
             {
                 mergedFlags &= ~ControlFlags.DiscretionaryAclProtected;
             }
@@ -207,16 +165,16 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
             string edited = merged.GetSddlForm(AccessControlSections.All);
             if (!TryValidatePolicyDacl(_original, submitted))
             {
-                return EInvalidArg;
+                return AclUi.EInvalidArg;
             }
 
             _currentSddl = edited;
             EditedSddl = edited;
-            return SOk;
+            return AclUi.SOk;
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or OverflowException or OutOfMemoryException)
         {
-            return error is OutOfMemoryException ? EOutOfMemory : EInvalidArg;
+            return error is OutOfMemoryException ? AclUi.EOutOfMemory : AclUi.EInvalidArg;
         }
         finally
         {
@@ -227,21 +185,21 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         }
     }
 
-    public int GetAccessRights(Guid* objectType, uint flags, DetachedSiAccess** access, uint* count, uint* defaultAccess)
+    public int GetAccessRights(Guid* objectType, uint flags, SiAccess** access, uint* count, uint* defaultAccess)
     {
         _ = objectType;
         _ = flags;
         if (access is null || count is null || defaultAccess is null)
         {
-            return EPointer;
+            return AclUi.EPointer;
         }
 
         if (_accessArray != 0)
         {
-            *access = (DetachedSiAccess*)_accessArray;
+            *access = (SiAccess*)_accessArray;
             *count = _accessCount;
             *defaultAccess = 0;
-            return SOk;
+            return AclUi.SOk;
         }
 
         try
@@ -252,37 +210,36 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
                 *access = null;
                 *count = 0;
                 *defaultAccess = 0;
-                return SOk;
+                return AclUi.SOk;
             }
 
             _accessArray = Marshal.AllocCoTaskMem(checked(AccessSize * observedMasks.Length));
             if (_accessArray == 0)
             {
-                return EOutOfMemory;
+                return AclUi.EOutOfMemory;
             }
 
             for (int index = 0; index < observedMasks.Length; index++)
             {
-                string label = "Observed access mask 0x" + observedMasks[index].ToString("X8", System.Globalization.CultureInfo.InvariantCulture);
-                nint name = Marshal.StringToCoTaskMemUni(label);
+                nint name = Marshal.StringToCoTaskMemUni(RightName(observedMasks, index));
                 _allocatedNames.Add(name);
-                Marshal.StructureToPtr(new DetachedSiAccess
+                Marshal.StructureToPtr(new SiAccess
                 {
                     Mask = observedMasks[index],
                     Name = name,
-                    Flags = 0x00000001,
+                    Flags = AclUi.SiAccessGeneral | AclUi.SiAccessSpecific,
                 }, _accessArray + index * AccessSize, false);
             }
 
             _accessCount = (uint)observedMasks.Length;
-            *access = (DetachedSiAccess*)_accessArray;
+            *access = (SiAccess*)_accessArray;
             *count = _accessCount;
             *defaultAccess = 0;
-            return SOk;
+            return AclUi.SOk;
         }
         catch (OutOfMemoryException)
         {
-            return EOutOfMemory;
+            return AclUi.EOutOfMemory;
         }
     }
 
@@ -290,19 +247,19 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
     {
         _ = objectType;
         _ = aceFlags;
-        return accessMask is null ? EPointer : SOk;
+        return accessMask is null ? AclUi.EPointer : AclUi.SOk;
     }
 
-    public int GetInheritTypes(DetachedSiInheritType** inheritTypes, uint* count)
+    public int GetInheritTypes(SiInheritType** inheritTypes, uint* count)
     {
         if (inheritTypes is null || count is null)
         {
-            return EPointer;
+            return AclUi.EPointer;
         }
 
         *inheritTypes = null;
         *count = 0;
-        return SOk;
+        return AclUi.SOk;
     }
 
     public int PropertySheetPageCallback(nint window, uint message, uint page)
@@ -310,7 +267,7 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         _ = window;
         _ = message;
         _ = page;
-        return SOk;
+        return AclUi.SOk;
     }
 
     public void Dispose()
@@ -331,11 +288,38 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         {
             Marshal.FreeCoTaskMem(_objectName);
         }
+    }
 
-        if (_policyId != 0)
+    /// <summary>
+    /// The name of one mask: the classic names of its rights, or the mask itself when the policy or a part of the mask is
+    /// not known. Two masks of a policy never get the same name.
+    /// </summary>
+    private string RightName(uint[] masks, int index)
+    {
+        string? known = KnownRightName(masks[index]);
+        string number = "0x" + masks[index].ToString("X8", CultureInfo.InvariantCulture);
+        if (known is null)
         {
-            Marshal.FreeCoTaskMem(_policyId);
+            return "Access rights " + number;
         }
+
+        return masks.Count(mask => KnownRightName(mask) == known) > 1 ? $"{known} ({number})" : known;
+    }
+
+    private string? KnownRightName(uint mask)
+    {
+        foreach ((string policy, (uint Mask, string Name)[] rights) in PolicyRights)
+        {
+            if (_policyId.EndsWith(policy, StringComparison.OrdinalIgnoreCase))
+            {
+                uint named = rights.Aggregate(0u, (bits, right) => bits | right.Mask);
+                return (mask & named) == 0 || (mask & ~(named | ComRightsExecute)) != 0
+                    ? null
+                    : string.Join(", ", rights.Where(right => (right.Mask & mask) != 0).Select(right => right.Name));
+            }
+        }
+
+        return null;
     }
 
     private static bool TryGetSelfRelativeDescriptor(nint securityDescriptor, out nint relativeBuffer, out int length)
@@ -447,30 +431,6 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
         return Convert.ToHexString(bytes);
     }
 
-    private static bool SameSid(SecurityIdentifier? left, SecurityIdentifier? right) =>
-        left is null
-            ? right is null
-            : right is not null && left.Equals(right);
-
-    private static bool AclEquals(RawAcl? left, RawAcl? right)
-    {
-        if (ReferenceEquals(left, right))
-        {
-            return true;
-        }
-
-        if (left is null || right is null)
-        {
-            return false;
-        }
-
-        byte[] leftBytes = new byte[left.BinaryLength];
-        byte[] rightBytes = new byte[right.BinaryLength];
-        left.GetBinaryForm(leftBytes, 0);
-        right.GetBinaryForm(rightBytes, 0);
-        return leftBytes.AsSpan().SequenceEqual(rightBytes);
-    }
-
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nint LocalAlloc(uint flags, nuint bytes);
@@ -492,14 +452,4 @@ internal sealed unsafe partial class DetachedDaclSecurityInformation : IDetached
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool MakeSelfRelativeSD(nint absoluteSecurityDescriptor, nint selfRelativeSecurityDescriptor, ref uint bufferLength);
-
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [DllImport("advapi32.dll", EntryPoint = "ConvertSecurityDescriptorToStringSecurityDescriptorW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ConvertSecurityDescriptorToStringSecurityDescriptorW(
-        nint securityDescriptor,
-        uint stringSDRevision,
-        uint securityInformation,
-        out nint stringSecurityDescriptor,
-        out uint stringSecurityDescriptorLength);
 }

@@ -90,6 +90,75 @@ public sealed class PrintPdfTests
         FailIfNeeded();
     }
 
+    /// <summary>
+    /// A value of 300 wide characters. The print font has no such character, so GDI takes them from another font, and each
+    /// one is wider than a letter of the print font. Every line has to end inside the page margin, and no character is lost.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Print")]
+    [TestCategory("Mutating")]
+    public void Print_WideCharactersStayInsideThePage()
+    {
+        const int count = 300;
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        if (!RequirePdfPrinter("print.wide"))
+        {
+            return;
+        }
+
+        var sandbox = new SandboxRegistry(config);
+        string? dataRoot = null;
+        string pdfPath = Path.Combine(PrintTestSupport.ArtifactDir(config), config.RunId + "-wide.pdf");
+        string resultPath = Path.Combine(PrintTestSupport.ArtifactDir(config), $"wide-{config.RunId}.txt");
+        string? savedDefault = PrintTestSupport.DefaultPrinterName();
+        RecordDefaultBefore(savedDefault);
+
+        try
+        {
+            sandbox.Cleanup();
+            sandbox.SetString(string.Empty, "Wide", new string('\u6F22', count));
+            dataRoot = PrintTestSupport.CreateFreshDataRoot(config, "print-wide");
+            PrintTestSupport.DeleteIfExists(pdfPath);
+            PrintTestSupport.DeleteIfExists(resultPath);
+
+            using var session = new AppSession(config, config.RegeditExePath, environment: PdfEnvironment(config, sandbox, dataRoot, pdfPath, resultPath, delayMs: null));
+            bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
+            E2EGuards.RequireSandboxNavigation(session, sandbox, navigated, "print.wide.navigate");
+            ControlTestSupport.SendKeys(session, "CONTROL+KEY_P");
+            bool reported = ControlTestSupport.WaitUntil(() => File.Exists(resultPath), TimeSpan.FromSeconds(90));
+            Dictionary<string, string> result = reported ? PrintTestSupport.ReadResult(resultPath) : new Dictionary<string, string>();
+            PdfTextArea? area = null;
+            _ = ControlTestSupport.WaitUntil(() => (area = PdfTextArea.TryRead(pdfPath)) is not null, TimeSpan.FromSeconds(30));
+            E2EResults.Record(
+                "print.wide.printed",
+                result.GetValueOrDefault("status") == "Printed" && area is not null,
+                $"status={Get(result, "status")}, artifact={pdfPath}, page text read={area is not null}.");
+            if (area is not null)
+            {
+                E2EResults.Record(
+                    "print.wide.inside",
+                    area.Right <= area.PageWidth - area.Left + 1,
+                    $"text ends at {area.Right:0.#} of a page {area.PageWidth:0.#} wide with a margin of {area.Left:0.#}.");
+                E2EResults.Record(
+                    "print.wide.complete",
+                    area.MostRepeatedGlyph == count,
+                    $"the character is on the page {area.MostRepeatedGlyph} times, expected {count}.");
+            }
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+            PrintTestSupport.DeleteDataRoot(dataRoot);
+            RestoreAndRecordDefault(savedDefault);
+        }
+
+        FailIfNeeded();
+    }
+
     [TestMethod]
     [TestCategory("Print")]
     [TestCategory("Mutating")]

@@ -90,7 +90,6 @@ internal sealed class EfsRecoveryAgentLiveCase
     private static readonly byte[] DeleteValuesData = [0x20, 0x00, 0x00, 0x00];
 
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan ApplyTimeout = TimeSpan.FromSeconds(120);
     private static readonly TimeSpan NativeSettleTimeout = TimeSpan.FromSeconds(NativeSettleSeconds);
 

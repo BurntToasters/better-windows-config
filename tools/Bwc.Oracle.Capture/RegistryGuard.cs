@@ -1,13 +1,36 @@
 using System.ComponentModel;
 using System.Security.AccessControl;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace Bwc.Oracle.Capture;
 
+// The key below HKCU that holds the settings of classic regedit, or the throwaway key that stands in for it in the self test.
+internal sealed class AppletKey
+{
+    private AppletKey(string subPath) => SubPath = subPath;
+
+    internal static AppletKey Regedit { get; } = new(RegistryGuard.AppletSubPath);
+
+    internal string SubPath { get; }
+
+    // A key of its own under the root of the E2E tests. Their sweep of old run keys also removes one that a killed self test left.
+    internal static AppletKey ForSelftest() =>
+        new($@"Software\BWC-E2E\{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}-{Guid.NewGuid().ToString("N")[..8]}\applet");
+
+    internal string FullPath(string relative) =>
+        relative.Length == 0 ? $@"HKEY_CURRENT_USER\{SubPath}" : $@"HKEY_CURRENT_USER\{SubPath}\{relative}";
+
+    internal string SubPathOf(string relative) => relative.Length == 0 ? SubPath : SubPath + @"\" + relative;
+}
+
 // The ONLY class in this tool that writes to the registry. Every write asserts that
-// its full path sits under one of the two permitted roots before touching anything.
+// its full path sits under one of the two permitted roots, or is the key of the self test, before touching anything.
 internal static class RegistryGuard
 {
+    private static readonly Regex SelftestKey =
+        new(@"^HKEY_CURRENT_USER\\Software\\BWC-E2E\\\d{8}T\d{6}Z-[0-9a-f]{8}\\applet(?:\\|$)", RegexOptions.CultureInvariant);
+
     internal const string OracleRoot = @"HKEY_CURRENT_USER\Software\BWC-Oracle";
     internal const string AppletRoot = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit";
 
@@ -16,7 +39,7 @@ internal static class RegistryGuard
 
     internal static void AssertAllowed(string fullPath)
     {
-        if (!IsUnder(fullPath, OracleRoot) && !IsUnder(fullPath, AppletRoot))
+        if (!IsUnder(fullPath, OracleRoot) && !IsUnder(fullPath, AppletRoot) && !SelftestKey.IsMatch(fullPath))
         {
             throw new InvalidOperationException($"Registry write refused, path outside allowed roots: '{fullPath}'.");
         }
@@ -44,7 +67,7 @@ internal static class RegistryGuard
         string full = relative.Length == 0 ? OracleRoot : OracleRoot + @"\" + relative;
         AssertAllowed(full);
         string sub = relative.Length == 0 ? OracleSubPath : OracleSubPath + @"\" + relative;
-        RegistryKey? key = Registry.CurrentUser.CreateSubKey(sub, writable: true);
+        RegistryKey? key = SessionGate.Change(() => Registry.CurrentUser.CreateSubKey(sub, writable: true));
         return key ?? throw new IOException($"CreateSubKey returned null for '{full}'.");
     }
 
@@ -80,50 +103,63 @@ internal static class RegistryGuard
         RegistryNative.SetExact(key.Handle, valueName, type, data);
     }
 
-    // Opens (creating if needed) a key under the Regedit applet key, for the snapshot restore only.
+    // Opens (creating if needed) a key under the applet key, for the snapshot restore only.
     // relative is "" for the applet key itself or a subkey path such as "Favorites".
-    internal static RegistryKey OpenOrCreateAppletKey(string relative)
+    internal static RegistryKey OpenOrCreateAppletKey(AppletKey applet, string relative)
     {
-        string full = relative.Length == 0 ? AppletRoot : AppletRoot + @"\" + relative;
+        string full = applet.FullPath(relative);
         AssertAllowed(full);
-        string sub = relative.Length == 0 ? AppletSubPath : AppletSubPath + @"\" + relative;
-        return Registry.CurrentUser.CreateSubKey(sub, writable: true)
+        return SessionGate.Change(() => Registry.CurrentUser.CreateSubKey(applet.SubPathOf(relative), writable: true))
             ?? throw new IOException($"Could not open '{full}' for writing.");
     }
 
-    internal static void SetAppletValue(string relative, string valueName, uint type, byte[] data)
-    {
-        using RegistryKey key = OpenOrCreateAppletKey(relative);
-        string full = relative.Length == 0 ? AppletRoot : AppletRoot + @"\" + relative;
-        AssertAllowed(full);
-        RegistryNative.SetExact(key.Handle, valueName, type, data);
-    }
+    internal static void SetAppletValue(string relative, string valueName, uint type, byte[] data) =>
+        SetAppletValue(AppletKey.Regedit, relative, valueName, type, data);
 
-    internal static void DeleteAppletValue(string relative, string valueName)
+    internal static void SetAppletValue(AppletKey applet, string relative, string valueName, uint type, byte[] data) =>
+        SessionGate.Change(() =>
+        {
+            using RegistryKey key = OpenOrCreateAppletKey(applet, relative);
+            RegistryNative.SetExact(key.Handle, valueName, type, data);
+        });
+
+    internal static void DeleteAppletValue(AppletKey applet, string relative, string valueName)
     {
-        string sub = relative.Length == 0 ? AppletSubPath : AppletSubPath + @"\" + relative;
-        string full = relative.Length == 0 ? AppletRoot : AppletRoot + @"\" + relative;
-        AssertAllowed(full);
-        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(sub, writable: true);
-        key?.DeleteValue(valueName, throwOnMissingValue: false);
+        AssertAllowed(applet.FullPath(relative));
+        SessionGate.Change(() =>
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(applet.SubPathOf(relative), writable: true);
+            key?.DeleteValue(valueName, throwOnMissingValue: false);
+        });
     }
 
     // Removes one subkey of the applet key with everything under it. relative must name a subkey, never the applet key.
-    internal static void DeleteAppletSubtree(string relative)
+    internal static void DeleteAppletSubtree(AppletKey applet, string relative)
     {
         if (relative.Length == 0)
         {
             throw new InvalidOperationException("Refusing to delete the whole Regedit applet key.");
         }
 
-        AssertAllowed(AppletRoot + @"\" + relative);
-        Registry.CurrentUser.DeleteSubKeyTree(AppletSubPath + @"\" + relative, throwOnMissingSubKey: false);
+        AssertAllowed(applet.FullPath(relative));
+        SessionGate.Change(() => Registry.CurrentUser.DeleteSubKeyTree(applet.SubPathOf(relative), throwOnMissingSubKey: false));
     }
 
     // Removes the applet key itself. Only used when the snapshot found it absent before the run.
-    internal static void DeleteAppletKeyTree()
+    internal static void DeleteAppletKeyTree(AppletKey applet)
     {
-        AssertAllowed(AppletRoot);
-        Registry.CurrentUser.DeleteSubKeyTree(AppletSubPath, throwOnMissingSubKey: false);
+        AssertAllowed(applet.FullPath(string.Empty));
+        SessionGate.Change(() => Registry.CurrentUser.DeleteSubKeyTree(applet.SubPath, throwOnMissingSubKey: false));
+    }
+
+    // Removes the run key of a self test with the applet key in it.
+    internal static void DeleteSelftestKey(AppletKey applet)
+    {
+        if (!SelftestKey.IsMatch(applet.FullPath(string.Empty)))
+        {
+            throw new InvalidOperationException($"'{applet.SubPath}' is not a key of the self test.");
+        }
+
+        Registry.CurrentUser.DeleteSubKeyTree(Path.GetDirectoryName(applet.SubPath)!, throwOnMissingSubKey: false);
     }
 }

@@ -881,40 +881,6 @@ internal sealed class SystemFileDialogDriver : IDisposable
         }
     }
 
-    private bool ClickOwnedElement(IntPtr dialog, IntPtr expectedOwner, AutomationElement element)
-    {
-        if (ValidateOpenDialog(dialog, expectedOwner, requireOwner: true).Length > 0 ||
-            Win32.GetForegroundWindow() != dialog)
-        {
-            return false;
-        }
-
-        try
-        {
-            var rect = element.BoundingRectangle;
-            if (rect.Width <= 0 || rect.Height <= 0 || !SafeEnabled(element) || SafeOffscreen(element))
-            {
-                return false;
-            }
-
-            if (ValidateOpenDialog(dialog, expectedOwner, requireOwner: true).Length > 0 ||
-                Win32.GetForegroundWindow() != dialog)
-            {
-                return false;
-            }
-
-            AppServicesSupport.Click(
-                (int)(rect.Left + (rect.Width / 2)),
-                (int)(rect.Top + (rect.Height / 2)));
-            Thread.Sleep(100);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
     private static bool EnsureForeground(IntPtr hwnd) => ForegroundGuard.Ensure(hwnd, "dialog.file.foreground", TimeSpan.FromSeconds(2));
 
     private IntPtr FindOwnedOpenDialog(IntPtr expectedOwner)
@@ -1387,33 +1353,6 @@ internal sealed class SystemFileDialogDriver : IDisposable
 
     private static bool SendWindowMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, out IntPtr result) =>
         SendMessageTimeoutW(hwnd, message, wParam, lParam, SmtoAbortIfHung, ComboMessageTimeoutMs, out result);
-
-    private static string[] ReadSelectedEntries(AutomationElement element)
-    {
-        try
-        {
-            if (element.Patterns.Selection.IsSupported)
-            {
-                return element.Patterns.Selection.Pattern.Selection.Value
-                    .Take(16)
-                    .Select(SafeName)
-                    .Where(name => name.Length > 0)
-                    .ToArray();
-            }
-
-            if (element.ControlType == ControlType.ComboBox && element.AsComboBox().SelectedItem is { } selected)
-            {
-                string name = SafeName(selected);
-                return name.Length == 0 ? [] : [name];
-            }
-        }
-        catch (Exception)
-        {
-            // A stale or unsupported selection pattern is captured as an empty selection.
-        }
-
-        return [];
-    }
 
     private static bool SafeEnabled(AutomationElement element)
     {

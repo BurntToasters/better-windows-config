@@ -9,6 +9,7 @@ public sealed class DetailsColumn
         ArgumentNullException.ThrowIfNull(header);
         Key = key;
         Header = header;
+        DefaultWidth = width;
         Width = width;
     }
 
@@ -17,6 +18,9 @@ public sealed class DetailsColumn
 
     /// <summary>Visible header text.</summary>
     public string Header { get; set; }
+
+    /// <summary>The width the column starts with, in DIPs.</summary>
+    internal double DefaultWidth { get; }
 
     /// <summary>Width in DIPs. <see cref="DetailsList"/> clamps interactive changes to 40 DIP.</summary>
     public double Width { get; set; }

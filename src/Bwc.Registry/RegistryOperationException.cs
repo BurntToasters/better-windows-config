@@ -33,6 +33,12 @@ public sealed class RegistryOperationException : Exception
 
     public RegistryPath Path { get; }
 
+    /// <summary>
+    /// True when the operation was refused because a key is a symbolic link to another key, so a caller can say that
+    /// instead of the text for <see cref="Win32Error"/>. Nothing was changed then.
+    /// </summary>
+    public bool IsSymbolicLinkRefusal { get; init; }
+
     private static string BuildMessage(
         string operation,
         RegistryPath path,

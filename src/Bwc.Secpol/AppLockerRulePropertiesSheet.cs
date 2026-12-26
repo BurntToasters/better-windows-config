@@ -7,55 +7,48 @@ using Bwc.SecurityPolicy.AppLocker;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Secpol.SecpolDialogControls;
 
 namespace Bwc.Secpol;
 
 /// <summary>A staged, typed editor for one AppLocker rule; no edit is sent before Apply.</summary>
-internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
+internal sealed class AppLockerRulePropertiesSheet : SecpolRuleSheet
 {
-    private const int ApplyButtonId = 3;
-    private const int RemoveButtonId = 4;
-    private const int ConfirmRemoveButtonId = 5;
     private const int AddExceptionButtonId = 6;
     private const int RemoveExceptionButtonId = 7;
+    private const int SelectAccountButtonId = 8;
+    private const int MaximumExceptions = 128;
 
-    private readonly ISecurityPolicyProvider _provider;
-    private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
+    /// <summary>The wait before a typed SID is looked up, because every digit of it can end a valid SID.</summary>
+    private static readonly TimeSpan AccountLookupDelay = TimeSpan.FromMilliseconds(300);
+
     private readonly AppLockerCollectionKind _collection;
     private readonly Guid _ruleId;
-    private readonly bool _canEdit;
-    private readonly TextBox _name;
-    private readonly TextBox _description;
-    private readonly TextBox _sid;
-    private readonly ComboBox _action;
-    private readonly ComboBox _conditionKind;
-    private readonly TextBox _path;
-    private readonly TextBox _publisher;
-    private readonly TextBox _product;
-    private readonly TextBox _binary;
-    private readonly TextBox _lowVersion;
-    private readonly TextBox _highVersion;
-    private readonly ComboBox _hashAlgorithm;
-    private readonly TextBox _hashData;
-    private readonly TextBox _hashSource;
-    private readonly TextBox _hashLength;
+    private readonly SecpolRuleText _name;
+    private readonly SecpolRuleText _description;
+    private readonly SecpolRuleText _sid;
+    private readonly SecpolRuleChoice _action;
+    private readonly SecpolRuleChoice _conditionKind;
+    private readonly SecpolRuleText _path;
+    private readonly SecpolRuleText _publisher;
+    private readonly SecpolRuleText _product;
+    private readonly SecpolRuleText _binary;
+    private readonly SecpolRuleText _lowVersion;
+    private readonly SecpolRuleText _highVersion;
+    private readonly SecpolRuleChoice _hashAlgorithm;
+    private readonly SecpolRuleText _hashData;
+    private readonly SecpolRuleText _hashSource;
+    private readonly SecpolRuleText _hashLength;
+    private readonly TextBlock _account;
+    private readonly TextBox _otherFiles;
     private readonly TextBox _exceptionsText;
     private readonly ListBox _exceptions;
-    private readonly TextBlock _confirmText;
-    private readonly TextBlock _status;
-    private readonly Button _apply;
-    private readonly Button _remove;
-    private readonly Button _confirmRemove;
+    private readonly Button _selectAccount;
     private readonly Button _addException;
     private readonly Button _removeException;
-    private SecurityPolicyFamilySnapshot _snapshot;
-    private AppLockerRulePolicyValue? _originalRule;
+    private AppLockerRulePolicyValue? _original;
     private List<AppLockerRuleCondition> _stagedExceptions = [];
-    private bool _loading;
-    private bool _busy;
-    private bool _removeConfirmation;
-    private bool _removed;
-    private string _entryId;
+    private string? _accountSid;
 
     public AppLockerRulePropertiesSheet(
         ISecurityPolicyProvider provider,
@@ -63,371 +56,256 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         AppLockerCollectionKind collection,
         SecurityPolicyEntryReadOutcome? outcome,
         Action<SecurityPolicyFamilySnapshot> snapshotUpdated)
-        : this(provider, snapshot, collection, outcome, ruleId: Guid.NewGuid(), snapshotUpdated)
+        : base(CreateDefinition(collection, outcome), "SecpolAppLocker", AppLockerStrings.Get, provider, snapshot, snapshotUpdated)
     {
-    }
-
-    private AppLockerRulePropertiesSheet(
-        ISecurityPolicyProvider provider,
-        SecurityPolicyFamilySnapshot snapshot,
-        AppLockerCollectionKind collection,
-        SecurityPolicyEntryReadOutcome? outcome,
-        Guid ruleId,
-        Action<SecurityPolicyFamilySnapshot> snapshotUpdated)
-        : base(CreateDefinition(collection, outcome))
-    {
-        _provider = provider ?? throw new ArgumentNullException(nameof(provider));
-        _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         _collection = collection;
-        _ruleId = outcome?.Entry?.Configured.Value is AppLockerRulePolicyValue existingRule ? existingRule.RuleId : ruleId;
-        _entryId = AppLockerPolicyProvider.GetRuleEntryId(collection, _ruleId);
-        _snapshotUpdated = snapshotUpdated ?? throw new ArgumentNullException(nameof(snapshotUpdated));
-        _originalRule = outcome?.Entry?.Configured.Value as AppLockerRulePolicyValue;
-        _canEdit = provider is AppLockerPolicyProvider && (outcome is null || _originalRule is not null);
+        var stored = outcome?.Entry?.Configured.Value as AppLockerRulePolicyValue;
+        _ruleId = stored?.RuleId ?? Guid.NewGuid();
+        EntryId = AppLockerPolicyProvider.GetRuleEntryId(collection, _ruleId);
 
-        _name = RequireControl<TextBox>("SecpolAppLockerRuleName");
-        _description = RequireControl<TextBox>("SecpolAppLockerRuleDescription");
-        _sid = RequireControl<TextBox>("SecpolAppLockerRuleSid");
-        _action = RequireControl<ComboBox>("SecpolAppLockerRuleAction");
-        _conditionKind = RequireControl<ComboBox>("SecpolAppLockerRuleConditionKind");
-        _path = RequireControl<TextBox>("SecpolAppLockerRuleConditionValue");
-        _publisher = RequireControl<TextBox>("SecpolAppLockerRulePublisher");
-        _product = RequireControl<TextBox>("SecpolAppLockerRuleProduct");
-        _binary = RequireControl<TextBox>("SecpolAppLockerRuleBinary");
-        _lowVersion = RequireControl<TextBox>("SecpolAppLockerRuleLowVersion");
-        _highVersion = RequireControl<TextBox>("SecpolAppLockerRuleHighVersion");
-        _hashAlgorithm = RequireControl<ComboBox>("SecpolAppLockerRuleHashAlgorithm");
-        _hashData = RequireControl<TextBox>("SecpolAppLockerRuleHashData");
-        _hashSource = RequireControl<TextBox>("SecpolAppLockerRuleHashSource");
-        _hashLength = RequireControl<TextBox>("SecpolAppLockerRuleHashLength");
+        _name = Text("SecpolAppLockerRuleName");
+        _description = Text("SecpolAppLockerRuleDescription");
+        _sid = Text("SecpolAppLockerRuleSid");
+        _action = new SecpolRuleChoice(
+            RequireControl<ComboBox>("SecpolAppLockerRuleAction"),
+            ("allow", AppLockerStrings.Get("RuleAllow")),
+            ("deny", AppLockerStrings.Get("RuleDeny")));
+        _conditionKind = new SecpolRuleChoice(RequireControl<ComboBox>("SecpolAppLockerRuleConditionKind"), ConditionKinds(collection));
+        _path = Text("SecpolAppLockerRuleConditionValue");
+        _publisher = Text("SecpolAppLockerRulePublisher");
+        _product = Text("SecpolAppLockerRuleProduct");
+        _binary = Text("SecpolAppLockerRuleBinary");
+        _lowVersion = Text("SecpolAppLockerRuleLowVersion");
+        _highVersion = Text("SecpolAppLockerRuleHighVersion");
+        _hashAlgorithm = new SecpolRuleChoice(RequireControl<ComboBox>("SecpolAppLockerRuleHashAlgorithm"), HashAlgorithms);
+        _hashData = Text("SecpolAppLockerRuleHashData");
+        _hashSource = Text("SecpolAppLockerRuleHashSource");
+        _hashLength = Text("SecpolAppLockerRuleHashLength");
+        _account = RequireControl<TextBlock>("SecpolAppLockerRuleAccount");
+        _otherFiles = RequireControl<TextBox>("SecpolAppLockerRuleOtherFiles");
         _exceptionsText = RequireControl<TextBox>("SecpolAppLockerRuleExceptionsText");
         _exceptions = RequireControl<ListBox>("SecpolAppLockerRuleExceptions");
-        _confirmText = RequireControl<TextBlock>("SecpolAppLockerConfirmRemoveText");
-        _status = RequireControl<TextBlock>("SecpolAppLockerStatus");
-        _apply = RequireControl<Button>("SecpolAppLockerApply");
-        _remove = RequireControl<Button>("SecpolAppLockerRemoveRule");
-        _confirmRemove = RequireControl<Button>("SecpolAppLockerConfirmRemove");
+        _selectAccount = RequireControl<Button>("SecpolAppLockerSelectAccount");
         _addException = RequireControl<Button>("SecpolAppLockerAddException");
         _removeException = RequireControl<Button>("SecpolAppLockerRemoveException");
 
-        AddEnumItems(_action,
-        [
-            ("allow", AppLockerStrings.Get("RuleAllow")),
-            ("deny", AppLockerStrings.Get("RuleDeny")),
-        ]);
-        IEnumerable<(string Token, string Label)> conditionKinds = collection == AppLockerCollectionKind.PackagedApp
-            ? [("publisher", AppLockerStrings.Get("ConditionPublisher"))]
-            : [
-                ("path", AppLockerStrings.Get("ConditionPath")),
-                ("publisher", AppLockerStrings.Get("ConditionPublisher")),
-                ("hash", AppLockerStrings.Get("ConditionHash")),
-            ];
-        AddEnumItems(_conditionKind, conditionKinds);
-        AddEnumItems(_hashAlgorithm, [("SHA1", "SHA1"), ("SHA256", "SHA256")]);
-
-        foreach (TextBox editor in EditableTextBoxes())
-        {
-            editor.TextChanged += (_, _) => OnEditorChanged();
-        }
-
-        _action.SelectionChanged += (_, _) => OnEditorChanged();
-        _hashAlgorithm.SelectionChanged += (_, _) => OnEditorChanged();
-        _conditionKind.SelectionChanged += (_, _) =>
-        {
-            UpdateConditionFields();
-            OnEditorChanged();
-        };
+        Fill(stored, keepEdits: false);
+        bool canEdit = provider is AppLockerPolicyProvider && (outcome is null || stored is not null);
+        Start(
+            !canEdit ? SecpolRuleState.ReadOnly : stored is null ? SecpolRuleState.New : SecpolRuleState.Saved,
+            _name, _description, _sid, _action, _conditionKind, _path, _publisher, _product, _binary, _lowVersion, _highVersion,
+            _hashAlgorithm, _hashData, _hashSource, _hashLength);
+        _conditionKind.Changed += UpdateConditionFields;
+        _sid.Changed += ShowAccountName;
         _exceptions.SelectionChanged += (_, _) => UpdateCommandState();
-        _confirmRemove.Visibility = Visibility.Collapsed;
-        _confirmText.Visibility = Visibility.Collapsed;
-        LoadRule(_originalRule);
+        ShowAccountName();
     }
+
+    private static (string Id, string Caption)[] HashAlgorithms => [("SHA1", "SHA1"), ("SHA256", "SHA256")];
+
+    protected override string EntryId { get; }
+
+    protected override bool HasEdits =>
+        _name.IsChanged || _description.IsChanged || _sid.IsChanged || _action.IsChanged || ConditionChanged ||
+        !_stagedExceptions.SequenceEqual(StoredExceptions);
+
+    private IEnumerable<AppLockerRuleCondition> StoredExceptions => _original?.Exceptions ?? [];
+
+    private AppLockerRuleCondition? StoredCondition => _original?.Conditions.FirstOrDefault();
+
+    /// <summary>The condition is edited when its kind or a box of the shown kind is. Hidden boxes do not count.</summary>
+    private bool ConditionChanged => _conditionKind.IsChanged || _conditionKind.Shown switch
+    {
+        "path" => _path.IsChanged,
+        "publisher" => _publisher.IsChanged || _product.IsChanged || _binary.IsChanged || _lowVersion.IsChanged || _highVersion.IsChanged,
+        "hash" => _hashAlgorithm.IsChanged || _hashData.IsChanged || _hashSource.IsChanged || _hashLength.IsChanged,
+        _ => false,
+    };
 
     protected override void OnCommand(int id, string automationId)
     {
-        if (_busy)
+        if (Busy)
         {
             return;
         }
 
-        if (id == 1)
+        switch (id)
         {
-            _ = ApplyAndCloseAsync();
-        }
-        else if (id == 2)
-        {
-            Cancel();
-        }
-        else if (id == ApplyButtonId)
-        {
-            _ = ApplyRuleAsync();
-        }
-        else if (id == RemoveButtonId)
-        {
-            ShowRemoveConfirmation();
-        }
-        else if (id == ConfirmRemoveButtonId)
-        {
-            _ = RemoveRuleAsync();
-        }
-        else if (id == AddExceptionButtonId)
-        {
-            _ = AddExceptionAsync();
-        }
-        else if (id == RemoveExceptionButtonId)
-        {
-            RemoveSelectedException();
+            case SelectAccountButtonId when CanEdit:
+                Run(SelectAccountAsync);
+                break;
+            case AddExceptionButtonId when CanEdit:
+                Run(AddExceptionAsync);
+                break;
+            case RemoveExceptionButtonId when CanEdit:
+                RemoveSelectedException();
+                break;
+            default:
+                base.OnCommand(id, automationId);
+                break;
         }
     }
 
-    private void LoadRule(AppLockerRulePolicyValue? rule)
+    protected override SecpolRuleState LoadRule(SecurityPolicyFamilySnapshot snapshot, bool keepEdits)
     {
-        _loading = true;
-        try
+        SecurityPolicyEntryReadOutcome? outcome =
+            snapshot.Entries.FirstOrDefault(entry => string.Equals(entry.EntryId, EntryId, StringComparison.Ordinal));
+        if (outcome is null || outcome.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.NotConfigured)
         {
-            _originalRule = rule;
-            _stagedExceptions = rule?.Exceptions.ToList() ?? [];
-            _name.Text = rule?.Name ?? string.Empty;
-            _description.Text = rule?.Description ?? string.Empty;
-            _sid.Text = rule?.UserOrGroupSid ?? string.Empty;
-            SelectEnum(_action, rule?.Action == AppLockerRuleAction.Deny ? "deny" : "allow");
-            AppLockerRuleCondition? condition = rule?.Conditions.FirstOrDefault();
-            switch (condition)
-            {
-                case AppLockerPathCondition path:
-                    SelectEnum(_conditionKind, "path");
-                    _path.Text = path.Path;
-                    break;
-                case AppLockerPublisherCondition publisher:
-                    SelectEnum(_conditionKind, "publisher");
-                    _publisher.Text = publisher.PublisherName;
-                    _product.Text = publisher.ProductName;
-                    _binary.Text = publisher.BinaryName;
-                    _lowVersion.Text = publisher.LowVersion ?? string.Empty;
-                    _highVersion.Text = publisher.HighVersion ?? string.Empty;
-                    break;
-                case AppLockerHashCondition hash:
-                    SelectEnum(_conditionKind, "hash");
-                    SelectEnum(_hashAlgorithm, hash.Algorithm);
-                    _hashData.Text = hash.Data;
-                    _hashSource.Text = hash.SourceFileName;
-                    _hashLength.Text = hash.SourceFileLength.ToString(CultureInfo.InvariantCulture);
-                    break;
-                default:
-                    SelectEnum(_conditionKind, _collection == AppLockerCollectionKind.PackagedApp ? "publisher" : "path");
-                    break;
-            }
-
-            SetEditorsEnabled(_canEdit);
-            _remove.IsEnabled = _canEdit && rule is not null;
-            _apply.IsEnabled = _canEdit;
-            _exceptionsText.IsReadOnly = true;
-            PopulateExceptions();
-            SetStatus(_canEdit ? AppLockerStrings.Get("RuleStatusReady") : AppLockerStrings.Get("RuleStatusReadOnly"));
-            UpdateConditionFields();
-            UpdateCommandState();
+            return SecpolRuleState.New;
         }
-        finally
+
+        if (outcome.Entry?.Configured.Value is not AppLockerRulePolicyValue rule)
         {
-            _loading = false;
+            return SecpolRuleState.ReadOnly;
+        }
+
+        Fill(rule, keepEdits);
+        return SecpolRuleState.Saved;
+    }
+
+    private void Fill(AppLockerRulePolicyValue? rule, bool keepEdits)
+    {
+        // The condition is one value. A box that the user edited must stay in sight, so its kind stays with it.
+        string? editedKind = keepEdits && ConditionChanged ? _conditionKind.Shown : null;
+        AppLockerRuleCondition[] removed = keepEdits ? [.. StoredExceptions.Except(_stagedExceptions)] : [];
+        AppLockerRuleCondition[] added = keepEdits ? [.. _stagedExceptions.Except(StoredExceptions)] : [];
+        _original = rule;
+        _stagedExceptions = [.. StoredExceptions.Where(exception => !removed.Contains(exception)), .. added.Except(StoredExceptions)];
+        PopulateExceptions();
+
+        _name.Load(rule?.Name, keepEdits);
+        _description.Load(rule?.Description, keepEdits);
+        _sid.Load(rule?.UserOrGroupSid, keepEdits);
+        _action.Load(rule?.Action == AppLockerRuleAction.Deny ? "deny" : "allow", keepEdit: keepEdits);
+        _path.Load((StoredCondition as AppLockerPathCondition)?.Path, keepEdits);
+        var publisher = StoredCondition as AppLockerPublisherCondition;
+        _publisher.Load(publisher?.PublisherName, keepEdits);
+        _product.Load(publisher?.ProductName, keepEdits);
+        _binary.Load(publisher?.BinaryName, keepEdits);
+        _lowVersion.Load(publisher?.LowVersion, keepEdits);
+        _highVersion.Load(publisher?.HighVersion, keepEdits);
+        var hash = StoredCondition as AppLockerHashCondition;
+        _hashAlgorithm.Load(hash?.Algorithm ?? string.Empty, keepEdit: keepEdits);
+        _hashData.Load(hash?.Data, keepEdits);
+        _hashSource.Load(hash?.SourceFileName, keepEdits);
+        _hashLength.Load(hash?.SourceFileLength.ToString(CultureInfo.InvariantCulture), keepEdits);
+        _otherFiles.Text = hash is { HashCount: > 1 }
+            ? string.Join(Environment.NewLine, hash.AdditionalHashes.Select(file =>
+                AppLockerStrings.Format("RuleOtherFileFormat", file.SourceFileName, file.SourceFileLength, file.Algorithm, file.Data)))
+            : string.Empty;
+        _conditionKind.Load(StoredCondition switch
+        {
+            AppLockerPublisherCondition => "publisher",
+            AppLockerHashCondition => "hash",
+            null when _collection == AppLockerCollectionKind.PackagedApp => "publisher",
+            _ => "path",
+        });
+        if (editedKind is not null)
+        {
+            _conditionKind.Edit(editedKind);
+        }
+
+        UpdateConditionFields();
+    }
+
+    protected override async Task<ImmutableArray<SecurityPolicyEntryChange>?> BuildChangesAsync()
+    {
+        if (BuildRule() is not { } rule)
+        {
+            SetStatus("RuleStatusInvalid");
+            return null;
+        }
+
+        SecurityPolicyEntryChange change = new SecurityPolicySetValueChange(EntryId, rule);
+        if (State == SecpolRuleState.Saved)
+        {
+            return [change];
+        }
+
+        switch (AppLockerPolicyProvider.WouldBeFirstRule(Snapshot, _collection))
+        {
+            case null:
+                SetStatus("RuleStatusPolicyUnreadable");
+                return null;
+            case false:
+                return [change];
+        }
+
+        var question = new ClassicMessageBox(
+            AppLockerStrings.Get("AppLocker"),
+            AppLockerStrings.Get("FirstRuleQuestion"),
+            ClassicMessageIcon.Warning,
+            ClassicMessageButtons.YesNoCancel,
+            textAutomationId: "SecpolAppLockerFirstRuleText");
+        _ = await question.ShowAsync(DialogWindowHandle);
+        switch (question.Result)
+        {
+            case ClassicMessageResult.No:
+                return [change];
+            case ClassicMessageResult.Yes:
+                // The rule can be a default rule itself, when someone removed it while the sheet was open.
+                return
+                [
+                    .. AppLockerPolicyProvider.GetDefaultRules(_collection)
+                        .Where(other => other.RuleId != rule.RuleId)
+                        .Select(other => new SecurityPolicySetValueChange(AppLockerPolicyProvider.GetRuleEntryId(_collection, other.RuleId), other)),
+                    change,
+                ];
+            default:
+                SetStatus("RuleStatusStaged");
+                return null;
         }
     }
 
-    private async Task ApplyAndCloseAsync()
-    {
-        // OK runs the Apply path. A sheet with nothing to apply (read-only, or its rule was removed) closes as is.
-        if (!_canEdit || _removed)
-        {
-            Accept();
-            return;
-        }
-
-        if (await ApplyRuleAsync())
-        {
-            Accept();
-        }
-    }
-
-    private async Task<bool> ApplyRuleAsync()
-    {
-        if (!_canEdit || _removed || !TryBuildRule(out AppLockerRulePolicyValue? rule))
-        {
-            SetStatus(AppLockerStrings.Get("RuleStatusInvalid"));
-            return false;
-        }
-
-        return await ApplyChangesAsync([new SecurityPolicySetValueChange(_entryId, rule!)]);
-    }
-
-    private async Task RemoveRuleAsync()
-    {
-        if (!_canEdit || _originalRule is null || _removed || !_removeConfirmation)
-        {
-            return;
-        }
-
-        _confirmRemove.IsEnabled = false;
-        await ApplyChangesAsync([new SecurityPolicyRemoveValueChange(_entryId)], isRemove: true);
-    }
-
-    private async Task<bool> ApplyChangesAsync(ImmutableArray<SecurityPolicyEntryChange> changes, bool isRemove = false)
-    {
-        _busy = true;
-        UpdateCommandState();
-        using var cancellation = new CancellationTokenSource();
-        SecurityPolicyApplyResult result;
-        try
-        {
-            result = await _provider.ApplyAsync(
-                new SecurityPolicyChangeSet(
-                    SecurityPolicyFamily.AppLocker,
-                    SecurityPolicyTarget.LocalMachine,
-                    _snapshot.Revision,
-                    changes),
-                cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus(AppLockerStrings.Get("RuleStatusCancelled"));
-            _busy = false;
-            UpdateCommandState();
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            SetStatus(AppLockerStrings.Format("RuleStatusApplyFailedFormat", error.NativeErrorCode?.Code ?? error.Operation));
-            _busy = false;
-            UpdateCommandState();
-            return false;
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            Log.Warn($"AppLocker rule apply failed ({error.GetType().Name}).");
-            SetStatus(AppLockerStrings.Format("RuleStatusApplyFailedFormat", SecpolStrings.Get("Failed")));
-            _busy = false;
-            UpdateCommandState();
-            return false;
-        }
-
-        SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
+    /// <summary>The rule as the sheet shows it, with the stored value of everything that was not edited, or null.</summary>
+    private AppLockerRulePolicyValue? BuildRule() =>
+        string.IsNullOrWhiteSpace(_name.Text) || ReadSid() is not { } sid || ReadCondition() is not { } condition ||
+        _stagedExceptions.Count > MaximumExceptions
             ? null
-            : result.RefreshedSnapshots[^1];
-        if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
-        {
-            refreshed ??= await TryReadLatestAsync();
-            if (refreshed is not null)
-            {
-                _snapshot = refreshed;
-                _snapshotUpdated(refreshed);
-            }
+            : new AppLockerRulePolicyValue(
+                _ruleId,
+                _collection,
+                _name.Text,
+                _description.Text,
+                sid,
+                _action.Shown == "deny" ? AppLockerRuleAction.Deny : AppLockerRuleAction.Allow,
+                [condition],
+                _stagedExceptions);
 
-            SetStatus(AppLockerStrings.Get("RuleStatusStale"));
-            _busy = false;
-            UpdateCommandState();
-            return false;
-        }
-
-        if (refreshed is null && (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp || result.Wrote))
-        {
-            refreshed = await TryReadLatestAsync();
-        }
-
-        if (refreshed is not null)
-        {
-            _snapshot = refreshed;
-            _snapshotUpdated(refreshed);
-        }
-
-        if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp && refreshed is not null)
-        {
-            bool applied = false;
-            if (isRemove)
-            {
-                _removed = true;
-                _removeConfirmation = false;
-                _confirmText.Visibility = Visibility.Collapsed;
-                _confirmRemove.Visibility = Visibility.Collapsed;
-                SetStatus(AppLockerStrings.Get("RuleStatusApplied"));
-                applied = true;
-            }
-            else if (FindOutcome(refreshed, _entryId)?.Entry?.Configured.Value is AppLockerRulePolicyValue appliedRule)
-            {
-                _entryId = AppLockerPolicyProvider.GetRuleEntryId(_collection, appliedRule.RuleId);
-                LoadRule(appliedRule);
-                SetStatus(AppLockerStrings.Get("RuleStatusApplied"));
-                applied = true;
-            }
-            else
-            {
-                SetStatus(AppLockerStrings.Get("RuleStatusReadbackFailed"));
-            }
-
-            _busy = false;
-            UpdateCommandState();
-            return applied;
-        }
-
-        if (result.Wrote)
-        {
-            SetStatus(AppLockerStrings.Get("RuleStatusReadbackFailed"));
-        }
-        else
-        {
-            SetStatus(AppLockerStrings.Format(
-                result.Status == SecurityPolicyApplyStatus.AccessDenied ? "RuleStatusAccessDenied" : "RuleStatusApplyFailedFormat",
-                result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-        }
-
-        _busy = false;
-        UpdateCommandState();
-        return false;
-    }
-
-    private bool TryBuildRule(out AppLockerRulePolicyValue? rule)
+    private string? ReadSid()
     {
-        rule = null;
-        if (!Guid.TryParse(_ruleId.ToString("D"), out Guid ruleId) || ruleId == Guid.Empty ||
-            string.IsNullOrWhiteSpace(_name.Text) || string.IsNullOrWhiteSpace(_sid.Text) ||
-            SelectedId(_action) is not ("allow" or "deny") || !TryReadCondition(out AppLockerRuleCondition? condition))
+        if (_original is not null && !_sid.IsChanged)
         {
-            return false;
+            return _original.UserOrGroupSid;
         }
 
-        string sid;
         try
         {
-            sid = new SecurityIdentifier(_sid.Text.Trim()).Value;
+            return new SecurityIdentifier(_sid.Text.Trim()).Value;
         }
         catch (ArgumentException)
         {
-            return false;
+            return null;
         }
-
-        if (_stagedExceptions.Count > 128 || _stagedExceptions.Distinct().Count() != _stagedExceptions.Count)
-        {
-            return false;
-        }
-
-        AppLockerRuleAction action = SelectedId(_action) == "deny" ? AppLockerRuleAction.Deny : AppLockerRuleAction.Allow;
-        rule = new AppLockerRulePolicyValue(
-            ruleId,
-            _collection,
-            _name.Text,
-            _description.Text,
-            sid,
-            action,
-            [condition!],
-            _stagedExceptions);
-        return true;
     }
 
-    private bool TryReadCondition(out AppLockerRuleCondition? condition) =>
-        TryBuildCondition(
-            new ConditionFields(
-                SelectedId(_conditionKind), _path.Text, _publisher.Text, _product.Text, _binary.Text,
-                _lowVersion.Text, _highVersion.Text, SelectedId(_hashAlgorithm), _hashData.Text, _hashSource.Text,
-                _hashLength.Text),
-            out condition);
+    private AppLockerRuleCondition? ReadCondition()
+    {
+        if (StoredCondition is { } stored && !ConditionChanged)
+        {
+            return stored;
+        }
+
+        AppLockerRuleCondition? condition = BuildCondition(new ConditionFields(
+            _conditionKind.Shown, _path.Text, _publisher.Text, _product.Text, _binary.Text, _lowVersion.Text, _highVersion.Text,
+            _hashAlgorithm.Shown, _hashData.Text, _hashSource.Text, _hashLength.Text));
+
+        // An edit of the first file must not lose the other files.
+        return condition is AppLockerHashCondition hash && StoredCondition is AppLockerHashCondition { HashCount: > 1 } storedHash
+            ? hash with { AdditionalHashes = storedHash.AdditionalHashes }
+            : condition;
+    }
 
     /// <summary>The text of every condition field, read from the rule sheet or from the exception prompt.</summary>
     private sealed record ConditionFields(
@@ -443,230 +321,177 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         string HashSource,
         string HashLength);
 
-    private static bool TryBuildCondition(ConditionFields fields, out AppLockerRuleCondition? condition)
+    private static AppLockerRuleCondition? BuildCondition(ConditionFields fields) => fields.Kind switch
     {
-        condition = fields.Kind switch
+        "path" when !string.IsNullOrWhiteSpace(fields.Path) => new AppLockerPathCondition(fields.Path),
+        "publisher" when !string.IsNullOrWhiteSpace(fields.Publisher) && !string.IsNullOrWhiteSpace(fields.Product) &&
+            !string.IsNullOrWhiteSpace(fields.Binary) &&
+            (string.IsNullOrWhiteSpace(fields.LowVersion) == string.IsNullOrWhiteSpace(fields.HighVersion)) =>
+            new AppLockerPublisherCondition(
+                fields.Publisher,
+                fields.Product,
+                fields.Binary,
+                string.IsNullOrWhiteSpace(fields.LowVersion) ? null : fields.LowVersion,
+                string.IsNullOrWhiteSpace(fields.HighVersion) ? null : fields.HighVersion),
+        "hash" when fields.HashAlgorithm is "SHA1" or "SHA256" &&
+            !string.IsNullOrWhiteSpace(fields.HashData) && !string.IsNullOrWhiteSpace(fields.HashSource) &&
+            long.TryParse(fields.HashLength, NumberStyles.None, CultureInfo.InvariantCulture, out long length) =>
+            new AppLockerHashCondition(fields.HashAlgorithm, fields.HashData, fields.HashSource, length),
+        _ => null,
+    };
+
+    private Task<bool> SelectAccountAsync()
+    {
+        nint owner = OwnerWindowHandle != 0 && !IsClosedOrClosing && IsOwnerWindowOpen ? DialogWindowHandle : 0;
+        var picked = new List<SecurityPolicyPrincipal>();
+        if (SecpolAccountPicker.PickAndAdd(owner, serviceAccounts: true, picked, out string status) is null)
         {
-            "path" when !string.IsNullOrWhiteSpace(fields.Path) => new AppLockerPathCondition(fields.Path),
-            "publisher" when !string.IsNullOrWhiteSpace(fields.Publisher) && !string.IsNullOrWhiteSpace(fields.Product) &&
-                !string.IsNullOrWhiteSpace(fields.Binary) &&
-                (string.IsNullOrWhiteSpace(fields.LowVersion) == string.IsNullOrWhiteSpace(fields.HighVersion)) =>
-                new AppLockerPublisherCondition(
-                    fields.Publisher,
-                    fields.Product,
-                    fields.Binary,
-                    string.IsNullOrWhiteSpace(fields.LowVersion) ? null : fields.LowVersion,
-                    string.IsNullOrWhiteSpace(fields.HighVersion) ? null : fields.HighVersion),
-            "hash" when fields.HashAlgorithm is "SHA1" or "SHA256" &&
-                !string.IsNullOrWhiteSpace(fields.HashData) && !string.IsNullOrWhiteSpace(fields.HashSource) &&
-                long.TryParse(fields.HashLength, NumberStyles.None, CultureInfo.InvariantCulture, out long length) && length >= 0 =>
-                new AppLockerHashCondition(fields.HashAlgorithm, fields.HashData, fields.HashSource, length),
-            _ => null,
-        };
-        return condition is not null;
+            SetStatusText(status);
+            return Task.FromResult(false);
+        }
+
+        if (picked is not [var account])
+        {
+            SetStatus("RuleStatusOneAccount");
+            return Task.FromResult(false);
+        }
+
+        _sid.Edit(account.Sid);
+        if (_sid.IsChanged)
+        {
+            OnEdited();
+        }
+
+        return Task.FromResult(true);
+    }
+
+    private void ShowAccountName()
+    {
+        string? sid = ReadSid();
+        if (sid != _accountSid)
+        {
+            _accountSid = sid;
+            SetStaticText(_account, string.Empty);
+            if (sid is not null)
+            {
+                ShowAccountNameAsync(sid).Forget("AppLocker account name");
+            }
+        }
+    }
+
+    private async Task ShowAccountNameAsync(string sid)
+    {
+        await Task.Delay(AccountLookupDelay);
+        string? name = sid == _accountSid ? await Task.Run(() => FindAccountName(sid)) : null;
+
+        // Another SID can stand in the box by now, and the name must not stand beside it.
+        if (name is not null && sid == _accountSid && !IsClosedOrClosing)
+        {
+            SetStaticText(_account, name);
+        }
+    }
+
+    private static string? FindAccountName(string sid)
+    {
+        try
+        {
+            return new SecurityIdentifier(sid).Translate(typeof(NTAccount)).Value;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
     /// Adds an exception from its own prompt. The primary condition fields are not read or changed, so Apply writes
     /// the rule's condition as it was and the staged exception beside it.
     /// </summary>
-    private async Task AddExceptionAsync()
+    private async Task<bool> AddExceptionAsync()
     {
-        if (!_canEdit)
-        {
-            return;
-        }
-
         var prompt = new ExceptionConditionDialog(_collection);
         if (!await prompt.ShowAsync(DialogWindowHandle) || prompt.Condition is not { } exception)
         {
-            return;
+            return false;
         }
 
-        if (Equals(exception, _originalRule?.Conditions.FirstOrDefault()) || _stagedExceptions.Contains(exception))
+        if (Equals(exception, StoredCondition) || _stagedExceptions.Contains(exception))
         {
-            SetStatus(AppLockerStrings.Get("RuleStatusDuplicateException"));
-            return;
+            SetStatus("RuleStatusDuplicateException");
+            return false;
         }
 
         _stagedExceptions.Add(exception);
         PopulateExceptions();
-        SetStatus(AppLockerStrings.Get("RuleStatusExceptionStaged"));
-        OnEditorChanged();
+        OnEdited("RuleStatusExceptionStaged");
+        return true;
     }
 
     private void RemoveSelectedException()
     {
         int selectedIndex = _exceptions.SelectedIndex;
-        if (!_canEdit || selectedIndex < 0 || selectedIndex >= _stagedExceptions.Count)
+        if (selectedIndex < 0 || selectedIndex >= _stagedExceptions.Count)
         {
             return;
         }
 
         _stagedExceptions.RemoveAt(selectedIndex);
         PopulateExceptions();
-        SetStatus(AppLockerStrings.Get("RuleStatusExceptionStaged"));
-        OnEditorChanged();
+        OnEdited("RuleStatusExceptionStaged");
     }
 
     private void PopulateExceptions()
     {
         _exceptionsText.Text = _stagedExceptions.Count == 0
             ? AppLockerStrings.Get("RuleNoExceptions")
-            : string.Join(Environment.NewLine, _stagedExceptions.Select(ConditionSummary));
+            : string.Join(Environment.NewLine, _stagedExceptions.Select(SecpolValueFormatter.AppLockerCondition));
         _exceptions.Items.Clear();
         foreach (AppLockerRuleCondition exception in _stagedExceptions)
         {
-            _exceptions.Items.Add(new ListBoxItem { Content = ConditionSummary(exception), Tag = exception });
+            _exceptions.Items.Add(new ListBoxItem { Content = SecpolValueFormatter.AppLockerCondition(exception) });
         }
-
-        UpdateCommandState();
     }
 
     private void UpdateConditionFields()
     {
-        string kind = SelectedId(_conditionKind);
-        SetFieldVisibility(["SecpolAppLockerRulePathLabel", "SecpolAppLockerRuleConditionValue"], kind == "path");
-        SetFieldVisibility([
+        string kind = _conditionKind.Shown;
+        SetVisible(["SecpolAppLockerRulePathLabel", "SecpolAppLockerRuleConditionValue"], kind == "path");
+        SetVisible([
             "SecpolAppLockerRulePublisherLabel", "SecpolAppLockerRulePublisher",
             "SecpolAppLockerRuleProductLabel", "SecpolAppLockerRuleProduct",
             "SecpolAppLockerRuleBinaryLabel", "SecpolAppLockerRuleBinary",
             "SecpolAppLockerRuleLowVersionLabel", "SecpolAppLockerRuleLowVersion",
             "SecpolAppLockerRuleHighVersionLabel", "SecpolAppLockerRuleHighVersion",
         ], kind == "publisher");
-        SetFieldVisibility([
+        SetVisible([
             "SecpolAppLockerRuleHashAlgorithmLabel", "SecpolAppLockerRuleHashAlgorithm",
             "SecpolAppLockerRuleHashDataLabel", "SecpolAppLockerRuleHashData",
             "SecpolAppLockerRuleHashSourceLabel", "SecpolAppLockerRuleHashSource",
             "SecpolAppLockerRuleHashLengthLabel", "SecpolAppLockerRuleHashLength",
         ], kind == "hash");
+        SetVisible(["SecpolAppLockerRuleOtherFilesLabel", "SecpolAppLockerRuleOtherFiles"],
+            kind == "hash" && StoredCondition is AppLockerHashCondition { HashCount: > 1 });
     }
 
-    private void SetFieldVisibility(IEnumerable<string> automationIds, bool visible)
+    protected override void UpdateCommandState()
     {
-        foreach (string id in automationIds)
-        {
-            if (FindControl<FrameworkElement>(id) is { } element)
-            {
-                element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            }
-        }
+        base.UpdateCommandState();
+        _conditionKind.Box.IsEnabled &= _collection != AppLockerCollectionKind.PackagedApp;
+        _selectAccount.IsEnabled = CanEdit && !Busy;
+        _addException.IsEnabled = CanEdit && !Busy;
+        _removeException.IsEnabled = CanEdit && !Busy && _exceptions.SelectedIndex >= 0;
     }
 
-    private void SetEditorsEnabled(bool enabled)
-    {
-        foreach (Control editor in EditableControls())
-        {
-            editor.IsEnabled = enabled;
-        }
+    private SecpolRuleText Text(string automationId) => new(RequireControl<TextBox>(automationId));
 
-        _exceptionsText.IsEnabled = true;
-        _exceptionsText.IsReadOnly = true;
-        _removeException.IsEnabled = enabled;
-        _addException.IsEnabled = enabled;
-        _remove.IsEnabled = enabled && _originalRule is not null;
-        _apply.IsEnabled = enabled;
-    }
-
-    private void OnEditorChanged()
-    {
-        if (!_loading && !_busy && !_removed)
-        {
-            SetStatus(AppLockerStrings.Get("RuleStatusStaged"));
-            UpdateCommandState();
-        }
-    }
-
-    private void SetStatus(string value)
-    {
-        SetStaticText(_status, value);
-    }
-
-    private void ShowRemoveConfirmation()
-    {
-        if (!_canEdit || _originalRule is null || _removed)
-        {
-            return;
-        }
-
-        _removeConfirmation = true;
-        SetStaticText(_confirmText, AppLockerStrings.Get("RuleStatusRemoveConfirm"));
-        _confirmText.Visibility = Visibility.Visible;
-        _confirmRemove.Visibility = Visibility.Visible;
-        SetStatus(AppLockerStrings.Get("RuleStatusRemovePrompt"));
-        UpdateCommandState();
-    }
-
-    private void UpdateCommandState()
-    {
-        _removeException.IsEnabled = _canEdit && !_busy && _exceptions.SelectedIndex >= 0;
-        _addException.IsEnabled = _canEdit && !_busy;
-        _apply.IsEnabled = _canEdit && !_busy && !_removed;
-        _remove.IsEnabled = _canEdit && !_busy && _originalRule is not null && !_removed && !_removeConfirmation;
-        _confirmRemove.IsEnabled = _canEdit && !_busy && _removeConfirmation;
-    }
-
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync()
-    {
-        try
-        {
-            return await _provider.ReadAsync(
-                new SecurityPolicyReadRequest(SecurityPolicyFamily.AppLocker, SecurityPolicyTarget.LocalMachine),
-                CancellationToken.None);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            Log.Warn($"AppLocker readback failed ({error.GetType().Name}).");
-            return null;
-        }
-    }
-
-    private static SecurityPolicyEntryReadOutcome? FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
-        snapshot.Entries.FirstOrDefault(entry => string.Equals(entry.EntryId, entryId, StringComparison.Ordinal));
-
-    private static string ConditionSummary(AppLockerRuleCondition condition) => condition switch
-    {
-        AppLockerPathCondition path => AppLockerStrings.Format("RulePathSummaryFormat", path.Path),
-        AppLockerPublisherCondition publisher => AppLockerStrings.Format("RulePublisherSummaryFormat", publisher.PublisherName, publisher.ProductName, publisher.BinaryName),
-        AppLockerHashCondition hash => AppLockerStrings.Format("RuleHashSummaryFormat", hash.Algorithm, hash.Data),
-        _ => AppLockerStrings.Get("UnsupportedRule"),
-    };
-
-    private IEnumerable<TextBox> EditableTextBoxes() =>
-    [
-        _name, _description, _sid, _path, _publisher, _product, _binary,
-        _lowVersion, _highVersion, _hashData, _hashSource, _hashLength,
-    ];
-
-    private IEnumerable<Control> EditableControls() =>
-    [
-        _name, _description, _sid, _action, _conditionKind, _path,
-        _publisher, _product, _binary, _lowVersion, _highVersion,
-        _hashAlgorithm, _hashData, _hashSource, _hashLength,
-    ];
-
-    private static string SelectedId(ComboBox combo) =>
-        combo.SelectedItem is ComboBoxItem { Tag: string value } ? value : string.Empty;
-
-    private static void AddEnumItems(ComboBox combo, IEnumerable<(string Token, string Label)> items)
-    {
-        foreach ((string token, string label) in items)
-        {
-            combo.Items.Add(new ComboBoxItem { Content = label, Tag = token });
-        }
-    }
-
-    private static void SelectEnum(ComboBox combo, string value)
-    {
-        for (int index = 0; index < combo.Items.Count; index++)
-        {
-            if (combo.Items[index] is ComboBoxItem { Tag: string token } && string.Equals(token, value, StringComparison.OrdinalIgnoreCase))
-            {
-                combo.SelectedIndex = index;
-                return;
-            }
-        }
-    }
+    private static (string Id, string Caption)[] ConditionKinds(AppLockerCollectionKind collection) =>
+        collection == AppLockerCollectionKind.PackagedApp
+            ? [("publisher", AppLockerStrings.Get("ConditionPublisher"))]
+            : [
+                ("path", AppLockerStrings.Get("ConditionPath")),
+                ("publisher", AppLockerStrings.Get("ConditionPublisher")),
+                ("hash", AppLockerStrings.Get("ConditionHash")),
+            ];
 
     /// <summary>
     /// The prompt for one exception condition. It has its own fields, so the rule's primary condition is not touched.
@@ -674,14 +499,14 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
     /// </summary>
     private sealed class ExceptionConditionDialog : ClassicDialog
     {
-        private readonly ComboBox _kind;
+        private readonly SecpolRuleChoice _kind;
         private readonly TextBox _path;
         private readonly TextBox _publisher;
         private readonly TextBox _product;
         private readonly TextBox _binary;
         private readonly TextBox _lowVersion;
         private readonly TextBox _highVersion;
-        private readonly ComboBox _hashAlgorithm;
+        private readonly SecpolRuleChoice _hashAlgorithm;
         private readonly TextBox _hashData;
         private readonly TextBox _hashSource;
         private readonly TextBox _hashLength;
@@ -689,29 +514,21 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         public ExceptionConditionDialog(AppLockerCollectionKind collection)
             : base(CreateExceptionDefinition(collection))
         {
-            _kind = RequireControl<ComboBox>("SecpolAppLockerExceptionKind");
+            (string Id, string Caption)[] kinds = ConditionKinds(collection);
+            _kind = new SecpolRuleChoice(RequireControl<ComboBox>("SecpolAppLockerExceptionKind"), kinds);
             _path = RequireControl<TextBox>("SecpolAppLockerExceptionPath");
             _publisher = RequireControl<TextBox>("SecpolAppLockerExceptionPublisher");
             _product = RequireControl<TextBox>("SecpolAppLockerExceptionProduct");
             _binary = RequireControl<TextBox>("SecpolAppLockerExceptionBinary");
             _lowVersion = RequireControl<TextBox>("SecpolAppLockerExceptionLowVersion");
             _highVersion = RequireControl<TextBox>("SecpolAppLockerExceptionHighVersion");
-            _hashAlgorithm = RequireControl<ComboBox>("SecpolAppLockerExceptionHashAlgorithm");
+            _hashAlgorithm = new SecpolRuleChoice(RequireControl<ComboBox>("SecpolAppLockerExceptionHashAlgorithm"), HashAlgorithms);
             _hashData = RequireControl<TextBox>("SecpolAppLockerExceptionHashData");
             _hashSource = RequireControl<TextBox>("SecpolAppLockerExceptionHashSource");
             _hashLength = RequireControl<TextBox>("SecpolAppLockerExceptionHashLength");
 
-            IEnumerable<(string Token, string Label)> conditionKinds = collection == AppLockerCollectionKind.PackagedApp
-                ? [("publisher", AppLockerStrings.Get("ConditionPublisher"))]
-                : [
-                    ("path", AppLockerStrings.Get("ConditionPath")),
-                    ("publisher", AppLockerStrings.Get("ConditionPublisher")),
-                    ("hash", AppLockerStrings.Get("ConditionHash")),
-                ];
-            AddEnumItems(_kind, conditionKinds);
-            AddEnumItems(_hashAlgorithm, [("SHA1", "SHA1"), ("SHA256", "SHA256")]);
-            SelectEnum(_kind, collection == AppLockerCollectionKind.PackagedApp ? "publisher" : "path");
-            _kind.SelectionChanged += (_, _) => UpdateFieldVisibility();
+            _kind.Load(kinds[0].Id);
+            _kind.Changed += UpdateFieldVisibility;
             UpdateFieldVisibility();
         }
 
@@ -720,9 +537,9 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
 
         protected override bool TryAccept()
         {
-            if (TryBuildCondition(ReadFields(), out AppLockerRuleCondition? condition))
+            Condition = BuildCondition(ReadFields());
+            if (Condition is not null)
             {
-                Condition = condition;
                 return true;
             }
 
@@ -731,8 +548,8 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         }
 
         private ConditionFields ReadFields() => new(
-            SelectedId(_kind), _path.Text, _publisher.Text, _product.Text, _binary.Text,
-            _lowVersion.Text, _highVersion.Text, SelectedId(_hashAlgorithm), _hashData.Text, _hashSource.Text,
+            _kind.Shown, _path.Text, _publisher.Text, _product.Text, _binary.Text,
+            _lowVersion.Text, _highVersion.Text, _hashAlgorithm.Shown, _hashData.Text, _hashSource.Text,
             _hashLength.Text);
 
         private async Task ShowErrorAsync()
@@ -740,12 +557,12 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
             // The error is owned by this prompt, so the prompt stays disabled until the error closes.
             ModalDialogWindow error = ErrorDialog.ForMessage(Title, AppLockerStrings.Get("RuleStatusInvalidException"));
             _ = await error.ShowAsync(DialogWindowHandle);
-            _ = _kind.Focus(FocusState.Programmatic);
+            _ = _kind.Box.Focus(FocusState.Programmatic);
         }
 
         private void UpdateFieldVisibility()
         {
-            string kind = SelectedId(_kind);
+            string kind = _kind.Shown;
             SetFieldVisibility(["SecpolAppLockerExceptionPathLabel", "SecpolAppLockerExceptionPath"], kind == "path");
             SetFieldVisibility([
                 "SecpolAppLockerExceptionPublisherLabel", "SecpolAppLockerExceptionPublisher",
@@ -839,6 +656,8 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         Edit(7105, "SecpolAppLockerRuleDescription", AppLockerStrings.Get("RuleDescriptionLabel"), 102, 43, 460, 28, multiline: true, disabled: !editable),
         Label(7106, "SecpolAppLockerRuleSidLabel", AppLockerStrings.Get("RuleSidLabel"), 7, 75, 90, 10),
         Edit(7107, "SecpolAppLockerRuleSid", AppLockerStrings.Get("RuleSidLabel"), 102, 73, 190, 18, disabled: !editable),
+        Button(SelectAccountButtonId, "SecpolAppLockerSelectAccount", AppLockerStrings.Get("SelectAccount"), 297, 73, 56, disabled: !editable),
+        Label(7139, "SecpolAppLockerRuleAccount", string.Empty, 359, 75, 203, 10),
         Label(7108, "SecpolAppLockerRuleActionLabel", AppLockerStrings.Get("RuleActionLabel"), 7, 97, 90, 10),
         Combo(7109, "SecpolAppLockerRuleAction", AppLockerStrings.Get("RuleActionLabel"), 102, 94, 190, disabled: !editable),
         Label(7110, "SecpolAppLockerRuleConditionKindLabel", AppLockerStrings.Get("RuleConditionKindLabel"), 7, 120, 90, 10),
@@ -863,6 +682,8 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         Edit(7129, "SecpolAppLockerRuleHashSource", AppLockerStrings.Get("HashSourceLabel"), 102, 186, 300, 18, disabled: !editable),
         Label(7130, "SecpolAppLockerRuleHashLengthLabel", AppLockerStrings.Get("HashLengthLabel"), 410, 189, 70, 10),
         Edit(7131, "SecpolAppLockerRuleHashLength", AppLockerStrings.Get("HashLengthLabel"), 484, 186, 78, 18, disabled: !editable),
+        Label(7137, "SecpolAppLockerRuleOtherFilesLabel", AppLockerStrings.Get("RuleOtherFilesLabel"), 7, 211, 90, 10),
+        Edit(7138, "SecpolAppLockerRuleOtherFiles", AppLockerStrings.Get("RuleOtherFilesLabel"), 102, 208, 460, 22, readOnly: true, multiline: true),
         Label(7132, "SecpolAppLockerRuleExceptionsLabel", AppLockerStrings.Get("RuleExceptionsLabel"), 7, 237, 90, 10),
         new(ClassicControlKind.ListBox, 7133, "SecpolAppLockerRuleExceptions", AppLockerStrings.Get("RuleExceptionsLabel"), 102, 234, 330, 58) { TabStop = true },
         Button(AddExceptionButtonId, "SecpolAppLockerAddException", AppLockerStrings.Get("AddException"), 440, 234, 122, disabled: !editable),
@@ -876,23 +697,4 @@ internal sealed class AppLockerRulePropertiesSheet : ClassicDialog
         Button(2, "SecpolAppLockerCancel", SecpolStrings.Get("PropertiesCancel"), 438, 440, 60),
         Button(ApplyButtonId, "SecpolAppLockerApply", SecpolStrings.Get("PropertiesApply"), 502, 440, 68, disabled: !editable),
     ];
-
-    private static ClassicControlDefinition Button(int id, string automationId, string text, int x, int y, int width, bool isDefault = false, bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14) { IsDefault = isDefault, Disabled = disabled, TabStop = true };
-
-    private static ClassicControlDefinition Label(int id, string automationId, string text, int x, int y, int width, int height, bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height) { WrapText = wrap };
-
-    private static ClassicControlDefinition Edit(int id, string automationId, string accessibleName, int x, int y, int width, int height = 16,
-        bool readOnly = false, bool multiline = false, bool disabled = false) =>
-        new(ClassicControlKind.Edit, id, automationId, accessibleName, x, y, width, height)
-        {
-            ReadOnly = readOnly,
-            Multiline = multiline,
-            Disabled = disabled,
-            TabStop = !readOnly && !disabled,
-        };
-
-    private static ClassicControlDefinition Combo(int id, string automationId, string accessibleName, int x, int y, int width, bool disabled) =>
-        new(ClassicControlKind.ComboBox, id, automationId, accessibleName, x, y, width, 18) { Disabled = disabled, TabStop = !disabled };
 }

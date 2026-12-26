@@ -61,6 +61,9 @@ internal sealed class MessageCatalog
     /// <summary>Base of the suggested name for a new value. An index follows it.</summary>
     public const string NewValueNamePrefix = "New Value #";
 
+    /// <summary>The highest index that New Key and New Value try before they give up.</summary>
+    public const int MaxNewNameIndex = 9999;
+
     /// <summary>Win32 ERROR_ACCESS_DENIED.</summary>
     private const int ErrorAccessDenied = 5;
 
@@ -99,7 +102,18 @@ internal sealed class MessageCatalog
     public ClassicMessage ForRegistryError(RegistryAction action, RegistryOperationException error, string subject)
     {
         ArgumentNullException.ThrowIfNull(error);
-        return Describe(action, error.Win32Error, subject, detail: null);
+        if (error.IsSymbolicLinkRefusal && (action is RegistryAction.RenameKey or RegistryAction.DeleteKey))
+        {
+            bool rename = action == RegistryAction.RenameKey;
+            return new ClassicMessage(
+                Get(rename ? "MsgCaptionRenameKeyError" : "MsgCaptionDeleteKeyError"),
+                string.Format(
+                    CultureInfo.CurrentCulture,
+                    Get(rename ? "MsgRenameKeyLink" : "MsgDeleteKeyLink"),
+                    subject));
+        }
+
+        return Describe(action, error.Win32Error, subject);
     }
 
     /// <summary>
@@ -147,17 +161,7 @@ internal sealed class MessageCatalog
 
     /// <summary>Returns the classic message for a permissions dialog that could not show the key's security.</summary>
     public ClassicMessage ForPermissions(int win32Error) =>
-        Describe(RegistryAction.Permissions, win32Error, subject: string.Empty, detail: null);
-
-    /// <summary>
-    /// Returns the classic message for a permission save or propagation that failed. Access denied shows the
-    /// save text (MSG-184). Any other failure shows the set-security text (MSG-186). <paramref name="win32Error"/>
-    /// is -1 when the failure carried no Win32 code.
-    /// </summary>
-    public ClassicMessage ForSecuritySave(int win32Error) => new(
-        Get("DialogErrorTitle"),
-        Get(win32Error == ErrorAccessDenied ? "MsgSecuritySaveDenied" : "MsgSecuritySetFailed"));
-
+        Describe(RegistryAction.Permissions, win32Error, subject: string.Empty);
 
     /// <summary>Returns the classic message for a command that failed with no registry operation.</summary>
     public ClassicMessage ForCommandFailure() =>
@@ -202,13 +206,13 @@ internal sealed class MessageCatalog
         return new ClassicMessage(Get("DialogErrorTitle"), string.Format(CultureInfo.CurrentCulture, Get(key), file));
     }
 
-    private ClassicMessage Describe(RegistryAction action, int code, string subject, string? detail)
+    private ClassicMessage Describe(RegistryAction action, int code, string subject)
     {
         (string captionKey, string? messageKey) = Keys(action, code);
         string caption = Get(captionKey);
         string text = messageKey is null
             ? Get("MsgCommandFailed")
-            : string.Format(CultureInfo.CurrentCulture, Get(messageKey), subject, detail ?? string.Empty);
+            : string.Format(CultureInfo.CurrentCulture, Get(messageKey), subject);
         return new ClassicMessage(caption, text);
     }
 
@@ -258,6 +262,11 @@ internal sealed class MessageCatalog
                 if (denied)
                 {
                     return ("MsgCaptionCreateKeyError", "MsgCreateKeyPermission");
+                }
+
+                if (missing)
+                {
+                    return ("MsgCaptionCreateKeyError", "MsgCreateKeyOpenFailed");
                 }
 
                 return ("MsgCaptionCreateKeyError", "MsgCreateKeyWriteFailed");

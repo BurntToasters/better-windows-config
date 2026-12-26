@@ -45,9 +45,6 @@ public sealed class OptionalPrivilegeScope : IDisposable
         return new OptionalPrivilegeScope(new SafeFileHandle(IntPtr.Zero, ownsHandle: false), enabled, restore);
     }
 
-    /// <summary>The privileges this scope turned on. Zero when the token has none of them or they were already on.</summary>
-    public int EnabledCount => _enabledByThisScope.Count;
-
     /// <summary>
     /// Enables each privilege in <paramref name="names"/> that the token holds in a disabled state. A failure to read or
     /// adjust the token leaves the scope empty; the caller's own access check then reports the problem.

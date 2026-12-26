@@ -1,3 +1,4 @@
+using Bwc.UI.List;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -29,7 +30,8 @@ internal sealed class HexEditorAutomationPeer : FrameworkElementAutomationPeer, 
 
     public string Value => string.Join(' ', _editor.Data.ToArray().Select(value => value.ToString("X2", System.Globalization.CultureInfo.InvariantCulture)));
 
-    public bool IsReadOnly => _editor.IsReadOnly;
+    /// <summary>True also in the edit dialog, because SetValue changes nothing and a client must know that.</summary>
+    public bool IsReadOnly => true;
 
     /// <summary>The hex editor is changed through its keyboard and menus, not through a value setter.</summary>
     public void SetValue(string value)
@@ -44,11 +46,8 @@ internal sealed class HexEditorAutomationPeer : FrameworkElementAutomationPeer, 
             return null!;
         }
 
-        return ProviderFromPeer(new HexCellAutomationPeer(this, row, column, CellText(row, column)));
+        return ProviderFromPeer(new ListCellAutomationPeer(this, "HexCell", row, column, CellText(row, column)));
     }
-
-    /// <summary>The Grid provider of this editor, for the ContainingGrid of a cell.</summary>
-    internal IRawElementProviderSimple GridProvider() => ProviderFromPeer(this);
 
     /// <summary>The text of one cell: the offset, a hex byte (blank past the row's end), or the row's ASCII text.</summary>
     private string CellText(int row, int column)
@@ -96,56 +95,6 @@ internal sealed class HexEditorAutomationPeer : FrameworkElementAutomationPeer, 
         PatternInterface.Grid => this,
         PatternInterface.Value => this,
         _ => base.GetPatternCore(patternInterface),
-    };
-}
-
-/// <summary>
-/// UIA peer for one hex cell: an offset, a byte, or the ASCII text of a row. The cell is a DataItem with the Value and
-/// GridItem patterns. Its Name and Value are the cell text, and it is read only.
-/// </summary>
-internal sealed class HexCellAutomationPeer : AutomationPeer, IValueProvider, IGridItemProvider
-{
-    private readonly HexEditorAutomationPeer _grid;
-    private readonly string _text;
-
-    public HexCellAutomationPeer(HexEditorAutomationPeer grid, int row, int column, string text)
-    {
-        _grid = grid;
-        _text = text;
-        Row = row;
-        Column = column;
-    }
-
-    public string Value => _text;
-
-    public bool IsReadOnly => true;
-
-    public int Row { get; }
-
-    public int Column { get; }
-
-    public int RowSpan => 1;
-
-    public int ColumnSpan => 1;
-
-    public IRawElementProviderSimple ContainingGrid => _grid.GridProvider();
-
-    /// <summary>A cell is read only, so its value cannot be set through UI Automation.</summary>
-    public void SetValue(string value)
-    {
-    }
-
-    protected override string GetClassNameCore() => "HexCell";
-
-    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataItem;
-
-    protected override string GetNameCore() => _text;
-
-    protected override object? GetPatternCore(PatternInterface patternInterface) => patternInterface switch
-    {
-        PatternInterface.Value => this,
-        PatternInterface.GridItem => this,
-        _ => null,
     };
 }
 
@@ -248,9 +197,7 @@ internal sealed class HexRowAutomationPeer :
             return null!;
         }
 
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(owner)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-        return peer is null ? null! : ProviderFromPeer(peer);
+        return ProviderFromPeer(FrameworkElementAutomationPeer.CreatePeerForElement(owner));
     }
 }
 

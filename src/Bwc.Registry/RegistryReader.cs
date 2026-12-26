@@ -329,6 +329,17 @@ public sealed class RegistryReader
         }
     }
 
+    /// <summary>
+    /// The path of the stored key that <paramref name="path"/> opens. It differs only below HKEY_CLASSES_ROOT, a view of
+    /// the classes of the user and of the computer. What shows or changes the security of a key asks for it once and
+    /// keeps it, so the key, its parent and its subkeys are in one hive. See docs/failure-modes/permissions.md section 49.
+    /// </summary>
+    public RegistryPath FindStoredPath(RegistryPath path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return _remote is null ? ClassesRootView.StoredPath(path) : path;
+    }
+
     public byte[] GetKeySecurity(
         RegistryPath path,
         RegistrySecurityInformation information,
@@ -502,7 +513,7 @@ public sealed class RegistryReader
         WIN32_ERROR error = PInvoke.RegQueryValueEx(
             handle,
             valueName,
-            out REG_VALUE_TYPE type,
+            out _,
             Span<byte>.Empty,
             ref size);
 
@@ -523,10 +534,16 @@ public sealed class RegistryReader
             cancellationToken.ThrowIfCancellationRequested();
 
             uint dataLength = (uint)data.Length;
-            error = PInvoke.RegQueryValueEx(handle, valueName, out type, data, ref dataLength);
+            error = PInvoke.RegQueryValueEx(handle, valueName, out REG_VALUE_TYPE type, data, ref dataLength);
 
             if (error == WIN32_ERROR.ERROR_SUCCESS)
             {
+                if (LostItsLastByte(type, dataLength, data.Length))
+                {
+                    data = new byte[dataLength];
+                    continue;
+                }
+
                 byte[] result = dataLength == 0
                     ? Array.Empty<byte>()
                     : data.AsSpan(0, (int)dataLength).ToArray();
@@ -592,6 +609,12 @@ public sealed class RegistryReader
 
             if (error == WIN32_ERROR.ERROR_SUCCESS)
             {
+                if (LostItsLastByte((REG_VALUE_TYPE)type, dataLength, dataBuffer.Length))
+                {
+                    dataBuffer = new byte[dataLength];
+                    continue;
+                }
+
                 // The lengths are counted, so an embedded NUL stays inside the name.
                 int nameChars = (int)Math.Min(nameLength, (uint)nameBuffer.Length);
                 int dataBytes = (int)Math.Min(dataLength, (uint)dataBuffer.Length);
@@ -642,6 +665,15 @@ public sealed class RegistryReader
             ErrorMoreData,
             "The value kept changing size between reads.");
     }
+
+    /// <summary>
+    /// Windows writes a zero over the last byte of string data with an odd length when the buffer has room behind
+    /// the data. A buffer of the exact size gets the data as it is stored.
+    /// </summary>
+    private static bool LostItsLastByte(REG_VALUE_TYPE type, uint dataLength, int bufferLength) =>
+        type is REG_VALUE_TYPE.REG_SZ or REG_VALUE_TYPE.REG_EXPAND_SZ or REG_VALUE_TYPE.REG_MULTI_SZ
+        && dataLength % 2 != 0
+        && dataLength < (uint)bufferLength;
 
     private static int ClampDataLength(uint length, RegistryPath path, string operation = EnumValueOperation)
     {

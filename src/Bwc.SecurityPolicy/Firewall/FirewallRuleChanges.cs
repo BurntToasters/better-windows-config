@@ -2,7 +2,10 @@ using System.Collections.Immutable;
 
 namespace Bwc.SecurityPolicy.Firewall;
 
-/// <summary>A validated, explicit set of linked filter values for a new local firewall rule.</summary>
+/// <summary>
+/// The values of a new local firewall rule as the user typed them. <see cref="FirewallRuleValidator.CheckDraft"/> says
+/// whether Windows can take them.
+/// </summary>
 public sealed record FirewallRuleDraft
 {
     public string DisplayName { get; }
@@ -59,7 +62,10 @@ public sealed record FirewallRuleDraft
     }
 }
 
-/// <summary>A request to create one firewall rule; the provider assigns and returns its native identity.</summary>
+/// <summary>
+/// A request to create one firewall rule. The provider assigns its native identity. The refreshed snapshot of the result
+/// contains the new rule, and the result does not name its identity.
+/// </summary>
 public sealed record FirewallRuleCreateChange : SecurityPolicyEntryChange
 {
     public FirewallRuleDraft Draft { get; }

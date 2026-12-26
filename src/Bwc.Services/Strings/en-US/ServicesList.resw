@@ -13,12 +13,16 @@
   <data name="ServicesStateLabel" xml:space="preserve"><value>Status</value></data>
   <data name="ServicesStartupLabel" xml:space="preserve"><value>Startup Type</value></data>
   <data name="ServicesAccountLabel" xml:space="preserve"><value>Log On As</value></data>
+  <data name="ServicesAccountLocalSystem" xml:space="preserve"><value>Local System</value></data>
+  <data name="ServicesAccountLocalService" xml:space="preserve"><value>Local Service</value></data>
+  <data name="ServicesAccountNetworkService" xml:space="preserve"><value>Network Service</value></data>
   <data name="ServicesReadUnavailable" xml:space="preserve"><value>Service details are unavailable. Error {0}: {1}</value></data>
   <data name="ServicesReadFailed" xml:space="preserve"><value>Service details could not be read.</value></data>
   <data name="ServicesLoading" xml:space="preserve"><value>Reading services...</value></data>
   <data name="ServicesCount" xml:space="preserve"><value>{0} services</value></data>
   <data name="ServicesEnumerationFailedStatus" xml:space="preserve"><value>Services could not be refreshed</value></data>
   <data name="ServicesDelayedStart" xml:space="preserve"><value>Delayed Start</value></data>
+  <data name="ServicesTriggerStart" xml:space="preserve"><value>Trigger Start</value></data>
   <data name="ServicesStateUnknown" xml:space="preserve"><value>Unknown</value></data>
   <data name="ServicesStateStopped" xml:space="preserve"><value>Stopped</value></data>
   <data name="ServicesStateStartPending" xml:space="preserve"><value>Start Pending</value></data>

@@ -1,0 +1,12 @@
+# Tests of this project that the quality gate may skip. One <class>.<method> per line, # starts a comment.
+# A skipped test that is not listed here fails the gate step. A listed test that runs is judged as usual.
+# An entry with "when <condition>" counts only while the gate finds the condition true on this computer.
+# Add a line only with the reason for the skip (docs/failure-modes/quality-gate.md, TR-4 and SK-1).
+
+# Makes a symbolic link to a file. Windows allows that only to an administrator, or to everybody in Developer Mode.
+GpoWriteLockTests.Save_WithTheLockPathBeingAFileSymlink_IsRefused_AndTheTargetIsUntouched when no-symbolic-links
+
+# Read the local policy of this computer. Windows makes these files when a policy is saved for the first time.
+PolRoundTripTests.RealMachineAndUserRegistryPol_LoadThenSaveIsByteIdentical when no-registry-pol
+GpoStoreRealFolderTests.RealFolder_GptIniAndBothCmtx_SerializeByteForByte when no-policy-files
+GpoStoreRealFolderTests.RealFolder_OpenedThroughTheStore_ReadsWithoutWriting when no-policy-folder

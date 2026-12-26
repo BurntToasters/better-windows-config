@@ -18,7 +18,7 @@ namespace Bwc.E2E.List;
 /// writes its observed values as JSON and PNG captures under artifacts/e2e/visual/list.
 /// </summary>
 [TestClass]
-public sealed class ListBehaviorTests
+public sealed partial class ListBehaviorTests
 {
     private const string OracleFile = @"docs\parity\oracle\sort-order.json";
     private const string LongName = "VeryLongValueNameForAutoSizeCheck";
@@ -275,13 +275,17 @@ public sealed class ListBehaviorTests
             artifact.Set("nameWidthNarrow", narrow);
 
             DoubleClickDivider(session);
-            double autoSized = WaitForWidth(session, 140 * scale, 2000 * scale);
-            bool fits = autoSized >= 140 * scale && autoSized > narrow;
+            // The name starts at 18 DIP (classic, docs/parity/oracle/regedit-row-metrics.json) and 4 DIP stay free at the
+            // right. The upper bound only says that the width comes from the text.
+            double needed = MeasureTextDip(LongName) + 18 + 4;
+            double autoSized = WaitForWidth(session, (needed - 1) * scale, (needed + 6) * scale);
+            bool fits = autoSized >= (needed - 1) * scale && autoSized <= (needed + 6) * scale;
+            artifact.Set("nameWidthNeeded", needed * scale);
             artifact.Set("nameWidthAutoSized", autoSized);
             Record(
                 "list.divider.double-click-autosizes",
                 fits,
-                $"Name divider double-clicked at {narrow:0.#} px: width {autoSized:0.#} px, must hold '{LongName}' (at least 140 DIP).");
+                $"Name divider double-clicked at {narrow:0.#} px: width {autoSized:0.#} px, must hold '{LongName}' ({needed * scale:0.#} px).");
             SaveCapture(session, artifact, "divider-autosized");
 
             AutomationElement list = session.Find(ControlTestSupport.ListControl)
@@ -322,7 +326,26 @@ public sealed class ListBehaviorTests
     /// Seeds the oracle names (plus the long name when given) under the run key, and optionally a child
     /// key with two values. Launches the Registry Editor, navigates to the key, and runs the body.
     /// </summary>
-    private static void WithSession(string? childKey, string? longName, Action<AppSession, E2EConfig> body)
+    private static void WithSession(string? childKey, string? longName, Action<AppSession, E2EConfig> body) =>
+        WithSession(
+            childKey,
+            longName,
+            "list-" + (childKey ?? "root").ToLowerInvariant(),
+            _ => { },
+            new Dictionary<string, string>(),
+            (session, config, _) => body(session, config));
+
+    /// <summary>
+    /// The same with more seeded data and more environment variables. Sessions with the same scope share the saved
+    /// settings of the app.
+    /// </summary>
+    private static void WithSession(
+        string? childKey,
+        string? longName,
+        string scope,
+        Action<SandboxRegistry> extraSeed,
+        IReadOnlyDictionary<string, string> extraEnvironment,
+        Action<AppSession, E2EConfig, SandboxRegistry> body)
     {
         var config = GuiGate.Config;
         E2EGuards.RequireMutatingFlavor(config);
@@ -332,11 +355,16 @@ public sealed class ListBehaviorTests
         try
         {
             Seed(config, sandbox, childKey, longName);
+            extraSeed(sandbox);
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [E2EConfig.DataRootEnvironmentVariable] = config.DataRootFor("list-" + (childKey ?? "root").ToLowerInvariant()),
+                [E2EConfig.DataRootEnvironmentVariable] = config.DataRootFor(scope),
                 ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
             };
+            foreach (KeyValuePair<string, string> pair in extraEnvironment)
+            {
+                environment[pair.Key] = pair.Value;
+            }
 
             using var session = new AppSession(config, config.RegeditExePath, environment: environment);
             // The window paints after launch, so the list is waited for rather than read once.
@@ -357,7 +385,7 @@ public sealed class ListBehaviorTests
                 TimeSpan.FromSeconds(15));
             E2EResults.Record("list.rows.ready", rowsReady, $"ListRow_0 present={rowsReady}.");
             _ = ControlTestSupport.EnsureForeground(session);
-            body(session, config);
+            body(session, config, sandbox);
         }
         finally
         {
@@ -527,19 +555,7 @@ public sealed class ListBehaviorTests
         _ = ControlTestSupport.EnsureForeground(session);
         Point grip = DividerPoint(session);
         DescribeElementAt(grip, "list.divider.hit");
-        int x = grip.X;
-        int y = grip.Y;
-        MoveAbsolute(x, y);
-        Thread.Sleep(80);
-        mouse_event(MouseLeftDown, 0, 0, 0, UIntPtr.Zero);
-        const int steps = 16;
-        for (var step = 1; step <= steps; step++)
-        {
-            MoveAbsolute(x + (int)Math.Round(deltaPixels * step / steps), y);
-            Thread.Sleep(20);
-        }
-
-        mouse_event(MouseLeftUp, 0, 0, 0, UIntPtr.Zero);
+        RealMouse.Drag(grip, new Point(grip.X + (int)Math.Round(deltaPixels), grip.Y));
         Thread.Sleep(250);
     }
 
@@ -549,30 +565,6 @@ public sealed class ListBehaviorTests
         Point point = DividerPoint(session);
         Mouse.DoubleClick(point);
         Thread.Sleep(400);
-    }
-
-    // Input events, not just cursor moves: SetCursorPos moves the cursor without a pointer message, so a
-    // drag sent with it reaches the app as a single press. MOUSEEVENTF_ABSOLUTE takes a 0..65535 range.
-    private const uint MouseLeftDown = 0x0002;
-    private const uint MouseLeftUp = 0x0004;
-    private const uint MouseMoveAbsolute = 0x8001;
-    private const int SystemMetricsCxScreen = 0;
-    private const int SystemMetricsCyScreen = 1;
-
-    [DllImport("user32.dll")]
-    private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
-
-    [DllImport("user32.dll")]
-    private static extern int GetSystemMetrics(int index);
-
-    /// <summary>Moves the pointer to a physical screen point with a real move event on the primary monitor.</summary>
-    private static void MoveAbsolute(int x, int y)
-    {
-        int width = GetSystemMetrics(SystemMetricsCxScreen);
-        int height = GetSystemMetrics(SystemMetricsCyScreen);
-        uint nx = (uint)(x * 65535L / (width - 1));
-        uint ny = (uint)(y * 65535L / (height - 1));
-        mouse_event(MouseMoveAbsolute, nx, ny, 0, UIntPtr.Zero);
     }
 
     private static Rectangle HeaderBounds(AppSession session, string headerId) =>

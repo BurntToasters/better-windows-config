@@ -3,12 +3,9 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
-using System.Text;
 using System.Management;
-using Bwc.Gpo.SecurityTemplates;
 using Microsoft.Win32;
 using Microsoft.Management.Infrastructure;
-using Microsoft.Management.Infrastructure.Options;
 
 namespace Bwc.SecurityPolicy.SecurityOptions;
 
@@ -215,7 +212,8 @@ internal sealed class SecurityOptionsNativeReader
 
             if (freeStatus != 0)
             {
-                return Failed(setting, Win32Error("NetApiBufferFree", freeStatus));
+                SecurityPolicyException freeError = Win32Error("NetApiBufferFree", freeStatus);
+                return accountValue is null ? Failed(setting, freeError) : new SecurityOptionsEffectiveObservation(accountValue, freeError);
             }
 
             if (enumerationError is not null)
@@ -246,31 +244,20 @@ internal sealed class SecurityOptionsNativeReader
             return Failed(setting, Win32Error("NetUserModalsGet", status));
         }
 
-        try
+        if (buffer == IntPtr.Zero)
         {
-            if (buffer == IntPtr.Zero)
-            {
-                return Failed(setting, "UnexpectedNullBuffer", "NetUserModalsGet succeeded without returning its level 0 data.");
-            }
+            return Failed(setting, "UnexpectedNullBuffer", "NetUserModalsGet succeeded without returning its level 0 data.");
+        }
 
-            UserModalsInfo0 info = Marshal.PtrToStructure<UserModalsInfo0>(buffer);
-            // Preserve the native interval itself: the policy's configured editor is Boolean, but
-            // SAM exposes effective logoff as seconds or TIMEQ_FOREVER.
-            return info.ForceLogoff == TimeQForever
-                ? Available(new SecurityPolicyIndefiniteDurationValue())
-                : Available(new SecurityPolicyDurationValue(TimeSpan.FromSeconds(info.ForceLogoff)));
-        }
-        finally
-        {
-            if (buffer != IntPtr.Zero)
-            {
-                int freeStatus = NetApiBufferFree(buffer);
-                if (freeStatus != 0)
-                {
-                    throw NativeError("NetApiBufferFree", freeStatus);
-                }
-            }
-        }
+        UserModalsInfo0 info = Marshal.PtrToStructure<UserModalsInfo0>(buffer);
+        int freeStatus = NetApiBufferFree(buffer);
+
+        // Preserve the native interval itself: the policy's configured editor is Boolean, but
+        // SAM exposes effective logoff as seconds or TIMEQ_FOREVER.
+        SecurityOptionsEffectiveObservation logoff = info.ForceLogoff == TimeQForever
+            ? Available(new SecurityPolicyIndefiniteDurationValue())
+            : Available(new SecurityPolicyDurationValue(TimeSpan.FromSeconds(info.ForceLogoff)));
+        return freeStatus == 0 ? logoff : logoff with { Error = Win32Error("NetApiBufferFree", freeStatus) };
     }
 
     private static SecurityOptionsEffectiveObservation ReadSmbServerConfiguration(
@@ -524,8 +511,6 @@ internal sealed class SecurityOptionsNativeReader
                 SecurityPolicyNativeErrorKind.HResult,
                 "0x" + unchecked((uint)result).ToString("X8", CultureInfo.InvariantCulture)),
             $"{operation} failed with HRESULT 0x{unchecked((uint)result).ToString("X8", CultureInfo.InvariantCulture)}.");
-
-    private static SecurityPolicyException NativeError(string operation, int code) => Win32Error(operation, code);
 
     private static SecurityPolicyException Error(string operation, string? entryId, string code, string message, Exception? inner = null) =>
         new(

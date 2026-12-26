@@ -31,6 +31,8 @@ internal sealed class RepoPaths
         RemoteJson = Path.Combine(OracleDocs, "regedit-remote.json");
         ManifestJson = Path.Combine(OracleDocs, "regedit-manifest.json");
         ImportWorkDir = Path.Combine(root, "artifacts", "oracle", "import");
+        AppletBackupJson = Path.Combine(root, "artifacts", "oracle", "regedit-applet-backup.json");
+        SelftestJson = Path.Combine(root, "artifacts", "oracle", "regedit-selftest.json");
     }
 
     internal string Root { get; }
@@ -73,6 +75,11 @@ internal sealed class RepoPaths
 
     // Scratch folder for generated .reg files (artifacts/ is git-ignored).
     internal string ImportWorkDir { get; }
+
+    // The Regedit settings of the user while a capture runs, not redacted (AppletBackup).
+    internal string AppletBackupJson { get; }
+
+    internal string SelftestJson { get; }
 
     // Walks up from the working directory (then from the executable's folder) to the folder holding global.json.
     internal static RepoPaths Locate()

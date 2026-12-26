@@ -111,12 +111,19 @@ public sealed class TemplateImportCheck
     /// <summary>The file name it will have in the store, when it passed the name checks.</summary>
     public string? AdmxFileName { get; internal init; }
 
-    /// <summary>The language folder of the ADML that will be copied.</summary>
+    /// <summary>
+    /// The language folder of the ADML that the check loaded. The en-US ADML of the source is copied beside it.
+    /// </summary>
     public string? Culture { get; internal init; }
 
     internal byte[]? Admx { get; init; }
 
     internal byte[]? Adml { get; init; }
+
+    /// <summary>
+    /// The en-US ADML that is copied too, or null when the source has no good one or <see cref="Adml"/> is it.
+    /// </summary>
+    internal byte[]? FallbackAdml { get; init; }
 }
 
 /// <summary>The outcome of an import.</summary>

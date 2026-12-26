@@ -1,0 +1,15 @@
+# Tests of this project that the quality gate may skip. One <class>.<method> per line, # starts a comment.
+# A skipped test that is not listed here fails the gate step. A listed test that runs is judged as usual.
+# An entry with "when <condition>" counts only while the gate finds the condition true on this computer.
+# Add a line only with the reason for the skip (docs/failure-modes/quality-gate.md, TR-4 and SK-1).
+
+# Open questions about the classic editor. The tests carry [Ignore] with the question, because no capture answers it.
+# Is a present but empty required attribute (name="") missing, invalid, or accepted?
+AdmxBlindTests.Sec40_EmptyName_IsNotTheSameAsAbsent_OpenQuestion
+# Does Disabled write **del. per item or nothing, when the policy has only an enabledList and the file is empty?
+StateBlindTests.Sec02_EnabledListOnly_DisabledOnAnEmptyDocument_WritesNothing
+# Does one changed entry of a list that is not additive move only that entry, or are all entries written again?
+StateBlindTests.Sec07_1_ChangingOneEntryMovesOnlyThatEntry_DelvalsStaysFirst
+
+# Makes a symbolic link to a file. Windows allows that only to an administrator, or to everybody in Developer Mode.
+HardeningTests.SymbolicLinkAsTemplateFile_IsRefused when no-symbolic-links

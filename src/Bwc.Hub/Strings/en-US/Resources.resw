@@ -68,11 +68,17 @@
   <data name="MenuHelpAbout" xml:space="preserve">
     <value>&amp;About Better Windows Config</value>
   </data>
+  <data name="MenuBarName" xml:space="preserve">
+    <value>Menu bar</value>
+  </data>
   <data name="ColumnName" xml:space="preserve">
     <value>Name</value>
   </data>
   <data name="ToolListHeaderName" xml:space="preserve">
     <value>Tool list header</value>
+  </data>
+  <data name="ToolListName" xml:space="preserve">
+    <value>Tools</value>
   </data>
   <data name="ColumnDescription" xml:space="preserve">
     <value>Description</value>
@@ -87,7 +93,10 @@
     <value>Not installed</value>
   </data>
   <data name="LaunchButton" xml:space="preserve">
-    <value>Launch</value>
+    <value>&amp;Launch</value>
+  </data>
+  <data name="LaunchButtonName" xml:space="preserve">
+    <value>Launch selected tool</value>
   </data>
   <data name="StatusReady" xml:space="preserve">
     <value>Ready.</value>
@@ -175,9 +184,6 @@ Download and Install checks the update again, closes the Hub, and replaces the i
   <data name="UpdateFailedTitle" xml:space="preserve">
     <value>Update Check Failed</value>
   </data>
-  <data name="UpdateFailedText" xml:space="preserve">
-    <value>The update check did not finish. {0}</value>
-  </data>
   <data name="UpdateTimedOut" xml:space="preserve">
     <value>The update check took too long and was stopped.</value>
   </data>
@@ -211,32 +217,20 @@ Download and Install checks the update again, closes the Hub, and replaces the i
   <data name="UpdateFailDownload" xml:space="preserve">
     <value>The connection to the update server failed or was interrupted. Check your internet connection and try again.</value>
   </data>
+  <data name="UpdateFailIo" xml:space="preserve">
+    <value>The update could not be saved on this computer. Check that there is enough free disk space, and try again. Your installed tools have not been changed.</value>
+  </data>
   <data name="UpdateFailUnexpected" xml:space="preserve">
     <value>The update could not be completed because of an unexpected error, so it was not installed. Your installed tools have not been changed. Try again later.</value>
   </data>
   <data name="UpdateFailElevated" xml:space="preserve">
     <value>Updates are not checked while Better Windows Config runs with administrator rights. Close it, open it again without administrator rights, and check for updates there. Your installed tools have not been changed.</value>
   </data>
-  <data name="UpdateFailElevationDeclined" xml:space="preserve">
-    <value>The update was canceled. Your installed tools have not been changed.</value>
-  </data>
-  <data name="UpdateFailNotElevated" xml:space="preserve">
-    <value>The update did not get the administrator rights it needs, so it was not installed. Your installed tools have not been changed.</value>
-  </data>
-  <data name="UpdateFailOtherSession" xml:space="preserve">
-    <value>Better Windows Config is open in another Windows session. Close it there and try again. Your installed tools have not been changed.</value>
-  </data>
-  <data name="UpdateFailDeElevation" xml:space="preserve">
-    <value>The update finished, but Better Windows Config could not be started again. Open it from the Start menu.</value>
-  </data>
   <data name="UpdateFailGeneric" xml:space="preserve">
     <value>The update could not be verified, so it was not installed. Your installed tools have not been changed. Try again later.</value>
   </data>
   <data name="UpdateDownloadFailedTitle" xml:space="preserve">
     <value>Update Download Failed</value>
-  </data>
-  <data name="UpdateDownloadFailedText" xml:space="preserve">
-    <value>The update could not be downloaded. {0}</value>
   </data>
   <data name="UpdateDownloadTimedOut" xml:space="preserve">
     <value>The download took too long and was stopped. Your installed tools have not been changed.</value>
@@ -248,10 +242,13 @@ Download and Install checks the update again, closes the Hub, and replaces the i
     <value>Update download failed.</value>
   </data>
   <data name="UpdateStartFailed" xml:space="preserve">
-    <value>The update check could not start: {0}</value>
+    <value>The update helper could not start: {0}</value>
   </data>
   <data name="UpdateInstallBlocked" xml:space="preserve">
     <value>Close these running tools before you install the update: {0}.</value>
+  </data>
+  <data name="UpdateInstallBlockedOtherSession" xml:space="preserve">
+    <value>These tools are open in another Windows session: {0}. Close them there and try again. Your installed tools have not been changed.</value>
   </data>
   <data name="UpdateVersionChanged" xml:space="preserve">
     <value>The update server now offers a different version. Check for updates again.</value>
@@ -348,6 +345,12 @@ Download and Install checks the update again, closes the Hub, and replaces the i
   </data>
   <data name="SettingsSaveFailed" xml:space="preserve">
     <value>The settings could not be saved: {0}</value>
+  </data>
+  <data name="SettingsUnread" xml:space="preserve">
+    <value>the settings file could not be read when Better Windows Config started, so it was not changed. Close Better Windows Config, open it again, and change the settings there.</value>
+  </data>
+  <data name="SettingsFolderNotSafe" xml:space="preserve">
+    <value>Better Windows Config runs with administrator rights, and its settings folder is not safe to use with them. Open it without administrator rights and change the settings there.</value>
   </data>
   <data name="ToolRegeditDescription" xml:space="preserve">
     <value>Browse and edit the Windows registry.</value>

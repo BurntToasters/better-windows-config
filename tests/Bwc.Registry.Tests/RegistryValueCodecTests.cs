@@ -188,4 +188,19 @@ public sealed class RegistryValueCodecTests
             Encoding.Unicode.GetBytes("one\0three\0\0").Append((byte)0x5A).ToArray(),
             edited);
     }
+
+    [TestMethod]
+    public void UnpairedSurrogatesAreEncodedAsTheyAre()
+    {
+        // 'a', a high surrogate without its low half, 'b'. The registry allows it, and only 'b' is edited here.
+        byte[] stored = { 0x61, 0x00, 0x00, 0xD8, 0x62, 0x00, 0x00, 0x00 };
+        string edited = RegistryValueCodec.DecodeString(stored).Replace('b', 'c');
+
+        CollectionAssert.AreEqual(
+            new byte[] { 0x61, 0x00, 0x00, 0xD8, 0x63, 0x00, 0x00, 0x00 },
+            RegistryValueCodec.EncodeString(edited));
+        CollectionAssert.AreEqual(
+            new byte[] { 0x61, 0x00, 0x00, 0xD8, 0x63, 0x00, 0x00, 0x00, 0x00, 0x00 },
+            RegistryValueCodec.EncodeMultiString(new[] { edited }));
+    }
 }

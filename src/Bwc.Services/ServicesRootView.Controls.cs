@@ -1,10 +1,9 @@
 using System.ComponentModel;
 using System.Globalization;
-using Bwc.Scm;
-using Bwc.Scm.Operations;
-using Bwc.UI.Dialogs;
-using Microsoft.UI.Xaml;
 using Bwc.Core;
+using Bwc.Scm;
+using Bwc.Services.Properties;
+using Bwc.UI.Dialogs;
 
 namespace Bwc.Services;
 
@@ -26,7 +25,7 @@ public sealed partial class ServicesRootView
             return;
         }
 
-        _ = await RunServiceCommandCoreAsync(command, selected.Record, owner, ownsModalReservation: true, null, CancellationToken.None);
+        _ = await RunServiceCommandCoreAsync(command, selected.Record, owner, ownsModalReservation: true, startParameters: null);
     }
 
     private async Task<ServiceStatusRecord?> RunServiceCommandCoreAsync(
@@ -34,15 +33,14 @@ public sealed partial class ServicesRootView
         ServiceRecord service,
         nint owner,
         bool ownsModalReservation,
-        IReadOnlyList<string>? startParameters,
-        CancellationToken externalCancellation)
+        IReadOnlyList<string>? startParameters)
     {
         if (_closed || !_modalSlot.IsReserved ||
             !_busyServices.Add(service.ServiceName))
         {
             if (ownsModalReservation)
             {
-                _ = _modalSlot.Release();
+                ReleaseModalSlot();
             }
 
             UpdateCommandStates();
@@ -54,43 +52,35 @@ public sealed partial class ServicesRootView
         try
         {
             UpdateCommandStates();
-            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(externalCancellation);
+            using var cancellation = new CancellationTokenSource();
             ClassicProgressDialog? progress = null;
             Task<bool>? progressCompletion = null;
             string? errorText = null;
-            string? errorAutomationId = "ServicesOperationErrorText";
-            bool canceled = false;
+            string errorAutomationId = "ServicesOperationErrorText";
             bool declined = false;
-            var attempted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try
             {
                 ServiceRowState current = await Task.Run(() => ReadOneService(service, CancellationToken.None));
                 if (!CanRun(command, Capabilities(current)))
                 {
-                    errorText = ServicesStrings.Controls("ServicesCommandUnavailable");
+                    errorText = UnavailableText(command, current.Record.DisplayName);
                 }
                 else
                 {
                     IReadOnlyList<ServiceRecord> stopPlan = [];
                     if (command is ServiceCommand.Stop or ServiceCommand.Restart)
                     {
-                        StopPlanResult graph = await Task.Run(() => BuildStopPlan(current.Record, CancellationToken.None));
+                        StopPlanResult graph = await Task.Run(() => BuildStopPlan(current.Record));
                         if (graph.Cycle)
                         {
                             errorText = ServicesStrings.Controls("ServicesDependencyCycleMessage");
                             errorAutomationId = "ServicesDependencyCycleText";
                         }
-                        else if (graph.Error is { } graphError)
-                        {
-                            errorText = graphError;
-                        }
                         else
                         {
                             stopPlan = graph.Ordered;
                             bool confirmed = stopPlan.Count <= 1
-                                || (command == ServiceCommand.Restart
-                                    ? await ConfirmDependentRestartsAsync(owner, stopPlan, current.Record.ServiceName)
-                                    : await ConfirmDependentStopsAsync(owner, stopPlan, current.Record.ServiceName));
+                                || await ConfirmDependentsAsync(owner, stopPlan, current.Record.ServiceName, command == ServiceCommand.Restart);
                             if (!confirmed)
                             {
                                 declined = true;
@@ -106,29 +96,15 @@ public sealed partial class ServicesRootView
                             ServicesStrings.Controls("ServicesProgressCancel"),
                             cancellation.Cancel);
                         progressCompletion = progress.ShowAsync(owner);
-                        OperationOutcome outcome = await Task.Run(
-                            () => ExecuteServiceCommand(current, command, stopPlan, cancellation.Token, attempted, status =>
+                        errorText = await Task.Run(
+                            () => ExecuteServiceCommand(current.Record, command, stopPlan, cancellation.Token, status =>
                                 _ = DispatcherQueue.TryEnqueue(() => progress.SetIndeterminate(status)), startParameters));
-                        canceled = outcome.Canceled;
-                        errorText = outcome.ErrorText;
-                        if (canceled)
-                        {
-                            errorText = command == ServiceCommand.Restart && stopPlan.Count > 1
-                                ? ServicesStrings.Controls("ServicesRestartCanceledPartial")
-                                : ServicesStrings.Controls("ServicesOperationCanceled");
-                            errorAutomationId = "ServicesOperationErrorText";
-                        }
                     }
                 }
             }
             catch (ScmException exception)
             {
-                errorText = FormatScmError(exception);
-            }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            {
-                canceled = true;
-                errorText = ServicesStrings.Controls("ServicesOperationCanceled");
+                errorText = FailureText(command, service.DisplayName, exception);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
@@ -149,7 +125,6 @@ public sealed partial class ServicesRootView
                         Log.Warn("Service progress dialog closed unexpectedly: " + exception.Message);
                     }
                 }
-
             }
 
             if (errorText is not null && !_closed)
@@ -176,7 +151,7 @@ public sealed partial class ServicesRootView
             _ = _busyServices.Remove(service.ServiceName);
             if (ownsModalReservation)
             {
-                _ = _modalSlot.Release();
+                ReleaseModalSlot();
             }
 
             UpdateCommandStates();
@@ -195,7 +170,7 @@ public sealed partial class ServicesRootView
                 _ = _busyServices.Remove(service.ServiceName);
                 if (ownsModalReservation)
                 {
-                    _ = _modalSlot.Release();
+                    ReleaseModalSlot();
                 }
 
                 if (!_closed)
@@ -247,228 +222,203 @@ public sealed partial class ServicesRootView
         return new ServiceRowState(original with { State = status.State }, status, configuration, code, message);
     }
 
-    private StopPlanResult BuildStopPlan(ServiceRecord root, CancellationToken cancellationToken)
+    /// <summary>Orders the running dependents before the services they use, and the selected service last.</summary>
+    private StopPlanResult BuildStopPlan(ServiceRecord root)
     {
         var visiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ordered = new List<ServiceRecord>();
-        try
+        bool Visit(ServiceRecord service)
         {
-            bool Visit(ServiceRecord service)
+            if (visiting.Contains(service.ServiceName))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (visiting.Contains(service.ServiceName))
-                {
-                    return false;
-                }
+                return false;
+            }
 
-                if (visited.Contains(service.ServiceName))
-                {
-                    return true;
-                }
-
-                visiting.Add(service.ServiceName);
-                IReadOnlyList<ServiceRecord> dependents = _serviceManager.GetDependents(service.ServiceName, cancellationToken);
-                foreach (ServiceRecord dependent in dependents
-                    .Where(candidate => candidate.State != ServiceState.Stopped)
-                    .OrderBy(candidate => candidate.DisplayName, StringComparer.OrdinalIgnoreCase))
-                {
-                    if (!Visit(dependent))
-                    {
-                        return false;
-                    }
-                }
-
-                _ = visiting.Remove(service.ServiceName);
-                _ = visited.Add(service.ServiceName);
-                ordered.Add(service);
+            if (visited.Contains(service.ServiceName))
+            {
                 return true;
             }
 
-            return Visit(root)
-                ? new StopPlanResult(ordered, false, null)
-                : new StopPlanResult([], true, null);
-        }
-        catch (ScmException exception)
-        {
-            return new StopPlanResult([], false, FormatScmError(exception));
-        }
-    }
+            visiting.Add(service.ServiceName);
+            IReadOnlyList<ServiceRecord> dependents = _serviceManager.GetDependents(service.ServiceName);
+            foreach (ServiceRecord dependent in dependents
+                .Where(candidate => candidate.State != ServiceState.Stopped)
+                .OrderBy(candidate => candidate.DisplayName, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!Visit(dependent))
+                {
+                    return false;
+                }
+            }
 
-    private async Task<bool> ConfirmDependentStopsAsync(nint owner, IReadOnlyList<ServiceRecord> ordered, string rootName)
-    {
-        if (ordered.Count <= 1)
-        {
+            _ = visiting.Remove(service.ServiceName);
+            _ = visited.Add(service.ServiceName);
+            ordered.Add(service);
             return true;
         }
 
-        ServiceRecord[] dependents = ordered.Where(service => !service.ServiceName.Equals(rootName, StringComparison.OrdinalIgnoreCase)).ToArray();
-        string list = string.Join(Environment.NewLine, dependents.Select(service => "  " + service.DisplayName));
-        string prompt = string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesStopDependentsPrompt"), list);
+        return Visit(root)
+            ? new StopPlanResult(ordered, false)
+            : new StopPlanResult([], true);
+    }
+
+    private static async Task<bool> ConfirmDependentsAsync(nint owner, IReadOnlyList<ServiceRecord> ordered, string rootName, bool restart)
+    {
+        (string caption, string prompt, string automationId) = restart
+            ? ("ServicesRestartDependentsCaption", "ServicesRestartDependentsPrompt", "ServicesRestartDependentsText")
+            : ("ServicesStopDependentsCaption", "ServicesStopDependentsPrompt", "ServicesStopDependentsText");
+        string list = string.Join(
+            Environment.NewLine,
+            DependentsIn(ordered, rootName).Select(service => "  " + service.DisplayName));
         var dialog = new ClassicMessageBox(
-            ServicesStrings.Controls("ServicesStopDependentsCaption"),
-            prompt,
+            ServicesStrings.Controls(caption),
+            string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls(prompt), list),
             ClassicMessageIcon.Question,
             ClassicMessageButtons.YesNo,
-            textAutomationId: "ServicesStopDependentsText",
+            textAutomationId: automationId,
             selectableText: true);
         return await dialog.ShowAsync(owner) && dialog.Result == ClassicMessageResult.Yes;
     }
 
-    private async Task<bool> ConfirmDependentRestartsAsync(nint owner, IReadOnlyList<ServiceRecord> ordered, string rootName)
-    {
-        if (ordered.Count <= 1)
-        {
-            return true;
-        }
+    private static IEnumerable<ServiceRecord> DependentsIn(IReadOnlyList<ServiceRecord> stopPlan, string rootName) =>
+        stopPlan.Where(service => !service.ServiceName.Equals(rootName, StringComparison.OrdinalIgnoreCase));
 
-        ServiceRecord[] dependents = ordered.Where(service => !service.ServiceName.Equals(rootName, StringComparison.OrdinalIgnoreCase)).ToArray();
-        string list = string.Join(Environment.NewLine, dependents.Select(service => "  " + service.DisplayName));
-        string prompt = string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesRestartDependentsPrompt"), list);
-        var dialog = new ClassicMessageBox(
-            ServicesStrings.Controls("ServicesRestartDependentsCaption"),
-            prompt,
-            ClassicMessageIcon.Question,
-            ClassicMessageButtons.YesNo,
-            textAutomationId: "ServicesRestartDependentsText",
-            selectableText: true);
-        return await dialog.ShowAsync(owner) && dialog.Result == ClassicMessageResult.Yes;
-    }
-
-    private OperationOutcome ExecuteServiceCommand(
-        ServiceRowState selected,
+    /// <summary>Runs a command on a worker thread. Returns null after success, or the text for the user.</summary>
+    private string? ExecuteServiceCommand(
+        ServiceRecord selected,
         ServiceCommand command,
         IReadOnlyList<ServiceRecord> stopPlan,
         CancellationToken cancellationToken,
-        ISet<string> attempted,
         Action<string> progress,
         IReadOnlyList<string>? startParameters)
     {
-        string activeService = selected.Record.DisplayName;
-        bool restartMayLeaveServicesStopped = false;
-        try
+        // The service and the action of the running step. A failure is told about these, not about the whole command.
+        ServiceRecord active = selected;
+        ServiceCommand step = command;
+        // Services that this command stops although the user did not ask for them to stay stopped.
+        var stopped = new List<ServiceRecord>();
+
+        void Begin(ServiceRecord service, ServiceCommand next, ServiceCommand shown)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (command is ServiceCommand.Stop or ServiceCommand.Restart)
-            {
-                ServiceRecord[] dependents = stopPlan
-                    .Where(service => !service.ServiceName.Equals(selected.Record.ServiceName, StringComparison.OrdinalIgnoreCase))
-                    .ToArray();
-                restartMayLeaveServicesStopped = command == ServiceCommand.Restart && dependents.Length > 0;
-                foreach (ServiceRecord dependent in dependents)
+            active = service;
+            step = next;
+            progress(string.Format(
+                CultureInfo.CurrentCulture,
+                ServicesStrings.Controls(shown switch
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    activeService = dependent.DisplayName;
-                    progress(string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesProgressStopping"), dependent.DisplayName));
-                    EnsureLatestCapability(dependent, ServiceCommand.Stop, cancellationToken);
-                    attempted.Add(dependent.ServiceName);
-                    _serviceManager.Control(dependent.ServiceName, ServiceControl.Stop, cancellationToken);
+                    ServiceCommand.Start => "ServicesProgressStarting",
+                    ServiceCommand.Stop => "ServicesProgressStopping",
+                    ServiceCommand.Pause => "ServicesProgressPausing",
+                    ServiceCommand.Resume => "ServicesProgressResuming",
+                    _ => "ServicesProgressRestarting",
+                }),
+                service.DisplayName));
+        }
+
+        try
+        {
+            if (command is not (ServiceCommand.Stop or ServiceCommand.Restart))
+            {
+                Begin(selected, command, command);
+                if (!IsStillAvailable(selected, command, cancellationToken))
+                {
+                    return UnavailableText(command, selected.DisplayName);
                 }
 
-                if (command == ServiceCommand.Stop)
+                if (command == ServiceCommand.Start)
                 {
-                    progress(string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesProgressStopping"), selected.Record.DisplayName));
-                    EnsureLatestCapability(selected.Record, ServiceCommand.Stop, cancellationToken);
-                    attempted.Add(selected.Record.ServiceName);
-                    _serviceManager.Control(selected.Record.ServiceName, ServiceControl.Stop, cancellationToken);
+                    _serviceManager.Start(selected.ServiceName, startParameters, cancellationToken);
                 }
                 else
                 {
-                    activeService = selected.Record.DisplayName;
-                    progress(string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesProgressRestarting"), selected.Record.DisplayName));
-                    EnsureLatestCapability(selected.Record, ServiceCommand.Restart, cancellationToken);
-                    attempted.Add(selected.Record.ServiceName);
-                    ServiceOperationRunner.Restart(_serviceManager, selected.Record.ServiceName, cancellationToken);
-
-                    foreach (ServiceRecord dependent in dependents.Reverse())
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        ServiceStatusRecord status = _serviceManager.GetStatus(dependent.ServiceName, cancellationToken);
-                        if (status.State == ServiceState.Running)
-                        {
-                            continue;
-                        }
-
-                        activeService = dependent.DisplayName;
-                        progress(string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesProgressStarting"), dependent.DisplayName));
-                        EnsureLatestCapability(dependent, ServiceCommand.Start, cancellationToken);
-                        attempted.Add(dependent.ServiceName);
-                        _serviceManager.Start(dependent.ServiceName, cancellationToken: cancellationToken);
-                    }
+                    ServiceControl control = command == ServiceCommand.Pause ? ServiceControl.Pause : ServiceControl.Continue;
+                    _serviceManager.Control(selected.ServiceName, control, cancellationToken);
                 }
 
-                return OperationOutcome.Success;
+                return null;
             }
 
-            string label = command switch
+            ServiceRecord[] dependents = DependentsIn(stopPlan, selected.ServiceName).ToArray();
+            foreach (ServiceRecord dependent in dependents)
             {
-                ServiceCommand.Start => ServicesStrings.Controls("ServicesProgressStarting"),
-                ServiceCommand.Pause => ServicesStrings.Controls("ServicesProgressPausing"),
-                ServiceCommand.Resume => ServicesStrings.Controls("ServicesProgressResuming"),
-                _ => ServicesStrings.Controls("ServicesProgressRestarting"),
-            };
-            progress(string.Format(CultureInfo.CurrentCulture, label, selected.Record.DisplayName));
-            EnsureLatestCapability(selected.Record, command, cancellationToken);
-            attempted.Add(selected.Record.ServiceName);
-            switch (command)
-            {
-                case ServiceCommand.Start:
-                    _serviceManager.Start(selected.Record.ServiceName, startParameters, cancellationToken);
-                    break;
-                case ServiceCommand.Pause:
-                    _serviceManager.Control(selected.Record.ServiceName, ServiceControl.Pause, cancellationToken);
-                    break;
-                case ServiceCommand.Resume:
-                    _serviceManager.Control(selected.Record.ServiceName, ServiceControl.Continue, cancellationToken);
-                    break;
-                case ServiceCommand.Restart:
-                    ServiceOperationRunner.Restart(_serviceManager, selected.Record.ServiceName, cancellationToken);
-                    break;
+                Begin(dependent, ServiceCommand.Stop, ServiceCommand.Stop);
+                stopped.Add(dependent);
+                // A dependent can stop by itself while the question is open. That is what the plan needs, so it is no error.
+                _serviceManager.EnsureStopped(dependent.ServiceName, cancellationToken);
             }
 
-            return OperationOutcome.Success;
+            Begin(selected, ServiceCommand.Stop, command);
+            if (!IsStillAvailable(selected, command, cancellationToken))
+            {
+                return WithStoppedServices(UnavailableText(command, selected.DisplayName), stopped);
+            }
+
+            if (command == ServiceCommand.Stop)
+            {
+                _serviceManager.Control(selected.ServiceName, ServiceControl.Stop, cancellationToken);
+                return null;
+            }
+
+            stopped.Add(selected);
+            _serviceManager.Control(selected.ServiceName, ServiceControl.Stop, cancellationToken);
+            Begin(selected, ServiceCommand.Start, command);
+            _serviceManager.Start(selected.ServiceName, cancellationToken: cancellationToken);
+            foreach (ServiceRecord dependent in dependents.Reverse())
+            {
+                Begin(dependent, ServiceCommand.Start, ServiceCommand.Start);
+                // The start of another service can have started this one already.
+                if (_serviceManager.WaitForStableStatus(dependent.ServiceName, cancellationToken).State == ServiceState.Stopped)
+                {
+                    _serviceManager.Start(dependent.ServiceName, cancellationToken: cancellationToken);
+                }
+            }
+
+            return null;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return OperationOutcome.CanceledResult;
+            return WithStoppedServices(ServicesStrings.Controls("ServicesOperationCanceled"), stopped);
         }
         catch (ScmException exception)
         {
-            string error = FormatScmError(exception);
-            if (restartMayLeaveServicesStopped)
-            {
-                error += Environment.NewLine + Environment.NewLine + string.Format(
-                    CultureInfo.CurrentCulture,
-                    ServicesStrings.Controls("ServicesRestartPartialFailure"),
-                    activeService);
-            }
-
-            return new OperationOutcome(false, error);
-        }
-        catch (InvalidOperationException exception)
-        {
-            string error = exception.Message;
-            if (restartMayLeaveServicesStopped)
-            {
-                error += Environment.NewLine + Environment.NewLine + string.Format(
-                    CultureInfo.CurrentCulture,
-                    ServicesStrings.Controls("ServicesRestartPartialFailure"),
-                    activeService);
-            }
-
-            return new OperationOutcome(false, error);
+            return WithStoppedServices(FailureText(step, active.DisplayName, exception), stopped);
         }
     }
 
-    private void EnsureLatestCapability(ServiceRecord service, ServiceCommand command, CancellationToken cancellationToken)
+    /// <summary>Adds the names of the services that this command stopped and that do not run now.</summary>
+    private string WithStoppedServices(string text, IReadOnlyList<ServiceRecord> stopped)
+    {
+        string[] names = stopped.Where(IsNotRunning).Select(service => "  " + service.DisplayName).ToArray();
+        return names.Length == 0
+            ? text
+            : string.Join(
+                Environment.NewLine,
+                [text, string.Empty, ServicesStrings.Controls("ServicesNotRunning"), .. names]);
+    }
+
+    private bool IsNotRunning(ServiceRecord service)
+    {
+        try
+        {
+            return _serviceManager.GetStatus(service.ServiceName).State
+                is not (ServiceState.Running or ServiceState.Paused or ServiceState.PausePending or ServiceState.ContinuePending);
+        }
+        catch (ScmException exception)
+        {
+            // Without an answer the user must look, so the service is listed.
+            Log.Warn($"The state of a service could not be read after a command (Win32 error {exception.NativeErrorCode}).");
+            return true;
+        }
+    }
+
+    private bool IsStillAvailable(ServiceRecord service, ServiceCommand command, CancellationToken cancellationToken)
     {
         ServiceStatusRecord status = _serviceManager.GetStatus(service.ServiceName, cancellationToken);
         ServiceConfigurationRecord configuration = _serviceManager.GetConfiguration(service.ServiceName, cancellationToken);
         var latest = new ServiceRowState(service with { State = status.State }, status, configuration, null, null);
-        if (!CanRun(command, Capabilities(latest)))
-        {
-            throw new InvalidOperationException(ServicesStrings.Controls("ServicesCommandUnavailable"));
-        }
+        return CanRun(command, Capabilities(latest));
     }
 
     private static bool CanRun(ServiceCommand command, ServiceCapabilities capability) => command switch
@@ -480,6 +430,42 @@ public sealed partial class ServicesRootView
         ServiceCommand.Restart => capability.Restart,
         _ => false,
     };
+
+    private static string UnavailableText(ServiceCommand command, string displayName) =>
+        CouldNotText(command, displayName) + Environment.NewLine + Environment.NewLine
+        + ServicesStrings.Controls("ServicesCommandUnavailable");
+
+    /// <summary>Says which service failed in which action, and why, in the words of the classic console.</summary>
+    private static string FailureText(ServiceCommand command, string displayName, ScmException exception)
+    {
+        if (command == ServiceCommand.Start && exception.Exit is { EndedNormally: true })
+        {
+            return ActionText("ServicesStartedAndStopped", displayName);
+        }
+
+        string reason = exception.Exit?.SpecificCode is { } code
+            ? string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesSpecificErrorCode"), code)
+            : FormatScmError(exception);
+        return CouldNotText(command, displayName) + Environment.NewLine + Environment.NewLine + reason;
+    }
+
+    private static string CouldNotText(ServiceCommand command, string displayName) => ActionText(
+        command switch
+        {
+            ServiceCommand.Start => "ServicesStartFailed",
+            ServiceCommand.Stop => "ServicesStopFailed",
+            ServiceCommand.Pause => "ServicesPauseFailed",
+            ServiceCommand.Resume => "ServicesResumeFailed",
+            _ => "ServicesRestartFailed",
+        },
+        displayName);
+
+    /// <summary>Only the local computer takes commands, so the texts name no other one.</summary>
+    private static string ActionText(string key, string displayName) => string.Format(
+        CultureInfo.CurrentCulture,
+        ServicesStrings.Controls(key),
+        displayName,
+        ServicePropertiesStrings.Get("PropertiesLocalComputer"));
 
     private static string FormatScmError(ScmException exception) =>
         string.Format(CultureInfo.CurrentCulture, ServicesStrings.Controls("ServicesOperationError"), exception.NativeErrorCode, new Win32Exception(exception.NativeErrorCode).Message);
@@ -503,14 +489,7 @@ public sealed partial class ServicesRootView
         }
     }
 
-    private sealed record StopPlanResult(IReadOnlyList<ServiceRecord> Ordered, bool Cycle, string? Error);
-
-    private sealed record OperationOutcome(bool Canceled, string? ErrorText)
-    {
-        public static OperationOutcome Success { get; } = new(false, null);
-
-        public static OperationOutcome CanceledResult { get; } = new(true, null);
-    }
+    private sealed record StopPlanResult(IReadOnlyList<ServiceRecord> Ordered, bool Cycle);
 }
 
 internal enum ServiceCommand

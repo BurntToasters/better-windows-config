@@ -2,7 +2,6 @@ using Bwc.UI;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Windows.Graphics;
-using WinRT.Interop;
 
 namespace Bwc.Gpedit.Editor.Dialog;
 

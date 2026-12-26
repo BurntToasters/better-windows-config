@@ -118,25 +118,20 @@ public static class UrlPolicy
         return false;
     }
 
-    // The raw path of an absolute or relative URL, without query or fragment.
+    // The raw path of an absolute or relative URL, without query or fragment. The query goes first, because it can hold a
+    // "://" of its own, and that is not the scheme of this URL.
     private static string PathOf(string text)
     {
-        var rest = text;
-        var scheme = text.IndexOf("://", StringComparison.Ordinal);
-        if (scheme >= 0)
+        var cut = text.IndexOfAny(['?', '#']);
+        var rest = cut >= 0 ? text[..cut] : text;
+        var scheme = rest.IndexOf("://", StringComparison.Ordinal);
+        if (scheme < 0)
         {
-            rest = text[(scheme + 3)..];
-            var slash = rest.IndexOf('/', StringComparison.Ordinal);
-            if (slash < 0)
-            {
-                return string.Empty;
-            }
-
-            rest = rest[slash..];
+            return rest;
         }
 
-        var cut = rest.IndexOfAny(['?', '#']);
-        return cut >= 0 ? rest[..cut] : rest;
+        var slash = rest.IndexOf('/', scheme + 3);
+        return slash < 0 ? string.Empty : rest[slash..];
     }
 
     private static Outcome<Uri> Refuse(string detail) => Outcome<Uri>.Fail(UpdateFailure.UrlRejected, detail);

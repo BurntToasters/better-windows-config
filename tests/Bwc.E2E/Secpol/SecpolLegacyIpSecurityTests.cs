@@ -72,10 +72,6 @@ public sealed class SecpolLegacyIpSecurityTests
                 "secpol.legacy-ipsec-policy-outcome-is-not-a-fabricated-empty-store",
                 policyCommandResponded && opened && pageUsesCapturedColumns && unavailableIsVisible && denialIsTruthful,
                 $"Independent policy command responded={policyCommandResponded}, exit={policies.ExitCode?.ToString() ?? "unavailable"}; 05073={policyStoreOpenFailed}; registry denial corroboration={registryAccessDenied}; page opened={opened}; headers=[{string.Join(" | ", headers)}]; rows=[{string.Join(" | ", rows)}]; local-store description='{description}'; assignment='{assignment}'; last modified='{lastModified}'; page status='{status}'.");
-            E2EResults.Record(
-                "secpol.legacy-ipsec-no-enabled-apply",
-                !run.HasEnabledApplyButton(),
-                "Legacy IPsec enumeration remains read-only.");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);

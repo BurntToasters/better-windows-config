@@ -26,20 +26,15 @@ public sealed class HexEditorDialog : ClassicDialog
         _valueName = RequireControl<TextBox>("ValueNameInput");
     }
 
-    /// <summary>The editor inside the dialog. Exposed for the host and tests.</summary>
-    public HexEditor Editor => _editor;
-
     /// <summary>The edited bytes. Only meaningful after the dialog accepted.</summary>
     public byte[] Data => _editor.GetBytes();
 
     /// <summary>
-    /// Shows one value snapshot for editing. The value name goes in the read-only name box. The key
-    /// path and the type name are accepted for the callers; the classic layout shows neither.
+    /// Shows one value snapshot for editing. The value name goes in the read-only name box.
     /// </summary>
-    public void SetValue(string displayName, string keyPath, byte[] data, string? typeName = null)
+    public void SetValue(string displayName, byte[] data)
     {
         ArgumentNullException.ThrowIfNull(displayName);
-        ArgumentNullException.ThrowIfNull(keyPath);
         ArgumentNullException.ThrowIfNull(data);
 
         _valueName.Text = displayName;

@@ -47,6 +47,9 @@
 ; Written in the install folder before the backup is removed. Both present at the next run means the
 ; upgrade finished, so the backup is removed. The uninstaller deletes it. Not in the payload.
 !define BWC_CLEANUP_MARKER "upgrade-cleanup-pending"
+; The folder in <install folder>.old for the saved registration and shortcuts. It is made before the first file moves, so
+; it also marks the backup as the work of a setup.
+!define BWC_ROLLBACK_STATE "rollback-state"
 ; Windows 10 2004 (19041) is TargetPlatformMinVersion in build/Bwc.WinUIApp.props.
 !define BWC_MIN_BUILD 19041
 !define BWC_RUNID_CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -79,6 +82,12 @@ Var BwcHashBytes
 Var BwcLockReady
 ; "1" once the section has confirmed that <install folder>.new is free to use (absent, empty, or ours).
 Var BwcStageOwned
+; The open manifest in <install folder>.new, or "" while it is closed. .onInstFailed closes it.
+Var BwcStageManifest
+; What a setup that was cut off left behind: "restore", "finish", or "" (see BwcFindInterrupted).
+Var BwcInterrupted
+; "1" from the moment the install folder is known until the installed Hub was started after a failure (/RELAUNCH).
+Var BwcRelaunchReady
 ; "1" for a per-machine run: every ship run, and the E2E flavor with /MACHINE. "0" is the E2E per-user sandbox.
 Var BwcMachine
 ; Per-machine target rules. The root is what a recorded InstallLocation must be inside, and the default is the folder
@@ -94,8 +103,22 @@ Var BwcDataRoot
 Var BwcStoreDir
 
 ; ---------------------------------------------------------------------------
+; Refuses with TEXT, before any change. MessageBox is skipped in silent mode because NSIS would otherwise show it and
+; block /S. A refusal in .onInit ends the setup before .onInstFailed runs, so an update (/RELAUNCH) starts the installed
+; Hub again from here (installer.md M88). The uninstaller has no such switch.
+; ---------------------------------------------------------------------------
+
+!macro BWC_DIR_REFUSE TEXT
+  IfSilent +2 0
+  MessageBox MB_OK|MB_ICONSTOP "${TEXT}"
+  !ifndef __UNINSTALL__
+    Call BwcRelaunchAfterFailure
+  !endif
+  Abort "${TEXT}"
+!macroend
+
+; ---------------------------------------------------------------------------
 ; Host checks (install only). Both run in .onInit, before any file is touched.
-; MessageBox is skipped in silent mode because NSIS would otherwise show it and block /S.
 ; ---------------------------------------------------------------------------
 
 Function BwcCheckHost
@@ -104,9 +127,7 @@ Function BwcCheckHost
   ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
   IntCmp $0 ${BWC_MIN_BUILD} BwcHost_ok BwcHost_old BwcHost_ok
   BwcHost_old:
-  IfSilent +2 0
-  MessageBox MB_OK|MB_ICONSTOP "${BWC_PRODUCT} needs Windows 10 build ${BWC_MIN_BUILD} or later. This PC reports build $0."
-  Abort "Windows build too old or unreadable: $0"
+  !insertmacro BWC_DIR_REFUSE "${BWC_PRODUCT} needs Windows 10 build ${BWC_MIN_BUILD} or later. This PC reports build $0. Nothing was changed."
   BwcHost_ok:
 FunctionEnd
 
@@ -126,23 +147,15 @@ Function BwcCheckArchitecture
   BwcArch_unreadable:
   StrCpy $3 "unreadable"
   BwcArch_bad:
-  IfSilent +2 0
-  MessageBox MB_OK|MB_ICONSTOP "This installer is for ${BWC_RID}. This PC reports machine code $3. Download the matching installer."
-  Abort "Architecture mismatch: installer ${BWC_RID}, native machine $3"
+  !insertmacro BWC_DIR_REFUSE "This installer is for ${BWC_RID}. This PC reports machine code $3. Download the matching installer. Nothing was changed."
   BwcArch_ok:
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
-; Install folder checks. .onInit (silent) and .onVerifyInstDir (interactive) run BwcCheckInstDir.
-; The folder is accepted when it is absent, empty, or holds this product's manifest. A file, a drive
-; root, and a share root are refused. BwcTrimInstDir removes trailing backslashes first.
+; Install folder checks, run by .onInit. The folder is accepted when it is absent, holds no file, holds this
+; product's manifest, or is what a setup that was cut off left. A file, a drive root, and a share root are
+; refused. BwcTrimInstDir removes trailing backslashes first.
 ; ---------------------------------------------------------------------------
-
-!macro BWC_DIR_REFUSE TEXT
-  IfSilent +2 0
-  MessageBox MB_OK|MB_ICONSTOP "${TEXT}"
-  Abort "${TEXT}"
-!macroend
 
 ; Removes every trailing backslash from $INSTDIR, so the quoted --install-dir argument stays intact.
 !macro BWC_TRIM_INSTDIR_BODY
@@ -230,25 +243,40 @@ Function BwcIsRoot
   BwcRoot_no:
 FunctionEnd
 
-; $R7 = folder. $R0 = "1" when the folder has no entry other than . and .., else "0".
-Function BwcFolderIsEmpty
+; $R7 = folder, $R6 = a file name that does not count ("" for none). $R0 = "1" when no file is in the folder or in any
+; folder below it, also when the folder is absent. Empty folders do not count: a setup that is cut off at its end leaves
+; them, and nothing is lost with them. Calls itself for each subfolder and keeps $R1, $R2, and $R7.
+Function BwcTreeHasNoFiles
+  Push $R1
+  Push $R2
   StrCpy $R0 "1"
   FindFirst $R1 $R2 "$R7\*.*"
-  BwcEmpty_loop:
-  StrCmp $R2 "" BwcEmpty_done 0
-  StrCmp $R2 "." BwcEmpty_next 0
-  StrCmp $R2 ".." BwcEmpty_next 0
+  BwcTree_loop:
+  StrCmp $R2 "" BwcTree_done 0
+  StrCmp $R2 "." BwcTree_next 0
+  StrCmp $R2 ".." BwcTree_next 0
+  IfFileExists "$R7\$R2\*.*" BwcTree_folder 0
+  StrCmp $R2 $R6 BwcTree_next 0
   StrCpy $R0 "0"
-  Goto BwcEmpty_done
-  BwcEmpty_next:
+  Goto BwcTree_done
+  BwcTree_folder:
+  Push $R7
+  StrCpy $R7 "$R7\$R2"
+  Call BwcTreeHasNoFiles
+  Pop $R7
+  StrCmp $R0 "1" 0 BwcTree_done
+  BwcTree_next:
   FindNext $R1 $R2
-  Goto BwcEmpty_loop
-  BwcEmpty_done:
+  Goto BwcTree_loop
+  BwcTree_done:
   FindClose $R1
+  Pop $R2
+  Pop $R1
 FunctionEnd
 
-; $R0 = "1" when <install folder>.new is absent, empty, or holds this product's staging manifest. "0" when
-; it is a file or any other folder. Such a folder is never removed.
+; $R0 = "1" when <install folder>.new is absent, holds no file, or holds this product's staging manifest. "0" when
+; it is a file or any other folder. Such a folder is never removed. A setup that was cut off just before its last move
+; left the new uninstaller there (BwcFindInterrupted has checked that).
 Function BwcStageFree
   StrCpy $R0 "1"
   IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\*.*" BwcSf_dir BwcSf_notdir
@@ -257,7 +285,10 @@ Function BwcStageFree
   BwcSf_dir:
   IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" BwcSf_done 0
   StrCpy $R7 "$INSTDIR${BWC_STAGE_SUFFIX}"
-  Call BwcFolderIsEmpty
+  StrCpy $R6 ""
+  StrCmp $BwcInterrupted "finish" 0 +2
+  StrCpy $R6 "${BWC_UNINSTALLER}"
+  Call BwcTreeHasNoFiles
   Goto BwcSf_done
   BwcSf_file:
   StrCpy $R0 "0"
@@ -272,8 +303,64 @@ Function BwcCheckStageFree
   BwcStage_ok:
 FunctionEnd
 
-; Refuses the install folder: a file, a drive or share root, or a folder that is not empty and has no
-; installed-files.txt. Then checks the staging folder. Runs before any change.
+; Removes <install folder>.new. $R0 = "1" when no file is left in it. A file that is in use stays. The manifest is then
+; written again, because it is the mark that lets the next run remove the folder.
+Function BwcRemoveStage
+  RMDir /r "$INSTDIR${BWC_STAGE_SUFFIX}"
+  StrCpy $R7 "$INSTDIR${BWC_STAGE_SUFFIX}"
+  StrCpy $R6 ""
+  Call BwcTreeHasNoFiles
+  StrCmp $R0 "1" BwcStageGone_done 0
+  FileOpen $R8 "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" a
+  FileClose $R8
+  BwcStageGone_done:
+FunctionEnd
+
+; Looks for the folders of a setup that was cut off (its process ended without the failure path, installer.md M83 to M87).
+; Changes nothing. BwcCommit makes <install folder>.old with a rollback-state folder first, moves the old manifest out
+; before the old files, and moves the new manifest in after the new files. So:
+;   no manifest in the install folder  -> "restore": old and new files are mixed, and the old ones go back first.
+;   a manifest in the install folder   -> "finish": the new version is in place, and only the backup is left.
+; A backup counts as the work of a setup when it has rollback-state or no old file at all. Setups up to 0.4.1 did not make
+; rollback-state at the start, so for them the staging folder is the proof: it has a manifest before the swap ends, and no
+; file but the uninstaller after it. Without proof $BwcInterrupted stays "", and BwcClearFinishedBackup refuses the folder.
+Function BwcFindInterrupted
+  StrCpy $BwcInterrupted ""
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\*.*" 0 BwcInt_done
+  IfFileExists "$INSTDIR\${BWC_CLEANUP_MARKER}" BwcInt_done 0
+  ; $R0 = "1" when the backup itself is proof.
+  StrCpy $R0 "1"
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}\*.*" BwcInt_backupKnown 0
+  StrCpy $R7 "$INSTDIR${BWC_BACKUP_SUFFIX}"
+  StrCpy $R6 "${BWC_UNINSTALLER}"
+  Call BwcTreeHasNoFiles
+  BwcInt_backupKnown:
+  IfFileExists "$INSTDIR\${BWC_MANIFEST}" BwcInt_installed 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcInt_oldVersion 0
+  ; No old version anywhere: a first install, or a backup that no setup made.
+  StrCmp $R0 "1" 0 BwcInt_done
+  IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" BwcInt_restore BwcInt_finish
+  BwcInt_oldVersion:
+  StrCmp $R0 "1" BwcInt_restore 0
+  IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" BwcInt_restore BwcInt_done
+  BwcInt_installed:
+  StrCmp $R0 "1" BwcInt_finish 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" 0 BwcInt_done
+  IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\*.*" 0 BwcInt_done
+  StrCpy $R7 "$INSTDIR${BWC_STAGE_SUFFIX}"
+  StrCpy $R6 "${BWC_UNINSTALLER}"
+  Call BwcTreeHasNoFiles
+  StrCmp $R0 "1" BwcInt_finish BwcInt_done
+  BwcInt_restore:
+  StrCpy $BwcInterrupted "restore"
+  Return
+  BwcInt_finish:
+  StrCpy $BwcInterrupted "finish"
+  BwcInt_done:
+FunctionEnd
+
+; Refuses the install folder: a file, a drive or share root, or a folder that holds a file and has no
+; installed-files.txt. Then checks the staging folder. Runs before any change, after BwcFindInterrupted.
 Function BwcCheckInstDir
   Call BwcIsRoot
   StrCmp $R0 "1" BwcDir_root 0
@@ -283,8 +370,10 @@ Function BwcCheckInstDir
   !insertmacro BWC_DIR_REFUSE "$INSTDIR is a file, not a folder. Move it, then run the installer again. Nothing was changed."
   BwcDir_isdir:
   IfFileExists "$INSTDIR\${BWC_MANIFEST}" BwcDir_free 0
+  StrCmp $BwcInterrupted "restore" BwcDir_free 0
   StrCpy $R7 "$INSTDIR"
-  Call BwcFolderIsEmpty
+  StrCpy $R6 ""
+  Call BwcTreeHasNoFiles
   StrCmp $R0 "1" BwcDir_free 0
   !insertmacro BWC_DIR_REFUSE "$INSTDIR is not empty and is not a Better Windows Config install (no ${BWC_MANIFEST}). Move it, then run the installer again. Nothing was changed."
   BwcDir_root:
@@ -309,22 +398,18 @@ FunctionEnd
 
 ; Refuses a directory at any product shortcut path before staging. Setup can safely overwrite an existing .lnk file,
 ; but a directory there cannot be captured as the previous shortcut and must remain owned by its creator.
+!macro BWC_CHECK_SHORTCUT_PATH NAME
+  StrCpy $R9 "$BwcShortcutDir\${NAME}"
+  Call BwcIsPathDirectory
+  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+!macroend
+
 Function BwcCheckShortcutPathDirectories
-  StrCpy $R9 "$BwcShortcutDir\${BWC_HUB_SHORTCUT}"
-  Call BwcIsPathDirectory
-  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
-  StrCpy $R9 "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}"
-  Call BwcIsPathDirectory
-  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
-  StrCpy $R9 "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}"
-  Call BwcIsPathDirectory
-  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
-  StrCpy $R9 "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}"
-  Call BwcIsPathDirectory
-  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
-  StrCpy $R9 "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}"
-  Call BwcIsPathDirectory
-  StrCmp $R0 "1" BwcShortcutPathDirectory_found 0
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_HUB_SHORTCUT}"
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_REGEDIT_SHORTCUT}"
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_GPEDIT_SHORTCUT}"
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_SERVICES_SHORTCUT}"
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_SECPOL_SHORTCUT}"
   Return
   BwcShortcutPathDirectory_found:
   !insertmacro BWC_DIR_REFUSE "A directory is in the way of a ${BWC_PRODUCT} shortcut at $R9. Move it, then run setup again. Nothing was changed."
@@ -473,27 +558,34 @@ FunctionEnd
   BwcPl_${ID}_done:
 !macroend
 
+; E2E flavor only: ends this process at POINT, as a power cut or a killed setup does. Uses $R0.
+!macro BWC_TEST_CUT POINT
+  !ifdef BWC_E2E
+    ReadEnvStr $R0 "BWC_E2E_INSTALLER_CUT_AT"
+    StrCmp $R0 "${POINT}" 0 BwcTestCut_${POINT}_no
+    System::Call 'kernel32::TerminateProcess(p -1, i 41)'
+    BwcTestCut_${POINT}_no:
+  !endif
+!macroend
+
 ; ---------------------------------------------------------------------------
-; Upgrade: move the files that the previous version listed in installed-files.txt out of the
-; install folder and into <install folder>.old. Only relative paths that pass the checks are moved:
-; empty, absolute, ".." and "/" or ":" lines are skipped. A folder that the move empties is removed,
-; except the install folder itself. The previous manifest moves too, and the rest of the commit reads
-; it from the backup. ID keeps labels unique. Sets $BwcOutFailed to "1" on a failed move.
+; One walk over a manifest (installed-files.txt) for the move-out, the restore, and the recovery. ACTION is a macro that gets
+; the ID and works on the relative path in $R1. It jumps to BwcWalk_<ID>_next to go on early, or to BwcWalk_<ID>_stop when
+; it failed. Empty lines, absolute paths, and lines with "..", "/", or ":" are skipped, so nothing outside the folders is
+; touched. RESULT, a Var, is "1" after a failure, also when the manifest cannot be opened, else "0". Uses $R0 to $R8.
 ; ---------------------------------------------------------------------------
 
-!macro BWC_MOVE_OUT_LISTED_BODY ID
-  StrCpy $BwcOutFailed "0"
-  IfFileExists "$INSTDIR\${BWC_MANIFEST}" BwcOut_${ID}_open BwcOut_${ID}_done
-  BwcOut_${ID}_open:
+!macro BWC_WALK_LISTED ID MANIFEST ACTION RESULT
+  StrCpy ${RESULT} "0"
+  ; An earlier Delete or RMDir can leave the error flag set (a folder that still holds a user file). It must not stop the
+  ; walk, so it is cleared before the first check.
   ClearErrors
-  Rename "$INSTDIR\${BWC_MANIFEST}" "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}"
-  IfErrors BwcOut_${ID}_failed 0
-  FileOpen $R0 "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" r
-  IfErrors BwcOut_${ID}_failed 0
-  BwcOut_${ID}_loop:
+  FileOpen $R0 "${MANIFEST}" r
+  IfErrors BwcWalk_${ID}_failed 0
+  BwcWalk_${ID}_next:
   ClearErrors
   FileRead $R0 $R1
-  IfErrors BwcOut_${ID}_close 0
+  IfErrors BwcWalk_${ID}_close 0
   ; FileRead keeps the trailing CR LF (or LF). Strip LF first, then CR.
   StrCpy $R3 $R1 1 -1
   StrCmp $R3 "$\n" 0 +2
@@ -501,76 +593,69 @@ FunctionEnd
   StrCpy $R3 $R1 1 -1
   StrCmp $R3 "$\r" 0 +2
   StrCpy $R1 $R1 -1
-  StrCmp $R1 "" BwcOut_${ID}_loop 0
+  StrCmp $R1 "" BwcWalk_${ID}_next 0
   !insertmacro BWC_PATH_LINE_OK "${ID}_path" "$R1" $R2
-  StrCmp $R2 "1" 0 BwcOut_${ID}_loop
-  IfFileExists "$INSTDIR\$R1" BwcOut_${ID}_move BwcOut_${ID}_loop
-  BwcOut_${ID}_move:
+  StrCmp $R2 "1" 0 BwcWalk_${ID}_next
+  !insertmacro ${ACTION} "${ID}"
+  Goto BwcWalk_${ID}_next
+  BwcWalk_${ID}_stop:
+  FileClose $R0
+  BwcWalk_${ID}_failed:
+  StrCpy ${RESULT} "1"
+  Goto BwcWalk_${ID}_done
+  BwcWalk_${ID}_close:
+  FileClose $R0
+  BwcWalk_${ID}_done:
+!macroend
+
+; Removes the folders above FILE that are empty, up to ROOT, which stays. Uses $R4.
+!macro BWC_REMOVE_EMPTY_PARENTS ID FILE ROOT
+  StrCpy $R4 "${FILE}"
+  BwcParents_${ID}_up:
+  ${GetParent} "$R4" $R4
+  StrCmp $R4 "" BwcParents_${ID}_done 0
+  StrCmp $R4 "${ROOT}" BwcParents_${ID}_done 0
+  ClearErrors
+  RMDir "$R4"
+  IfErrors BwcParents_${ID}_done BwcParents_${ID}_up
+  BwcParents_${ID}_done:
+!macroend
+
+; Walk action of the move-out: one listed file goes from the install folder to <install folder>.old. A folder that the
+; move empties is removed.
+!macro BWC_MOVE_OUT_ONE ID
+  IfFileExists "$INSTDIR\$R1" 0 BwcWalk_${ID}_next
   ${GetParent} "$INSTDIR${BWC_BACKUP_SUFFIX}\$R1" $R4
   CreateDirectory "$R4"
   ClearErrors
   Rename "$INSTDIR\$R1" "$INSTDIR${BWC_BACKUP_SUFFIX}\$R1"
-  IfErrors BwcOut_${ID}_failed_open 0
-  StrCpy $R4 "$INSTDIR\$R1"
-  BwcOut_${ID}_rmdir:
-  ${GetParent} "$R4" $R4
-  StrCmp $R4 "" BwcOut_${ID}_loop 0
-  StrCmp $R4 "$INSTDIR" BwcOut_${ID}_loop 0
-  ClearErrors
-  RMDir "$R4"
-  IfErrors BwcOut_${ID}_loop BwcOut_${ID}_rmdir
-  BwcOut_${ID}_failed_open:
-  FileClose $R0
-  BwcOut_${ID}_failed:
-  StrCpy $BwcOutFailed "1"
-  Goto BwcOut_${ID}_done
-  BwcOut_${ID}_close:
-  FileClose $R0
-  BwcOut_${ID}_done:
+  IfErrors BwcWalk_${ID}_stop 0
+  !insertmacro BWC_REMOVE_EMPTY_PARENTS "${ID}" "$INSTDIR\$R1" "$INSTDIR"
 !macroend
 
-; The same walk for a restore: move every listed file from <install folder>.old back to its place.
-; A file that is not in the backup is skipped. A failed move sets $BwcRestoreFailed.
-!macro BWC_RESTORE_LISTED_BODY ID
-  StrCpy $BwcRestoreFailed "0"
-  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcRes_${ID}_open BwcRes_${ID}_done
-  BwcRes_${ID}_open:
-  ; An earlier Delete or RMDir in the rollback can leave the error flag set (a folder that still holds a user file).
-  ; The flag must not stop the restore, so it is cleared before the first check.
-  ClearErrors
-  FileOpen $R0 "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" r
-  IfErrors BwcRes_${ID}_failed 0
-  BwcRes_${ID}_loop:
-  ClearErrors
-  FileRead $R0 $R1
-  IfErrors BwcRes_${ID}_close 0
-  ; FileRead keeps the trailing CR LF (or LF). Strip LF first, then CR.
-  StrCpy $R3 $R1 1 -1
-  StrCmp $R3 "$\n" 0 +2
-  StrCpy $R1 $R1 -1
-  StrCpy $R3 $R1 1 -1
-  StrCmp $R3 "$\r" 0 +2
-  StrCpy $R1 $R1 -1
-  StrCmp $R1 "" BwcRes_${ID}_loop 0
-  !insertmacro BWC_PATH_LINE_OK "${ID}_path" "$R1" $R2
-  StrCmp $R2 "1" 0 BwcRes_${ID}_loop
-  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\$R1" BwcRes_${ID}_move BwcRes_${ID}_loop
-  BwcRes_${ID}_move:
+; Walk action of the restore: one listed file goes back from <install folder>.old. A file that is not in the backup is
+; skipped.
+!macro BWC_RESTORE_ONE ID
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\$R1" 0 BwcWalk_${ID}_next
   ${GetParent} "$INSTDIR\$R1" $R4
   CreateDirectory "$R4"
   Delete "$INSTDIR\$R1"
   ClearErrors
   Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\$R1" "$INSTDIR\$R1"
-  IfErrors BwcRes_${ID}_failed_open 0
-  Goto BwcRes_${ID}_loop
-  BwcRes_${ID}_failed_open:
-  FileClose $R0
-  BwcRes_${ID}_failed:
-  StrCpy $BwcRestoreFailed "1"
-  Goto BwcRes_${ID}_done
-  BwcRes_${ID}_close:
-  FileClose $R0
-  BwcRes_${ID}_done:
+  IfErrors BwcWalk_${ID}_stop 0
+!macroend
+
+; Walk action of the recovery, over the manifest in <install folder>.new: writes a file to $R9 when the cut-off setup had
+; moved it in (it is gone from .new, and the install folder has it). A folder that the move-in made and never filled is
+; removed.
+!macro BWC_LIST_MOVED_IN_ONE ID
+  IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\$R1" BwcWalk_${ID}_notMoved 0
+  IfFileExists "$INSTDIR\$R1" 0 BwcWalk_${ID}_notMoved
+  ClearErrors
+  FileWrite $R9 "$R1$\r$\n"
+  IfErrors BwcWalk_${ID}_stop BwcWalk_${ID}_next
+  BwcWalk_${ID}_notMoved:
+  !insertmacro BWC_REMOVE_EMPTY_PARENTS "${ID}" "$INSTDIR\$R1" "$INSTDIR"
 !macroend
 
 ; ---------------------------------------------------------------------------
@@ -1185,6 +1270,27 @@ Function un.BwcClearRuntimeEnvironment
   !insertmacro BWC_CLEAR_RUNTIME_ENV_BODY "un"
 FunctionEnd
 
+; Windows finds %ProgramData% and the all-users Start menu through the variables SystemDrive and ProgramData. A user can
+; set them in HKCU\Environment, and an elevated process of that user then starts with them (installer.md M82). $WINDIR does
+; not follow the environment, so the drive comes from it. The order matters: $APPDATA (all users) needs the right drive, and
+; $SMPROGRAMS needs the right ProgramData. Per-machine runs only, after BwcApplyContext and before any use of these two
+; folders. The children inherit the values. Uses $0.
+!macro BWC_SYSTEM_FOLDERS_BODY
+  StrCpy $0 $WINDIR 2
+  System::Call 'kernel32::SetEnvironmentVariableW(t "SystemDrive", t r0)'
+  StrCpy $0 $APPDATA
+  System::Call 'kernel32::SetEnvironmentVariableW(t "ProgramData", t r0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(t "ALLUSERSPROFILE", t r0)'
+!macroend
+
+Function BwcSetSystemFolders
+  !insertmacro BWC_SYSTEM_FOLDERS_BODY
+FunctionEnd
+
+Function un.BwcSetSystemFolders
+  !insertmacro BWC_SYSTEM_FOLDERS_BODY
+FunctionEnd
+
 ; ---------------------------------------------------------------------------
 ; The uninstaller of a per-machine install trusts nothing the command line says (installer.md M47). NSIS sets $INSTDIR from
 ; _?=<dir>, and a hand-run `Uninstall.exe _?=<a folder the user can write>` would otherwise run BwcUpdate.exe from there
@@ -1489,6 +1595,15 @@ FunctionEnd
 ; the upgrade either succeeds or rolls back, so the complete old shell state can be restored after a late write failure.
 ; ---------------------------------------------------------------------------
 
+; Copies one shortcut to the saved state when it exists. For BwcSaveShellState only: a failure jumps to its label.
+!macro BWC_SAVE_SHORTCUT KEY NAME
+  IfFileExists "$BwcShortcutDir\${NAME}" 0 BwcSaveShell_${KEY}Saved
+  ClearErrors
+  CopyFiles /SILENT "$BwcShortcutDir\${NAME}" "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}\shortcuts"
+  IfErrors BwcSaveShell_failed 0
+  BwcSaveShell_${KEY}Saved:
+!macroend
+
 Function BwcSaveShellState
   StrCpy $BwcShellStateFailed "0"
   StrCpy $BwcShellRestoreFailed "0"
@@ -1508,7 +1623,7 @@ Function BwcSaveShellState
   BwcSaveShell_keyPresent:
   System::Call 'advapi32::RegCloseKey(p $R1) i .R3'
   StrCpy $BwcRegistrationExisted "1"
-  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state"
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}"
   IfErrors BwcSaveShell_failed 0
   ClearErrors
   ; nsExec runs reg.exe without a console window. Only the result "0" is success.
@@ -1517,49 +1632,19 @@ Function BwcSaveShellState
   StrCmp $R0 "0" BwcSaveShell_shortcuts 0
   Goto BwcSaveShell_failed
   BwcSaveShell_keyMissing:
-  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state"
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}"
   IfErrors BwcSaveShell_failed 0
   BwcSaveShell_shortcuts:
   CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
   IfErrors BwcSaveShell_failed 0
-  IfFileExists "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" BwcSaveShell_hub 0
-  Goto BwcSaveShell_regeditCheck
-  BwcSaveShell_hub:
-  ClearErrors
-  CopyFiles /SILENT "$BwcShortcutDir\${BWC_HUB_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
-  IfErrors BwcSaveShell_failed 0
-  BwcSaveShell_regeditCheck:
-  IfFileExists "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" BwcSaveShell_regedit 0
-  Goto BwcSaveShell_gpeditCheck
-  BwcSaveShell_regedit:
-  ClearErrors
-  CopyFiles /SILENT "$BwcShortcutDir\${BWC_REGEDIT_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
-  IfErrors BwcSaveShell_failed 0
-  BwcSaveShell_gpeditCheck:
-  IfFileExists "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" BwcSaveShell_gpedit 0
-  Goto BwcSaveShell_servicesCheck
-  BwcSaveShell_gpedit:
-  ClearErrors
-  CopyFiles /SILENT "$BwcShortcutDir\${BWC_GPEDIT_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
-  IfErrors BwcSaveShell_failed 0
-  BwcSaveShell_servicesCheck:
-  IfFileExists "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" BwcSaveShell_services 0
-  Goto BwcSaveShell_secpolCheck
-  BwcSaveShell_services:
-  ClearErrors
-  CopyFiles /SILENT "$BwcShortcutDir\${BWC_SERVICES_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
-  IfErrors BwcSaveShell_failed 0
-  BwcSaveShell_secpolCheck:
-  IfFileExists "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" BwcSaveShell_secpol 0
-  Goto BwcSaveShell_done
-  BwcSaveShell_secpol:
-  ClearErrors
-  CopyFiles /SILENT "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts"
-  IfErrors BwcSaveShell_failed 0
-  Goto BwcSaveShell_done
+  !insertmacro BWC_SAVE_SHORTCUT "hub" "${BWC_HUB_SHORTCUT}"
+  !insertmacro BWC_SAVE_SHORTCUT "regedit" "${BWC_REGEDIT_SHORTCUT}"
+  !insertmacro BWC_SAVE_SHORTCUT "gpedit" "${BWC_GPEDIT_SHORTCUT}"
+  !insertmacro BWC_SAVE_SHORTCUT "services" "${BWC_SERVICES_SHORTCUT}"
+  !insertmacro BWC_SAVE_SHORTCUT "secpol" "${BWC_SECPOL_SHORTCUT}"
+  Return
   BwcSaveShell_failed:
   StrCpy $BwcShellStateFailed "1"
-  BwcSaveShell_done:
 FunctionEnd
 
 Function BwcRestoreShellState
@@ -1716,6 +1801,7 @@ Function BwcInitMode
   StrCmp $BwcMachine "1" BwcMode_machine 0
   Return
   BwcMode_machine:
+  Call BwcSetSystemFolders
   Call BwcRequireElevated
   !ifdef BWC_E2E
     StrCpy $BwcMachineRoot "$PROGRAMFILES64\${BWC_E2E_FOLDER}"

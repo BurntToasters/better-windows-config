@@ -162,8 +162,18 @@ public sealed record SecurityPolicyUnconstrainedValue : SecurityPolicyValueConst
 public sealed record SecurityPolicyIntegerConstraint(long? Minimum, long? Maximum)
     : SecurityPolicyValueConstraint;
 
+public enum SecurityPolicyDurationUnit
+{
+    Days,
+    Minutes,
+}
+
 public sealed record SecurityPolicyDurationConstraint(TimeSpan? Minimum, TimeSpan? Maximum)
-    : SecurityPolicyValueConstraint;
+    : SecurityPolicyValueConstraint
+{
+    /// <summary>The whole unit that Windows stores, or null when it is not known.</summary>
+    public SecurityPolicyDurationUnit? Unit { get; init; }
+}
 
 public sealed record SecurityPolicyStringConstraint(int? MinimumLength, int? MaximumLength)
     : SecurityPolicyValueConstraint;

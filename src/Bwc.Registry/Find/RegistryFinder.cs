@@ -153,7 +153,7 @@ public sealed class RegistryFinder
                 if (TryGetSortedChildNames(parent, out List<string> sortedNames))
                 {
                     int index = sortedNames.FindIndex(
-                        name => string.Equals(name, leaf, StringComparison.OrdinalIgnoreCase));
+                        name => RegistryNameComparer.Instance.Equals(name, leaf));
                     int laterStart;
 
                     if (index >= 0)
@@ -407,10 +407,7 @@ public sealed class RegistryFinder
             {
                 string cursorValueName = _cursor!.ValueName!;
                 cursorIndex = sortedValues.FindIndex(
-                    item => string.Equals(
-                        item.Name,
-                        cursorValueName,
-                        StringComparison.OrdinalIgnoreCase));
+                    item => RegistryNameComparer.Instance.Equals(item.Name, cursorValueName));
 
                 if (cursorIndex >= 0)
                 {

@@ -1,5 +1,6 @@
 using System.Drawing;
 using Bwc.E2E.Controls;
+using Bwc.E2E.Gpedit;
 using Bwc.E2E.Harness;
 using Bwc.E2E.List;
 using FlaUI.Core.AutomationElements;
@@ -18,6 +19,7 @@ namespace Bwc.E2E.ConsoleFrame;
 public sealed class ConsoleShellTests
 {
     private const int ViewMenuCommand = 59003;
+    private const ushort VkEnter = 0x0D;
     private const string ComputerNode = "Computer Configuration";
     private const string UserNode = "User Configuration";
 
@@ -402,6 +404,123 @@ public sealed class ConsoleShellTests
     [TestMethod]
     [TestCategory("Console")]
     [TestCategory("E2EOnly")]
+    public void Console_Shell_MenuCommandByArrowsReturnsFocus()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new ShellChecks("menuarrows");
+        using ShellRun run = ShellRun.Open("menuarrows");
+        run.ClickTreeNode(ComputerNode);
+        run.Tap(ShellRun.VkF6);
+        checks.Record("startsOnResult", ShellRun.WaitUntil(() => run.FocusedPane() == "result"), $"focused pane before the menu={run.FocusedPane()}.");
+
+        // View > Small Icons with the arrow keys and Enter. The rows of the focused list are replaced by the command.
+        run.Chord(RawKeyboard.Alt, ShellRun.VkV);
+        AutomationElement? view = run.Find("MenuCommand_59003");
+        bool open = ShellRun.WaitUntil(() => ExpandState(view) == ExpandCollapseState.Expanded);
+        for (int i = 0; i < 10 && run.FocusedId() != "MenuCommand_1005"; i++)
+        {
+            run.Tap(ShellRun.VkDown);
+        }
+
+        string item = run.FocusedId();
+        run.Tap(VkEnter);
+        bool ran = ShellRun.WaitUntil(() => run.HelpTextOf("ConsoleList").Contains("Mode=SmallIcons", StringComparison.Ordinal));
+        checks.Record("commandRan", open && item == "MenuCommand_1005" && ran, $"View open={open}, focused item='{item}', list readout='{run.HelpTextOf("ConsoleList")}'.");
+        bool back = ShellRun.WaitUntil(() => run.FocusedPane() == "result", TimeSpan.FromSeconds(5));
+        checks.Record("focusBack", back, $"focused pane after the command={run.FocusedPane()}, id='{run.FocusedId()}'; the list had the focus before the menu.");
+
+        // A letter belongs to the list again. With menu mode still on it would open or run something.
+        run.Tap(ShellRun.VkF);
+        Thread.Sleep(ShellRun.KeySettle);
+        bool closed = ExpandState(run.Find("MenuCommand_59001")) != ExpandCollapseState.Expanded;
+        checks.Record("letterOpensNothing", closed && run.FocusedPane() == "result", $"after a plain F: File={ExpandState(run.Find("MenuCommand_59001"))}, focused pane={run.FocusedPane()}.");
+        run.Chord(RawKeyboard.Alt, ShellRun.VkF);
+        bool file = ShellRun.WaitUntil(() => ExpandState(run.Find("MenuCommand_59001")) == ExpandCollapseState.Expanded);
+        checks.Record("altStillOpens", file, $"Alt+F after it: File={ExpandState(run.Find("MenuCommand_59001"))}.");
+        run.Tap(ShellRun.VkEscape);
+        run.Tap(ShellRun.VkEscape);
+        run.WriteArtifacts("console-shell-menuarrows.png");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
+    public void Console_Shell_DisabledBackKeyDoesNothing()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        // The real policy tree, because the placeholder host has no node that a plain Left would change.
+        var checks = new ShellChecks("backkey");
+        GpeditSandbox sandbox = GpeditSandbox.Create("console-backkey");
+        sandbox.SeedStandard();
+        using GpeditRun editor = GpeditRun.Open("console-backkey", sandbox);
+        ShellRun run = editor.Shell;
+        AutomationElement? Root() => ControlTestSupport.FindRowByName(run.Session, ShellRun.TreeControlId, ControlType.TreeItem, GpeditRun.RootName);
+        run.ClickTreeNode(GpeditRun.RootName);
+        string state = ControlTestSupport.StateOf(Root());
+        checks.Record(
+            "precondition",
+            state == nameof(ExpandCollapseState.Expanded) && !run.ButtonEnabled("Back") && run.FocusedPane() == "tree" && ControlTestSupport.IsSelected(Root()),
+            $"root state={state}, Back enabled={run.ButtonEnabled("Back")}, focused pane={run.FocusedPane()}, root selected={ControlTestSupport.IsSelected(Root())}.");
+
+        foreach ((string name, ushort key) in new[] { ("left", ShellRun.VkLeft), ("right", ShellRun.VkRight) })
+        {
+            run.Chord(RawKeyboard.Alt, key);
+            Thread.Sleep(ShellRun.KeySettle);
+            checks.Record(
+                name,
+                ControlTestSupport.StateOf(Root()) == state && ControlTestSupport.IsSelected(Root()) && run.FocusedPane() == "tree",
+                $"after Alt+{name}: root state={ControlTestSupport.StateOf(Root())}, selected={ControlTestSupport.IsSelected(Root())}, focused pane={run.FocusedPane()}.");
+        }
+
+        // The same key without Alt works, so the keys of this test reached the tree.
+        run.Tap(ShellRun.VkLeft);
+        bool collapsed = ShellRun.WaitUntil(() => ControlTestSupport.StateOf(Root()) == nameof(ExpandCollapseState.Collapsed), TimeSpan.FromSeconds(5));
+        checks.Record("plainLeftCollapses", collapsed, $"after a plain Left: root state={ControlTestSupport.StateOf(Root())}.");
+        run.WriteArtifacts("console-shell-backkey.png");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
+    public void Console_Shell_ToggleStateIsAnnounced()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        // The Filter button of the policy editor is the only toolbar button that stays pressed.
+        var checks = new ShellChecks("toggleevents");
+        GpeditSandbox sandbox = GpeditSandbox.Create("console-toggleevents");
+        sandbox.SeedStandard();
+        using GpeditRun editor = GpeditRun.Open("console-toggleevents", sandbox);
+        ShellRun run = editor.Shell;
+        editor.GoTo(GpeditRun.RootName, ComputerNode, "Administrative Templates");
+        AutomationElement toggle = run.Session.WaitForElement(FrameIds.FilterButton, ShellRun.UiTimeout);
+        checks.Record("startsOff", toggle.Patterns.Toggle.Pattern.ToggleState.Value == ToggleState.Off, $"state before the first press={toggle.Patterns.Toggle.Pattern.ToggleState.Value}.");
+
+        var states = new System.Collections.Concurrent.ConcurrentQueue<int>();
+        using (toggle.RegisterPropertyChangedEvent(
+            TreeScope.Element,
+            (_, _, value) => states.Enqueue(Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture)),
+            toggle.Automation.PropertyLibrary.Toggle.ToggleState))
+        {
+            Invoke(run, FrameIds.FilterButton);
+            _ = ShellRun.WaitUntil(() => !states.IsEmpty, TimeSpan.FromSeconds(8));
+            ToggleState afterFirst = toggle.Patterns.Toggle.Pattern.ToggleState.Value;
+            Invoke(run, FrameIds.FilterButton);
+            _ = ShellRun.WaitUntil(() => states.Count >= 2, TimeSpan.FromSeconds(8));
+            ToggleState afterSecond = toggle.Patterns.Toggle.Pattern.ToggleState.Value;
+            Thread.Sleep(ShellRun.KeySettle);
+            checks.Record("pressed", afterFirst == ToggleState.On && afterSecond == ToggleState.Off, $"state after the first press={afterFirst}, after the second={afterSecond}.");
+            checks.Record("announced", states.ToArray() is [1, 0], $"states announced for two presses: [{string.Join(", ", states)}]; expected [1, 0] (on, off).");
+        }
+
+        run.WriteArtifacts("console-shell-toggleevents.png");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
     public void Console_Shell_ShowHide()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -537,6 +656,7 @@ public sealed class ConsoleShellTests
             $"after the Back button status='{run.StatusText()}', selected='{run.SelectedTreeNode()}'.");
         Invoke(run, ShellRun.ButtonId("Properties"));
         checks.Record("propertiesButton", ShellRun.WaitUntil(() => run.StatusText() == "Command: Properties"), $"after Properties status='{run.StatusText()}'.");
+
 
         AutomationElement? help = run.Find(ShellRun.ButtonId("Help"));
         bool invokable = help is not null && help.Patterns.Invoke.IsSupported && help.IsEnabled;

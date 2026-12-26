@@ -31,10 +31,13 @@ public sealed partial class HexEditor : UserControl
     public const int MinimumOffsetDigits = 4;
 
     /// <summary>
-    /// The row height in DIPs: 16 at text scale 1.0, times the Windows text size, rounded once. The glyph size is
-    /// fixed in code, so only the row follows the scale.
+    /// The row height in DIPs: 16 at text scale 1.0, times the Windows text size, rounded once. XAML scales the glyphs
+    /// itself, and the column widths are measured from them.
     /// </summary>
     public static double RowHeight => Math.Round(16 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
+
+    /// <summary>The height the layout gives a row. Every step between a row number and an offset uses it.</summary>
+    private double ArrangedRow() => ArrangedRowHeight.For(this, RowHeight);
 
     private const double FontSizeDip = 12;
     private const double ColumnGap = 8;
@@ -43,12 +46,13 @@ public sealed partial class HexEditor : UserControl
 
     private readonly ScrollViewer _scroll;
     private readonly ItemsRepeater _repeater;
+    private readonly Border _appendCaret;
     private readonly HashSet<HexRowElement> _realized = new();
     private readonly FontFamily _fontFamily;
-    private readonly double _charWidth;
+    private double _charWidth;
     private double _offsetWidth;
     private double _hexLeft;
-    private readonly double _byteStep;
+    private double _byteStep;
     private double _asciiLeft;
     private double _contentWidth;
     private int _offsetDigits = MinimumOffsetDigits;
@@ -62,12 +66,14 @@ public sealed partial class HexEditor : UserControl
     private int _selectionLength;
     private int _nibble;
     private byte _halfByteOriginal;
+    private bool _halfByteInserted;
     private bool _editAscii;
     private bool _insertMode;
     private bool _isReadOnly = true;
     private string? _clipboardIssue;
     private bool _textScaleSubscribed;
     private double _builtRowHeight;
+    private int _announcedRow = -1;
 
     public HexEditor()
     {
@@ -81,8 +87,7 @@ public sealed partial class HexEditor : UserControl
         UseSystemFocusVisuals = true;
 
         _fontFamily = ResolveMonospaceFont();
-        _charWidth = MeasureText("00000000").Width / 8.0;
-        _byteStep = (_charWidth * 2) + ByteGap;
+        _ = MeasureCharacters();
         UpdateColumns();
 
         _repeater = new ItemsRepeater
@@ -99,9 +104,28 @@ public sealed partial class HexEditor : UserControl
         _repeater.ElementPrepared += OnElementPrepared;
         _repeater.ElementClearing += OnElementClearing;
 
+        // No byte is selected at the append position, so a line shows where the next byte goes.
+        _appendCaret = new Border
+        {
+            Background = DenseTheme.Text,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Top,
+            Visibility = Visibility.Collapsed,
+            Width = 1,
+        };
+
+        var content = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        content.Children.Add(_repeater);
+        content.Children.Add(_appendCaret);
+
         _scroll = new ScrollViewer
         {
-            Content = _repeater,
+            Content = content,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollMode = ScrollMode.Enabled,
             IsTabStop = false,
@@ -115,6 +139,10 @@ public sealed partial class HexEditor : UserControl
         KeyDown += OnKeyDown;
         RightTapped += OnHexRightTapped;
         CharacterReceived += OnCharacterReceived;
+        PointerMoved += OnDragMoved;
+        PointerReleased += OnDragEnded;
+        PointerCanceled += OnDragEnded;
+        PointerCaptureLost += OnDragEnded;
         ActualThemeChanged += OnActualThemeChanged;
         Loaded += OnHexLoaded;
         Unloaded += OnHexUnloaded;
@@ -135,6 +163,7 @@ public sealed partial class HexEditor : UserControl
             }
 
             _isReadOnly = value;
+            UpdateAppendCaret();
             UpdateHelpText();
         }
     }
@@ -152,45 +181,21 @@ public sealed partial class HexEditor : UserControl
 
             _insertMode = value;
             UpdateHelpText();
-            ModeChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
     /// <summary>Current edit mode name for a status line.</summary>
     public string Mode => _insertMode ? "Insert" : "Overwrite";
 
-    /// <summary>Which column received the last click. Hex is the default.</summary>
-    public string ActiveColumn => _editAscii ? "ASCII" : "Hex";
-
-    /// <summary>Number of bytes in the current value.</summary>
-    public int Length => _length;
-
     /// <summary>A copy of the current bytes. The host writes these after the dialog accepts.</summary>
     public byte[] GetBytes() => _bytes.AsSpan(0, _length).ToArray();
-
-    /// <summary>The current bytes without copying.</summary>
-    public ReadOnlyMemory<byte> Bytes => _bytes.AsMemory(0, _length);
 
     /// <summary>First selected byte offset, or -1 when nothing is selected.</summary>
     public long SelectedOffset => _selectionLength > 0 ? _selectionStart : -1;
 
-    /// <summary>Number of selected bytes.</summary>
-    public int SelectedLength => _selectionLength;
-
-    /// <summary>Raised after the selected range changes.</summary>
-    public event EventHandler? SelectionChanged;
-
-    /// <summary>Raised after an edit changes the bytes or the length.</summary>
-    public event EventHandler? DataChanged;
-
-    /// <summary>Raised when Insert or Overwrite mode changes.</summary>
-    public event EventHandler? ModeChanged;
-
     internal int RowCount => _rowCount;
 
     internal int SelectionStart => checked((int)_selectionStart);
-
-    internal int SelectionLength => _selectionLength;
 
     internal ReadOnlyMemory<byte> Data => _bytes.AsMemory(0, _length);
 
@@ -217,12 +222,10 @@ public sealed partial class HexEditor : UserControl
 
     /// <summary>
     /// Replaces the displayed bytes and clears the selection. The edit mode and read-only state are
-    /// preserved. The snapshot is copied so later edits never mutate the caller's array. This is
-    /// not an edit, so <see cref="DataChanged"/> is not raised.
+    /// preserved. The snapshot is copied so later edits never mutate the caller's array.
     /// </summary>
     public void SetData(ReadOnlyMemory<byte> data)
     {
-        bool hadSelection = _selectionLength > 0;
         _bytes = data.ToArray();
         _length = _bytes.Length;
         _rowCount = (_length + BytesPerRow - 1) / BytesPerRow;
@@ -231,39 +234,11 @@ public sealed partial class HexEditor : UserControl
         _selectionStart = 0;
         _selectionLength = 0;
         _nibble = 0;
+        _announcedRow = -1;
 
         ResetRows();
         _clipboardIssue = null;
         UpdateHelpText();
-
-        if (hadSelection)
-        {
-            SelectionChanged?.Invoke(this, EventArgs.Empty);
-        }
-    }
-
-    /// <summary>
-    /// Selects <paramref name="length"/> bytes starting at <paramref name="offset"/>. Values are
-    /// clamped to the data; a zero length leaves the selection empty.
-    /// </summary>
-    public void SelectRange(long offset, int length)
-    {
-        if (_length == 0)
-        {
-            _anchor = -1;
-            _caret = -1;
-            SetSelection(0, 0);
-            return;
-        }
-
-        long start = Math.Clamp(offset, 0, _length - 1);
-        int available = checked((int)(_length - start));
-        int count = Math.Clamp(length, 0, available);
-        _anchor = start;
-        _caret = count > 0 ? start + count - 1 : start;
-        _nibble = 0;
-        SetSelection(start, count);
-        RevealRow(checked((int)(start / BytesPerRow)));
     }
 
     internal bool IsByteSelected(long offset)
@@ -313,6 +288,7 @@ public sealed partial class HexEditor : UserControl
         _nibble = 0;
         SetSelection(offset, 1);
         RevealRow(index);
+        AnnounceCaret();
         FocusEditor();
     }
 
@@ -326,28 +302,15 @@ public sealed partial class HexEditor : UserControl
 
     internal void HandleBytePressed(int index, int byteInRow, bool shift, bool ascii)
     {
-        if (index < 0 || index >= _rowCount || byteInRow < 0 || byteInRow >= RowByteCount(index))
+        if (index < 0 || index >= _rowCount || byteInRow < 0)
         {
             return;
         }
 
+        // Only the last row can be shorter than the click, and the place there is the one behind the last byte.
         _editAscii = ascii;
-        _nibble = 0;
-        long target = ((long)index * BytesPerRow) + byteInRow;
-        if (shift && _anchor >= 0)
-        {
-            long start = Math.Min(_anchor, target);
-            long end = Math.Max(_anchor, target);
-            _caret = target;
-            SetSelection(start, checked((int)(end - start + 1)));
-        }
-        else
-        {
-            _anchor = target;
-            _caret = target;
-            SetSelection(target, 1);
-        }
-
+        MoveCaret(Math.Min(((long)index * BytesPerRow) + byteInRow, _length), shift);
+        UpdateAppendCaret();
         FocusEditor();
     }
 
@@ -363,8 +326,9 @@ public sealed partial class HexEditor : UserControl
             return;
         }
 
-        double top = index * RowHeight;
-        double bottom = top + RowHeight;
+        double rowHeight = ArrangedRow();
+        double top = index * rowHeight;
+        double bottom = top + rowHeight;
         double offset = _scroll.VerticalOffset;
         double viewport = _scroll.ViewportHeight;
         if (viewport <= 0)
@@ -382,32 +346,20 @@ public sealed partial class HexEditor : UserControl
         }
     }
 
-    internal HexRowElement? TryGetRowElement(int index)
-    {
-        try
-        {
-            return _repeater.TryGetElement(index) as HexRowElement;
-        }
-        catch (ArgumentOutOfRangeException)
-        {
-            return null;
-        }
-    }
-
     internal int HitTestByte(double x)
     {
-        if (x >= _asciiLeft)
-        {
-            return Math.Clamp((int)((x - _asciiLeft) / _charWidth), 0, BytesPerRow - 1);
-        }
-
         if (x >= _hexLeft)
         {
-            return Math.Clamp((int)((x - _hexLeft) / _byteStep), 0, BytesPerRow - 1);
+            return ColumnAt(x, ascii: x >= _asciiLeft);
         }
 
         return x >= 0 && x < _contentWidth ? 0 : -1;
     }
+
+    /// <summary>The byte of a row that is nearest to a place in the hex column or in the character column.</summary>
+    private int ColumnAt(double x, bool ascii) => ascii
+        ? Math.Clamp((int)((x - _asciiLeft) / _charWidth), 0, BytesPerRow - 1)
+        : Math.Clamp((int)((x - _hexLeft) / _byteStep), 0, BytesPerRow - 1);
 
     protected override AutomationPeer OnCreateAutomationPeer() => new HexEditorAutomationPeer(this);
 
@@ -445,6 +397,23 @@ public sealed partial class HexEditor : UserControl
 
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return probe.DesiredSize;
+    }
+
+    /// <summary>
+    /// Measures one character and returns true when its width changed. XAML text grows with the Windows text size, so
+    /// the width is not a constant.
+    /// </summary>
+    private bool MeasureCharacters()
+    {
+        double width = MeasureText("00000000").Width / 8.0;
+        if (width == _charWidth)
+        {
+            return false;
+        }
+
+        _charWidth = width;
+        _byteStep = (width * 2) + ByteGap;
+        return true;
     }
 
     private void OnElementPrepared(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
@@ -488,7 +457,7 @@ public sealed partial class HexEditor : UserControl
                 e.Handled = true;
                 break;
             case VirtualKey.Down:
-                MoveCaret((_caret < 0 ? 0 : _caret) + BytesPerRow, shift);
+                MoveCaret(OffsetBelowCaret(), shift);
                 e.Handled = true;
                 break;
             case VirtualKey.PageUp:
@@ -504,7 +473,7 @@ public sealed partial class HexEditor : UserControl
                 e.Handled = true;
                 break;
             case VirtualKey.End:
-                MoveCaret(control ? _length - 1 : RowEnd(_caret), shift);
+                MoveCaret(control ? LastCaretOffset : RowEnd(_caret), shift);
                 e.Handled = true;
                 break;
             case VirtualKey.Space when !_editAscii:
@@ -554,21 +523,34 @@ public sealed partial class HexEditor : UserControl
         return start - (start % BytesPerRow);
     }
 
+    /// <summary>
+    /// The last place of the caret. In an editable value it is behind the last byte, where typing appends, as in classic.
+    /// </summary>
+    private long LastCaretOffset => _isReadOnly ? Math.Max(0, _length - 1) : _length;
+
+    /// <summary>The last byte of a row, or the last place of the caret when no row follows.</summary>
     private long RowEnd(long offset)
     {
-        if (_length == 0)
-        {
-            return 0;
-        }
+        long next = RowStart(offset) + BytesPerRow;
+        return next < _length ? next - 1 : LastCaretOffset;
+    }
 
-        long end = RowStart(offset) + BytesPerRow - 1;
-        return Math.Min(end, _length - 1);
+    /// <summary>
+    /// The same column one row down. A row that is too short gives the last place of the caret, and without a next row the
+    /// caret stays.
+    /// </summary>
+    private long OffsetBelowCaret()
+    {
+        long caret = Math.Max(0, _caret);
+        return caret / BytesPerRow < LastCaretOffset / BytesPerRow
+            ? Math.Min(caret + BytesPerRow, LastCaretOffset)
+            : caret;
     }
 
     private int PageBytes()
     {
         double viewport = _scroll.ViewportHeight;
-        int rows = viewport > 0 ? Math.Max(1, (int)(viewport / RowHeight)) : 1;
+        int rows = viewport > 0 ? Math.Max(1, (int)(viewport / ArrangedRow())) : 1;
         return rows * BytesPerRow;
     }
 
@@ -579,27 +561,34 @@ public sealed partial class HexEditor : UserControl
             return;
         }
 
-        long clamped = Math.Clamp(target, 0, _length - 1);
         _nibble = 0;
+        long caret;
         if (extend && _anchor >= 0)
         {
-            long start = Math.Min(_anchor, clamped);
-            long end = Math.Max(_anchor, clamped);
-            _caret = clamped;
+            if (_anchor == _length && target >= _length)
+            {
+                return;
+            }
+
+            // A selection holds bytes only, so it never starts or ends behind the last byte.
+            caret = Math.Clamp(target, 0, _length - 1);
+            _anchor = Math.Min(_anchor, _length - 1);
+            _caret = caret;
+            long start = Math.Min(_anchor, caret);
+            long end = Math.Max(_anchor, caret);
             SetSelection(start, checked((int)(end - start + 1)));
         }
         else
         {
-            _anchor = clamped;
-            _caret = clamped;
-            SetSelection(clamped, 1);
+            caret = Math.Clamp(target, 0, LastCaretOffset);
+            PlaceCaret(checked((int)caret));
         }
 
-        RevealRow(checked((int)(clamped / BytesPerRow)));
+        RevealRow(CaretRow);
+        AnnounceCaret();
     }
 
-    /// <summary>Selects every byte. Exposed for hosts and tests.</summary>
-    public void SelectAll()
+    private void SelectAll()
     {
         if (_length == 0)
         {
@@ -611,6 +600,7 @@ public sealed partial class HexEditor : UserControl
         _nibble = 0;
         SetSelection(0, _length);
         RevealRow(0);
+        AnnounceCaret();
     }
 
     private void SetSelection(long start, int length)
@@ -644,9 +634,73 @@ public sealed partial class HexEditor : UserControl
         _selectionStart = start;
         _selectionLength = length;
         ApplySelectionToRealized();
+        UpdateAppendCaret();
         UpdateHelpText();
-        SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>The row of the caret. Behind a full last row there is no next row, so it is the last one.</summary>
+    private int CaretRow => (int)(Math.Clamp(_caret, 0, Math.Max(0, _length - 1)) / BytesPerRow);
+
+    /// <summary>Shows the line at the append position, and only there: a selected byte shows every other position.</summary>
+    private void UpdateAppendCaret()
+    {
+        bool visible = !_isReadOnly && _selectionLength == 0 && (_length == 0 || _caret == _length);
+        _appendCaret.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (!visible)
+        {
+            return;
+        }
+
+        int row = Math.Max(0, _rowCount - 1);
+        int column = _length - (row * BytesPerRow);
+        double left = _editAscii ? _asciiLeft + (column * _charWidth) : _hexLeft + (column * _byteStep);
+        double rowHeight = ArrangedRow();
+        _appendCaret.Height = rowHeight;
+        _appendCaret.Margin = new Thickness(left, row * rowHeight, 0, 0);
+    }
+
+    /// <summary>
+    /// Tells a screen reader where the caret is and which byte is there. The focus stays on the editor while the caret
+    /// moves, so nothing else would be read. Nothing happens when no client has asked for the peer of the editor.
+    /// </summary>
+    private void AnnounceCaret()
+    {
+        if (_selectionLength > 1)
+        {
+            Announce(() => $"{OffsetText(_selectionStart)}-{OffsetText(_selectionStart + _selectionLength - 1)}");
+        }
+        else
+        {
+            AnnounceByte(Math.Max(0, _caret));
+        }
+
+        int row = CaretRow;
+        if (row == _announcedRow || !IsRowSelected(row) ||
+            FrameworkElementAutomationPeer.FromElement(this) is null ||
+            _realized.FirstOrDefault(element => element.Index == row) is not { } current)
+        {
+            return;
+        }
+
+        _announcedRow = row;
+        FrameworkElementAutomationPeer.CreatePeerForElement(current)
+            .RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementSelected);
+    }
+
+    /// <summary>The append position has no byte, so only its offset is read.</summary>
+    private void AnnounceByte(long offset) => Announce(() => offset < _length
+        ? $"{OffsetText(offset)}, {_bytes[offset].ToString("X2", CultureInfo.InvariantCulture)}"
+        : OffsetText(offset));
+
+    private void Announce(Func<string> text) =>
+        FrameworkElementAutomationPeer.FromElement(this)?.RaiseNotificationEvent(
+            AutomationNotificationKind.Other,
+            AutomationNotificationProcessing.MostRecent,
+            text(),
+            "HexEditorCaret");
+
+    private string OffsetText(long offset) =>
+        offset.ToString("X" + _offsetDigits.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
 
     private void ApplySelectionToRealized()
     {
@@ -782,18 +836,13 @@ public sealed partial class HexEditor : UserControl
             return;
         }
 
-        if (_selectionLength > 1)
-        {
-            _nibble = 0;
-        }
-
-        // The append position inserts a byte, in either mode. Typing there grows the value.
-        bool appending = offset == _length;
-        bool rowsChanged = false;
+        // A byte that replaces a selection is inserted in its place, and so is one at the append position, in either mode.
+        bool appending = RemoveSelectedRange() || offset == _length;
+        bool inserted = false;
         if (appending)
         {
             InsertByteAt(offset, 0);
-            rowsChanged = true;
+            inserted = true;
         }
 
         if (_selectionLength != 1 || _selectionStart != offset)
@@ -806,15 +855,17 @@ public sealed partial class HexEditor : UserControl
         if (!appending && _insertMode && _nibble == 0)
         {
             InsertByteAt(offset, 0);
-            rowsChanged = true;
+            inserted = true;
         }
 
         if (_nibble == 0)
         {
             _halfByteOriginal = _bytes[offset];
+            _halfByteInserted = inserted;
             _bytes[offset] = (byte)(digit << 4);
             _nibble = 1;
-            AfterEdit(offset, rowsChanged);
+            AfterEdit(offset, inserted);
+            AnnounceByte(offset);
             return;
         }
 
@@ -822,7 +873,8 @@ public sealed partial class HexEditor : UserControl
         _nibble = 0;
         int next = offset + 1;
         PlaceCaret(next);
-        AfterEdit(Math.Min(next, _length - 1), rowsChanged);
+        AfterEdit(Math.Min(next, _length - 1), inserted);
+        AnnounceByte(offset);
     }
 
     private void ApplyAsciiByte(byte value)
@@ -833,7 +885,7 @@ public sealed partial class HexEditor : UserControl
             return;
         }
 
-        bool appending = offset == _length;
+        bool appending = RemoveSelectedRange() || offset == _length;
         bool rowsChanged = false;
         if (appending)
         {
@@ -864,16 +916,49 @@ public sealed partial class HexEditor : UserControl
         int next = offset + 1;
         PlaceCaret(next);
         AfterEdit(Math.Min(next, _length - 1), rowsChanged);
+        AnnounceByte(offset);
+    }
+
+    /// <summary>
+    /// Takes the selected bytes out before typed or pasted bytes go in their place. One selected byte is the caret, not a
+    /// selection. Returns false when nothing was selected.
+    /// </summary>
+    private bool RemoveSelectedRange()
+    {
+        if (_selectionLength <= 1)
+        {
+            return false;
+        }
+
+        int start = SelectionStart;
+        RemoveRange(start, _selectionLength);
+        _nibble = 0;
+        _anchor = start;
+        _caret = start;
+        SetSelection(start, 0);
+        return true;
     }
 
     private void DeleteSelectionOrCaret(bool backspace)
     {
-        // A byte with only its high digit typed: Backspace drops that digit and restores the byte it replaced.
+        // A byte with only its high digit typed: Backspace drops that digit. A byte that the digit added goes away again,
+        // any other byte gets the value from before the digit.
         if (backspace && _nibble == 1 && _selectionLength == 1)
         {
-            _bytes[SelectionStart] = _halfByteOriginal;
+            int half = SelectionStart;
             _nibble = 0;
-            AfterEdit(SelectionStart, rowsChanged: false);
+            if (_halfByteInserted)
+            {
+                RemoveRange(half, 1);
+                PlaceCaret(half);
+            }
+            else
+            {
+                _bytes[half] = _halfByteOriginal;
+            }
+
+            AfterEdit(half, rowsChanged: _halfByteInserted);
+            AnnounceCaret();
             return;
         }
 
@@ -927,6 +1012,7 @@ public sealed partial class HexEditor : UserControl
         }
 
         AfterEdit(_length == 0 ? 0 : SelectionStart, rowsChanged: true);
+        AnnounceCaret();
     }
 
     private void InsertByteAt(int index, byte value)
@@ -991,7 +1077,6 @@ public sealed partial class HexEditor : UserControl
         }
 
         UpdateHelpText();
-        DataChanged?.Invoke(this, EventArgs.Empty);
         if (_length > 0)
         {
             RevealRow(checked((int)(Math.Clamp(revealOffset, 0, _length - 1) / BytesPerRow)));
@@ -1025,6 +1110,7 @@ public sealed partial class HexEditor : UserControl
 
         _realized.Clear();
         _repeater.ItemsSource = new RowIndexList(_rowCount);
+        UpdateAppendCaret();
     }
 
     private void RefreshRealizedRows()
@@ -1120,16 +1206,16 @@ public sealed partial class HexEditor : UserControl
             start = 0;
         }
 
-        // Overwrite mode writes over the bytes from the selection start or caret. Only insert mode
-        // removes a selection first.
-        bool replacedSelection = _selectionLength > 0 && _insertMode;
-        if (replacedSelection)
+        // The pasted bytes replace a selection in either mode. Without one, overwrite mode writes over the bytes from the
+        // caret on, and insert mode replaces the byte of the caret.
+        bool rowsChanged = RemoveSelectedRange();
+        if (!rowsChanged && _insertMode && _selectionLength == 1)
         {
-            RemoveRange(start, _selectionLength);
+            RemoveRange(start, 1);
+            rowsChanged = true;
         }
 
-        bool rowsChanged = replacedSelection;
-        if (_insertMode || _length == 0)
+        if (rowsChanged || _insertMode || _length == 0)
         {
             InsertBytesAt(start, pasted);
             rowsChanged = true;
@@ -1148,11 +1234,12 @@ public sealed partial class HexEditor : UserControl
             Array.Copy(pasted, 0, _bytes, start, pasted.Length);
         }
 
+        // The caret goes behind the pasted bytes. With the bytes selected, the next digit would replace them.
         _nibble = 0;
-        _anchor = start;
-        _caret = start + pasted.Length - 1;
-        SetSelection(start, pasted.Length);
-        AfterEdit(start, rowsChanged);
+        int end = start + pasted.Length;
+        PlaceCaret(end);
+        AfterEdit(Math.Min(end, _length - 1), rowsChanged);
+        AnnounceCaret();
     }
 
     // E2E-only: debug state as UIA help text. Conditional drops it from ship without leaving _clipboardIssue unread.
@@ -1171,7 +1258,7 @@ public sealed partial class HexEditor : UserControl
 
     private void OnActualThemeChanged(FrameworkElement sender, object args)
     {
-        DenseTheme.Reset();
+        _appendCaret.Background = DenseTheme.Text;
         ApplySelectionToRealized();
     }
 
@@ -1184,7 +1271,7 @@ public sealed partial class HexEditor : UserControl
         }
 
         // A change while the editor was out of the tree was not seen, so the rows are rebuilt once here.
-        if (_builtRowHeight > 0 && _builtRowHeight != RowHeight)
+        if (MeasureCharacters() || (_builtRowHeight > 0 && _builtRowHeight != RowHeight))
         {
             ResetRows();
         }
@@ -1197,10 +1284,26 @@ public sealed partial class HexEditor : UserControl
             BwcTextScale.Changed -= OnTextScaleChanged;
             _textScaleSubscribed = false;
         }
+
+        EndDrag();
     }
 
-    /// <summary>Rows are measured with <see cref="RowHeight"/>, so a new height needs new row elements.</summary>
-    private void OnTextScaleChanged(object? sender, EventArgs e) => ResetRows();
+    /// <summary>
+    /// Rows are measured with <see cref="RowHeight"/> and the character width, so a new text size needs new row elements.
+    /// XAML gives its text the new size on its own schedule, so the width is measured again after the pending work.
+    /// </summary>
+    private void OnTextScaleChanged(object? sender, EventArgs e)
+    {
+        _ = MeasureCharacters();
+        ResetRows();
+        _ = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (MeasureCharacters())
+            {
+                ResetRows();
+            }
+        });
+    }
 
     private static bool IsDown(VirtualKey key) =>
         (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down)

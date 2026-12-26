@@ -8,7 +8,6 @@ namespace Bwc.Registry.Tests;
 public sealed class RegFileReaderTests
 {
     private const string V5Header = "Windows Registry Editor Version 5.00\r\n\r\n";
-    private const string Regedit4Header = "REGEDIT4\r\n\r\n";
 
     [TestMethod]
     public void ParseV5GoldenPreservesKeyStructure()

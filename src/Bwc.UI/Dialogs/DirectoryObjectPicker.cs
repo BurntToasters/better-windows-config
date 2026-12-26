@@ -45,7 +45,10 @@ public sealed record DirectoryObjectPickerSelection(
     string? Upn,
     uint ScopeType)
 {
-    /// <summary>The requested native objectSid value, decoded to its canonical SID string.</summary>
+    /// <summary>
+    /// The requested native objectSid value, decoded to its canonical SID string. Null when it was not requested, and for
+    /// an object that has none or whose SID could not be read.
+    /// </summary>
     public string? ObjectSid { get; init; }
 }
 
@@ -282,37 +285,12 @@ public static partial class DirectoryObjectPicker
                     return Unavailable();
                 }
 
-                uint fetchedAttributeCount = unchecked((uint)Marshal.ReadInt32(memory, sizeof(uint)));
-                if (hasObjectSid && fetchedAttributeCount < 1)
-                {
-                    return Unavailable();
-                }
-
+                bool hasAttributes = hasObjectSid && Marshal.ReadInt32(memory, sizeof(uint)) != 0;
                 var picked = ImmutableArray.CreateBuilder<DirectoryObjectPickerSelection>(checked((int)selectionCount));
                 nint first = nint.Add(memory, sizeof(uint) * 2);
                 for (int index = 0; index < selectionCount; index++)
                 {
                     nint selected = nint.Add(first, checked(index * selectionSize));
-                    string? objectSid = null;
-                    if (hasObjectSid)
-                    {
-                        nint fetchedAttributes = Marshal.ReadIntPtr(selected, IntPtr.Size * 4);
-                        object? fetched = fetchedAttributes == nint.Zero ? null : Marshal.GetObjectForNativeVariant(fetchedAttributes);
-                        if (fetched is not byte[] sidBytes || sidBytes.Length is < 8 or > 68)
-                        {
-                            return Unavailable();
-                        }
-
-                        try
-                        {
-                            objectSid = new System.Security.Principal.SecurityIdentifier(sidBytes, 0).Value;
-                        }
-                        catch (ArgumentException)
-                        {
-                            return Unavailable();
-                        }
-                    }
-
                     picked.Add(new DirectoryObjectPickerSelection(
                         ReadString(selected, 0),
                         ReadString(selected, IntPtr.Size),
@@ -320,7 +298,7 @@ public static partial class DirectoryObjectPicker
                         ReadString(selected, IntPtr.Size * 3),
                         unchecked((uint)Marshal.ReadInt32(selected, IntPtr.Size * 5)))
                     {
-                        ObjectSid = objectSid,
+                        ObjectSid = hasAttributes ? ReadObjectSid(selected) : null,
                     });
                 }
 
@@ -338,6 +316,26 @@ public static partial class DirectoryObjectPicker
         finally
         {
             ReleaseStgMedium(ref medium);
+        }
+    }
+
+    /// <summary>The objectSid of one picked entry. Null when Windows returned none, for example for a contact.</summary>
+    private static string? ReadObjectSid(nint selection)
+    {
+        nint attributes = Marshal.ReadIntPtr(selection, IntPtr.Size * 4);
+        if (attributes == nint.Zero ||
+            Marshal.GetObjectForNativeVariant(attributes) is not byte[] { Length: >= 8 and <= 68 } sid)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new System.Security.Principal.SecurityIdentifier(sid, 0).Value;
+        }
+        catch (ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -367,11 +365,13 @@ public static partial class DirectoryObjectPicker
     private static DirectoryObjectPickerResult Unavailable() =>
         new(DirectoryObjectPickerOutcome.Unavailable, 0, null);
 
+#if BWC_E2E
     private static int ExpectedScopeSize => IntPtr.Size == 8 ? 56 : 40;
 
     private static int ExpectedInitializationSize => IntPtr.Size == 8 ? 48 : 28;
 
     private static int ExpectedSelectionSize => IntPtr.Size == 8 ? 48 : 24;
+#endif
 
     private const uint DsopFlagMultiSelect = 0x00000001;
 

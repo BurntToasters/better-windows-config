@@ -111,8 +111,6 @@ internal sealed class ClassicDialogSurface : Canvas
         return true;
     }
 
-    internal bool ContainsAutomationId(string automationId) => _byAutomationId.ContainsKey(automationId);
-
     internal bool ContainsMnemonic(char letter) => _mnemonics.ContainsKey(letter);
 
     /// <summary>Creates and registers a control; the caller chooses where to place its element.</summary>
@@ -167,8 +165,46 @@ internal sealed class ClassicDialogSurface : Canvas
         _controls.FirstOrDefault(hosted => hosted.OwnsFocus(focused));
 
     /// <summary>The tab stops in template order: the controls that take part in the tab order.</summary>
-    internal List<ClassicHostedControl> TabStops() =>
-        _controls.Where(hosted => hosted.Definition.TabStop && TakesPart(hosted)).ToList();
+    internal List<ClassicHostedControl> TabStops()
+    {
+        ClassicHostedControl? radioStop = RadioTabStop();
+        return _controls
+            .Where(hosted => IsAutoRadio(hosted) ? ReferenceEquals(hosted, radioStop) : hosted.Definition.TabStop && TakesPart(hosted))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The one tab stop of the radio group. Windows gives an automatic radio button WS_TABSTOP when it is selected and takes
+    /// it away when it is not, so the flags of the template are only the state at the start. With nothing selected the
+    /// first button is the stop.
+    /// </summary>
+    private ClassicHostedControl? RadioTabStop()
+    {
+        List<ClassicHostedControl> group = RadioGroup();
+        return group.FirstOrDefault(hosted => hosted.Element is RadioButton { IsChecked: true }) ?? group.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// The radio button that an arrow key selects, around the ends of the group. Null when the control is not in a group
+    /// whose tab stop follows the selection.
+    /// </summary>
+    internal ClassicHostedControl? NextRadio(ClassicHostedControl current, bool backward)
+    {
+        List<ClassicHostedControl> group = RadioGroup();
+        int index = group.IndexOf(current);
+        return index < 0 ? null : group[(index + (backward ? -1 : 1) + group.Count) % group.Count];
+    }
+
+    private List<ClassicHostedControl> RadioGroup() =>
+        _controls.Where(hosted => IsAutoRadio(hosted) && TakesPart(hosted)).ToList();
+
+    /// <summary>
+    /// True for a radio button whose tab stop follows the selection. A template that declares each of its radio buttons as a
+    /// tab stop keeps that order.
+    /// </summary>
+    private bool IsAutoRadio(ClassicHostedControl hosted) =>
+        hosted.Definition.Kind == ClassicControlKind.RadioButton &&
+        _controls.Any(other => other.Definition is { Kind: ClassicControlKind.RadioButton, TabStop: false });
 
     /// <summary>
     /// True when the control takes part in the tab order and in access keys: the control and this surface are visible,

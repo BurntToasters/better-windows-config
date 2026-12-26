@@ -215,7 +215,7 @@ public static class RegFileWriter
             ? "hex:"
             : $"hex({value.Type.ToString("x", CultureInfo.InvariantCulture)}):";
 
-        byte[] data = format == RegFileFormat.Regedit4 && value.Type is 1 or 2 or 7
+        byte[] data = format == RegFileFormat.Regedit4 && RegFileEncoding.HoldsAnsiHex(value.Type)
             ? RegFileEncoding.ConvertUnicodeToAnsiBytes(value.Data)
             : value.Data;
 

@@ -18,31 +18,50 @@ internal static class FlavorMetadata
     private const string UpdateExeName = "BwcUpdate.exe";
     private const string UpdateMarkerPrefix = "BwcUpdateFlavor=";
 
-    // The main assembly of each managed app the publish folder holds. A flavor mix in any one of them fails the guard.
-    private static readonly string[] Assemblies = { "BetterWindowsConfig.dll", "BwcRegedit.dll", "BwcGpedit.dll", "BwcServices.dll" };
+    // Every file of this project in a publish folder, the apps and the libraries. Read from the folder, so a new one
+    // cannot be missed.
+    private static readonly string[] AssemblyPatterns = ["BetterWindowsConfig*.dll", "Bwc*.dll"];
 
     /// <summary>
-    /// Returns null when every app assembly in the publish folder says the e2e flavor. Otherwise returns the
-    /// first problem found: a missing file, an unreadable file, a missing attribute, or another flavor value.
+    /// The name of the first BWC file in the publish folder that declares the e2e flavor, or null when none does. A
+    /// ship run asks this, because one e2e file is enough to refuse. A file that cannot be read declares nothing.
+    /// </summary>
+    public static string? FirstE2EFile(string publishDir)
+    {
+        foreach (string path in OwnAssemblies(publishDir))
+        {
+            if (TryReadValues(path, out IReadOnlyList<string> values) is null && values.Any(IsE2E))
+            {
+                return Path.GetFileName(path);
+            }
+        }
+
+        string update = Path.Combine(publishDir, UpdateExeName);
+        return File.Exists(update) && ReadUpdateMarkers(File.ReadAllBytes(update)).Any(IsE2E) ? UpdateExeName : null;
+    }
+
+    /// <summary>
+    /// Returns null when each app is in the publish folder and every BWC assembly in it says the e2e flavor. Otherwise
+    /// returns the first problem found: a missing file, an unreadable file, a missing attribute, or another flavor value.
     /// </summary>
     public static string? E2EProblem(string publishDir)
     {
-        foreach (string name in Assemblies)
+        foreach (string exe in E2EConfig.AppExeNames)
         {
-            string path = Path.Combine(publishDir, name);
-            if (!File.Exists(path))
+            foreach (string path in new[] { Path.Combine(publishDir, exe), Path.Combine(publishDir, Path.ChangeExtension(exe, ".dll")) })
             {
-                return $"'{path}' is missing";
+                if (!File.Exists(path))
+                {
+                    return $"'{path}' is missing";
+                }
             }
+        }
 
-            IReadOnlyList<string> values;
-            try
+        foreach (string path in OwnAssemblies(publishDir))
+        {
+            if (TryReadValues(path, out IReadOnlyList<string> values) is { } unreadable)
             {
-                values = ReadValues(path);
-            }
-            catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
-            {
-                return $"'{path}' could not be read as an assembly ({ex.GetType().Name})";
+                return unreadable;
             }
 
             if (values.Count == 0)
@@ -50,13 +69,38 @@ internal static class FlavorMetadata
                 return $"'{path}' has no {AttributeName} metadata";
             }
 
-            if (values.Any(value => !string.Equals(value, E2EValue, StringComparison.OrdinalIgnoreCase)))
+            if (!values.All(IsE2E))
             {
                 return $"'{path}' says {AttributeName}={string.Join(", ", values)}";
             }
         }
 
         return UpdateExeProblem(publishDir);
+    }
+
+    private static bool IsE2E(string value) => string.Equals(value, E2EValue, StringComparison.OrdinalIgnoreCase);
+
+    private static string[] OwnAssemblies(string publishDir) =>
+        Directory.Exists(publishDir)
+            ? AssemblyPatterns
+                .SelectMany(pattern => Directory.EnumerateFiles(publishDir, pattern))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+            : [];
+
+    // Null when the file was read, else the problem.
+    private static string? TryReadValues(string path, out IReadOnlyList<string> values)
+    {
+        try
+        {
+            values = ReadValues(path);
+            return null;
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            values = [];
+            return $"'{path}' could not be read as an assembly ({ex.GetType().Name})";
+        }
     }
 
     /// <summary>The flavor markers in BwcUpdate.exe: null when it names only the e2e flavor, else the first

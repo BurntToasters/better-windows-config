@@ -1,6 +1,8 @@
-using Bwc.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace Bwc.UI.Menu;
@@ -12,8 +14,12 @@ namespace Bwc.UI.Menu;
 /// </summary>
 internal static class TextEditMenu
 {
-    /// <summary>Replaces the box context menu with the edit menu. Item states follow the text on each open.</summary>
-    public static void Attach(TextBox box)
+    /// <summary>
+    /// Replaces the box context menu with the edit menu. Item states follow the text on each open. A box that ends its edit
+    /// when it loses the focus passes that work as <paramref name="focusLeft"/> and does not subscribe to LostFocus itself:
+    /// the open menu takes the focus, and the edit must go on under it.
+    /// </summary>
+    public static void Attach(TextBox box, RoutedEventHandler? focusLeft = null)
     {
         // The automation ids carry the oracle ids of the system edit menu (772, 768 to 771, 177).
         var undo = Item("TextEditUndo", 772);
@@ -54,7 +60,48 @@ internal static class TextEditMenu
         };
 
         box.ContextFlyout = flyout;
+        if (focusLeft is not null)
+        {
+            WatchFocus(box, flyout, focusLeft);
+        }
     }
+
+    /// <summary>Calls <paramref name="focusLeft"/> when the focus leaves the box for something other than its menu.</summary>
+    private static void WatchFocus(TextBox box, MenuFlyout flyout, RoutedEventHandler focusLeft)
+    {
+        bool menuOpen = false;
+        RoutedEventArgs? pending = null;
+        flyout.Opening += (_, _) => menuOpen = true;
+        box.LostFocus += (_, e) =>
+        {
+            if (menuOpen)
+            {
+                pending = e;
+                return;
+            }
+
+            focusLeft(box, e);
+        };
+        flyout.Closed += (_, _) =>
+        {
+            // The focus goes back to the box after this event, or to the element that a click outside the menu chose.
+            _ = box.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                menuOpen = false;
+                if (pending is { } left)
+                {
+                    pending = null;
+                    if (!HasFocus(box))
+                    {
+                        focusLeft(box, left);
+                    }
+                }
+            });
+        };
+    }
+
+    private static bool HasFocus(TextBox box) =>
+        box.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), box);
 
     /// <summary>A menu item with its text and its oracle id as the automation id.</summary>
     internal static MenuFlyoutItem Item(string resourceKey, int oracleId)

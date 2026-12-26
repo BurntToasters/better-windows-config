@@ -20,7 +20,8 @@ namespace Bwc.E2E.Theme;
 /// once. The Find dialog size follows its rounded base units. Without the variable the heights equal the
 /// defaults. An out of range value is ignored. The Local Group Policy Editor result list row, menu bar, and
 /// status bar follow the same rule. The Registry Editor has no status bar (ClassicWindowShell), so none is
-/// measured there. Pictures and measured values are written under artifacts/e2e/visual/text-scale/.
+/// measured there. The rows and the text width of a popup menu follow the text size too. Pictures and measured
+/// values are written under artifacts/e2e/visual/text-scale/.
 /// </summary>
 /// <remarks>
 /// The override scales layout only. It does not change the Windows setting, and glyph growth at the real
@@ -47,6 +48,14 @@ public sealed class TextScaleTests
     private const string DialogRootId = "DialogRoot";
     private const int MenuEdit = 513;
     private const int MenuEditFind = 662;
+    private const int MenuFile = 512;
+    private const int MenuFileExport = 659;
+    private const int ContextCopyKeyName = 675;
+
+    // The parts of a popup item that hold no text, in DIP: the check gutter, the gap before the accelerator column and
+    // its right inset (docs/parity/oracle/regedit-menu-metrics.json), and the extra width measured at 144 DPI.
+    private const double PopupInsetsDip = 33 + 22 + 22.5;
+    private const double PopupExtraPxAt144 = 9.5;
     private const string Computer = "Computer Configuration";
     private const string Admin = "Administrative Templates";
     private const string Oracle = "BWC Oracle";
@@ -90,6 +99,9 @@ public sealed class TextScaleTests
 
         CheckFind(scaled.Dpi, defaults, scaled);
         CheckScaledWidths("registry.menuBar.items", defaults.MenuWidths, scaled.MenuWidths);
+        CheckScaledPixels("registry.popup.rowHeight", defaults.Popup.RowHeight, scaled.Popup.RowHeight, "File popup row");
+        CheckPopupWidth(scaled.Dpi, defaults.Popup.RowWidth, scaled.Popup.RowWidth);
+        CheckScaledPixels("registry.contextMenu.rowHeight", defaults.Popup.ContextRowHeight, scaled.Popup.ContextRowHeight, "context menu row of a key");
 
         WriteJson(
             visualDir,
@@ -356,9 +368,40 @@ public sealed class TextScaleTests
             .FindAllChildren(cf => cf.ByControlType(ControlType.MenuItem))
             .Select(item => (double)item.BoundingRectangle.Width)
             .ToArray() ?? Array.Empty<double>();
+        PopupMeasure popup = MeasurePopups(session, label, visualDir);
         (int findWidth, int findHeight) = MeasureFind(session, label, visualDir);
 
-        return new RegistryMeasure(scaleValue, dpi, tree, list, header, findWidth, findHeight, menuWidths, screenshot);
+        return new RegistryMeasure(scaleValue, dpi, tree, list, header, findWidth, findHeight, menuWidths, popup, screenshot);
+    }
+
+    /// <summary>
+    /// Opens the File menu and the context menu of the selected key, and reads one row of each. The File > Export row has an
+    /// access key and no accelerator, and every row of a popup has the width of the widest one.
+    /// </summary>
+    private static PopupMeasure MeasurePopups(AppSession session, string label, string? visualDir)
+    {
+        using var driver = new EditingDriver(session);
+        AutomationElement? file = driver.WaitForElement("MenuCommand_" + MenuFile, UiTimeout);
+        file?.Patterns.ExpandCollapse.Pattern.Expand();
+        AutomationElement? row = driver.WaitForElement("MenuCommand_" + MenuFileExport, UiTimeout);
+        Thread.Sleep(600);
+        double height = ControlTestSupport.HeightOf(row);
+        double width = WidthOf(row);
+        if (visualDir is not null && row is not null)
+        {
+            _ = WindowCapture.SaveArtifact("text-scale.popup." + label, session.MainHwnd, Path.Combine(visualDir, "registry-popup-" + label + ".png"));
+        }
+
+        file?.Patterns.ExpandCollapse.Pattern.Collapse();
+        _ = ControlTestSupport.CloseOpenMenus(session);
+
+        ControlTestSupport.FindRowByName(session, ControlTestSupport.TreeControl, ControlType.TreeItem, ConsoleKey)?.RightClick();
+        AutomationElement? contextRow = driver.WaitForElement("ContextMenuCommand_" + ContextCopyKeyName, UiTimeout);
+        Thread.Sleep(600);
+        double contextHeight = ControlTestSupport.HeightOf(contextRow);
+        session.SendKeys("Escape");
+        _ = ControlTestSupport.CloseOpenMenus(session);
+        return new PopupMeasure(height, width, contextHeight);
     }
 
     /// <summary>Opens Edit > Find, reads the client size of the dialog in physical pixels, saves it, and closes it.</summary>
@@ -484,6 +527,21 @@ public sealed class TextScaleTests
             $"Top-level menu item widths: default [{defaultText}] px, at 1.5 [{scaledText}] px; each must be the default times 1.5 within 1 px.");
     }
 
+    /// <summary>
+    /// Only the text of a popup item grows with the text size: the insets around it are fixed in the item template. The
+    /// expected width is the fixed part plus the rest of the default width times 1.5, within two pixels (two rounded texts).
+    /// </summary>
+    private static void CheckPopupWidth(uint dpi, double defaultPx, double scaledPx)
+    {
+        double fixedPx = (PopupInsetsDip * dpi / 96.0) + (dpi == 144 ? PopupExtraPxAt144 : 0);
+        double expected = fixedPx + ((defaultPx - fixedPx) * Factor);
+        bool pass = defaultPx > fixedPx && Math.Abs(scaledPx - expected) <= 2;
+        E2EResults.Record(
+            "registry.popup.width",
+            pass,
+            $"File popup item width: default {defaultPx:0.#} px, at 1.5 {scaledPx:0.#} px, expected {expected:0.#} px ({fixedPx:0.#} px of insets do not grow, dpi {dpi}).");
+    }
+
     /// <summary>A scaled measured height must equal the default measured height times 1.5, within one pixel.</summary>
     private static void CheckScaledPixels(string id, double defaultPx, double scaledPx, string what)
     {
@@ -557,6 +615,8 @@ public sealed class TextScaleTests
         public int Cy;
     }
 
+    private sealed record PopupMeasure(double RowHeight, double RowWidth, double ContextRowHeight);
+
     private sealed record RegistryMeasure(
         string? ScaleValue,
         uint Dpi,
@@ -566,12 +626,15 @@ public sealed class TextScaleTests
         int FindWidth,
         int FindHeight,
         double[] MenuWidths,
+        PopupMeasure Popup,
         string Screenshot)
     {
         public Dictionary<string, object?> ToDictionary() => new(StringComparer.Ordinal)
         {
             ["scaleValue"] = ScaleValue,
             ["dpi"] = Dpi,
+            ["popupRowPx"] = new[] { Popup.RowWidth, Popup.RowHeight },
+            ["contextRowHeightPx"] = Popup.ContextRowHeight,
             ["treeRowPx"] = Tree,
             ["listRowPx"] = List,
             ["headerPx"] = Header,

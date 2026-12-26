@@ -16,7 +16,18 @@ internal sealed record ValueRow(string Name, string Type, string Data);
 /// A difference from classic regedit that a failure-mode document names. It is recorded as a known gap with the
 /// work package that owns it, so it never counts as a pass and never fails the run.
 /// </summary>
-internal sealed record DocumentedGap(string WorkPackage, string ExpectedOracleBehavior);
+/// <param name="WorkPackage">The work package that owns the difference.</param>
+/// <param name="ExpectedOracleBehavior">What classic regedit does.</param>
+/// <param name="BwcRows">The rows BWC must show. Any other rows are a failure and not the known gap.</param>
+/// <param name="ClassicRows">The rows classic regedit must show.</param>
+internal sealed record DocumentedGap(
+    string WorkPackage,
+    string ExpectedOracleBehavior,
+    IReadOnlyList<ValueRow> BwcRows,
+    IReadOnlyList<ValueRow> ClassicRows)
+{
+    public bool Is(ValueRow[] bwc, ValueRow[] classic) => bwc.SequenceEqual(BwcRows) && classic.SequenceEqual(ClassicRows);
+}
 
 /// <summary>
 /// Reads the value list of classic regedit (C:\Windows\regedit.exe) and of BWC through UI Automation, and writes
@@ -82,8 +93,8 @@ internal static class ClassicValueCompare
     /// <summary>
     /// Compares the two lists row by row. Writes the artifact, then records one check with the counts. A BWC list
     /// with no rows fails, because an empty comparison proves nothing. A classic list with no rows is not a
-    /// difference: the case is Inconclusive with the reason. A difference is a known gap only when
-    /// <paramref name="documentedGap"/> names it, and a failed check otherwise.
+    /// difference: the case is Inconclusive with the reason. A difference is a known gap only when it is exactly the one of
+    /// <paramref name="documentedGap"/>, and a failed check otherwise.
     /// </summary>
     internal static bool Compare(
         E2EConfig config,
@@ -117,7 +128,7 @@ internal static class ClassicValueCompare
             Assert.Inconclusive($"Classic regedit showed no value rows for '{caseId}'. Artifact: {artifact}.");
         }
 
-        if (documentedGap is null || bwc.Length == 0)
+        if (documentedGap is null || (!pass && !documentedGap.Is(bwc, classic)))
         {
             E2EResults.Record(checkId, pass, summary);
             return pass;

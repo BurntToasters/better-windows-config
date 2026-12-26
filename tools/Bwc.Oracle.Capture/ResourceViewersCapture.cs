@@ -183,7 +183,7 @@ internal static class ResourceViewersCapture
                     continue;
                 }
 
-                (JsonObject child, JsonObject childText) = OpenChild(w, dlg, dump, button, controls);
+                (JsonObject child, JsonObject childText) = OpenChild(w, dump, button, controls);
                 children.Add(child);
                 childrenText.Add(childText);
             }
@@ -297,7 +297,6 @@ internal static class ResourceViewersCapture
     // Clicks the Display... button of the open viewer. The row is selected first when the viewer has a list (Requirements).
     private static (JsonObject Tracked, JsonObject Local) OpenChild(
         RegeditWindow w,
-        IntPtr parent,
         ResourceDump dump,
         UiProbe.Ctl button,
         List<UiProbe.Ctl> parentControls)

@@ -1,6 +1,7 @@
+using Bwc.Core;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
-using Bwc.Core;
 
 namespace Bwc.UI.Dialogs;
 
@@ -96,7 +97,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
         switch (id)
         {
             case 1:
-                _ = ApplyDirtyPagesAsync(closeAfterApply: true);
+                ApplyDirtyPagesAsync(closeAfterApply: true).Forget("property sheet OK");
                 return;
             case 2:
                 if (OnCancel())
@@ -106,7 +107,7 @@ public abstract class ClassicPropertySheet : ClassicDialog
 
                 return;
             case ApplyButtonId:
-                _ = ApplyDirtyPagesAsync(closeAfterApply: false);
+                ApplyDirtyPagesAsync(closeAfterApply: false).Forget("property sheet Apply");
                 return;
             default:
                 base.OnCommand(id, automationId);
@@ -157,6 +158,9 @@ public abstract class ClassicPropertySheet : ClassicDialog
         }
 
         _isApplying = true;
+
+        // The controls are off during the apply, and WinUI takes the focus away from a control that is turned off.
+        ClassicHostedControl? focused = FocusedHosted();
         SetPagesEnabled(false);
         _okButton.IsEnabled = false;
         _cancelButton.IsEnabled = false;
@@ -191,6 +195,11 @@ public abstract class ClassicPropertySheet : ClassicDialog
             _okButton.IsEnabled = true;
             _cancelButton.IsEnabled = true;
             _applyButton.IsEnabled = _dirtyPages.Count > 0;
+            if (!accepted)
+            {
+                RestoreFocus(focused);
+            }
+
             OnApplyCompleted();
         }
 
@@ -204,6 +213,15 @@ public abstract class ClassicPropertySheet : ClassicDialog
         if (accepted)
         {
             Accept();
+        }
+    }
+
+    /// <summary>Gives the focus back after an apply that leaves the sheet open, or to OK when the control is off now.</summary>
+    private void RestoreFocus(ClassicHostedControl? hosted)
+    {
+        if (hosted is null || !TryFocus(hosted))
+        {
+            _ = _okButton.Focus(FocusState.Programmatic);
         }
     }
 

@@ -1,4 +1,3 @@
-using Bwc.UI.Theme;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -132,15 +131,6 @@ public sealed class ConsoleExtendedView : UserControl
     /// <summary>True while the description pane shows (Extended is selected and the Description bar switch is on).</summary>
     public bool IsDescriptionVisible => _tabs.SelectedTab == ConsoleViewTab.Extended && _descriptionBarShown;
 
-    /// <summary>The width of the description pane in DIPs; zero while Standard is selected.</summary>
-    public double DescriptionPaneWidth => IsDescriptionVisible ? _paneColumn.Width.Value : 0;
-
-    /// <summary>The description pane, for a host that needs its brushes or text.</summary>
-    public ConsoleDescriptionPane DescriptionPane => _pane;
-
-    /// <summary>The tab strip, for a host that needs it.</summary>
-    public ConsoleTabStrip Tabs => _tabs;
-
     /// <summary>
     /// The hook for <c>ConsoleShell.ResultPaneTabHandler</c>: moves the focus to the next keyboard stop of the view for Tab
     /// (the previous one for Shift+Tab) and returns true, or returns false when the focus is not in the view or already at
@@ -243,9 +233,10 @@ public sealed class ConsoleExtendedView : UserControl
 #if BWC_E2E
         // E2E only: the state of the view as UIA help text, because counts would be announced by screen readers.
         System.Globalization.CultureInfo c = System.Globalization.CultureInfo.InvariantCulture;
+        double paneWidth = IsDescriptionVisible ? _paneColumn.Width.Value : 0;
         string text = string.Create(
             c,
-            $"Tab={_tabs.SelectedTab};PaneVisible={(IsDescriptionVisible ? 1 : 0)};PaneWidth={DescriptionPaneWidth:0.##};" +
+            $"Tab={_tabs.SelectedTab};PaneVisible={(IsDescriptionVisible ? 1 : 0)};PaneWidth={paneWidth:0.##};" +
             $"ViewWidth={_body.ActualWidth:0.##};Paragraphs={_pane.ParagraphCount};ParagraphChars={_pane.ParagraphChars};" +
             $"Links={_pane.FocusStops().Count(stop => stop is HyperlinkButton)};Stops={_pane.FocusStops().Count}");
         AutomationProperties.SetHelpText(this, text);

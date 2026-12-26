@@ -55,9 +55,8 @@ public sealed partial class SecpolRootView
     private void RenderNetworkListPolicy(SecurityPolicyFamilySnapshot snapshot)
     {
         NetworkListLocalPolicyInventory? inventory = NetworkListPolicyProvider.GetLocalPolicyInventory(snapshot);
-        _networkListPolicyTitle.Text = NetworkListStrings.Get("LocalPolicySectionTitle");
         _networkListPolicyStatus.Text = NetworkListStrings.FormatLocalPolicyStatus(inventory);
-        _networkListPolicyList.SetColumns(
+        SetListColumns(_networkListPolicyList,
         [
             new ConsoleListColumn("localPolicySource", NetworkListStrings.Get("LocalPolicySourceColumn"), 160),
             new ConsoleListColumn("localPolicyKey", NetworkListStrings.Get("LocalPolicyKeyColumn"), 420),

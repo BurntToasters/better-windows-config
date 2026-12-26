@@ -1,9 +1,11 @@
 using System.Globalization;
+using Bwc.Core;
 using Bwc.Scm;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using WinRT.Interop;
+using static Bwc.Services.Properties.ServicePropertiesControls;
 
 namespace Bwc.Services.Properties;
 
@@ -25,7 +27,7 @@ internal sealed class ServicePropertiesRecoveryPage
 
     private readonly ServicePropertiesSheet _sheet;
     private readonly ServicePropertiesData _data;
-    private readonly bool _isRemoteReadOnly;
+    private readonly bool _isReadOnly;
     private ServiceRecoveryConfiguration? _configuration;
     private readonly ComboBox[] _actions;
     private readonly ActionChoice[][] _choices;
@@ -37,23 +39,23 @@ internal sealed class ServicePropertiesRecoveryPage
     private readonly Button _browse;
     private readonly TextBox _parameters;
     private readonly CheckBox _appendFailureCount;
+    private readonly TextBlock _status;
     private long _computerDelayMinutes;
     private bool _sendComputerMessage;
-    private string _computerMessage;
+    private string _computerMessage = string.Empty;
     private long _initialResetDays;
     private long _initialRestartDelayMinutes;
     private long _initialComputerDelayMinutes;
     private string? _initialCommand;
     private string? _initialRebootMessage;
-    private string _initialSignature;
+    private string _initialSignature = string.Empty;
 
-    internal ServicePropertiesRecoveryPage(ServicePropertiesSheet sheet, ServicePropertiesData data, bool isRemoteReadOnly)
+    internal ServicePropertiesRecoveryPage(ServicePropertiesSheet sheet, ServicePropertiesData data, bool isReadOnly)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         _sheet = sheet;
         _data = data ?? throw new ArgumentNullException(nameof(data));
-        _isRemoteReadOnly = isRemoteReadOnly;
-        _configuration = data.RecoveryConfiguration;
+        _isReadOnly = isReadOnly;
         _actions =
         [
             sheet.RequireSheetControl<ComboBox>("ServicesRecoveryFirstAction"),
@@ -68,49 +70,19 @@ internal sealed class ServicePropertiesRecoveryPage
         _browse = sheet.RequireSheetControl<Button>("ServicesRecoveryBrowse");
         _parameters = sheet.RequireSheetControl<TextBox>("ServicesRecoveryParameters");
         _appendFailureCount = sheet.RequireSheetControl<CheckBox>("ServicesRecoveryAppendFailureCount");
+        _status = sheet.RequireSheetControl<TextBlock>("ServicesRecoveryStatus");
         _choices = new ActionChoice[ActionCount][];
+        ShowConfiguration(data.RecoveryConfiguration);
 
         bool unavailable = _configuration is null;
-        for (int index = 0; index < ActionCount; index++)
-        {
-            ServiceRecoveryAction? existing = ActionAtSlot(index);
-            _choices[index] = CreateChoices(existing?.Kind);
-            foreach (ActionChoice choice in _choices[index])
-            {
-                _actions[index].Items.Add(ServicePropertiesStrings.Get(choice.ResourceKey));
-            }
-
-            ServiceRecoveryActionKind selected = existing?.Kind ?? ServiceRecoveryActionKind.None;
-            _actions[index].SelectedIndex = Array.FindIndex(_choices[index], choice => choice.Kind == selected);
-        }
-
-        _resetPeriod.Text = DaysFor(_configuration?.ResetPeriod ?? TimeSpan.Zero).ToString(CultureInfo.InvariantCulture);
-        _initialRestartDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RestartService));
-        _restartDelay.Text = _initialRestartDelayMinutes.ToString(CultureInfo.InvariantCulture);
-        _computerDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RebootComputer));
-        _initialComputerDelayMinutes = _computerDelayMinutes;
-        var commandParts = SplitCommand(_configuration?.Command);
-        _program.Text = commandParts.Program;
-        _parameters.Text = commandParts.Parameters;
-        _appendFailureCount.IsChecked = commandParts.Append;
-        _runOnNonCrash.IsChecked = _configuration?.RunActionsOnNonCrashFailures == true;
-        _computerMessage = _configuration?.RebootMessage ?? string.Empty;
-        _sendComputerMessage = _configuration?.RebootMessage is not null;
-        _initialResetDays = DaysFor(_configuration?.ResetPeriod ?? TimeSpan.Zero);
-        _initialCommand = _configuration?.Command;
-        _initialRebootMessage = _configuration?.RebootMessage;
-
         if (unavailable)
         {
-            string message = data.RecoveryError is null
+            SetStatusText(data.RecoveryError is null
                 ? ServicePropertiesStrings.Get("RecoveryConfigurationUnavailable")
-                : ServicePropertiesData.ErrorText(data.RecoveryError);
-            TextBlock status = sheet.RequireSheetControl<TextBlock>("ServicesRecoveryStatus");
-            status.Text = message;
-            AutomationProperties.SetName(status, message);
+                : ServicePropertiesData.ErrorText(data.RecoveryError));
         }
 
-        bool canEdit = !isRemoteReadOnly && !unavailable;
+        bool canEdit = !isReadOnly && !unavailable;
         foreach (ComboBox action in _actions)
         {
             action.IsEnabled = canEdit;
@@ -136,14 +108,13 @@ internal sealed class ServicePropertiesRecoveryPage
         _parameters.TextChanged += (_, _) => OnChanged();
         _appendFailureCount.Checked += (_, _) => OnChanged();
         _appendFailureCount.Unchecked += (_, _) => OnChanged();
-        _initialSignature = Signature();
     }
 
-    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isRemoteReadOnly = false)
+    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isReadOnly)
     {
         ArgumentNullException.ThrowIfNull(data);
         bool unavailable = data.RecoveryConfiguration is null;
-        bool disabled = isRemoteReadOnly || unavailable;
+        bool disabled = isReadOnly || unavailable;
         return new ClassicDialogDefinition(
             "Recovery",
             "filemgmt.dll.mui RT_DIALOG 213",
@@ -172,7 +143,8 @@ internal sealed class ServicePropertiesRecoveryPage
                 Control(ClassicControlKind.Label, 253, "ServicesRecoveryParametersLabel", ServicePropertiesStrings.Get("RecoveryParameters"), 16, 186, 108, 8),
                 Edit(240, "ServicesRecoveryParameters", ServicePropertiesStrings.Get("RecoveryParameters"), 126, 183, 110, 14, tabStop: true, disabled: disabled),
                 Control(ClassicControlKind.CheckBox, 310, "ServicesRecoveryAppendFailureCount", ServicePropertiesStrings.Get("RecoveryAppendFailureCount"), 16, 202, 219, 10, tabStop: true, disabled: disabled),
-                Control(ClassicControlKind.Label, -1, "ServicesRecoveryStatus", unavailable ? ServicePropertiesStrings.Get("RecoveryConfigurationUnavailable") : string.Empty, 7, 23, 238, 8),
+                // Not from the template. It sits in the free second line of the text above and ends before the first box.
+                Control(ClassicControlKind.Label, -1, "ServicesRecoveryStatus", unavailable ? ServicePropertiesStrings.Get("RecoveryConfigurationUnavailable") : string.Empty, 7, 20, 238, 8),
             ])
         {
             FontFace = ClassicDialogMetrics.TemplateFontFace,
@@ -184,7 +156,7 @@ internal sealed class ServicePropertiesRecoveryPage
 
     internal async Task<bool> ApplyAsync()
     {
-        if (_isRemoteReadOnly)
+        if (_isReadOnly)
         {
             return false;
         }
@@ -206,7 +178,7 @@ internal sealed class ServicePropertiesRecoveryPage
         }
         catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
         {
-            await _sheet.ReloadAfterPartialUpdateAsync(exception);
+            await _sheet.ReloadAfterPartialUpdateAsync(exception, Reload);
             return false;
         }
         catch (ScmException exception)
@@ -216,18 +188,12 @@ internal sealed class ServicePropertiesRecoveryPage
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services recovery configuration failed ({exception.GetType().Name}).");
+            Log.Warn($"Services recovery configuration failed ({exception.GetType().Name}).");
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("RecoveryApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
 
-        _configuration = change;
-        _initialResetDays = DaysFor(change!.ResetPeriod);
-        _initialRestartDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RestartService));
-        _initialComputerDelayMinutes = _computerDelayMinutes;
-        _initialCommand = change.Command;
-        _initialRebootMessage = change.RebootMessage;
-        _initialSignature = Signature();
+        ShowConfiguration(change);
         _sheet.OnRecoveryChanged();
         return true;
     }
@@ -241,38 +207,74 @@ internal sealed class ServicePropertiesRecoveryPage
             return;
         }
 
+        ShowConfiguration(configuration);
+        OnChanged();
+    }
+
+    /// <summary>Fills every control from one stored configuration, which is then the state without edits.</summary>
+    private void ShowConfiguration(ServiceRecoveryConfiguration? configuration)
+    {
         _configuration = configuration;
         for (int index = 0; index < ActionCount; index++)
         {
-            ServiceRecoveryAction? existing = ActionAtSlot(index);
+            ServiceRecoveryActionKind? shown = ShownKind(index);
+            _choices[index] = CreateChoices(shown);
             _actions[index].Items.Clear();
-            _choices[index] = CreateChoices(existing?.Kind);
             foreach (ActionChoice choice in _choices[index])
             {
                 _actions[index].Items.Add(ServicePropertiesStrings.Get(choice.ResourceKey));
             }
 
-            ServiceRecoveryActionKind selected = existing?.Kind ?? ServiceRecoveryActionKind.None;
-            _actions[index].SelectedIndex = Array.FindIndex(_choices[index], choice => choice.Kind == selected);
+            _actions[index].SelectedIndex = Array.FindIndex(_choices[index], choice => choice.Kind == shown);
         }
 
-        _resetPeriod.Text = DaysFor(configuration.ResetPeriod).ToString(CultureInfo.InvariantCulture);
+        ShowLaterActions();
+        _initialResetDays = DaysFor(configuration?.ResetPeriod ?? TimeSpan.Zero);
+        _resetPeriod.Text = _initialResetDays.ToString(CultureInfo.InvariantCulture);
         _initialRestartDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RestartService));
         _restartDelay.Text = _initialRestartDelayMinutes.ToString(CultureInfo.InvariantCulture);
-        _computerDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RebootComputer));
-        _initialComputerDelayMinutes = _computerDelayMinutes;
-        var parts = SplitCommand(configuration.Command);
-        _program.Text = parts.Program;
-        _parameters.Text = parts.Parameters;
-        _appendFailureCount.IsChecked = parts.Append;
-        _runOnNonCrash.IsChecked = configuration.RunActionsOnNonCrashFailures;
-        _computerMessage = configuration.RebootMessage ?? string.Empty;
-        _sendComputerMessage = configuration.RebootMessage is not null;
-        _initialResetDays = DaysFor(configuration.ResetPeriod);
-        _initialCommand = configuration.Command;
-        _initialRebootMessage = configuration.RebootMessage;
+        _initialComputerDelayMinutes = MinutesFor(FirstDelay(ServiceRecoveryActionKind.RebootComputer));
+        _computerDelayMinutes = _initialComputerDelayMinutes;
+        _initialCommand = configuration?.Command;
+        var commandParts = SplitCommand(_initialCommand);
+        _program.Text = commandParts.Program;
+        _parameters.Text = commandParts.Parameters;
+        _appendFailureCount.IsChecked = commandParts.Append;
+        _runOnNonCrash.IsChecked = configuration?.RunActionsOnNonCrashFailures == true;
+        _initialRebootMessage = configuration?.RebootMessage;
+        _computerMessage = _initialRebootMessage ?? string.Empty;
+        _sendComputerMessage = _initialRebootMessage is not null;
         _initialSignature = Signature();
-        OnChanged();
+    }
+
+    /// <summary>
+    /// The page has three boxes, and Windows can hold more actions. When the third and the later ones differ, one
+    /// action in the third box would be wrong for some of them, so a note and the help text of the box tell them all.
+    /// </summary>
+    private void ShowLaterActions()
+    {
+        string note = string.Empty;
+        string? list = null;
+        if (HasDifferentLaterActions && _configuration is { } configuration)
+        {
+            int count = configuration.Actions.Count;
+            note = ServicePropertiesStrings.Format("RecoverySeveralActionsNote", ActionCount, count);
+            list = string.Join(Environment.NewLine, Enumerable.Range(ActionCount, count - ActionCount + 1).Select(failure =>
+                ServicePropertiesStrings.Format(
+                    failure == count ? "RecoveryLastFailureFormat" : "RecoveryFailureFormat",
+                    failure,
+                    ActionText(configuration.Actions[failure - 1].Kind))));
+        }
+
+        SetStatusText(note);
+        ToolTipService.SetToolTip(_actions[ActionCount - 1], list);
+        AutomationProperties.SetHelpText(_actions[ActionCount - 1], list ?? string.Empty);
+    }
+
+    private void SetStatusText(string text)
+    {
+        _status.Text = text;
+        AutomationProperties.SetName(_status, text);
     }
 
     private async Task RunGuardedAsync(Func<Task> action, string name)
@@ -284,14 +286,14 @@ internal sealed class ServicePropertiesRecoveryPage
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
+            Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("PageActionFailed"), "ServicesPropertiesErrorText");
         }
     }
 
     private async Task EditComputerOptionsAsync()
     {
-        if (_isRemoteReadOnly || _configuration is null)
+        if (_isReadOnly || _configuration is null)
         {
             return;
         }
@@ -312,7 +314,7 @@ internal sealed class ServicePropertiesRecoveryPage
 
     private async Task BrowseProgramAsync()
     {
-        if (_isRemoteReadOnly || _configuration is null)
+        if (_isReadOnly || _configuration is null)
         {
             return;
         }
@@ -343,8 +345,8 @@ internal sealed class ServicePropertiesRecoveryPage
         }
 
         ServiceRecoveryConfiguration original = _configuration!;
-        var selectedKinds = new ServiceRecoveryActionKind[ActionCount];
-        int lastChangedActionSlot = -1;
+        var selectedKinds = new ServiceRecoveryActionKind?[ActionCount];
+        bool actionsChanged = false;
         for (int index = 0; index < ActionCount; index++)
         {
             if (_actions[index].SelectedIndex < 0 || _actions[index].SelectedIndex >= _choices[index].Length)
@@ -353,37 +355,32 @@ internal sealed class ServicePropertiesRecoveryPage
                 return false;
             }
 
-            ServiceRecoveryActionKind kind = _choices[index][_actions[index].SelectedIndex].Kind;
-            selectedKinds[index] = kind;
-            ServiceRecoveryAction? old = ActionAtSlot(index);
-            ServiceRecoveryActionKind oldKind = old?.Kind ?? ServiceRecoveryActionKind.None;
-            if (kind != oldKind)
-            {
-                lastChangedActionSlot = index;
-            }
+            selectedKinds[index] = _choices[index][_actions[index].SelectedIndex].Kind;
+            actionsChanged |= selectedKinds[index] != ShownKind(index);
         }
 
         bool restartDelayChanged = restartMinutes != _initialRestartDelayMinutes;
         bool computerDelayChanged = _computerDelayMinutes != _initialComputerDelayMinutes;
         // Windows repeats the last stored action for every later failure, so all shown slots are written once any changed.
         // A service with no actions gets three Take No Action entries, which carry the reset period.
-        bool actionsChanged = lastChangedActionSlot >= 0 || original.Actions.Count == 0;
-        int actionCount = actionsChanged ? Math.Max(original.Actions.Count, ActionCount) : original.Actions.Count;
+        int actionCount = actionsChanged || original.Actions.Count == 0
+            ? Math.Max(original.Actions.Count, ActionCount)
+            : original.Actions.Count;
+        if (selectedKinds[ActionCount - 1] != ShownKind(ActionCount - 1))
+        {
+            // The third box is for every subsequent failure. An action stored after it would still run against the choice.
+            actionCount = ActionCount;
+        }
+
         var actions = new List<ServiceRecoveryAction>(actionCount);
         for (int index = 0; index < actionCount; index++)
         {
-            ServiceRecoveryAction? existing = ActionAtSlot(index);
-            ServiceRecoveryAction old = existing ?? new ServiceRecoveryAction(ServiceRecoveryActionKind.None, TimeSpan.Zero);
-            ServiceRecoveryActionKind kind = index < ActionCount ? selectedKinds[index] : old.Kind;
-            bool actionChanged = index < ActionCount && kind != old.Kind;
-            TimeSpan delay = actionChanged
-                ? DelayForNewAction(kind, restartMinutes)
-                : index < ActionCount && kind == ServiceRecoveryActionKind.RestartService && restartDelayChanged
-                    ? TimeSpan.FromMinutes(restartMinutes)
-                    : index < ActionCount && kind == ServiceRecoveryActionKind.RebootComputer && computerDelayChanged
-                        ? TimeSpan.FromMinutes(_computerDelayMinutes)
-                        : old.Delay;
-            actions.Add(new ServiceRecoveryAction(kind, delay));
+            ServiceRecoveryAction old = ActionAtSlot(index) ?? new ServiceRecoveryAction(ServiceRecoveryActionKind.None, TimeSpan.Zero);
+            ServiceRecoveryActionKind kind = index < ActionCount && selectedKinds[index] is { } selected ? selected : old.Kind;
+            bool useShownDelay = kind != old.Kind
+                || (kind == ServiceRecoveryActionKind.RestartService && restartDelayChanged)
+                || (kind == ServiceRecoveryActionKind.RebootComputer && computerDelayChanged);
+            actions.Add(new ServiceRecoveryAction(kind, useShownDelay ? ShownDelay(kind, restartMinutes) : old.Delay));
         }
 
         string command = string.Equals(_program.Text, SplitCommand(_initialCommand).Program, StringComparison.Ordinal)
@@ -446,23 +443,37 @@ internal sealed class ServicePropertiesRecoveryPage
         return actions[Math.Min(index, actions.Count - 1)];
     }
 
-    private TimeSpan DelayForNewAction(ServiceRecoveryActionKind kind, long restartMinutes) => kind switch
+    private TimeSpan ShownDelay(ServiceRecoveryActionKind kind, long restartMinutes) => kind switch
     {
         ServiceRecoveryActionKind.RestartService => TimeSpan.FromMinutes(restartMinutes),
         ServiceRecoveryActionKind.RebootComputer => TimeSpan.FromMinutes(_computerDelayMinutes),
         _ => TimeSpan.Zero,
     };
 
-    private static ActionChoice[] CreateChoices(ServiceRecoveryActionKind? existing)
+    private bool HasDifferentLaterActions => _configuration is { } configuration
+        && configuration.Actions.Skip(ActionCount - 1).Select(action => action.Kind).Distinct().Count() > 1;
+
+    /// <summary>The action that a box shows, or null for a third box whose failures have different actions.</summary>
+    private ServiceRecoveryActionKind? ShownKind(int index) => index == ActionCount - 1 && HasDifferentLaterActions
+        ? null
+        : ActionAtSlot(index)?.Kind ?? ServiceRecoveryActionKind.None;
+
+    private static ActionChoice[] CreateChoices(ServiceRecoveryActionKind? shown)
     {
-        var choices = StandardChoices.ToList();
-        if (existing is { } current && choices.All(choice => choice.Kind != current))
+        if (StandardChoices.Any(choice => choice.Kind == shown))
         {
-            choices.Add(new ActionChoice(current, "RecoveryUnrepresentedAction"));
+            return StandardChoices;
         }
 
-        return choices.ToArray();
+        return
+        [
+            .. StandardChoices,
+            new ActionChoice(shown, shown is null ? "RecoverySeveralActions" : "RecoveryUnrepresentedAction"),
+        ];
     }
+
+    private static string ActionText(ServiceRecoveryActionKind kind) => ServicePropertiesStrings.Get(
+        StandardChoices.FirstOrDefault(choice => choice.Kind == kind)?.ResourceKey ?? "RecoveryUnrepresentedAction");
 
     private static long DaysFor(TimeSpan period) => Math.Clamp(
         (long)Math.Round(period.TotalDays, MidpointRounding.AwayFromZero),
@@ -518,7 +529,8 @@ internal sealed class ServicePropertiesRecoveryPage
     {
         program = program.Trim();
         parameters = parameters.Trim();
-        string quotedProgram = program.Contains(' ') && !(program.StartsWith('"') && program.EndsWith('"'))
+        // A quote in the text means that the user has quoted the path. A second pair would break it.
+        string quotedProgram = program.Contains(' ') && !program.Contains('"')
             ? $"\"{program}\""
             : program;
         string value = string.Join(" ", new[] { quotedProgram, parameters }.Where(part => part.Length > 0));
@@ -530,45 +542,12 @@ internal sealed class ServicePropertiesRecoveryPage
         return value;
     }
 
-    private static ClassicControlDefinition Control(
-        ClassicControlKind kind,
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop = false,
-        bool isChecked = false,
-        bool disabled = false) => new(kind, id, automationId, text, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        Checked = isChecked,
-        Disabled = disabled,
-    };
-
     private static ClassicControlDefinition Combo(int id, string automationId, string name, int x, int y, int cx, int cy, bool disabled) =>
         new(ClassicControlKind.ComboBox, id, automationId, name, x, y, cx, cy)
         {
             TabStop = true,
             Disabled = disabled,
         };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string name,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop,
-        bool disabled) => new(ClassicControlKind.Edit, id, automationId, name, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        Disabled = disabled,
-    };
 
     private static ClassicControlDefinition Spinner(
         int id,
@@ -589,7 +568,8 @@ internal sealed class ServicePropertiesRecoveryPage
         Step = 1,
     };
 
-    private sealed record ActionChoice(ServiceRecoveryActionKind Kind, string ResourceKey);
+    /// <summary>One entry of an action box. No kind stands for "keep the different actions that are stored".</summary>
+    private sealed record ActionChoice(ServiceRecoveryActionKind? Kind, string ResourceKey);
 }
 
 /// <summary>The Restart Computer Options child dialog from Services Properties RT_DIALOG 214.</summary>
@@ -623,7 +603,7 @@ internal sealed class ServiceRecoveryComputerOptionsDialog : ClassicDialog
     {
         if (!_delay.TryGetValue(out long delay) || delay < 0 || delay > uint.MaxValue / 60_000)
         {
-            _ = ShowInvalidAsync();
+            ShowInvalidAsync().Forget("Services restart options message");
             return false;
         }
 
@@ -657,12 +637,12 @@ internal sealed class ServiceRecoveryComputerOptionsDialog : ClassicDialog
                 Multiline = true,
                 Disabled = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Button, 1, "DialogPrimary", "OK", 140, 127, 50, 14)
+            new ClassicControlDefinition(ClassicControlKind.Button, 1, "DialogPrimary", ServicePropertiesStrings.Get("RecoveryComputerOptionsOk"), 140, 127, 50, 14)
             {
                 TabStop = true,
                 IsDefault = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Button, 2, "DialogSecondary", "Cancel", 194, 127, 50, 14)
+            new ClassicControlDefinition(ClassicControlKind.Button, 2, "DialogSecondary", ServicePropertiesStrings.Get("RecoveryComputerOptionsCancel"), 194, 127, 50, 14)
             {
                 TabStop = true,
             },

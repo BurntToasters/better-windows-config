@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Xml.Linq;
 
 namespace Bwc.Policy.Admx;
 
@@ -28,7 +27,7 @@ public static class TemplateLoader
         foreach (var folder in folders)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            sources.Add(PrepareSource(folder, sources.Count, culture, sink));
+            sources.Add(PrepareSource(folder, sources.Count, culture));
         }
 
         var work = sources.SelectMany(s => s.Items).ToArray();
@@ -87,7 +86,7 @@ public static class TemplateLoader
         }
     }
 
-    private static SourceWork PrepareSource(string folder, int index, string culture, FailureSink sink)
+    private static SourceWork PrepareSource(string folder, int index, string culture)
     {
         var failures = new FailureSink();
         var items = new List<WorkItem>();

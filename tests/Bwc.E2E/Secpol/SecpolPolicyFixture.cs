@@ -173,7 +173,7 @@ internal static class SecpolPolicyFixture
             string entryId = $"advanced-audit.{Guid.Parse(guid).ToString("D").ToLowerInvariant()}";
             JsonObject configured = (index % 4) switch
             {
-                0 => ConfiguredEnum("unchanged"),
+                0 => ConfiguredEnum("success"),
                 1 => NotConfigured("Enum"),
                 2 => ConfiguredEnum("none"),
                 _ => ConfiguredEnum("success-and-failure"),
@@ -195,7 +195,6 @@ internal static class SecpolPolicyFixture
                 {
                     ["kind"] = "Enum",
                     ["allowedValueIds"] = new JsonArray(
-                        JsonValue.Create("unchanged"),
                         JsonValue.Create("success"),
                         JsonValue.Create("failure"),
                         JsonValue.Create("success-and-failure"),
@@ -363,7 +362,7 @@ internal static class SecpolPolicyFixture
                     "TCP",
                     ["443", "8443"],
                     ["Any"],
-                    ["10.20.0.0/16"],
+                    ["10.20.0.0/255.255.0.0"],
                     ["192.0.2.7"],
                     @"C:\E2E\InboundSample.exe",
                     "E2EInboundService",
@@ -377,7 +376,7 @@ internal static class SecpolPolicyFixture
                     ["53"],
                     ["Any"],
                     ["Any"],
-                    ["198.51.100.0/24"],
+                    ["198.51.100.0/255.255.255.0"],
                     "Any",
                     "Any",
                     ["public"],
@@ -922,6 +921,44 @@ internal static class SecpolPolicyFixture
         WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    /// <summary>Changes the configured number of one row by one unit (one day for a length of time).</summary>
+    public static void MakeConfiguredDifferFromEffective(string path, string entryId)
+    {
+        JsonObject document = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
+            ?? throw new InvalidDataException("The E2E security policy fixture is not a JSON object.");
+        JsonObject entry = document["entries"]!.AsArray().Select(node => node!.AsObject())
+            .First(node => string.Equals(node["id"]?.GetValue<string>(), entryId, StringComparison.Ordinal));
+        string field = entry["kind"]!.GetValue<string>() == "Duration" ? "durationSeconds" : "integer";
+        long effective = entry["effective"]![field]!.GetValue<long>();
+        entry["configured"]![field] = effective + (field == "integer" ? 1 : 24 * 60 * 60);
+        WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    /// <summary>Makes the value in force of one row "access denied", as Windows answers without administrator rights.</summary>
+    public static void DenyEffective(string path, string entryId)
+    {
+        JsonObject document = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
+            ?? throw new InvalidDataException("The E2E security policy fixture is not a JSON object.");
+        JsonObject entry = document["entries"]!.AsArray().Select(node => node!.AsObject())
+            .First(node => string.Equals(node["id"]?.GetValue<string>(), entryId, StringComparison.Ordinal));
+        entry["effective"] = EffectiveDenied(entry["kind"]!.GetValue<string>());
+        entry["readStatus"] = "Denied";
+        WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    /// <summary>
+    /// Changes the text in force of one row from outside of the app. The local policy and its revision stay as they are.
+    /// </summary>
+    public static void ChangeEffectiveText(string path, string entryId, string value)
+    {
+        JsonObject document = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
+            ?? throw new InvalidDataException("The E2E security policy fixture is not a JSON object.");
+        JsonObject entry = document["entries"]!.AsArray().Select(node => node!.AsObject())
+            .First(node => string.Equals(node["id"]?.GetValue<string>(), entryId, StringComparison.Ordinal));
+        entry["effective"] = EffectiveText(value);
+        WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
     public static void AdvanceBasicAuditRevision(string path, string entryId, string configuredValue)
     {
         JsonObject document = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
@@ -952,19 +989,30 @@ internal static class SecpolPolicyFixture
         WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    public static void AdvanceFirewallRuleRevision(string path, string nativeId, string action)
+    public static void AdvanceFirewallRuleRevision(string path, string nativeId, string action) =>
+        AdvanceFirewallRule(path, nativeId, "action", ConfiguredEnum(action));
+
+    /// <summary>Changes a list of a rule from outside of the app, for example its addresses.</summary>
+    public static void AdvanceFirewallRuleList(string path, string nativeId, string field, string[] values) =>
+        AdvanceFirewallRule(path, nativeId, field, ConfiguredStringList(values));
+
+    /// <summary>Changes a text of a rule from outside of the app, for example its description.</summary>
+    public static void AdvanceFirewallRuleText(string path, string nativeId, string field, string value) =>
+        AdvanceFirewallRule(path, nativeId, field, ConfiguredText(value));
+
+    private static void AdvanceFirewallRule(string path, string nativeId, string field, JsonObject configured)
     {
         JsonObject document = JsonNode.Parse(File.ReadAllBytes(path))?.AsObject()
             ?? throw new InvalidDataException("The E2E security policy fixture is not a JSON object.");
         document["revision"] = Revision(path) + 1;
         JsonArray entries = document["entries"]?.AsArray()
             ?? throw new InvalidDataException("The E2E security policy fixture has no entries array.");
-        string entryId = FirewallRuleEntryId(nativeId, "action");
+        string entryId = FirewallRuleEntryId(nativeId, field);
         JsonObject entry = entries
             .Select(node => node?.AsObject())
             .FirstOrDefault(node => string.Equals(node?["id"]?.GetValue<string>(), entryId, StringComparison.Ordinal))
-            ?? throw new InvalidDataException("The E2E fixture has no requested Firewall rule action entry.");
-        entry["configured"] = ConfiguredEnum(action);
+            ?? throw new InvalidDataException("The E2E fixture has no requested Firewall rule entry.");
+        entry["configured"] = configured;
         WriteAtomically(path, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

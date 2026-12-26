@@ -67,6 +67,34 @@ public sealed class RegistryDotNamedKeyTests
     }
 
     [TestMethod]
+    public void KeyWithTheLongestNameIsExported()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        string longest = new('n', 256);
+
+        try
+        {
+            new RegistryWriter(new SandboxWritePolicy(runRoot)).CreateKey(runRoot);
+            RegistryLinkFixture.CreateKey(RelativeOf(runRoot), longest);
+            RegistryLinkFixture.CreateKey(RelativeOf(runRoot) + "\\" + longest, "Child");
+            using var stream = new MemoryStream();
+
+            RegistryExportSummary summary = new RegistryExportService(new RegistryReader()).WriteRegFile(runRoot, stream);
+
+            Assert.AreEqual(new RegistryExportSummary(KeysExported: 3, ValuesExported: 0, KeysSkipped: 0), summary);
+            StringAssert.Contains(
+                System.Text.Encoding.Unicode.GetString(stream.ToArray()),
+                "\\" + longest + @"\Child]",
+                StringComparison.Ordinal);
+        }
+        finally
+        {
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
+    [TestMethod]
     public void OwnerWalkReachesDotNamedKeys()
     {
         string runId = NewRunId();

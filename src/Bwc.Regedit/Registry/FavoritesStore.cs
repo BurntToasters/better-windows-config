@@ -52,7 +52,8 @@ public sealed class FavoritesStore
 
     private const int MaxNameLength = 16383;
 
-    private static readonly StringComparer NameComparer = StringComparer.OrdinalIgnoreCase;
+    // A favorite is a value, so its name follows the rules of the registry.
+    private static readonly StringComparer NameComparer = RegistryNameComparer.Instance;
 
     private readonly RegistryStore _store;
     private readonly RegistryReader _reader;

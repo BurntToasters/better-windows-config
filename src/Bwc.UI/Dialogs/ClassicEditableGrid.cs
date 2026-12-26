@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using Bwc.Core;
 using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -27,13 +28,11 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
     private readonly RowCollection _rows = new();
     private readonly ItemsRepeater _repeater;
     private readonly ScrollViewer _scroller;
-    private readonly double _rowHeight;
     private string _id = string.Empty;
     private int _currentRow;
     private int _currentColumn;
     private TextBox? _editing;
     private string _editOriginal = string.Empty;
-    private bool _suspend;
     private int _lastRemoved = -1;
 
     /// <param name="columns">The column titles. One or two.</param>
@@ -51,7 +50,6 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         _columns = columns;
         _font = font;
         _styles = styles;
-        _rowHeight = Math.Max(20, Math.Ceiling(font.DipSize * 1.75));
 
         var header = new Grid { Background = BwcBrushes.Face };
         for (int i = 0; i < columns.Count; i++)
@@ -122,29 +120,23 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         _rows.Add(new Row(_columns.Count, isNew: true, []));
     }
 
-    /// <summary>Number of columns, 1 or 2.</summary>
-    public int ColumnCount => _columns.Count;
+#if BWC_E2E
+    /// <summary>Number of columns, 1 or 2, for the report of the E2E host.</summary>
+    internal int ColumnCount => _columns.Count;
 
-    /// <summary>Number of real rows. The trailing empty row is not counted.</summary>
-    public int RowCount => _rows.Count - 1;
+    /// <summary>Number of real rows, for the report of the E2E host. The trailing empty row is not counted.</summary>
+    internal int RowCount => _rows.Count - 1;
+#endif
 
     /// <summary>The cell texts of the real rows, as they are now (an edit in progress is included).</summary>
     public IReadOnlyList<IReadOnlyList<string>> Rows =>
         _rows.Take(_rows.Count - 1).Select(row => (IReadOnlyList<string>)row.Cells.ToArray()).ToArray();
 
-    /// <summary>Raised when a row is added, removed, or a cell edit is committed.</summary>
-    public event EventHandler? RowsChanged;
+    /// <summary>XAML scales the text of a row with the Windows text size, so its height follows.</summary>
+    private double RowHeight => Math.Ceiling(Math.Max(20, Math.Ceiling(_font.DipSize * 1.75)) * BwcTextScale.Factor);
 
     /// <summary>The cell that takes focus: the one that had it last, or the first.</summary>
     FrameworkElement IClassicFocusHost.FocusTarget => TryGetCell(_currentRow, _currentColumn) is { } target ? target : this;
-
-    /// <summary>The text box of a visible cell. Offscreen cells are created only after they are scrolled into view.</summary>
-    public TextBox CellAt(int row, int column)
-    {
-        int r = Math.Clamp(row, 0, _rows.Count - 1);
-        int c = Math.Clamp(column, 0, _columns.Count - 1);
-        return TryGetCell(r, c) ?? throw new InvalidOperationException($"Grid cell {r},{c} is not currently realized.");
-    }
 
     /// <summary>Moves a cell into the viewport, waits for virtualization to realize it, and focuses it.</summary>
     public async Task FocusCellAsync(int row, int column, FocusState state)
@@ -228,10 +220,9 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
             Tag = new CellAddress(owner, column),
         };
         ApplyVisual(cell, focused: false);
-        Bwc.UI.Menu.TextEditMenu.Attach(cell);
+        Bwc.UI.Menu.TextEditMenu.Attach(cell, OnCellLostFocus);
         cell.PreviewKeyDown += OnCellKeyDown;
         cell.GotFocus += OnCellGotFocus;
-        cell.LostFocus += OnCellLostFocus;
         cell.TextChanged += OnCellTextChanged;
         cell.DoubleTapped += OnCellDoubleTapped;
         return cell;
@@ -299,18 +290,22 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         }
     }
 
-    /// <summary>The first character in the empty row makes it a real row and adds a new empty row.</summary>
+    /// <summary>
+    /// Takes the text of an edit into its row. WinUI raises this after the fact, also for a text that the grid put into the
+    /// cell, so the cell is asked what it holds now. The first character in the empty row makes it a real row and adds a
+    /// new empty row.
+    /// </summary>
     private void OnCellTextChanged(object sender, TextChangedEventArgs e)
     {
         var cell = (TextBox)sender;
-        if (_suspend || !TryLocate(cell, out int index, out int column))
+        if (!TryLocate(cell, out int index, out int column))
         {
             return;
         }
 
         Row row = _rows[index];
-        row.Cells[column] = cell.Text ?? string.Empty;
-        if (!row.IsNew || string.IsNullOrEmpty(cell.Text))
+        row.Cells[column] = TextOf(cell).Text;
+        if (!row.IsNew || row.Cells[column].Length == 0)
         {
             return;
         }
@@ -328,7 +323,6 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         }
 
         _rows.Add(new Row(_columns.Count, isNew: true, []));
-        RowsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnCellKeyDown(object sender, KeyRoutedEventArgs e)
@@ -422,13 +416,13 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         }
 
         EndEdit(commit: true);
-        if (!TryLocate(cell, out _, out _))
+        if (!TryLocate(cell, out int row, out int column))
         {
             return;
         }
 
         _editing = cell;
-        _editOriginal = cell.Text ?? string.Empty;
+        _editOriginal = _rows[row].Cells[column];
         cell.IsReadOnly = false;
         ApplyVisual(cell, focused: true);
         if (selectAll)
@@ -452,27 +446,23 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         _editing = null;
         if (!commit)
         {
-            _suspend = true;
-            cell.Text = _editOriginal;
-            if (TryLocate(cell, out int changedRow, out int changedColumn))
-            {
-                _rows[changedRow].Cells[changedColumn] = _editOriginal;
-            }
-
-            _suspend = false;
+            TextOf(cell).Load(_editOriginal);
         }
 
         cell.IsReadOnly = true;
         ApplyVisual(cell, focused: cell.FocusState != FocusState.Unfocused);
-
-        if (TryLocate(cell, out int index, out int column) && !_rows[index].IsNew && _rows[index].Cells.All(string.IsNullOrEmpty))
+        if (!TryLocate(cell, out int index, out int column))
         {
-            // The focus follows only when this cell still has it (a click elsewhere must not pull it back).
-            RemoveRow(index, column, refocus: cell.FocusState != FocusState.Unfocused);
             return;
         }
 
-        RowsChanged?.Invoke(this, EventArgs.Empty);
+        Row row = _rows[index];
+        row.Cells[column] = TextOf(cell).Text;
+        if (!row.IsNew && row.Cells.All(string.IsNullOrEmpty))
+        {
+            // The focus follows only when this cell still has it (a click elsewhere must not pull it back).
+            RemoveRow(index, column, refocus: cell.FocusState != FocusState.Unfocused);
+        }
     }
 
     private void MoveTo(int row, int column)
@@ -488,7 +478,7 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
 
         int r = Math.Clamp(row, 0, _rows.Count - 1);
         int c = Math.Clamp(column, 0, _columns.Count - 1);
-        _ = FocusCellAsync(r, c, FocusState.Keyboard);
+        FocusCellAsync(r, c, FocusState.Keyboard).Forget("grid cell focus");
     }
 
     private void RemoveRow(int index, int column, bool refocus = true)
@@ -505,13 +495,18 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
 
         _rows.RemoveAt(index);
         _lastRemoved = index;
-        RowsChanged?.Invoke(this, EventArgs.Empty);
 
         // The focus goes to the same index: the next row, or the empty row when the last real row was removed.
         if (refocus)
         {
-            _ = FocusCellAsync(index, column, FocusState.Keyboard);
+            FocusCellAsync(index, column, FocusState.Keyboard).Forget("grid cell focus");
         }
+    }
+
+    private static ClassicEditText TextOf(TextBox cell)
+    {
+        var address = (CellAddress)cell.Tag;
+        return address.Owner.Texts[address.Column];
     }
 
     private bool TryLocate(TextBox cell, out int row, out int column)
@@ -531,8 +526,8 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
 
     private void RevealRow(int index)
     {
-        double top = index * _rowHeight;
-        double bottom = top + _rowHeight;
+        double top = index * RowHeight;
+        double bottom = top + RowHeight;
         double offset = _scroller.VerticalOffset;
         double viewport = _scroller.ViewportHeight;
         if (viewport <= 0)
@@ -636,8 +631,8 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
         internal EditableRowElement(ClassicEditableGrid owner)
         {
             OwnerGrid = owner;
-            Height = owner._rowHeight;
             _cells = new TextBox[owner._columns.Count];
+            Texts = new ClassicEditText[owner._columns.Count];
             for (int column = 0; column < _cells.Length; column++)
             {
                 ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -645,6 +640,7 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
                 Microsoft.UI.Xaml.Controls.Grid.SetColumn(cell, column);
                 Children.Add(cell);
                 _cells[column] = cell;
+                Texts[column] = new ClassicEditText(cell);
             }
         }
 
@@ -656,25 +652,26 @@ public sealed class ClassicEditableGrid : ContentControl, IClassicFocusHost
 
         internal TextBox[] Cells => _cells;
 
+        /// <summary>The text of each cell, with the stored text it was filled from.</summary>
+        internal ClassicEditText[] Texts { get; }
+
         internal void Attach(ClassicEditableGrid owner, int index, Row model)
         {
             Model = model;
+            Height = owner.RowHeight;
             SetIndex(index);
-            owner._suspend = true;
             for (int column = 0; column < _cells.Length; column++)
             {
                 TextBox cell = _cells[column];
                 if (!ReferenceEquals(owner._editing, cell))
                 {
-                    cell.Text = model.Cells[column];
+                    Texts[column].Load(model.Cells[column]);
                 }
 
                 cell.IsReadOnly = !model.IsNew && !ReferenceEquals(owner._editing, cell);
                 ApplyVisual(cell, focused: cell.FocusState != FocusState.Unfocused);
                 owner.SetCellIdentity(this, index, column);
             }
-
-            owner._suspend = false;
         }
 
         internal void SetIndex(int index)

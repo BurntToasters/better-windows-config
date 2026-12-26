@@ -6,7 +6,7 @@ using Bwc.Oracle.Capture.Gpedit.Session;
 
 namespace Bwc.Oracle.Capture.Gpedit;
 
-// `Bwc.Oracle.Capture gpedit <subcommand>`: probe, ops, restore, status, selftest. Exit codes: 0 done, 1 failed, 2 refused or bad usage.
+// `Bwc.Oracle.Capture gpedit <subcommand>`: probe, ops, matrix, restore, status, selftest. Exit codes: 0 done, 1 failed, 2 refused or bad usage.
 internal static class GpeditCommands
 {
     internal const string Usage =

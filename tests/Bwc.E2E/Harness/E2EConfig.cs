@@ -15,10 +15,15 @@ public sealed class E2EConfig
     public const string RegeditExeName = "BwcRegedit.exe";
     public const string GpeditExeName = "BwcGpedit.exe";
     public const string ServicesExeName = "BwcServices.exe";
+    public const string SecpolExeName = "BwcSecpol.exe";
     public const string DataRootEnvironmentVariable = "BWC_DATA_ROOT";
 
     /// <summary>Set by scripts/test-e2e.js: "full" when the run has no user filter, otherwise "filtered".</summary>
     public const string RunScopeEnvironmentVariable = "BWC_RUN_SCOPE";
+
+    /// <summary>The apps of a publish folder. HarnessTests compares this list with the folder under test.</summary>
+    public static readonly IReadOnlyList<string> AppExeNames =
+        [HubExeName, RegeditExeName, GpeditExeName, ServicesExeName, SecpolExeName];
 
     private const string SolutionFileName = "BetterWindowsConfig.slnx";
     private const string SandboxParentPath = @"HKCU\Software\BWC-E2E";
@@ -82,6 +87,8 @@ public sealed class E2EConfig
 
     public string ServicesExePath => Path.Combine(PublishDir, ServicesExeName);
 
+    public string SecpolExePath => Path.Combine(PublishDir, SecpolExeName);
+
     public string PublishCommand => $"node scripts/dotnet-build.js --rid {Rid} --flavor {Flavor}";
 
     public static E2EConfig Create() => new();
@@ -143,27 +150,17 @@ public sealed class E2EConfig
     }
 
     /// <summary>
-    /// Verifies the three application executables exist and throws an error that names the publish command.
+    /// Verifies the application executables exist and throws an error that names the publish command.
     /// </summary>
-    public void EnsureExecutablesExist()
+    public void EnsureExecutablesExist() => EnsureExist(AppExeNames);
+
+    /// <summary>Verifies the Services executable exists and names the publish command when it does not.</summary>
+    public void EnsureServicesExecutableExists() => EnsureExist([ServicesExeName]);
+
+    private void EnsureExist(IReadOnlyList<string> exeNames)
     {
-        var missing = new List<string>();
-        if (!File.Exists(HubExePath))
-        {
-            missing.Add(HubExeName);
-        }
-
-        if (!File.Exists(RegeditExePath))
-        {
-            missing.Add(RegeditExeName);
-        }
-
-        if (!File.Exists(GpeditExePath))
-        {
-            missing.Add(GpeditExeName);
-        }
-
-        if (missing.Count == 0)
+        string[] missing = exeNames.Where(name => !File.Exists(Path.Combine(PublishDir, name))).ToArray();
+        if (missing.Length == 0)
         {
             return;
         }
@@ -172,19 +169,6 @@ public sealed class E2EConfig
             $"Publish folder '{PublishDir}' is missing {string.Join(", ", missing)}. " +
             $"Build it with: {PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.",
             missing[0]);
-    }
-
-    /// <summary>Verifies the Services executable exists and names the publish command when it does not.</summary>
-    public void EnsureServicesExecutableExists()
-    {
-        if (File.Exists(ServicesExePath))
-        {
-            return;
-        }
-
-        throw new FileNotFoundException(
-            $"Publish folder '{PublishDir}' is missing {ServicesExeName}. Build it with: {PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.",
-            ServicesExeName);
     }
 
     private static string FindRepoRoot()

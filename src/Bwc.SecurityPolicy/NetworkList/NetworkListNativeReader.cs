@@ -237,7 +237,7 @@ internal sealed class NetworkListNativeReader
         ImmutableArray<SecurityPolicyException>.Builder errors)
     {
         int hresult = 0;
-        int clearHresult = 0;
+        int clearHresult;
         ushort variantType = (ushort)VarEnum.VT_EMPTY;
         object? value;
         NetworkListPropertyObservation? observation = null;

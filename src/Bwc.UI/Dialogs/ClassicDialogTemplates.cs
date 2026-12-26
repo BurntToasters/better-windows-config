@@ -21,18 +21,26 @@ public static class ClassicDialogTemplates
     private static string PlainName(string label) =>
         label.Replace("&", string.Empty, StringComparison.Ordinal).TrimEnd(':', ' ');
 
-    /// <summary>Edit String (RT_DIALOG 102): one-line value data, read-only value name. 252 x 84 DLU.</summary>
-    public static ClassicDialogDefinition EditString(string caption) =>
-        new(
+    /// <summary>
+    /// Edit String (RT_DIALOG 102): one-line value data, read-only value name. 252 x 84 DLU. The template has no form for
+    /// a value with line breaks. <paramref name="lines"/> gives the edit six lines and moves the buttons down by the
+    /// same height, 252 x 126 DLU.
+    /// </summary>
+    public static ClassicDialogDefinition EditString(string caption, bool lines = false)
+    {
+        int extra = lines ? 42 : 0;
+        return new(
             caption,
             "RT_DIALOG 102 (en-US regedit.exe.mui)",
             252,
-            84,
+            84 + extra,
             [
                 Label("ValueDataLabel", "&Value data:", 6, 35, 161, 8),
-                Edit("ValueEditorInput", 1001, 6, 46, 240, 12, ValueDataName),
-                Button("DialogPrimary", 1, "OK", 142, 64, 50, 14, isDefault: true),
-                Button("DialogSecondary", 2, "Cancel", 196, 64, 50, 14),
+                lines
+                    ? MultiLineEdit("ValueEditorInput", 1001, 6, 46, 240, 12 + extra, ValueDataName)
+                    : Edit("ValueEditorInput", 1001, 6, 46, 240, 12, ValueDataName),
+                Button("DialogPrimary", 1, "OK", 142, 64 + extra, 50, 14, isDefault: true),
+                Button("DialogSecondary", 2, "Cancel", 196, 64 + extra, 50, 14),
                 Label("ValueNameLabel", "Value &name:", 6, 6, 134, 8),
                 Edit("ValueNameInput", 1000, 6, 17, 240, 12, ValueNameName, readOnly: true),
             ])
@@ -40,6 +48,7 @@ public static class ClassicDialogTemplates
             FontFace = TemplateFont,
             FontPointSize = 8,
         };
+    }
 
     /// <summary>Edit DWORD (32-bit) Value (RT_DIALOG 111): value data with the Base group. 219 x 103 DLU.</summary>
     public static ClassicDialogDefinition EditDword(string caption) => NumberTemplate(caption, "RT_DIALOG 111 (en-US regedit.exe.mui)");

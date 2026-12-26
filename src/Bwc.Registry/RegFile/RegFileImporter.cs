@@ -213,19 +213,10 @@ public static class RegFileImporter
     private static RegFileImportResult Refused(RegFileRefusal refusal) =>
         new(refusal, 0, 0, 0, 0, Array.Empty<RegFileImportFailure>());
 
-    private static RegistryPath ParsePath(string path)
-    {
-        try
-        {
-            return RegistryPath.Parse(path);
-        }
-        catch (FormatException ex)
-        {
-            throw new ArgumentException(
-                $"The .reg key path '{path}' is not a valid absolute registry path.",
-                ex);
-        }
-    }
+    private static RegistryPath ParsePath(string path) =>
+        RegistryPath.TryParseEnumerated(path, out RegistryPath? result)
+            ? result
+            : throw new ArgumentException($"The .reg key path '{path}' is not a valid absolute registry path.");
 
     private sealed class Tally
     {

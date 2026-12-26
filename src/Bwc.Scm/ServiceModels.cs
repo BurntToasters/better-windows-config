@@ -80,30 +80,7 @@ public sealed record ServiceConfigurationRecord(
     ServiceStartMode StartMode,
     bool DelayedStart,
     IReadOnlyList<ServiceTriggerInformation> Triggers,
-    bool InteractWithDesktop = false)
-{
-    public void Deconstruct(
-        out string ServiceName,
-        out string DisplayName,
-        out string BinaryPath,
-        out string Account,
-        out IReadOnlyList<string> Dependencies,
-        out string Description,
-        out ServiceStartMode StartMode,
-        out bool DelayedStart,
-        out IReadOnlyList<ServiceTriggerInformation> Triggers)
-    {
-        ServiceName = this.ServiceName;
-        DisplayName = this.DisplayName;
-        BinaryPath = this.BinaryPath;
-        Account = this.Account;
-        Dependencies = this.Dependencies;
-        Description = this.Description;
-        StartMode = this.StartMode;
-        DelayedStart = this.DelayedStart;
-        Triggers = this.Triggers;
-    }
-}
+    bool InteractWithDesktop = false);
 
 public sealed record ServiceTriggerInformation(
     uint Type,
@@ -150,12 +127,6 @@ public sealed record ServiceAccountChange(
     }
 
     public override string ToString() => $"{nameof(ServiceAccountChange)} {{ AccountName = {AccountName}, Password = [redacted] }}";
-
-    public void Deconstruct(out string AccountName, out ReadOnlyMemory<char> Password)
-    {
-        AccountName = this.AccountName;
-        Password = this.Password;
-    }
 }
 
 public enum ScmWriteOperation

@@ -111,7 +111,7 @@ internal sealed partial class GpeditDriver
         }
 
         result["uiaToolbars"] = uiaBars;
-        result["tree"] = ReadTreeImages(mainRect);
+        result["tree"] = ReadTreeImages();
 
         var headers = new JsonArray();
         ListCandidate? list = VisibleList();
@@ -201,7 +201,7 @@ internal sealed partial class GpeditDriver
     }
 
     // Every node that exists in the tree (depth first, at most 600), with its image index, selected image index, child flag and expanded flag.
-    private JsonArray ReadTreeImages(NativeRect mainRect)
+    private JsonArray ReadTreeImages()
     {
         var nodes = new JsonArray();
         IntPtr tree = FindTreeWindow();

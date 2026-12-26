@@ -1,7 +1,6 @@
 using Bwc.UI.Theme;
 using Bwc.UI.Tree;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +21,10 @@ public sealed class DetailsRowElement : Panel
     // classic regedit at 200 percent (docs/parity/oracle/regedit-row-metrics.json).
     private const double IconLeft = 2;
     private const double NameLeft = 18;
+    private const double CellLeftPad = 4;
+
+    /// <summary>The free space between the text of a cell and the right edge of its column, in DIPs.</summary>
+    internal const double CellRightPad = 4;
 
     private TextBlock[] _cells = [];
     private int _index = -1;
@@ -54,6 +57,9 @@ public sealed class DetailsRowElement : Panel
         Loaded += (_, _) => ApplyIcon();
     }
 
+    /// <summary>Where the text of a column starts, from the left edge of the column in DIPs.</summary>
+    internal static double CellInset(int column) => column == 0 ? NameLeft : CellLeftPad;
+
     internal DetailsList? Owner { get; private set; }
 
     internal DetailsRow? Row { get; private set; }
@@ -75,13 +81,7 @@ public sealed class DetailsRowElement : Panel
 
         for (var i = 0; i < _cells.Length && i < owner.Columns.Count; i++)
         {
-            string text = i switch
-            {
-                0 => row.Name,
-                1 => row.Type,
-                _ => row.Data,
-            };
-
+            string text = row.CellText(i);
             if (!string.Equals(_cells[i].Text, text, StringComparison.Ordinal))
             {
                 _cells[i].Text = text;
@@ -147,18 +147,16 @@ public sealed class DetailsRowElement : Panel
 
         double total = Owner.ColumnsTotalWidth;
         _icon.Measure(new Size(Icons.IconProvider.IconDip, Icons.IconProvider.IconDip));
-        foreach (var column in Owner.Columns)
+        for (var i = 0; i < Owner.Columns.Count; i++)
         {
-            int index = IndexOf(column);
-            double columnWidth = column.Width;
-            double inset = index == 0 ? NameLeft : 4;
-            _cells[index].Measure(new Size(Math.Max(0, columnWidth - inset - 4), height));
+            _cells[i].Measure(new Size(Math.Max(0, Owner.Columns[i].Width - CellInset(i) - CellRightPad), height));
         }
 
         double width = double.IsInfinity(availableSize.Width) ? total : Math.Max(total, availableSize.Width);
-        BwcFocusRect.Measure(_selectionBorder, this, new Size(width, height));
-        BwcFocusRect.Measure(_focusRect, this, new Size(width, height));
-        return new Size(width, height);
+        var size = new Size(width, height);
+        RowOverlay.Measure(_selectionBorder, this, size);
+        RowOverlay.Measure(_focusRect, this, size);
+        return size;
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -183,36 +181,19 @@ public sealed class DetailsRowElement : Panel
                 width += extra;
             }
 
-            double inset = i == 0 ? NameLeft : 4;
+            double inset = CellInset(i);
             double textHeight = Math.Min(height, _cells[i].DesiredSize.Height);
-            _cells[i].Arrange(new Rect(left + inset, (height - textHeight) / 2, Math.Max(0, width - inset - 4), textHeight));
+            _cells[i].Arrange(new Rect(left + inset, (height - textHeight) / 2, Math.Max(0, width - inset - CellRightPad), textHeight));
             left += Owner.Columns[i].Width;
         }
 
-        BwcFocusRect.Arrange(_selectionBorder, this, new Size(finalSize.Width, height));
-        BwcFocusRect.Arrange(_focusRect, this, new Size(finalSize.Width, height));
+        var area = new Rect(0, 0, finalSize.Width, height);
+        RowOverlay.Arrange(_selectionBorder, this, area);
+        RowOverlay.Arrange(_focusRect, this, area);
         return finalSize;
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new DetailsRowAutomationPeer(this);
-
-    private int IndexOf(DetailsColumn column)
-    {
-        if (Owner is null)
-        {
-            return 0;
-        }
-
-        for (var i = 0; i < Owner.Columns.Count; i++)
-        {
-            if (ReferenceEquals(Owner.Columns[i], column))
-            {
-                return i;
-            }
-        }
-
-        return 0;
-    }
 
     private void BuildCells(int count)
     {
@@ -309,6 +290,8 @@ internal sealed class DetailsRowAutomationPeer :
     IScrollItemProvider,
     IGridItemProvider
 {
+    internal const string RowClassName = "DetailsListRow";
+
     private readonly DetailsRowElement _row;
 
     public DetailsRowAutomationPeer(DetailsRowElement row)
@@ -333,14 +316,14 @@ internal sealed class DetailsRowAutomationPeer :
 
     protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataItem;
 
-    protected override string GetClassNameCore() => "DetailsListRow";
+    protected override string GetClassNameCore() => RowClassName;
 
     protected override string GetNameCore() => _row.Row?.Name ?? string.Empty;
 
-    protected override string GetAutomationIdCore()
-    {
-        return _row.Index >= 0 ? $"ListRow_{_row.Index}" : "ListRow";
-    }
+    protected override string GetAutomationIdCore() => IdFor(_row.Index);
+
+    /// <summary>The automation id of a row.</summary>
+    internal static string IdFor(int index) => index >= 0 ? $"ListRow_{index}" : "ListRow";
 
     protected override bool IsControlElementCore() => true;
 
@@ -378,16 +361,6 @@ internal sealed class DetailsRowAutomationPeer :
     }
 
     /// <summary>The list's peer as a provider. Falls back to this row when the list is not attached.</summary>
-    private IRawElementProviderSimple OwnerProvider()
-    {
-        DetailsList? owner = _row.Owner;
-        if (owner is null)
-        {
-            return ProviderFromPeer(this);
-        }
-
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(owner)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-        return peer is null ? ProviderFromPeer(this) : ProviderFromPeer(peer);
-    }
+    private IRawElementProviderSimple OwnerProvider() =>
+        ProviderFromPeer(_row.Owner is { } owner && RowPeers.For(owner) is { } peer ? peer : this);
 }

@@ -1,150 +1,147 @@
 using Bwc.SecurityPolicy;
+using Bwc.SecurityPolicy.AppLocker;
 using Bwc.UI.Tree;
 
 namespace Bwc.Secpol;
 
-internal sealed record SecpolTreeNodeInfo(string PathLabel, SecurityPolicyFamily? Family);
+/// <summary>The pages of the console tree. Code finds a page by this id and never by the text that is shown.</summary>
+internal enum SecpolPage
+{
+    SecuritySettings,
+    AccountPolicies,
+    PasswordPolicy,
+    AccountLockoutPolicy,
+    LocalPolicies,
+    AuditPolicy,
+    UserRightsAssignment,
+    SecurityOptions,
+    FirewallArea,
+    FirewallProfiles,
+    InboundRules,
+    OutboundRules,
+    ConnectionSecurityRules,
+    NetworkListManager,
+    PublicKeyPolicies,
+    EncryptingFileSystem,
+    DataProtection,
+    BitLocker,
+    SoftwareRestriction,
+    ApplicationControl,
+    AppLocker,
+    AppLockerExecutable,
+    AppLockerWindowsInstaller,
+    AppLockerScript,
+    AppLockerPackagedApp,
+    IpSecurityPolicies,
+    AdvancedAuditArea,
+    AdvancedAuditPolicies,
+    AuditAccountLogon,
+    AuditAccountManagement,
+    AuditDetailedTracking,
+    AuditDirectoryServiceAccess,
+    AuditLogon,
+    AuditObjectAccess,
+    AuditPolicyChange,
+    AuditPrivilegeUse,
+    AuditSystem,
+    AuditGlobalObjectAccess,
+}
 
-/// <summary>Static navigation copied from the captured path labels, not loaded from an oracle artifact.</summary>
+/// <summary>What a tree node stands for.</summary>
+/// <param name="Page">The page of the node.</param>
+/// <param name="Family">The policies that the page shows, or null for a folder.</param>
+internal sealed record SecpolTreeNodeInfo(SecpolPage Page, SecurityPolicyFamily? Family)
+{
+    /// <summary>The direction of a firewall rule page, as the engine writes it. Null for every other page.</summary>
+    public string? RuleDirection => Page switch
+    {
+        SecpolPage.InboundRules => "inbound",
+        SecpolPage.OutboundRules => "outbound",
+        _ => null,
+    };
+
+    /// <summary>The AppLocker rules that the page lists. Null for every other page.</summary>
+    public AppLockerCollectionKind? AppLockerCollection => Page switch
+    {
+        SecpolPage.AppLockerExecutable => AppLockerCollectionKind.Executable,
+        SecpolPage.AppLockerWindowsInstaller => AppLockerCollectionKind.WindowsInstaller,
+        SecpolPage.AppLockerScript => AppLockerCollectionKind.Script,
+        SecpolPage.AppLockerPackagedApp => AppLockerCollectionKind.PackagedApp,
+        _ => null,
+    };
+}
+
+/// <summary>The pages of the console tree in the order of the classic console.</summary>
 internal static class SecpolTreeCatalog
 {
-    private const string Separator = " > ";
-
-    private static readonly string[] PathLabels =
+    /// <summary>
+    /// Each row comes after its parent. The labels of the audit groups and of the public key pages are also the group names
+    /// of the engine.
+    /// </summary>
+    private static readonly PageRow[] Pages =
     [
-        "Security Settings",
-        "Security Settings > Account Policies",
-        "Security Settings > Account Policies > Password Policy",
-        "Security Settings > Account Policies > Account Lockout Policy",
-        "Security Settings > Local Policies",
-        "Security Settings > Local Policies > Audit Policy",
-        "Security Settings > Local Policies > User Rights Assignment",
-        "Security Settings > Local Policies > Security Options",
-        "Security Settings > Windows Defender Firewall with Advanced Security",
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object",
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Inbound Rules",
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Outbound Rules",
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Connection Security Rules",
-        "Security Settings > Network List Manager Policies",
-        "Security Settings > Public Key Policies",
-        "Security Settings > Public Key Policies > Encrypting File System",
-        "Security Settings > Public Key Policies > Data Protection",
-        "Security Settings > Public Key Policies > BitLocker Drive Encryption",
-        "Security Settings > Software Restriction Policies",
-        "Security Settings > Application Control Policies",
-        "Security Settings > Application Control Policies > AppLocker",
-        "Security Settings > Application Control Policies > AppLocker > Executable Rules",
-        "Security Settings > Application Control Policies > AppLocker > Windows Installer Rules",
-        "Security Settings > Application Control Policies > AppLocker > Script Rules",
-        "Security Settings > Application Control Policies > AppLocker > Packaged app Rules",
-        "Security Settings > IP Security Policies on Local Computer",
-        "Security Settings > Advanced Audit Policy Configuration",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Account Logon",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Account Management",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Detailed Tracking",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > DS Access",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Logon/Logoff",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Object Access",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Policy Change",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Privilege Use",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > System",
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Global Object Access Auditing",
+        new(SecpolPage.SecuritySettings, null, "Security Settings"),
+        new(SecpolPage.AccountPolicies, SecpolPage.SecuritySettings, "Account Policies"),
+        new(SecpolPage.PasswordPolicy, SecpolPage.AccountPolicies, "Password Policy", SecurityPolicyFamily.AccountPassword),
+        new(SecpolPage.AccountLockoutPolicy, SecpolPage.AccountPolicies, "Account Lockout Policy", SecurityPolicyFamily.AccountLockout),
+        new(SecpolPage.LocalPolicies, SecpolPage.SecuritySettings, "Local Policies"),
+        new(SecpolPage.AuditPolicy, SecpolPage.LocalPolicies, "Audit Policy", SecurityPolicyFamily.BasicAudit),
+        new(SecpolPage.UserRightsAssignment, SecpolPage.LocalPolicies, "User Rights Assignment", SecurityPolicyFamily.UserRights),
+        new(SecpolPage.SecurityOptions, SecpolPage.LocalPolicies, "Security Options", SecurityPolicyFamily.SecurityOptions),
+        new(SecpolPage.FirewallArea, SecpolPage.SecuritySettings, "Windows Defender Firewall with Advanced Security"),
+        new(SecpolPage.FirewallProfiles, SecpolPage.FirewallArea, "Windows Defender Firewall with Advanced Security - Local Group Policy Object", SecurityPolicyFamily.Firewall),
+        new(SecpolPage.InboundRules, SecpolPage.FirewallProfiles, "Inbound Rules", SecurityPolicyFamily.Firewall),
+        new(SecpolPage.OutboundRules, SecpolPage.FirewallProfiles, "Outbound Rules", SecurityPolicyFamily.Firewall),
+        new(SecpolPage.ConnectionSecurityRules, SecpolPage.FirewallProfiles, "Connection Security Rules", SecurityPolicyFamily.ConnectionSecurity),
+        new(SecpolPage.NetworkListManager, SecpolPage.SecuritySettings, "Network List Manager Policies", SecurityPolicyFamily.NetworkList),
+        new(SecpolPage.PublicKeyPolicies, SecpolPage.SecuritySettings, "Public Key Policies", SecurityPolicyFamily.PublicKey),
+        new(SecpolPage.EncryptingFileSystem, SecpolPage.PublicKeyPolicies, "Encrypting File System", SecurityPolicyFamily.PublicKey),
+        new(SecpolPage.DataProtection, SecpolPage.PublicKeyPolicies, "Data Protection", SecurityPolicyFamily.PublicKey),
+        new(SecpolPage.BitLocker, SecpolPage.PublicKeyPolicies, "BitLocker Drive Encryption", SecurityPolicyFamily.PublicKey),
+        new(SecpolPage.SoftwareRestriction, SecpolPage.SecuritySettings, "Software Restriction Policies", SecurityPolicyFamily.SoftwareRestriction),
+        new(SecpolPage.ApplicationControl, SecpolPage.SecuritySettings, "Application Control Policies"),
+        new(SecpolPage.AppLocker, SecpolPage.ApplicationControl, AppLockerStrings.Get("AppLocker")),
+        new(SecpolPage.AppLockerExecutable, SecpolPage.AppLocker, AppLockerStrings.Get("ExecutableRules"), SecurityPolicyFamily.AppLocker),
+        new(SecpolPage.AppLockerWindowsInstaller, SecpolPage.AppLocker, AppLockerStrings.Get("WindowsInstallerRules"), SecurityPolicyFamily.AppLocker),
+        new(SecpolPage.AppLockerScript, SecpolPage.AppLocker, AppLockerStrings.Get("ScriptRules"), SecurityPolicyFamily.AppLocker),
+        new(SecpolPage.AppLockerPackagedApp, SecpolPage.AppLocker, AppLockerStrings.Get("PackagedAppRules"), SecurityPolicyFamily.AppLocker),
+        new(SecpolPage.IpSecurityPolicies, SecpolPage.SecuritySettings, "IP Security Policies on Local Computer", SecurityPolicyFamily.LegacyIpSecurity),
+        new(SecpolPage.AdvancedAuditArea, SecpolPage.SecuritySettings, "Advanced Audit Policy Configuration"),
+        new(SecpolPage.AdvancedAuditPolicies, SecpolPage.AdvancedAuditArea, "System Audit Policies - Local Group Policy Object"),
+        new(SecpolPage.AuditAccountLogon, SecpolPage.AdvancedAuditPolicies, "Account Logon", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditAccountManagement, SecpolPage.AdvancedAuditPolicies, "Account Management", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditDetailedTracking, SecpolPage.AdvancedAuditPolicies, "Detailed Tracking", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditDirectoryServiceAccess, SecpolPage.AdvancedAuditPolicies, "DS Access", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditLogon, SecpolPage.AdvancedAuditPolicies, "Logon/Logoff", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditObjectAccess, SecpolPage.AdvancedAuditPolicies, "Object Access", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditPolicyChange, SecpolPage.AdvancedAuditPolicies, "Policy Change", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditPrivilegeUse, SecpolPage.AdvancedAuditPolicies, "Privilege Use", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditSystem, SecpolPage.AdvancedAuditPolicies, "System", SecurityPolicyFamily.AdvancedAudit),
+        new(SecpolPage.AuditGlobalObjectAccess, SecpolPage.AdvancedAuditPolicies, "Global Object Access Auditing", SecurityPolicyFamily.GlobalObjectAccessAudit),
     ];
 
     public static TreeNode CreateRoot()
     {
-        var nodes = new Dictionary<string, TreeNode>(StringComparer.Ordinal);
-        TreeNode? root = null;
-
-        foreach (string pathLabel in PathLabels)
+        var nodes = new Dictionary<SecpolPage, TreeNode>();
+        foreach (PageRow page in Pages)
         {
-            string[] parts = pathLabel.Split(Separator, StringSplitOptions.None);
-            TreeNode? parent = null;
-            string currentPath = string.Empty;
-            foreach (string part in parts)
+            var node = new TreeNode(page.Label)
             {
-                currentPath = currentPath.Length == 0 ? part : currentPath + Separator + part;
-                if (!nodes.TryGetValue(currentPath, out TreeNode? node))
-                {
-                    node = new TreeNode(AppLockerCaption(currentPath) ?? part)
-                    {
-                        CanRename = false,
-                        Tag = new SecpolTreeNodeInfo(currentPath, FamilyFor(currentPath)),
-                    };
-
-                    nodes.Add(currentPath, node);
-                    if (parent is null)
-                    {
-                        if (root is not null)
-                        {
-                            throw new InvalidOperationException("The captured Security Policy paths contain more than one root.");
-                        }
-
-                        root = node;
-                    }
-                    else
-                    {
-                        parent.AddChild(node);
-                    }
-                }
-
-                parent = node;
+                CanRename = false,
+                Tag = new SecpolTreeNodeInfo(page.Page, page.Family),
+            };
+            nodes.Add(page.Page, node);
+            if (page.Parent is { } parent)
+            {
+                nodes[parent].AddChild(node);
             }
         }
 
-        if (root is null || PathLabels.Length != 38 || nodes.Count != PathLabels.Length)
-        {
-            throw new InvalidOperationException("The captured Security Policy navigation paths are incomplete or duplicated.");
-        }
-
-        // The capture opened with only the Security Settings root expanded.
+        // The classic console opens with only this node expanded.
+        TreeNode root = nodes[SecpolPage.SecuritySettings];
         root.IsExpanded = true;
         return root;
     }
 
-    private static SecurityPolicyFamily? FamilyFor(string path) => path switch
-    {
-        "Security Settings > Account Policies > Password Policy" => SecurityPolicyFamily.AccountPassword,
-        "Security Settings > Account Policies > Account Lockout Policy" => SecurityPolicyFamily.AccountLockout,
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object" => SecurityPolicyFamily.Firewall,
-        "Security Settings > Local Policies > Audit Policy" => SecurityPolicyFamily.BasicAudit,
-        "Security Settings > Local Policies > User Rights Assignment" => SecurityPolicyFamily.UserRights,
-        "Security Settings > Local Policies > Security Options" => SecurityPolicyFamily.SecurityOptions,
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Inbound Rules" => SecurityPolicyFamily.Firewall,
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Outbound Rules" => SecurityPolicyFamily.Firewall,
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Connection Security Rules" => SecurityPolicyFamily.ConnectionSecurity,
-        "Security Settings > Network List Manager Policies" => SecurityPolicyFamily.NetworkList,
-        "Security Settings > Public Key Policies" => SecurityPolicyFamily.PublicKey,
-        "Security Settings > Public Key Policies > Encrypting File System" => SecurityPolicyFamily.PublicKey,
-        "Security Settings > Public Key Policies > Data Protection" => SecurityPolicyFamily.PublicKey,
-        "Security Settings > Public Key Policies > BitLocker Drive Encryption" => SecurityPolicyFamily.PublicKey,
-        "Security Settings > Software Restriction Policies" => SecurityPolicyFamily.SoftwareRestriction,
-        "Security Settings > Application Control Policies > AppLocker > Executable Rules" => SecurityPolicyFamily.AppLocker,
-        "Security Settings > Application Control Policies > AppLocker > Windows Installer Rules" => SecurityPolicyFamily.AppLocker,
-        "Security Settings > Application Control Policies > AppLocker > Script Rules" => SecurityPolicyFamily.AppLocker,
-        "Security Settings > Application Control Policies > AppLocker > Packaged app Rules" => SecurityPolicyFamily.AppLocker,
-        "Security Settings > IP Security Policies on Local Computer" => SecurityPolicyFamily.LegacyIpSecurity,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Global Object Access Auditing" => SecurityPolicyFamily.GlobalObjectAccessAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Account Logon" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Account Management" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Detailed Tracking" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > DS Access" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Logon/Logoff" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Object Access" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Policy Change" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > Privilege Use" => SecurityPolicyFamily.AdvancedAudit,
-        "Security Settings > Advanced Audit Policy Configuration > System Audit Policies - Local Group Policy Object > System" => SecurityPolicyFamily.AdvancedAudit,
-        _ => null,
-    };
-
-    private static string? AppLockerCaption(string path) => path switch
-    {
-        "Security Settings > Application Control Policies > AppLocker" => AppLockerStrings.Get("AppLocker"),
-        "Security Settings > Application Control Policies > AppLocker > Executable Rules" => AppLockerStrings.Get("ExecutableRules"),
-        "Security Settings > Application Control Policies > AppLocker > Windows Installer Rules" => AppLockerStrings.Get("WindowsInstallerRules"),
-        "Security Settings > Application Control Policies > AppLocker > Script Rules" => AppLockerStrings.Get("ScriptRules"),
-        "Security Settings > Application Control Policies > AppLocker > Packaged app Rules" => AppLockerStrings.Get("PackagedAppRules"),
-        _ => null,
-    };
+    private sealed record PageRow(SecpolPage Page, SecpolPage? Parent, string Label, SecurityPolicyFamily? Family = null);
 }

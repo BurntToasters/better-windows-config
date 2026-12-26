@@ -1,7 +1,6 @@
 #if BWC_E2E
 using System.Security.AccessControl;
 using System.Security.Principal;
-using Microsoft.Win32;
 
 namespace Bwc.Registry.Tests;
 
@@ -43,7 +42,7 @@ internal static class SandboxRunCleanup
             return;
         }
 
-        WalkChildren(runRelative);
+        WalkChildren(runRelative, RegistryPath.Parse(@"HKCU\" + runRelative));
 
         try
         {
@@ -61,24 +60,19 @@ internal static class SandboxRunCleanup
     /// removed instead. Only then is the child's own subkey list read, so a child that denied the user access
     /// before the walk is still reached.
     /// </summary>
-    private static void WalkChildren(string relative)
+    private static void WalkChildren(string relative, RegistryPath path)
     {
-        using RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-        using RegistryKey? key = root.OpenSubKey(relative, writable: false);
-        if (key is null)
-        {
-            return;
-        }
-
         byte[] fullControl = FullControlForCurrentUser();
-        foreach (string child in key.GetSubKeyNames())
+
+        // The managed API fails on a key name with 256 characters, so the names come from the engine.
+        foreach (string child in new RegistryReader().EnumerateSubKeyNames(path))
         {
             if (RegistryLinkFixture.RestoreKeyOrRemoveLink(relative, child, fullControl))
             {
                 continue;
             }
 
-            WalkChildren(relative + @"\" + child);
+            WalkChildren(relative + @"\" + child, path.AppendEnumeratedName(child));
         }
     }
 

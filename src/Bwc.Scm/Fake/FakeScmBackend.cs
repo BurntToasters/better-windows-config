@@ -4,19 +4,23 @@ namespace Bwc.Scm.Fake;
 internal sealed class FakeScmBackend : IScmBackend
 {
     private const int ErrorAccessDenied = 5;
-    private const int ErrorInvalidServiceControl = 1052;
     private const int ErrorDependentServicesRunning = 1051;
+    private const int ErrorInvalidServiceControl = 1052;
     private const int ErrorServiceAlreadyRunning = 1056;
+    private const int ErrorInvalidServiceAccount = 1057;
     private const int ErrorServiceDisabled = 1058;
-    private const int ErrorServiceNotActive = 1062;
     private const int ErrorServiceDoesNotExist = 1060;
+    private const int ErrorServiceCannotAcceptControl = 1061;
+    private const int ErrorServiceNotActive = 1062;
+    private const int ErrorServiceDependencyFail = 1068;
+    private const int ErrorServiceDependencyDeleted = 1075;
     private const int ErrorRpcServerUnavailable = 1722;
 
     private readonly object _operationSync = new();
     private readonly FakeScmJournal _journal;
     private readonly IScmClock _clock;
     private readonly Dictionary<string, FakeScmService> _services;
-    private readonly bool _targetAvailable;
+    private readonly FakeScmComputerDefinition? _computer;
     private readonly string? _computerName;
 
     public FakeScmBackend(FakeScmSeed seed, string? computerName, FakeScmJournal journal, IScmClock clock)
@@ -25,8 +29,8 @@ internal sealed class FakeScmBackend : IScmBackend
         _journal = journal ?? throw new ArgumentNullException(nameof(journal));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _computerName = computerName;
-        _targetAvailable = seed.TryGetServices(computerName, out IReadOnlyList<FakeScmServiceDefinition> definitions);
-        _services = definitions.ToDictionary(
+        _computer = seed.FindComputer(computerName);
+        _services = (_computer ?? FakeScmComputerDefinition.Empty).Services.ToDictionary(
             definition => definition.Name,
             definition => new FakeScmService(definition),
             StringComparer.OrdinalIgnoreCase);
@@ -35,11 +39,14 @@ internal sealed class FakeScmBackend : IScmBackend
     public IReadOnlyList<ServiceRecord> EnumerateServices(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Execute("EnumerateServices", serviceName: null, cancellationToken, () => _services.Values
-            .Select(service => service.ToRecord(_clock))
-            .OrderBy(service => service.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(service => service.ServiceName, StringComparer.OrdinalIgnoreCase)
-            .ToArray());
+        ServiceRecord[] services = Execute(
+            "EnumerateServices",
+            serviceName: null,
+            cancellationToken,
+            () => SortedRecords(_services.Values));
+        // The native call does not react to cancellation while it waits for the computer.
+        _clock.Delay(TimeSpan.FromMilliseconds(_computer!.EnumerateMs), CancellationToken.None);
+        return services;
     }
 
     public ServiceStatusRecord GetStatus(string serviceName, CancellationToken cancellationToken)
@@ -85,33 +92,48 @@ internal sealed class FakeScmBackend : IScmBackend
         cancellationToken.ThrowIfCancellationRequested();
         return Execute("EnumDependentServices", serviceName, cancellationToken, () =>
         {
-            FakeScmService root = RequireService(serviceName);
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root.Name };
-            var ordered = new List<FakeScmService>();
-            AppendDependentsFirst(root.Name, visited, ordered);
-            return ordered.Select(service => service.ToRecord(_clock)).ToArray();
+            var dependents = new Dictionary<string, FakeScmService>(StringComparer.OrdinalIgnoreCase);
+            CollectDependents(RequireService(serviceName).Name, dependents);
+            _ = dependents.Remove(serviceName);
+            foreach (FakeScmService dependent in dependents.Values)
+            {
+                dependent.BeginOwnChange(_clock);
+            }
+
+            return SortedRecords(dependents.Values);
         });
     }
 
-    // Like EnumDependentServices with all states: direct and indirect dependents, each once. A service
-    // is appended after its own dependents, so a dependent precedes the services it depends on. The
-    // visited set stops a diamond from repeating a service and a dependency cycle from looping.
-    private void AppendDependentsFirst(string name, HashSet<string> visited, List<FakeScmService> ordered)
+    // Like EnumDependentServices with all states: direct and indirect dependents, each once. The table of
+    // services already found stops a diamond from repeating a service and a dependency cycle from looping.
+    private void CollectDependents(string name, Dictionary<string, FakeScmService> found)
     {
-        foreach (FakeScmService dependent in DirectDependents(name))
+        foreach (FakeScmService dependent in _services.Values
+            .Where(service => service.Dependencies.Contains(name, StringComparer.OrdinalIgnoreCase)))
         {
-            if (visited.Add(dependent.Name))
+            if (found.TryAdd(dependent.Name, dependent))
             {
-                AppendDependentsFirst(dependent.Name, visited, ordered);
-                ordered.Add(dependent);
+                CollectDependents(dependent.Name, found);
             }
         }
     }
 
-    private IEnumerable<FakeScmService> DirectDependents(string name) => _services.Values
-        .Where(service => service.Dependencies.Contains(name, StringComparer.OrdinalIgnoreCase))
+    // The native back end sorts both lists by display name.
+    private ServiceRecord[] SortedRecords(IEnumerable<FakeScmService> services) => services
+        .Select(service => service.ToRecord(_clock))
         .OrderBy(service => service.DisplayName, StringComparer.OrdinalIgnoreCase)
-        .ThenBy(service => service.Name, StringComparer.OrdinalIgnoreCase);
+        .ThenBy(service => service.ServiceName, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
+    public bool CanChangeConfiguration(string serviceName, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Execute("QueryServiceAccess", serviceName, cancellationToken, () =>
+        {
+            FakeScmBehavior behavior = RequireService(serviceName).Behavior;
+            return !behavior.Denied && !behavior.ChangeDenied;
+        });
+    }
 
     public void Start(
         ServiceManager.WriteTicket ticket,
@@ -135,15 +157,36 @@ internal sealed class FakeScmBackend : IScmBackend
                 throw new ScmException("StartService", ErrorServiceAlreadyRunning);
             }
 
-            service.BeginTransition(
-                ServiceState.StartPending,
-                ServiceState.Running,
-                "Start",
-                TimeSpan.FromMilliseconds(service.Behavior.StartMs),
-                _clock);
+            StartPrerequisites(service, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { service.Name });
+            service.BeginStart(_clock);
             _ = startParameters;
             return 0;
         });
+    }
+
+    private void StartPrerequisites(FakeScmService service, HashSet<string> visited)
+    {
+        foreach (string name in service.Dependencies.Where(name => !name.StartsWith('+')))
+        {
+            if (!_services.TryGetValue(name, out FakeScmService? prerequisite))
+            {
+                throw new ScmException("StartService", ErrorServiceDependencyDeleted);
+            }
+
+            prerequisite.Refresh(_clock);
+            if (prerequisite.State != ServiceState.Stopped || !visited.Add(prerequisite.Name))
+            {
+                continue;
+            }
+
+            if (prerequisite.StartMode == ServiceStartMode.Disabled || prerequisite.EndsWhenStarted)
+            {
+                throw new ScmException("StartService", ErrorServiceDependencyFail);
+            }
+
+            StartPrerequisites(prerequisite, visited);
+            prerequisite.BeginStart(_clock);
+        }
     }
 
     public void Control(
@@ -158,6 +201,8 @@ internal sealed class FakeScmBackend : IScmBackend
         {
             FakeScmService service = RequireService(serviceName);
             DemandServiceAccess(service, "ControlService");
+            service.Refresh(_clock);
+            DemandControlState(service, control);
 
             switch (control)
             {
@@ -188,13 +233,20 @@ internal sealed class FakeScmBackend : IScmBackend
         Execute("ChangeServiceConfig", serviceName, cancellationToken, () =>
         {
             FakeScmService service = RequireService(serviceName);
-            DemandServiceAccess(service, "ChangeServiceConfig");
+            DemandChangeAccess(service, "ChangeServiceConfig");
             if (service.Behavior.ConfigurationChangeMs > 0)
             {
                 Thread.Sleep(service.Behavior.ConfigurationChangeMs);
             }
-            service.ApplyConfigurationChange(change);
-            return 0;
+            if (change.Account is { } account
+                && service.Behavior.UnknownAccounts.Contains(account.AccountName, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new ScmException("ChangeServiceConfig", ErrorInvalidServiceAccount);
+            }
+
+            int partialError = service.Behavior.PartialUpdateError;
+            service.ApplyConfigurationChange(change, firstCallOnly: partialError != 0);
+            return partialError == 0 ? 0 : throw new ScmException("ChangeConfigurationPartial", partialError);
         });
     }
 
@@ -209,9 +261,10 @@ internal sealed class FakeScmBackend : IScmBackend
         Execute("ChangeServiceFailureActions", serviceName, cancellationToken, () =>
         {
             FakeScmService service = RequireService(serviceName);
-            DemandServiceAccess(service, "ChangeServiceFailureActions");
-            service.SetRecoveryConfiguration(change);
-            return 0;
+            DemandChangeAccess(service, "ChangeServiceFailureActions");
+            int partialError = service.Behavior.PartialUpdateError;
+            service.SetRecoveryConfiguration(change, firstCallOnly: partialError != 0);
+            return partialError == 0 ? 0 : throw new ScmException("ChangeRecoveryConfigurationPartial", partialError);
         }, new
         {
             actions = change.Actions.Select(action => new
@@ -232,26 +285,42 @@ internal sealed class FakeScmBackend : IScmBackend
     {
         ArgumentNullException.ThrowIfNull(ticket);
         cancellationToken.ThrowIfCancellationRequested();
-        _ = Execute<int>("GrantLogonRight", serviceName, cancellationToken, () =>
+        Execute("GrantLogonRight", serviceName, cancellationToken, () =>
         {
-            _ = RequireService(serviceName);
             _ = accountName;
-            throw new ScmException("GrantLogonRight", ErrorAccessDenied);
+            return RequireService(serviceName).Behavior.GrantLogonRight
+                ? 0
+                : throw new ScmException("GrantLogonRight", ErrorAccessDenied);
         });
     }
 
-    private void Stop(FakeScmService service)
+    /// <summary>True when the seed lets this service's grant succeed. See FakeScmWritePolicy.</summary>
+    public bool HasSeededLogonRightGrant(string serviceName) =>
+        _services.TryGetValue(serviceName, out FakeScmService? service) && service.Behavior.GrantLogonRight;
+
+    // The table in the documentation of ControlService.
+    private static void DemandControlState(FakeScmService service, ServiceControl control)
     {
-        service.Refresh(_clock);
         if (service.State == ServiceState.Stopped)
         {
             throw new ScmException("ControlService", ErrorServiceNotActive);
         }
-        if ((service.AcceptedControls & ServiceAcceptedControls.Stop) == 0)
+        if (service.IsStopping || (service.State == ServiceState.StartPending && control != ServiceControl.Stop))
+        {
+            throw new ScmException("ControlService", ErrorServiceCannotAcceptControl);
+        }
+
+        ServiceAcceptedControls needed = control == ServiceControl.Stop
+            ? ServiceAcceptedControls.Stop
+            : ServiceAcceptedControls.PauseContinue;
+        if ((service.AcceptedControls & needed) == 0)
         {
             throw new ScmException("ControlService", ErrorInvalidServiceControl);
         }
+    }
 
+    private void Stop(FakeScmService service)
+    {
         bool hasActiveDependents = _services.Values.Any(candidate =>
             candidate.Dependencies.Contains(service.Name, StringComparer.OrdinalIgnoreCase)
             && candidate.GetStatus(_clock).State != ServiceState.Stopped);
@@ -270,42 +339,29 @@ internal sealed class FakeScmBackend : IScmBackend
 
     private void Pause(FakeScmService service)
     {
-        service.Refresh(_clock);
-        if ((service.AcceptedControls & ServiceAcceptedControls.PauseContinue) == 0)
+        // Windows sends the control to a service that is already paused, and nothing changes.
+        if (service.State is not (ServiceState.Paused or ServiceState.PausePending))
         {
-            throw new ScmException("ControlService", ErrorInvalidServiceControl);
+            service.BeginTransition(
+                ServiceState.PausePending,
+                ServiceState.Paused,
+                "Pause",
+                TimeSpan.FromMilliseconds(service.Behavior.PauseMs),
+                _clock);
         }
-        if (service.State != ServiceState.Running)
-        {
-            throw new ScmException("ControlService", ErrorServiceNotActive);
-        }
-
-        service.BeginTransition(
-            ServiceState.PausePending,
-            ServiceState.Paused,
-            "Pause",
-            TimeSpan.FromMilliseconds(service.Behavior.PauseMs),
-            _clock);
     }
 
     private void Continue(FakeScmService service)
     {
-        service.Refresh(_clock);
-        if ((service.AcceptedControls & ServiceAcceptedControls.PauseContinue) == 0)
+        if (service.State is not (ServiceState.Running or ServiceState.ContinuePending))
         {
-            throw new ScmException("ControlService", ErrorInvalidServiceControl);
+            service.BeginTransition(
+                ServiceState.ContinuePending,
+                ServiceState.Running,
+                "Continue",
+                TimeSpan.FromMilliseconds(service.Behavior.PauseMs),
+                _clock);
         }
-        if (service.State != ServiceState.Paused)
-        {
-            throw new ScmException("ControlService", ErrorServiceNotActive);
-        }
-
-        service.BeginTransition(
-            ServiceState.ContinuePending,
-            ServiceState.Running,
-            "Continue",
-            TimeSpan.FromMilliseconds(service.Behavior.PauseMs),
-            _clock);
     }
 
     private T Execute<T>(
@@ -320,7 +376,7 @@ internal sealed class FakeScmBackend : IScmBackend
             cancellationToken.ThrowIfCancellationRequested();
             _journal.Append(operation, _computerName, serviceName, recoveryProjection);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!_targetAvailable)
+            if (_computer is null)
             {
                 throw new ScmException("OpenSCManager", ErrorRpcServerUnavailable);
             }
@@ -340,19 +396,35 @@ internal sealed class FakeScmBackend : IScmBackend
             throw new ScmException(operation, ErrorAccessDenied);
         }
     }
+
+    private static void DemandChangeAccess(FakeScmService service, string operation)
+    {
+        DemandServiceAccess(service, operation);
+        if (service.Behavior.ChangeDenied)
+        {
+            throw new ScmException(operation, ErrorAccessDenied);
+        }
+    }
 }
 
 internal sealed class FakeScmService
 {
+    private const int ErrorServiceSpecificError = 1066;
+
     private readonly FakeScmBehavior _behavior;
+    private readonly ServiceAcceptedControls _acceptedControls;
     private ServiceState _state;
     private int _win32ExitCode;
     private int _serviceSpecificExitCode;
     private bool _hasPendingTransition;
+    private ServiceState _pendingState;
     private ServiceState _targetState;
+    private ServiceState _stateBefore;
     private string _pendingOperation = string.Empty;
     private TimeSpan _transitionDuration;
+    private TimeSpan _reportDelay;
     private long _transitionStarted;
+    private long? _ownChangeStarted;
     private uint _checkpoint;
     private string _account;
     private bool _interactWithDesktop;
@@ -366,7 +438,7 @@ internal sealed class FakeScmService
         DisplayName = definition.DisplayName;
         Description = definition.Description;
         _state = definition.State;
-        AcceptedControls = definition.AcceptedControls;
+        _acceptedControls = definition.AcceptedControls;
         _startMode = definition.StartMode;
         _delayedStart = definition.DelayedStart;
         _account = definition.Account;
@@ -384,7 +456,12 @@ internal sealed class FakeScmService
 
     public string Description { get; }
 
-    public ServiceAcceptedControls AcceptedControls { get; }
+    public ServiceAcceptedControls AcceptedControls => _state switch
+    {
+        ServiceState.Running or ServiceState.Paused => _acceptedControls,
+        ServiceState.PausePending or ServiceState.ContinuePending => _acceptedControls & ServiceAcceptedControls.Stop,
+        _ => ServiceAcceptedControls.None,
+    };
 
     public string BinaryPath { get; }
 
@@ -398,37 +475,67 @@ internal sealed class FakeScmService
 
     public ServiceStartMode StartMode => _startMode;
 
-    public void Refresh(IScmClock? clock)
+    /// <summary>True as soon as a stop was sent, also while the service still reports its old state.</summary>
+    public bool IsStopping => _state == ServiceState.StopPending
+        || (_hasPendingTransition && _pendingState == ServiceState.StopPending);
+
+    public bool EndsWhenStarted => _behavior.StartError != 0 || _behavior.StartExitCode != 0 || _behavior.EndsOnStart;
+
+    public void Refresh(IScmClock clock)
     {
-        if (!_hasPendingTransition || clock is null || _behavior.HangOn.Contains(_pendingOperation, StringComparer.Ordinal))
+        if (_ownChangeStarted is { } armed
+            && clock.GetElapsedTime(armed) >= _behavior.ChangesItself!.After)
+        {
+            _ownChangeStarted = null;
+            Settle(_behavior.ChangesItself.To);
+        }
+
+        if (!_hasPendingTransition)
         {
             return;
         }
 
-        TimeSpan elapsed = clock.GetElapsedTime(_transitionStarted);
-        if (elapsed >= _transitionDuration)
+        TimeSpan reported = clock.GetElapsedTime(_transitionStarted) - _reportDelay;
+        if (reported < TimeSpan.Zero)
         {
-            _hasPendingTransition = false;
-            _state = _targetState;
-            if (_pendingOperation == "Start" && (_behavior.StartError != 0 || _behavior.StartExitCode != 0))
+            return;
+        }
+
+        _state = _pendingState;
+        if (_behavior.HangOn.Contains(_pendingOperation, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        if (reported >= _transitionDuration)
+        {
+            if (_pendingOperation == "Start" && EndsWhenStarted)
             {
-                _state = ServiceState.Stopped;
-                _win32ExitCode = _behavior.StartError;
+                Settle(ServiceState.Stopped);
+                // Windows ignores a service-specific code without error 1066.
+                _win32ExitCode = _behavior.StartError == 0 && _behavior.StartExitCode != 0
+                    ? ErrorServiceSpecificError
+                    : _behavior.StartError;
                 _serviceSpecificExitCode = _behavior.StartExitCode;
             }
             else
             {
-                _win32ExitCode = 0;
-                _serviceSpecificExitCode = 0;
+                Settle(_behavior.Refuses.Contains(_pendingOperation, StringComparer.Ordinal) ? _stateBefore : _targetState);
             }
-            _checkpoint = 0;
             return;
         }
 
         long quantumTicks = Math.Max(TimeSpan.FromMilliseconds(Math.Max(50, _behavior.WaitHintMs / 2)).Ticks, 1);
-        ulong progress = (ulong)(elapsed.Ticks / quantumTicks);
+        ulong progress = (ulong)(reported.Ticks / quantumTicks);
         _checkpoint = (uint)Math.Min(uint.MaxValue, progress + 1);
     }
+
+    public void BeginStart(IScmClock clock) => BeginTransition(
+        ServiceState.StartPending,
+        ServiceState.Running,
+        "Start",
+        TimeSpan.FromMilliseconds(_behavior.StartMs),
+        clock);
 
     public void BeginTransition(
         ServiceState pendingState,
@@ -437,30 +544,52 @@ internal sealed class FakeScmService
         TimeSpan duration,
         IScmClock clock)
     {
-        _state = pendingState;
+        _stateBefore = _state;
+        _pendingState = pendingState;
         _targetState = targetState;
         _pendingOperation = operation;
         _transitionDuration = duration;
+        // Windows sets Start Pending itself. Only the other states come from the service.
+        _reportDelay = pendingState == ServiceState.StartPending
+            ? TimeSpan.Zero
+            : TimeSpan.FromMilliseconds(_behavior.ReportDelayMs);
         _transitionStarted = clock.GetTimestamp();
         _checkpoint = 1;
         _hasPendingTransition = true;
+        _ownChangeStarted = null;
         _win32ExitCode = 0;
         _serviceSpecificExitCode = 0;
         Refresh(clock);
     }
 
+    /// <summary>Starts the clock of the change that the seed gives this service, once.</summary>
+    public void BeginOwnChange(IScmClock clock)
+    {
+        if (_behavior.ChangesItself is { } change && _state != change.To && !_hasPendingTransition)
+        {
+            _ownChangeStarted ??= clock.GetTimestamp();
+        }
+    }
+
+    private void Settle(ServiceState state)
+    {
+        _state = state;
+        _hasPendingTransition = false;
+        _checkpoint = 0;
+        _win32ExitCode = 0;
+        _serviceSpecificExitCode = 0;
+    }
+
     public ServiceStatusRecord GetStatus(IScmClock clock)
     {
         Refresh(clock);
-        TimeSpan waitHint = _behavior.WaitHintMs > 0
-            ? TimeSpan.FromMilliseconds(_behavior.WaitHintMs)
-            : TimeSpan.FromSeconds(1);
+        bool showsProgress = _hasPendingTransition && _state == _pendingState && !_behavior.FixedCheckpoint;
         return new ServiceStatusRecord(
             Name,
             _state,
             AcceptedControls,
-            _hasPendingTransition ? Math.Max(_checkpoint, 1) : 0,
-            waitHint,
+            showsProgress ? _checkpoint : 0,
+            TimeSpan.FromMilliseconds(_behavior.WaitHintMs),
             _win32ExitCode,
             _serviceSpecificExitCode);
     }
@@ -485,25 +614,37 @@ internal sealed class FakeScmService
 
     public ServiceRecoveryConfiguration GetRecoveryConfiguration() => CloneRecovery(_recovery);
 
-    public void ApplyConfigurationChange(ServiceConfigurationChange change)
+    /// <summary>The start mode and the account go to Windows in one call, the delayed flag in a second one.</summary>
+    public void ApplyConfigurationChange(ServiceConfigurationChange change, bool firstCallOnly)
     {
-        if (change.StartMode is { } startMode)
-        {
-            _startMode = startMode;
-        }
-        if (change.DelayedStart is { } delayedStart)
-        {
-            _delayedStart = delayedStart;
-        }
+        ServiceStartPlan plan = ServiceStartPlan.For(change, _startMode, _delayedStart);
+        _startMode = change.StartMode ?? _startMode;
         if (change.Account is { } account)
         {
-            _account = account.AccountName;
+            _account = StoredAccountName(account.AccountName);
             _interactWithDesktop = account.InteractWithDesktop ?? _interactWithDesktop;
             // Password memory is intentionally never stored in the seed projection or journal.
         }
+        if (!firstCallOnly)
+        {
+            _delayedStart = plan.DelayedStart;
+        }
     }
 
-    public void SetRecoveryConfiguration(ServiceRecoveryConfiguration recovery) => _recovery = CloneRecovery(recovery);
+    /// <summary>The non-crash flag is written in a second call.</summary>
+    public void SetRecoveryConfiguration(ServiceRecoveryConfiguration recovery, bool firstCallOnly) =>
+        _recovery = CloneRecovery(firstCallOnly
+            ? recovery with { RunActionsOnNonCrashFailures = _recovery.RunActionsOnNonCrashFailures }
+            : recovery);
+
+    // Windows stores an account of the computer itself with a dot.
+    private static string StoredAccountName(string accountName)
+    {
+        string prefix = Environment.MachineName + "\\";
+        return accountName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? ".\\" + accountName[prefix.Length..]
+            : accountName;
+    }
 
     private static ServiceRecoveryConfiguration CloneRecovery(ServiceRecoveryConfiguration recovery) => new(
         recovery.Actions.Select(action => new ServiceRecoveryAction(action.Kind, action.Delay)).ToArray(),

@@ -1,3 +1,4 @@
+using Bwc.Core;
 using Bwc.SecurityPolicy;
 
 namespace Bwc.Secpol;
@@ -9,6 +10,28 @@ internal static class SecpolConfiguredReadback
             ? null
             : result.RefreshedSnapshots.FirstOrDefault(snapshot =>
                 snapshot.Family == result.Family && snapshot.Target == result.Target);
+
+    /// <summary>The row of an entry. A row that is gone counts as unknown, so the sheet shows no old value for it.</summary>
+    public static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
+        snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
+        ?? new SecurityPolicyEntryReadOutcome(entryId, SecurityPolicyEntryReadStatus.Unknown);
+
+    /// <summary>Reads the policy again after a save. The snapshot is null when that failed.</summary>
+    public static async Task<(SecurityPolicyFamilySnapshot? Snapshot, SecurityPolicyNativeErrorCode? Error)> TryReadLatestAsync(
+        ISecurityPolicyProvider provider,
+        SecurityPolicyFamily family,
+        SecurityPolicyTarget target)
+    {
+        try
+        {
+            return (await provider.ReadAsync(new SecurityPolicyReadRequest(family, target), CancellationToken.None), null);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Log.Warn($"The {family} policy could not be read again ({error.GetType().Name}).");
+            return (null, (error as SecurityPolicyException)?.NativeErrorCode);
+        }
+    }
 
     public static bool TryFindConfiguredEntry(
         SecurityPolicyFamilySnapshot snapshot,

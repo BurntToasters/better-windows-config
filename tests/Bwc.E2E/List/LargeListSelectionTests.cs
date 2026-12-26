@@ -18,7 +18,6 @@ namespace Bwc.E2E.List;
 public sealed class LargeListSelectionTests
 {
     private const string ListControl = "ListControl";
-    private const string TargetName = "V02500";
 
     // 4,999 values and the root key make 5000 entries, the most one test may seed.
     private const int ValueCount = 4_999;

@@ -88,6 +88,7 @@ public sealed class ConsoleListColumn
         Id = id;
         Header = header;
         _width = ConsoleList.ClampWidth(width);
+        DefaultWidth = _width;
         Alignment = alignment;
         Visible = visible;
         Comparer = comparer;
@@ -101,6 +102,9 @@ public sealed class ConsoleListColumn
 
     /// <summary>Width in DIPs. Changed by the list (drag, auto-fit, state) and clamped to its limits.</summary>
     public double Width => _width;
+
+    /// <summary>The width the caller defined, in DIPs.</summary>
+    internal double DefaultWidth { get; }
 
     /// <summary>Alignment of the header and the cells.</summary>
     public ConsoleListAlignment Alignment { get; }
@@ -119,6 +123,13 @@ public sealed class ConsoleListColumn
     public int Index { get; internal set; }
 
     internal void SetWidth(double width) => _width = width;
+
+    /// <summary>True when the caller defined both columns alike. Width, order and visibility are the user's.</summary>
+    internal bool HasSameDefinition(ConsoleListColumn other) =>
+        string.Equals(Id, other.Id, StringComparison.Ordinal) &&
+        string.Equals(Header, other.Header, StringComparison.Ordinal) &&
+        Alignment == other.Alignment &&
+        DefaultWidth == other.DefaultWidth;
 }
 
 /// <summary>
@@ -140,9 +151,6 @@ public sealed class ConsoleListRow
         : this((IEnumerable<string?>)cells)
     {
     }
-
-    /// <summary>The cell texts in column definition order.</summary>
-    public IReadOnlyList<string> Cells => _cells;
 
     /// <summary>The label: the first cell, or empty.</summary>
     public string Text => _cells.Length > 0 ? _cells[0] : string.Empty;
@@ -183,17 +191,13 @@ public sealed record ConsoleListState(
 /// <summary>An item was activated (Enter, double click or UI Automation Invoke).</summary>
 public sealed class ConsoleListItemEventArgs : EventArgs
 {
-    public ConsoleListItemEventArgs(ConsoleListRow row, int index)
+    public ConsoleListItemEventArgs(ConsoleListRow row)
     {
         Row = row;
-        Index = index;
     }
 
     /// <summary>The activated row.</summary>
     public ConsoleListRow Row { get; }
-
-    /// <summary>The position of the row as displayed.</summary>
-    public int Index { get; }
 }
 
 /// <summary>
@@ -202,11 +206,10 @@ public sealed class ConsoleListItemEventArgs : EventArgs
 /// </summary>
 public sealed class ConsoleListContextEventArgs : EventArgs
 {
-    public ConsoleListContextEventArgs(ConsoleListContextArea area, ConsoleListRow? row, string? columnId, Point? position, bool fromKeyboard)
+    public ConsoleListContextEventArgs(ConsoleListContextArea area, ConsoleListRow? row, Point? position, bool fromKeyboard)
     {
         Area = area;
         Row = row;
-        ColumnId = columnId;
         Position = position;
         FromKeyboard = fromKeyboard;
     }
@@ -216,9 +219,6 @@ public sealed class ConsoleListContextEventArgs : EventArgs
 
     /// <summary>The row for <see cref="ConsoleListContextArea.Item"/>, otherwise null.</summary>
     public ConsoleListRow? Row { get; }
-
-    /// <summary>The column id for <see cref="ConsoleListContextArea.Header"/>, otherwise null.</summary>
-    public string? ColumnId { get; }
 
     /// <summary>The point in the coordinates of the list for a pointer request, null for a key request.</summary>
     public Point? Position { get; }

@@ -2,7 +2,6 @@ using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.SecurityOptions;
 using Bwc.UI.Tree;
-using Microsoft.UI.Xaml;
 
 namespace Bwc.Secpol;
 
@@ -18,12 +17,12 @@ public sealed partial class SecpolRootView
             !SecurityOptionsPolicyProvider.IsPolicyEntry(entryId) ||
             snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal)) is not { } outcome ||
             !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, provider)))
         {
             return;
         }
 
-        UpdatePropertiesCommandState();
+        UpdateFrameDialogCommands();
         bool reloadPage = false;
         try
         {
@@ -31,16 +30,7 @@ public sealed partial class SecpolRootView
                 provider,
                 snapshot,
                 outcome,
-                updated =>
-                {
-                    if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
-                    {
-                        return;
-                    }
-
-                    _currentSnapshot = updated;
-                    RenderSnapshotForNode(pageNode, updated);
-                });
+                updated => ShowUpdatedSnapshot(pageNode, provider, updated));
             _ = await sheet.ShowAsync(owner);
             reloadPage = sheet.ReadbackLocked;
         }
@@ -55,10 +45,10 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdatePropertiesCommandState();
+            UpdateFrameDialogCommands();
         }
 
-        if (reloadPage && !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider))
+        if (reloadPage && IsPageOpen(pageNode, provider))
         {
             await DisplayNodeAsync(pageNode);
         }

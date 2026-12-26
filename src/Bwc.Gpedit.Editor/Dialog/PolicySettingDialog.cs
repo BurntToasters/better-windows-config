@@ -1,6 +1,5 @@
 using System.Globalization;
 using Bwc.Core;
-using Bwc.Gpo.Comments;
 using Bwc.Gpedit.Editor.Options;
 using Bwc.Gpo.Pol;
 using Bwc.Gpo.Store;
@@ -10,7 +9,6 @@ using Bwc.UI;
 using Bwc.UI.Dialogs;
 using Bwc.UI.Icons;
 using Bwc.UI.Theme;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -39,7 +37,7 @@ namespace Bwc.Gpedit.Editor.Dialog;
 /// which saves the edit and hands out the files as read back (piece G4). The save runs off the UI thread, because it can
 /// wait for the write lock; the dialog is busy meanwhile and ignores every command. The dialog names no file.
 /// </remarks>
-public sealed class PolicySettingDialog : ClassicDialog
+public sealed partial class PolicySettingDialog : ClassicDialog
 {
     // Control ids of the template. 1 and 2 are IDOK and IDCANCEL, which the dialog base maps to Accept and Cancel.
     private const int PreviousId = 100;
@@ -59,6 +57,9 @@ public sealed class PolicySettingDialog : ClassicDialog
     private const double MinimumClientHeightDip = 601;
     private const int CommentMaxLength = 4095;
 
+    // Two lines: a notice that names a file is longer than the room beside the buttons.
+    private const double NoticeHeightDip = 33;
+
     // The split container of the form: 301 | 5 | 372 DIP at the default size.
     private const double SplitterWidthDip = 5;
     private const double SplitPanel1Dip = 301;
@@ -76,6 +77,7 @@ public sealed class PolicySettingDialog : ClassicDialog
     private readonly RadioButton _enabled;
     private readonly RadioButton _disabled;
     private readonly TextBox _comment;
+    private readonly ClassicEditText _commentText;
     private readonly TextBox _supportedOn;
     private readonly TextBox _help;
     private readonly FrameworkElement _commentLabel;
@@ -94,17 +96,19 @@ public sealed class PolicySettingDialog : ClassicDialog
     private bool _busy;
     private bool _closed;
     private bool _optionsDirty;
-    private bool _externalDirty;
     private bool _recoveryDirty;
     private PolicyOptionsView? _options;
     private string _optionsBaseline = string.Empty;
     private double _optionsWidth;
     private double _optionsHeight;
-    private int _applyCount;
     private PolicyStateSnapshot? _snapshot;
     private PolicyState _baseState;
     private bool _stateKnown;
+    private bool _commentKnown;
     private string _baseComment = string.Empty;
+#if BWC_E2E
+    private int _applyCount;
+#endif
 
     /// <summary>Creates the dialog for the policy at <paramref name="index"/> of <paramref name="order"/>.</summary>
     /// <param name="order">The policies of the shown list in display order,
@@ -140,6 +144,7 @@ public sealed class PolicySettingDialog : ClassicDialog
 
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
         _comment.MaxLength = CommentMaxLength;
+        _commentText = new ClassicEditText(_comment);
         // The Supported on box is the form's read-only field: painted in the dialog face, not in the window color.
         _supportedOn.Background = BwcPaint.Face;
 
@@ -199,27 +204,6 @@ public sealed class PolicySettingDialog : ClassicDialog
     public PolicyRef Shown => _order[_index];
 
     /// <summary>
-    /// The pane that holds the option controls (a canvas: the options view places each control). The dialog fills it from the
-    /// presentation of the policy and handles Tab for it, because the dialog base follows the template only (see
-    /// docs/failure-modes/gpedit-options.md, section 14).
-    /// </summary>
-    public Panel OptionsPane => _optionsPanel;
-
-    /// <summary>
-    /// Supplies the element values of an Enabled edit. When null, the values of the Options pane are used (the stored values
-    /// and the defaults, changed by the user).
-    /// </summary>
-    public Func<IReadOnlyDictionary<string, ElementValue>>? ElementValues { get; set; }
-
-    /// <summary>Tells the dialog that an option control changed, so Apply is enabled (piece G3b).</summary>
-    public void MarkOptionsDirty()
-    {
-        _externalDirty = true;
-        _optionsDirty = true;
-        UpdateButtons();
-    }
-
-    /// <summary>
     /// True when the dialog cannot change the policy: a read-only
     /// store, or a side whose file could not be read.
     /// </summary>
@@ -228,7 +212,7 @@ public sealed class PolicySettingDialog : ClassicDialog
     /// <summary>True when a control differs from the last disk snapshot or the store has incomplete recovery work.</summary>
     public bool IsDirty => PolicyEditDirtyState.IsDirty(
         SelectedState,
-        NormalizeLineBreaks(_comment.Text),
+        _commentText.Text,
         _optionsDirty,
         _baseState,
         _baseComment,
@@ -270,7 +254,7 @@ public sealed class PolicySettingDialog : ClassicDialog
             LabelDef("labelSupportedOn", DialogStrings.Get("DialogSupportedOnLabel"), 129, 129, 82, 52),
             LabelDef("label2", DialogStrings.Get("DialogOptionsLabel"), 3, 190, 52, 15),
             LabelDef("label1", DialogStrings.Get("DialogHelpLabel"), 309, 190, 35, 15),
-            LabelDef("DialogReadOnlyNotice", string.Empty, 9, 567, 420, 25, literal: true),
+            LabelDef("DialogReadOnlyNotice", string.Empty, 9, 567, 420, NoticeHeightDip, literal: true) with { WrapText = true },
         ];
         return new ClassicDialogDefinition(
             caption,
@@ -314,8 +298,7 @@ public sealed class PolicySettingDialog : ClassicDialog
         try
         {
             Title = name;
-            _title.Text = name;
-            AutomationProperties.SetName(_title, name);
+            SetStaticText(_title, name);
             _supportedOn.Text = policy.SupportedOnText;
             _help.Text = policy.ExplainText;
             _help.Select(0, 0);
@@ -323,34 +306,54 @@ public sealed class PolicySettingDialog : ClassicDialog
             _snapshot = ReadSnapshot(current);
             _baseState = _snapshot?.State ?? PolicyState.NotConfigured;
             _stateKnown = _snapshot is not null;
-            _baseComment = ReadComment(current);
             _optionsDirty = false;
-            _externalDirty = false;
             _recoveryDirty = false;
             _notConfigured.IsChecked = _stateKnown && _baseState == PolicyState.NotConfigured;
             _enabled.IsChecked = _stateKnown && _baseState == PolicyState.Enabled;
             _disabled.IsChecked = _stateKnown && _baseState == PolicyState.Disabled;
-            _comment.Text = _baseComment;
+            LoadComment(current);
         }
         finally
         {
             _loading = false;
         }
 
-        bool locked = IsReadOnly;
-        string notice = _snapshot is null
-            ? string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(current.Side))
-            : _store.IsReadOnly ? DialogStrings.Get("DialogReadOnlyNotice") : string.Empty;
-        _readOnlyNotice.Text = locked ? notice : string.Empty;
-        AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
-        _readOnlyNotice.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
-        _notConfigured.IsEnabled = !locked;
-        _enabled.IsEnabled = !locked;
-        _disabled.IsEnabled = !locked;
-        _comment.IsReadOnly = locked;
         RebuildOptions(policy);
+        UpdateLocks();
         UpdateButtons();
     }
+
+    private void LoadComment(PolicyRef target)
+    {
+        string? stored = ReadComment(target);
+        _commentKnown = stored is not null;
+        _baseComment = stored ?? string.Empty;
+        _commentText.Load(_baseComment);
+    }
+
+    /// <summary>Enables the parts of the setting that can be changed now. The notice says why a part is locked.</summary>
+    private void UpdateLocks()
+    {
+        bool editable = !_busy && !IsReadOnly;
+        _notConfigured.IsEnabled = editable;
+        _enabled.IsEnabled = editable;
+        _disabled.IsEnabled = editable;
+        _comment.IsEnabled = !_busy;
+        _comment.IsReadOnly = IsReadOnly || !_commentKnown;
+        _options?.SetEnabled(editable && SelectedState == PolicyState.Enabled);
+
+        GpoSide side = _order[_index].Side;
+        string notice =
+            _snapshot is null ? FileNotice("DialogUnreadableNotice", side, "Registry.pol") :
+            _store.IsReadOnly ? DialogStrings.Get("DialogReadOnlyNotice") :
+            !_commentKnown ? FileNotice("DialogCommentUnreadableNotice", side, "comment.cmtx") :
+            string.Empty;
+        SetStaticText(_readOnlyNotice, notice);
+        _readOnlyNotice.Visibility = notice.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FileNotice(string key, GpoSide side, string file) =>
+        string.Format(CultureInfo.CurrentCulture, DialogStrings.Get(key), (side == GpoSide.Machine ? "Machine" : "User") + "\\" + file);
 
     /// <summary>Builds the Options pane of the policy that is shown now and loads the stored values or the defaults.</summary>
     private void RebuildOptions(PolicyDefinition policy)
@@ -363,7 +366,6 @@ public sealed class PolicySettingDialog : ClassicDialog
         };
         _options = new PolicyOptionsView(policy, _optionsPanel, context);
         _options.Load(_snapshot);
-        _options.SetEnabled(SelectedState == PolicyState.Enabled && !IsReadOnly && !_busy);
         _optionsBaseline = _options.Fingerprint();
 
         // A check box or a drop-down reports its own change at once while it loads: that is not an edit.
@@ -383,7 +385,7 @@ public sealed class PolicySettingDialog : ClassicDialog
             return;
         }
 
-        _optionsDirty = _externalDirty || _options.Fingerprint() != _optionsBaseline;
+        _optionsDirty = _options.Fingerprint() != _optionsBaseline;
         UpdateButtons();
     }
 
@@ -401,26 +403,24 @@ public sealed class PolicySettingDialog : ClassicDialog
         }
     }
 
-    private string ReadComment(PolicyRef target)
+    /// <summary>
+    /// The stored comment with the line end that classic writes, or null when the comments of the side cannot be read. An XML
+    /// reader gives a line feed for every line end, so the stored line ends are not known here.
+    /// </summary>
+    private string? ReadComment(PolicyRef target)
     {
         try
         {
-            CmtxDocument? comments = _store.CommentsFor(target.Side);
-            return NormalizeLineBreaks(comments?.GetComment(target.Policy.Namespace, target.Policy.Name) ?? string.Empty);
+            return _store.CommentsFor(target.Side) is { } comments
+                ? ClassicEditText.WithCrLf(comments.GetComment(target.Policy.Namespace, target.Policy.Name))
+                : null;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             UiDiagnostics.Warn?.Invoke($"The comment of '{target.Policy.FullName}' could not be read: {ex.Message}");
-            return string.Empty;
+            return null;
         }
     }
-
-    /// <summary>The box returns a lone carriage return for a line break, the comment file holds the Windows form.</summary>
-    private static string NormalizeLineBreaks(string text) =>
-        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Replace("\n", "\r\n", StringComparison.Ordinal);
-
-    private static string PolPathOf(GpoSide side) =>
-        (side == GpoSide.Machine ? "Machine" : "User") + "\\Registry.pol";
 
     // ---- state and buttons ---------------------------------------------------------------------
 
@@ -574,289 +574,8 @@ public sealed class PolicySettingDialog : ClassicDialog
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        bool editable = !busy && !IsReadOnly;
-        _notConfigured.IsEnabled = editable;
-        _enabled.IsEnabled = editable;
-        _disabled.IsEnabled = editable;
-        _comment.IsEnabled = !busy;
-        _comment.IsReadOnly = IsReadOnly;
-        _options?.SetEnabled(editable && SelectedState == PolicyState.Enabled);
+        UpdateLocks();
         UpdateButtons();
-    }
-
-    /// <summary>
-    /// Saves the pending change. True when it is saved (also when the policy refresh failed after the write, which the dialog
-    /// reports); false when nothing was written because of a problem or a failure, with the message shown and the change kept.
-    /// </summary>
-    private async Task<bool> ApplyAsync()
-    {
-        if (IsReadOnly || _busy)
-        {
-            return false;
-        }
-
-        PolicyRef target = _order[_index];
-        PolicyState state = SelectedState;
-        string comment = NormalizeLineBreaks(_comment.Text);
-        bool stateIntent = state != _baseState || (_optionsDirty && state == PolicyState.Enabled);
-        bool commentIntent = !string.Equals(comment, _baseComment, StringComparison.Ordinal);
-
-        // Only a comment changed: the state is not applied again, so its values and its order in the file stay as they are.
-        PolicyEdit? edit = stateIntent ? BuildEdit(state) : null;
-        if (edit is { State: PolicyState.Enabled })
-        {
-            IReadOnlyList<PolicyEditProblem> problems = PolicyEditValidator.Validate(target.Policy, edit);
-            if (problems.Count > 0)
-            {
-                ShowProblem(target.Policy, problems[0]);
-                return false;
-            }
-        }
-
-        PolicyApplyOutcome outcome;
-        var baseline = new PolicySaveBaseline(_snapshot, _baseComment);
-        SetBusy(true);
-        try
-        {
-            // The save can wait for the write lock for seconds, so it never runs on the thread of the window.
-            outcome = await Task.Run(() => _store.Apply(target, edit, comment, new PolicySaveIntent(stateIntent, commentIntent), baseline));
-        }
-        catch (GpoStoreException ex)
-        {
-            SetBusy(false);
-            if (ex.WrittenFiles.Count > 0)
-            {
-                _recoveryDirty = true;
-                try
-                {
-                    // Keep the pending controls, but compare them with the files that reached disk.
-                    _snapshot = ReadSnapshot(target) ?? _snapshot;
-                    _stateKnown = _snapshot is not null;
-                    _baseState = _snapshot?.State ?? _baseState;
-                    _baseComment = ReadComment(target);
-                    _options?.Rebase(_snapshot);
-                    _optionsBaseline = _options?.StoredFingerprint() ?? string.Empty;
-                    _optionsDirty = _externalDirty || (_options?.Fingerprint() != _optionsBaseline);
-                }
-                catch (Exception rereadFailure) when (rereadFailure is not OutOfMemoryException)
-                {
-                    UiDiagnostics.Warn?.Invoke($"The setting '{target.Policy.FullName}' could not be rebased after a partial save: {rereadFailure.Message}");
-                }
-
-                UpdateButtons();
-
-                try
-                {
-                    Applied?.Invoke(this, target);
-                }
-                catch (Exception hostFailure) when (hostFailure is not OutOfMemoryException)
-                {
-                    UiDiagnostics.Warn?.Invoke($"The policy list could not be refreshed after a partial save: {hostFailure.Message}");
-                }
-            }
-
-            UiDiagnostics.Warn?.Invoke($"The setting '{target.Policy.FullName}' was not saved ({ex.Reason}): {ex.Message}");
-            SaveErrorMessage message = SaveErrorMessages.For(ex);
-            ShowMessage(DialogStrings.Get("DialogMessageCaption"), message.Text, textId: message.AutomationId);
-            return false;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            SetBusy(false);
-            UiDiagnostics.Warn?.Invoke($"The setting '{target.Policy.FullName}' could not be applied: {ex.Message}");
-            ShowMessage(DialogStrings.Get("DialogMessageCaption"), DialogStrings.Get("DialogFailedText"));
-            return false;
-        }
-
-        SetBusy(false);
-        if (!outcome.IsApplied)
-        {
-            if (outcome.Conflicts.Count > 0)
-            {
-                ShowConflict(outcome.Conflicts);
-            }
-            else
-            {
-                ShowProblem(target.Policy, outcome.Problems[0]);
-            }
-
-            return false;
-        }
-
-        if (edit is null)
-        {
-            // Only the comment was saved. The state and the options keep the baseline the dialog opened with, so a change that
-            // another editor made to them is still a conflict on the next save (docs/failure-modes/gpedit-dialog.md, W22).
-            _baseComment = comment;
-            _recoveryDirty = false;
-        }
-        else
-        {
-            _snapshot = ReadSnapshot(target);
-            _stateKnown = _snapshot is not null;
-            // Keep the state the user just applied as the dialog baseline. The reader can classify an Enabled policy with every
-            // boolean unchecked as Disabled, but that must not disable the option controls before the user can change one.
-            _baseState = _stateKnown ? state : PolicyState.NotConfigured;
-            _baseComment = comment;
-            _options?.Rebase(_snapshot);
-            _optionsBaseline = _options?.Fingerprint() ?? string.Empty;
-            _optionsDirty = false;
-            _externalDirty = false;
-            _recoveryDirty = false;
-            if (!_stateKnown)
-            {
-                _loading = true;
-                try
-                {
-                    _notConfigured.IsChecked = false;
-                    _enabled.IsChecked = false;
-                    _disabled.IsChecked = false;
-                }
-                finally
-                {
-                    _loading = false;
-                }
-
-                _notConfigured.IsEnabled = false;
-                _enabled.IsEnabled = false;
-                _disabled.IsEnabled = false;
-                _comment.IsReadOnly = true;
-                _options?.SetEnabled(false);
-                _readOnlyNotice.Text = string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogUnreadableNotice"), PolPathOf(target.Side));
-                AutomationProperties.SetName(_readOnlyNotice, _readOnlyNotice.Text);
-                _readOnlyNotice.Visibility = Visibility.Visible;
-            }
-        }
-
-        _applyCount++;
-        UpdateButtons();
-        try
-        {
-            Applied?.Invoke(this, target);
-        }
-        catch (Exception handlerFailure) when (handlerFailure is not OutOfMemoryException)
-        {
-            // The save is finished and the files are on disk, so a failing handler does not make it a failed save.
-            UiDiagnostics.Warn?.Invoke($"The policy list could not be refreshed after saving '{target.Policy.FullName}': {handlerFailure.Message}");
-        }
-
-        if (outcome.RefreshFailure is not null)
-        {
-            // The files are on disk and the change is applied; only the policy refresh failed. The message is a notice.
-            UiDiagnostics.Warn?.Invoke($"The policy refresh after saving '{target.Policy.FullName}' failed: {outcome.RefreshFailure.Message}");
-            SaveErrorMessage notice = SaveErrorMessages.ForRefresh();
-            await ShowMessageAndWaitAsync(DialogStrings.Get("DialogMessageCaption"), notice.Text, null, notice.AutomationId);
-        }
-
-        return true;
-    }
-
-    private PolicyEdit BuildEdit(PolicyState state)
-    {
-        switch (state)
-        {
-            case PolicyState.Disabled:
-                return PolicyEdit.Disabled;
-            case PolicyState.NotConfigured:
-                return PolicyEdit.NotConfigured;
-        }
-
-        return PolicyEdit.EnabledWith(ElementValues is { } provider ? provider() : ReadOptionValues());
-    }
-
-    /// <summary>
-    /// The values of the Options pane: what Apply writes. An element the pane has no control for keeps the value that was read
-    /// for it.
-    /// </summary>
-    private IReadOnlyDictionary<string, ElementValue> ReadOptionValues() =>
-        _options?.ReadValues() ?? new Dictionary<string, ElementValue>();
-
-    // ---- messages ------------------------------------------------------------------------------
-
-    private void ShowProblem(PolicyDefinition policy, PolicyEditProblem problem)
-    {
-        if (_options?.Describe(problem) is { } message)
-        {
-            ShowMessage(message.Caption, message.Text, message.AfterClose);
-            return;
-        }
-
-        if (problem.Kind == PolicyProblemKind.Required)
-        {
-            string caption = string.Format(CultureInfo.CurrentCulture, DialogStrings.Get("DialogRequiredCaption"), FieldLabel(policy, problem.ElementId));
-            ShowMessage(caption, DialogStrings.Get("DialogRequiredText"));
-        }
-        else
-        {
-            ShowMessage(DialogStrings.Get("DialogMessageCaption"), DialogStrings.Get("DialogProblemText"));
-        }
-    }
-
-    private void ShowConflict(IReadOnlyList<PolicySaveConflictField> conflicts)
-    {
-        string[] fields = conflicts.Select(field => DialogStrings.Get(field switch
-        {
-            PolicySaveConflictField.StateOptions => "DialogSaveConflictStateOptions",
-            PolicySaveConflictField.Comment => "DialogSaveConflictComment",
-            _ => "DialogSaveConflictStateOptions",
-        })).ToArray();
-        string text = string.Format(
-            CultureInfo.CurrentCulture,
-            DialogStrings.Get("DialogSaveConflict"),
-            string.Join(", ", fields));
-        ShowMessage(DialogStrings.Get("DialogMessageCaption"), text, textId: "DialogSaveConflict");
-    }
-
-    /// <summary>The label that the presentation gives an element, without its colon; the element id when it has none.</summary>
-    private static string FieldLabel(PolicyDefinition policy, string elementId)
-    {
-        string? label = policy.Presentation?.Controls
-            .FirstOrDefault(c => string.Equals(c.RefId, elementId, StringComparison.OrdinalIgnoreCase))?.Label;
-        return string.IsNullOrWhiteSpace(label) ? elementId : label.Trim().TrimEnd(':').TrimEnd();
-    }
-
-    private void ShowMessage(string caption, string text, Action? afterClose = null, string? textId = null)
-    {
-        ShowMessageAndWaitAsync(caption, text, afterClose, textId).Forget("policy setting message");
-    }
-
-    /// <summary>Shows a message box and completes when it has been closed. A message that is already open wins.</summary>
-    private Task ShowMessageAndWaitAsync(string caption, string text, Action? afterClose, string? textId)
-    {
-        if (_messageOpen)
-        {
-            return Task.CompletedTask;
-        }
-
-        _messageOpen = true;
-        return ShowMessageAsync(caption, text, afterClose, textId);
-    }
-
-    private async Task ShowMessageAsync(string caption, string text, Action? afterClose, string? textId)
-    {
-        try
-        {
-            var box = new ClassicMessageBox(
-                caption,
-                text,
-                ClassicMessageIcon.Warning,
-                ClassicMessageButtons.Ok,
-                textAutomationId: textId ?? "DialogMessage");
-            _ = await box.ShowAsync(WindowNative.GetWindowHandle(this));
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            UiDiagnostics.Warn?.Invoke("A message of the setting dialog could not be shown: " + ex.Message);
-        }
-        finally
-        {
-            _messageOpen = false;
-            if (afterClose is not null)
-            {
-                // After the message box has gone and the dialog is active again, so the focus stays where it is put.
-                _ = DispatcherQueue.TryEnqueue(() => afterClose());
-            }
-        }
     }
 
     // ---- size and layout -----------------------------------------------------------------------
@@ -948,7 +667,7 @@ public sealed class PolicySettingDialog : ClassicDialog
         Place(_help, helpLeft, splitTop + 37, panel2 - 2, paneHeight);
 
         double buttonTop = height - 37;
-        Place(_readOnlyNotice, 9, buttonTop, Math.Max(40, width - 246 - 9 - 8), 25);
+        Place(_readOnlyNotice, 9, buttonTop, Math.Max(40, width - 246 - 9 - 8), NoticeHeightDip);
         Place(_ok, width - 246, buttonTop, 75, 25);
         Place(_cancel, width - 165, buttonTop, 75, 25);
         Place(_apply, width - 84, buttonTop, 75, 25);

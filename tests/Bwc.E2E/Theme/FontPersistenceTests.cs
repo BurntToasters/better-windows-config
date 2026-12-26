@@ -21,7 +21,6 @@ namespace Bwc.E2E.Theme;
 public sealed class FontPersistenceTests
 {
     private const int OpenAttempts = 3;
-    private const int MenuView = 514;
     private const int CommandFont = 699;
     private const string NativeDialogClass = "#32770";
     private const string FontDialogTitle = "Font";
@@ -36,7 +35,6 @@ public sealed class FontPersistenceTests
     private const int ChosenWeight = 700;
     private const double ChosenSizeDip = 14 * 96.0 / 72.0;
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(15);
 
     private static int _checkStart;
 

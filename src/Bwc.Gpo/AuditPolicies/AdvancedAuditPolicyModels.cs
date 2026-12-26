@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Globalization;
 
 namespace Bwc.Gpo.AuditPolicies;
 
@@ -17,23 +16,30 @@ public enum AdvancedAuditGlobalSaclKind
     Registry,
 }
 
-/// <summary>The supported system subcategory setting values from MS-GPAC.</summary>
+/// <summary>
+/// The setting numbers of a system subcategory row in audit.csv, with the meaning that Windows and the classic editor
+/// give them (docs/failure-modes/secpol-advanced-audit-store.md, F3). The native audit API uses other numbers: there 0
+/// is unchanged and 4 is none.
+/// </summary>
 public enum AdvancedAuditSystemSetting
 {
-    /// <summary>Protocol value 0; keep the audit subcategory unchanged.</summary>
-    Unchanged = 0,
+    /// <summary>File value 0, "No Auditing": Windows turns auditing off for the subcategory.</summary>
+    None = 0,
 
-    /// <summary>Protocol value 1; audit successful operations.</summary>
+    /// <summary>File value 1; audit successful operations.</summary>
     Success = 1,
 
-    /// <summary>Protocol value 2; audit failed operations.</summary>
+    /// <summary>File value 2; audit failed operations.</summary>
     Failure = 2,
 
-    /// <summary>Protocol value 3; audit successful and failed operations.</summary>
+    /// <summary>File value 3; audit successful and failed operations.</summary>
     SuccessAndFailure = 3,
 
-    /// <summary>Protocol value 4; disable auditing for the subcategory.</summary>
-    None = 4,
+    /// <summary>
+    /// File value 4, which the classic editor shows as "Not Configured". It is only read. A setting that is not configured
+    /// has no row, so a change that sets this value is refused; use <see cref="AdvancedAuditRemoveChange"/>.
+    /// </summary>
+    Unchanged = 4,
 }
 
 /// <summary>One closed catalog key. System IDs are subcategory GUIDs; SACL keys are fixed protocol names.</summary>
@@ -211,14 +217,13 @@ public enum AdvancedAuditReadStatus
 /// <summary>One configured entry in the closed audit catalog.</summary>
 public sealed class AdvancedAuditEntry
 {
-    internal AdvancedAuditEntry(AdvancedAuditSettingKey key, AdvancedAuditReadStatus readStatus, bool overridePresent, AdvancedAuditValue? value, Exception? error = null, int duplicateCount = 0)
+    internal AdvancedAuditEntry(AdvancedAuditSettingKey key, AdvancedAuditReadStatus readStatus, bool overridePresent, AdvancedAuditValue? value, Exception? error = null)
     {
         Key = key;
         ReadStatus = readStatus;
         OverridePresent = overridePresent;
         Value = value;
         Error = error;
-        DuplicateCount = duplicateCount;
     }
 
     /// <summary>The stable entry key.</summary>
@@ -227,7 +232,7 @@ public sealed class AdvancedAuditEntry
     /// <summary>Whether parsing succeeded, the row is ambiguous, or it is unsupported/failed.</summary>
     public AdvancedAuditReadStatus ReadStatus { get; }
 
-    /// <summary>Whether a row is configured; explicit protocol value zero remains present.</summary>
+    /// <summary>Whether the file has a row for this setting, whatever its value.</summary>
     public bool OverridePresent { get; }
 
     /// <summary>The typed value when present and readable.</summary>
@@ -235,9 +240,6 @@ public sealed class AdvancedAuditEntry
 
     /// <summary>The parsing error, if one occurred.</summary>
     public Exception? Error { get; }
-
-    /// <summary>The number of matching source rows when the key is ambiguous.</summary>
-    public int DuplicateCount { get; }
 }
 
 /// <summary>An immutable read of the fixed audit CSV and gpt.ini pair.</summary>
@@ -299,7 +301,7 @@ public sealed class AdvancedAuditPolicySnapshot
 /// <summary>A change to one fixed advanced-audit setting.</summary>
 public abstract record AdvancedAuditChange(AdvancedAuditSettingKey Key);
 
-/// <summary>Sets a system subcategory value.</summary>
+/// <summary>Sets a system subcategory value. <see cref="AdvancedAuditSystemSetting.Unchanged"/> is refused.</summary>
 public sealed record AdvancedAuditSetSystemChange(AdvancedAuditSettingKey SystemKey, AdvancedAuditSystemValue SystemValue) : AdvancedAuditChange(SystemKey);
 
 /// <summary>Sets a validated FileGlobalSacl or RegistryGlobalSacl descriptor.</summary>

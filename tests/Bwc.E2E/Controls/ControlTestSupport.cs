@@ -46,12 +46,12 @@ internal static class ControlTestSupport
     }
 
     /// <summary>
-    /// Types a type-ahead prefix after the tree's 500 ms buffer window has expired. Without the
+    /// Types a type-ahead prefix after the one second buffer window of the lists has expired. Without the
     /// pause a second prefix appends to the first and selects nothing.
     /// </summary>
     internal static void TypeAhead(AppSession session, string text)
     {
-        Thread.Sleep(600);
+        Thread.Sleep(TypeAheadGap);
         SendKeys(session, text);
     }
 
@@ -354,6 +354,25 @@ internal static class ControlTestSupport
         return sandbox;
     }
 
+    /// <summary>Makes empty keys below the run key.</summary>
+    internal static void SeedKeys(SandboxRegistry sandbox, IEnumerable<string> subKeys)
+    {
+        foreach (string subKey in subKeys)
+        {
+            sandbox.CreateSubKey(subKey).Dispose();
+        }
+    }
+
+    /// <summary>Makes a key below the run key with a string value for each name.</summary>
+    internal static void SeedValues(SandboxRegistry sandbox, string subKey, IEnumerable<string> names)
+    {
+        using RegistryKey key = sandbox.CreateSubKey(subKey);
+        foreach (string name in names)
+        {
+            key.SetValue(name, "v", RegistryValueKind.String);
+        }
+    }
+
     /// <summary>
     /// Deletes this run's key (HKCU\Software\BWC-E2E\&lt;run-id&gt;) and nothing else. The BWC-E2E parent
     /// is removed only when it is empty. The parent delete is non-recursive, so a key that another
@@ -404,13 +423,13 @@ internal static class ControlTestSupport
     private const int MaxMenuCloses = 4;
     private const uint KeyEventKeyUp = 0x0002;
     private static readonly TimeSpan KeyboardFocusTimeout = TimeSpan.FromSeconds(3);
-    private static readonly TimeSpan TypeAheadGap = TimeSpan.FromMilliseconds(600);
+    private static readonly TimeSpan TypeAheadGap = TimeSpan.FromMilliseconds(1100);
 
     // Shift, Ctrl and Alt, both sides. A stuck one of these turns typed letters into shortcuts or menu keys.
     private static readonly int[] ModifierKeys = [0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5];
 
     /// <summary>
-    /// Selects the run key, or a child of it, in the tree. The address bar is the primary route: the
+    /// Selects the run key, or a key below it, in the tree. The address bar is the primary route: the
     /// full path is typed and Enter is pressed. Type-ahead through the tree is the fallback. Before
     /// each route, stuck Shift, Ctrl and Alt are released and open menus are closed, so typed letters
     /// are not read as menu keys. Each route checks the address bar before it reports success. When
@@ -419,7 +438,8 @@ internal static class ControlTestSupport
     /// </summary>
     internal static bool NavigateToSandboxKey(AppSession session, E2EConfig config, string? childKey = null)
     {
-        string leaf = childKey ?? config.RunId;
+        // A row of the tree shows only the last part of a path.
+        string leaf = childKey is null ? config.RunId : childKey[(childKey.LastIndexOf('\\') + 1)..];
         string typedPath = @"HKEY_CURRENT_USER\Software\BWC-E2E\" + config.RunId;
         if (childKey is not null)
         {
@@ -572,7 +592,7 @@ internal static class ControlTestSupport
         var path = new List<string> { "Software", "BWC-E2E", config.RunId };
         if (childKey is not null)
         {
-            path.Add(childKey);
+            path.AddRange(childKey.Split('\\'));
         }
 
         string focused = "HKEY_CURRENT_USER";

@@ -27,6 +27,8 @@ public sealed class AppSession : IDisposable
     private readonly List<(string Name, Action Action)> _onDispose = new();
     private readonly string _dataRoot;
     private bool _expectExit;
+    private string? _expectedKill;
+    private KilledAtClose? _killed;
     private bool? _exitedBeforeClose;
     private bool _endJudged;
 
@@ -35,7 +37,8 @@ public sealed class AppSession : IDisposable
         string exePath,
         TimeSpan? windowTimeout = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        string? arguments = null)
+        string? arguments = null,
+        bool noConsoleWindow = false)
     {
         _config = config;
         _exePath = exePath;
@@ -45,6 +48,8 @@ public sealed class AppSession : IDisposable
         {
             UseShellExecute = false,
             WorkingDirectory = config.PublishDir,
+            // Only for a console program with a window of its own. The console window would be taken for the main window.
+            CreateNoWindow = noConsoleWindow,
         };
         if (!string.IsNullOrWhiteSpace(arguments))
         {
@@ -78,7 +83,7 @@ public sealed class AppSession : IDisposable
         }
         catch
         {
-            Kill(process);
+            AppClose.Kill(process);
             process.Dispose();
             throw;
         }
@@ -94,7 +99,7 @@ public sealed class AppSession : IDisposable
         {
             _ = E2ETimings.Current.SessionStarted(_exeName, startedAt, startFailed: true);
             automation.Dispose();
-            Kill(process);
+            AppClose.Kill(process);
             process.Dispose();
             throw;
         }
@@ -119,10 +124,22 @@ public sealed class AppSession : IDisposable
     public bool IsEnabled => Win32.IsWindowEnabled(MainHwnd);
 
     /// <summary>
-    /// Marks the end of this app as intended: a File > Exit, a second instance that hands over, or a kill by the test.
+    /// Marks the end of this app as intended: a File > Exit, or a second instance that hands over.
     /// Call it before the close. An intended end is not judged, so its exit code and early exit record nothing.
     /// </summary>
     public void ExpectExit() => _expectExit = true;
+
+    /// <summary>
+    /// Says that this app will not close when it is asked to, and why the test wants that. Without it a kill at close
+    /// is a failed check. <see cref="ExpectExit"/> is not enough: it says that the app ends by itself.
+    /// </summary>
+    public void ExpectKill(string reason) => _expectedKill = reason;
+
+    /// <summary>How long the app may take to end after it is asked to close.</summary>
+    internal TimeSpan CloseTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Records the verdict on the end of this app. The harness tests replace it to read a failed check.</summary>
+    internal Func<string, bool, string, bool> EndRecorder { get; init; } = E2EResults.Record;
 
     /// <summary>
     /// Looks up an automation id below the current main window. The root element is re-acquired
@@ -294,26 +311,30 @@ public sealed class AppSession : IDisposable
     private void TimedClose(bool viaClose)
     {
         long started = E2ETimings.Now();
-        bool killed = false;
 
         // The first close decides whether the app had already ended by itself. Later closes only see it gone.
         _exitedBeforeClose ??= _process.HasExited;
         try
         {
-            killed = CloseCore();
+            _killed ??= AppClose.CloseOrKill(_process, MainHwnd, CloseTimeout, () => E2EResults.CaptureScreenshot(CloseCheckId, this));
         }
         finally
         {
-            E2ETimings.Current.SessionClosed(_timingId, started, killed, viaClose);
+            E2ETimings.Current.SessionClosed(_timingId, started, _killed is not null, viaClose);
         }
 
         JudgeEnd();
     }
 
-    /// <summary>Judges the end of this process once, after it has exited. The exit code is read only then.</summary>
+    private string CloseCheckId => SessionExit.CloseCheckId(_exeName);
+
+    /// <summary>
+    /// Judges the end of this process once, after it has exited. The exit code is read only then. A process that even
+    /// the kill did not end is judged too.
+    /// </summary>
     private void JudgeEnd()
     {
-        if (_endJudged || !_process.HasExited)
+        if (_endJudged || (_killed is null && !_process.HasExited))
         {
             return;
         }
@@ -337,8 +358,10 @@ public sealed class AppSession : IDisposable
             Expected: _expectExit,
             SecondsAlive: SecondsAlive(),
             Test: E2ETimings.Current.CurrentTest,
-            DataRoot: _dataRoot);
-        SessionExit.Finish(_config, ended);
+            DataRoot: _dataRoot,
+            Killed: _killed,
+            ExpectedKill: _expectedKill);
+        SessionExit.Finish(_config, ended, EndRecorder);
     }
 
     private double? SecondsAlive()
@@ -351,34 +374,6 @@ public sealed class AppSession : IDisposable
         {
             return null;
         }
-    }
-
-    private bool CloseCore()
-    {
-        if (_process.HasExited)
-        {
-            return false;
-        }
-
-        try
-        {
-            _process.CloseMainWindow();
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-
-        if (!_process.WaitForExit(TimeSpan.FromSeconds(10)))
-        {
-            // The harness ends a window that did not close. A kill is not a crash, so its exit code is not judged.
-            ExpectExit();
-            Kill(_process);
-            _process.WaitForExit(TimeSpan.FromSeconds(5));
-            return true;
-        }
-
-        return false;
     }
 
     /// <summary>
@@ -484,25 +479,6 @@ public sealed class AppSession : IDisposable
         }
 
         return Enum.TryParse(normalized, ignoreCase: true, out key) && Enum.IsDefined(key);
-    }
-
-    private static void Kill(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
-        }
-        catch (InvalidOperationException)
-        {
-            // The process already exited.
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // Access was lost while the process was exiting.
-        }
     }
 
     private AutomationElement? FindFromRoot(string automationId)

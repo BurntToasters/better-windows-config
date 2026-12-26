@@ -279,13 +279,7 @@ public sealed partial class InstallerUpdateTests
             alive
                 ? (window is null ? $"{InstallerRun.ServicesExeName} (pid {services.Id}) ran but showed no 'Services' window." : $"{InstallerRun.ServicesExeName} (pid {services.Id}) started and showed its Services window.")
                 : $"{InstallerRun.ServicesExeName} exited with code {services.ExitCode} right after it started.");
-        services.CloseMainWindow();
-        _ = services.WaitForExit(TimeSpan.FromSeconds(5));
-        if (!services.HasExited)
-        {
-            services.Kill(entireProcessTree: true);
-            _ = services.WaitForExit(TimeSpan.FromSeconds(5));
-        }
+        CloseStartedTool(services, InstallerRun.ServicesExeName, OldCaseId + ".after.services.closes");
     }
 
     private static void CheckSecpolStarts(E2EConfig config, InstallerRun run)
@@ -310,13 +304,19 @@ public sealed partial class InstallerUpdateTests
             alive
                 ? (window is null ? $"{InstallerRun.SecpolExeName} (pid {secpol.Id}) ran but showed no 'Local Security Policy' window." : $"{InstallerRun.SecpolExeName} (pid {secpol.Id}) started and showed its Local Security Policy window.")
                 : $"{InstallerRun.SecpolExeName} exited with code {secpol.ExitCode} right after it started.");
-        secpol.CloseMainWindow();
-        _ = secpol.WaitForExit(TimeSpan.FromSeconds(5));
-        if (!secpol.HasExited)
-        {
-            secpol.Kill(entireProcessTree: true);
-            _ = secpol.WaitForExit(TimeSpan.FromSeconds(5));
-        }
+        CloseStartedTool(secpol, InstallerRun.SecpolExeName, OldCaseId + ".after.secpol.closes");
+    }
+
+    /// <summary>Closes a tool that a case started. A tool that hangs at close is killed, and the check fails.</summary>
+    private static void CloseStartedTool(Process process, string exeName, string checkId)
+    {
+        KilledAtClose? killed = AppClose.CloseOrKill(process, process.MainWindowHandle, TimeSpan.FromSeconds(10), () => "not taken");
+        InstallerChecks.Record(
+            checkId,
+            killed is null,
+            killed is null
+                ? $"{exeName} ended without a kill."
+                : $"{exeName} did not close within {killed.WaitedSeconds:0} s and was killed. {killed.Cause}");
     }
 
     /// <summary>

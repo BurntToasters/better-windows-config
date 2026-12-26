@@ -8,6 +8,8 @@
     <WindowsPackageType>None</WindowsPackageType>
     <EnableMsixTooling>true</EnableMsixTooling>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- For the COM calls of the linked shell launch files. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" />
@@ -16,5 +18,10 @@
     <ProjectReference Include="..\Bwc.Core\Bwc.Core.csproj" />
     <ProjectReference Include="..\Bwc.Scm\Bwc.Scm.csproj" />
     <ProjectReference Include="..\Bwc.UI\Bwc.UI.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Bwc.Update\Helper\ComInterop.cs" Link="Shared\ComInterop.cs" />
+    <Compile Include="..\Bwc.Update\Helper\ShellChain.cs" Link="Shared\ShellChain.cs" />
+    <Compile Include="..\Bwc.Update\Helper\ShellLaunch.cs" Link="Shared\ShellLaunch.cs" />
   </ItemGroup>
 </Project>

@@ -3,10 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using Bwc.Core;
 using Bwc.Hub.Dialogs;
-using Bwc.Hub.Tools;
 using Bwc.Hub.Updates;
 using Bwc.UI.Dialogs;
-using Microsoft.UI.Xaml;
 
 namespace Bwc.Hub;
 
@@ -71,20 +69,18 @@ public sealed partial class MainWindow
         bool previousCheckForUpdatesOnStartup = _settings.CheckForUpdatesOnStartup;
         _settings.UpdateChannel = dialog.Channel;
         _settings.CheckForUpdatesOnStartup = dialog.CheckOnStartup;
-        try
-        {
-            SaveSettings();
-            StatusText.Text = HubStrings.Get("StatusReady");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        if (SaveSettings() is { } reason)
         {
             _settings.UpdateChannel = previousChannel;
             _settings.CheckForUpdatesOnStartup = previousCheckForUpdatesOnStartup;
             await ShowMessageAsync(
                 HubStrings.Get("UpdateSettingsTitle"),
-                HubStrings.Format("SettingsSaveFailed", ex.Message),
+                HubStrings.Format("SettingsSaveFailed", reason),
                 ClassicMessageIcon.Error);
+            return;
         }
+
+        SetStatus(HubStrings.Get("StatusReady"));
     }
 
     /// <summary>
@@ -222,7 +218,7 @@ public sealed partial class MainWindow
             Task<bool> closed = progress.ShowAsync(_hwnd);
             if (!IsClosed)
             {
-                StatusText.Text = HubStrings.Format("UpdateChecking", channel);
+                SetStatus(HubStrings.Format("UpdateChecking", channel));
             }
 
             work.ContinueWith(
@@ -243,7 +239,7 @@ public sealed partial class MainWindow
                 updateWork.Cancel();
                 if (!IsClosed)
                 {
-                    StatusText.Text = HubStrings.Get("UpdateCanceled");
+                    SetStatus(HubStrings.Get("UpdateCanceled"));
                 }
             }
 
@@ -285,17 +281,13 @@ public sealed partial class MainWindow
         switch (result.Kind)
         {
             case UpdateOutcomeKind.Canceled:
-                if (interactive)
-                {
-                    StatusText.Text = HubStrings.Get("UpdateCanceled");
-                }
-
+                // The status line has said so since Cancel was pressed.
                 return;
 
             case UpdateOutcomeKind.NotConfigured:
                 if (interactive)
                 {
-                    StatusText.Text = HubStrings.Get("UpdateStatusNotConfigured");
+                    SetStatus(HubStrings.Get("UpdateStatusNotConfigured"));
                     await ShowMessageAsync(HubStrings.Get("UpdateCheckTitle"), result.Message, ClassicMessageIcon.Information);
                 }
 
@@ -304,7 +296,7 @@ public sealed partial class MainWindow
             case UpdateOutcomeKind.UpToDate:
                 if (interactive)
                 {
-                    StatusText.Text = HubStrings.Get("UpdateStatusUpToDate");
+                    SetStatus(HubStrings.Get("UpdateStatusUpToDate"));
                     await ShowMessageAsync(HubStrings.Get("UpdateCheckTitle"), result.Message, ClassicMessageIcon.Information);
                 }
 
@@ -313,18 +305,15 @@ public sealed partial class MainWindow
             case UpdateOutcomeKind.Failed:
                 if (interactive)
                 {
-                    StatusText.Text = HubStrings.Get("UpdateStatusFailed");
-                    await ShowMessageAsync(
-                        HubStrings.Get("UpdateFailedTitle"),
-                        HubStrings.Format("UpdateFailedText", result.Message),
-                        ClassicMessageIcon.Error);
+                    SetStatus(HubStrings.Get("UpdateStatusFailed"));
+                    await ShowMessageAsync(HubStrings.Get("UpdateFailedTitle"), result.Message, ClassicMessageIcon.Error);
                 }
 
                 return;
 
             case UpdateOutcomeKind.Available:
                 string version = result.Version ?? string.Empty;
-                StatusText.Text = HubStrings.Format("UpdateStatusAvailable", version);
+                SetStatus(HubStrings.Format("UpdateStatusAvailable", version));
                 bool install = await ShowHubDialogAsync(
                     () => new UpdateAvailableDialog(_version.SemVer, version, result.NotesUrl).ShowAsync(_hwnd));
                 if (install && !IsClosed)
@@ -349,13 +338,9 @@ public sealed partial class MainWindow
         }
 
         string installDir = InstallDirectory;
-        IReadOnlyList<string> running = UpdateService.ToolsRunningFrom(installDir);
-        if (running.Count > 0)
+        if (BlockedText(UpdateService.ToolsRunningFrom(installDir)) is { } blocked)
         {
-            await ShowMessageAsync(
-                HubStrings.Get("UpdateCheckTitle"),
-                HubStrings.Format("UpdateInstallBlocked", string.Join(", ", running)),
-                ClassicMessageIcon.Warning);
+            await ShowMessageAsync(HubStrings.Get("UpdateCheckTitle"), blocked, ClassicMessageIcon.Warning);
             return;
         }
 
@@ -401,6 +386,23 @@ public sealed partial class MainWindow
         RequestClose();
     }
 
+    /// <summary>Why the running tools block the install, or null when none runs.</summary>
+    private static string? BlockedText(RunningTools running)
+    {
+        var texts = new List<string>();
+        if (running.Here.Count > 0)
+        {
+            texts.Add(HubStrings.Format("UpdateInstallBlocked", string.Join(", ", running.Here)));
+        }
+
+        if (running.OnlyElsewhere.Count > 0)
+        {
+            texts.Add(HubStrings.Format("UpdateInstallBlockedOtherSession", string.Join(", ", running.OnlyElsewhere)));
+        }
+
+        return texts.Count == 0 ? null : string.Join("\n\n", texts);
+    }
+
     /// <summary>
     /// Runs the download step behind a progress window with Cancel. The status line shows the percentage.
     /// Returns the staged installer, or null when the user canceled or the download failed (the reason is shown).
@@ -428,20 +430,22 @@ public sealed partial class MainWindow
             Task<bool> closed = dialog.ShowAsync(_hwnd);
             if (!IsClosed)
             {
-                StatusText.Text = HubStrings.Get("UpdateDownloading");
+                SetStatus(HubStrings.Get("UpdateDownloading"));
             }
 
             // Progress<T> reports on the UI thread, so the window text and the status line change together.
             var progress = new Progress<DownloadProgressReport>(report =>
             {
-                if (IsClosed || report.Total <= 0)
+                if (IsClosed || report.Total <= 0 || updateWork.IsCancellationRequested)
                 {
                     return;
                 }
 
                 int percent = (int)Math.Min(100, report.Received * 100 / report.Total);
                 string text = HubStrings.Format("UpdateDownloadProgress", percent.ToString(CultureInfo.InvariantCulture));
-                dialog.SetProgress(text);
+                dialog.SetProgress(text, percent);
+
+                // The progress window announces it, so the status line stays silent.
                 StatusText.Text = text;
             });
 
@@ -463,7 +467,7 @@ public sealed partial class MainWindow
                 updateWork.Cancel();
                 if (!IsClosed)
                 {
-                    StatusText.Text = HubStrings.Get("UpdateDownloadCanceled");
+                    SetStatus(HubStrings.Get("UpdateDownloadCanceled"));
                 }
             }
 
@@ -472,6 +476,12 @@ public sealed partial class MainWindow
                 outcome = await work;
             }
             catch (OperationCanceledException)
+            {
+                outcome = (new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty), null);
+            }
+
+            // A download that finished just as Cancel was pressed still counts as canceled, so nothing is installed.
+            if (updateWork.IsCancellationRequested)
             {
                 outcome = (new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty), null);
             }
@@ -499,11 +509,7 @@ public sealed partial class MainWindow
                 return outcome.Staged;
 
             case UpdateOutcomeKind.Canceled:
-                if (!IsClosed)
-                {
-                    StatusText.Text = HubStrings.Get("UpdateDownloadCanceled");
-                }
-
+                // The status line has said so since Cancel was pressed.
                 return null;
 
             default:
@@ -513,17 +519,14 @@ public sealed partial class MainWindow
                     Log.Info("Update download code: " + outcome.Result.Code + ".");
                 }
 
-                StatusText.Text = HubStrings.Get("UpdateStatusDownloadFailed");
-                await ShowMessageAsync(
-                    HubStrings.Get("UpdateDownloadFailedTitle"),
-                    HubStrings.Format("UpdateDownloadFailedText", outcome.Result.Message),
-                    ClassicMessageIcon.Error);
+                SetStatus(HubStrings.Get("UpdateStatusDownloadFailed"));
+                await ShowMessageAsync(HubStrings.Get("UpdateDownloadFailedTitle"), outcome.Result.Message, ClassicMessageIcon.Error);
                 return null;
         }
     }
 
     /// <summary>
-    /// Shows why the helper did not install, when it relaunched the Hub with <c>--update-result</c>. The code is
+    /// Shows why the helper did not install, when it started a Hub with <c>--update-result</c>. The code is
     /// the helper's failure name. It goes to the log only. Every text says the current version is still in place.
     /// </summary>
     internal async Task ShowUpdateResultAsync(string code)
@@ -533,7 +536,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        Log.Info("Hub started after an update did not install. Code " + code + ".");
+        Log.Info("An update did not install. Code " + code + ".");
         string version = _version.SemVer;
         string text = code switch
         {
@@ -554,7 +557,7 @@ public sealed partial class MainWindow
             return;
         }
 
-        StatusText.Text = HubStrings.Get("UpdateStatusNotInstalled");
+        SetStatus(HubStrings.Get("UpdateStatusNotInstalled"));
         var box = new ClassicMessageBox(
             HubStrings.Get("UpdateNotInstalledTitle"),
             text,

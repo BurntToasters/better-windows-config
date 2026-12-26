@@ -461,14 +461,9 @@ public sealed partial class InstallerUpdateTests
         }
         finally
         {
-            if (services is not null && !services.HasExited)
+            if (services is not null)
             {
-                services.CloseMainWindow();
-                if (!services.WaitForExit(TimeSpan.FromSeconds(5)))
-                {
-                    services.Kill(entireProcessTree: true);
-                    _ = services.WaitForExit(TimeSpan.FromSeconds(5));
-                }
+                CloseStartedTool(services, InstallerRun.ServicesExeName, checkId + ".after.services.closes");
             }
         }
     }
@@ -494,14 +489,9 @@ public sealed partial class InstallerUpdateTests
         }
         finally
         {
-            if (secpol is not null && !secpol.HasExited)
+            if (secpol is not null)
             {
-                secpol.CloseMainWindow();
-                if (!secpol.WaitForExit(TimeSpan.FromSeconds(5)))
-                {
-                    secpol.Kill(entireProcessTree: true);
-                    _ = secpol.WaitForExit(TimeSpan.FromSeconds(5));
-                }
+                CloseStartedTool(secpol, InstallerRun.SecpolExeName, checkId + ".after.secpol.closes");
             }
         }
     }

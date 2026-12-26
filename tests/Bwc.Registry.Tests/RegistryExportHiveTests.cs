@@ -1,3 +1,4 @@
+#if BWC_E2E
 using System.Text;
 using Bwc.Registry.Privileges;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -5,10 +6,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Bwc.Registry.Tests;
 
 /// <summary>
-/// Hive export through <see cref="RegistryHiveExporter"/>. The elevated round trip saves a
-/// sandbox subtree, checks the regf signature, deletes a value, and restores the saved file. The
-/// non-elevated tests prove cancellation happens before native work and a missing privilege leaves
-/// no file.
+/// Hive export through <see cref="RegistryStore.SaveKey"/>, the call behind Export with the hive file type. The
+/// elevated round trip saves a sandbox subtree, checks the regf signature, deletes a value, and restores the saved
+/// file. The non-elevated test proves that a missing privilege leaves no file.
 /// </summary>
 [TestClass]
 public sealed class RegistryExportHiveTests
@@ -16,38 +16,7 @@ public sealed class RegistryExportHiveTests
     private const int ErrorPrivilegeNotHeld = 1314;
 
     [TestMethod]
-    public void HiveExportObservesCancellationBeforeCreatingTheFile()
-    {
-        string directory = System.IO.Path.Combine(
-            System.IO.Path.GetTempPath(),
-            "BwcExportHiveTests",
-            Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        string hiveFile = System.IO.Path.Combine(directory, "canceled.hiv");
-
-        try
-        {
-            var service = new RegistryExportService(new RegistryReader(), new RegistryWriter(new ShippingWritePolicy()));
-            using var cancellation = new CancellationTokenSource();
-            cancellation.Cancel();
-            RegistryPath key = RegistryPath.Parse(@"HKCU\Software\BwcExportHive\Canceled");
-
-            Assert.ThrowsExactly<OperationCanceledException>(
-                () => service.ExportHiveFile(key, hiveFile, cancellation.Token));
-            Assert.IsFalse(File.Exists(hiveFile), "A canceled hive export created a file.");
-        }
-        finally
-        {
-            if (Directory.Exists(directory))
-            {
-                Directory.Delete(directory, recursive: true);
-            }
-        }
-    }
-
-#if BWC_E2E
-    [TestMethod]
-    public void HiveExportReportsStartingBeforeAMissingPrivilege()
+    public void HiveExportWithoutThePrivilegeLeavesNoFile()
     {
         if (PrivilegeScope.IsAvailable(PrivilegeScope.BackupPrivilege) &&
             PrivilegeScope.IsAvailable(PrivilegeScope.RestorePrivilege))
@@ -66,7 +35,6 @@ public sealed class RegistryExportHiveTests
             Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         string hiveFile = System.IO.Path.Combine(directory, "missing-privilege.hiv");
-        var progress = new List<ExportProgress>();
 
         try
         {
@@ -74,17 +42,11 @@ public sealed class RegistryExportHiveTests
             store.CreateKey(runRoot);
             store.SetString(runRoot, "Text", "value");
 
-            var service = new RegistryExportService(store);
             RegistryOperationException error = Assert.ThrowsExactly<RegistryOperationException>(
-                () => service.ExportHiveFile(
-                    runRoot,
-                    hiveFile,
-                    CancellationToken.None,
-                    new InlineProgress(progress)));
+                () => store.SaveKey(runRoot, hiveFile));
 
             Assert.AreEqual(ErrorPrivilegeNotHeld, error.Win32Error);
             Assert.AreEqual(nameof(RegistryWriteOperation.SaveKey), error.Operation);
-            Assert.AreEqual(ExportPhase.Starting, progress[0].Phase);
             Assert.IsFalse(File.Exists(hiveFile), "A failed hive export created a file.");
         }
         finally
@@ -136,8 +98,7 @@ public sealed class RegistryExportHiveTests
             store.SetString(source, "Text", "from-hive-export");
             store.SetDword(source, "Number", 42);
 
-            var service = new RegistryExportService(store);
-            service.ExportHiveFile(source, hiveFile);
+            store.SaveKey(source, hiveFile);
 
             Assert.IsTrue(File.Exists(hiveFile), "The hive export did not create a file.");
             byte[] header = File.ReadAllBytes(hiveFile);
@@ -173,17 +134,5 @@ public sealed class RegistryExportHiveTests
             }
         }
     }
-#endif
-
-    private sealed class InlineProgress : IProgress<ExportProgress>
-    {
-        private readonly List<ExportProgress> _events;
-
-        public InlineProgress(List<ExportProgress> events)
-        {
-            _events = events;
-        }
-
-        public void Report(ExportProgress value) => _events.Add(value);
-    }
 }
+#endif

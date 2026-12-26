@@ -1,11 +1,9 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.Firewall;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace Bwc.Secpol;
@@ -17,26 +15,10 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
     private readonly ISecurityPolicyProvider _provider;
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
     private readonly string _identityEntryId;
+    private readonly string _prefix;
     private readonly bool _allowEditing;
     private readonly TextBox _identity;
-    private readonly TextBox _displayName;
-    private readonly TextBox _description;
-    private readonly ComboBox _direction;
-    private readonly ComboBox _action;
-    private readonly ComboBox _authentication;
-    private readonly ComboBox _encryption;
-    private readonly CheckBox _enabled;
-    private readonly CheckBox _overrideBlockRules;
-    private readonly TextBox _protocol;
-    private readonly TextBox _localPorts;
-    private readonly TextBox _remotePorts;
-    private readonly TextBox _localAddresses;
-    private readonly TextBox _remoteAddresses;
-    private readonly TextBox _program;
-    private readonly TextBox _service;
-    private readonly TextBox _profiles;
-    private readonly TextBox _interfaces;
-    private readonly TextBox _interfaceTypes;
+    private readonly RuleEditor[] _editors;
     private readonly TextBox _securityFilters;
     private readonly TextBlock _status;
     private SecurityPolicyFamilySnapshot _snapshot;
@@ -48,62 +30,51 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         string identityEntryId,
         Action<SecurityPolicyFamilySnapshot> snapshotUpdated,
         bool allowEditing)
-        : base(CreateDefinition(snapshot, identityEntryId, allowEditing))
+        : base(CreateDefinition(snapshot, allowEditing))
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         _identityEntryId = identityEntryId ?? throw new ArgumentNullException(nameof(identityEntryId));
+        _prefix = identityEntryId[..^".identity".Length];
         _snapshotUpdated = snapshotUpdated ?? throw new ArgumentNullException(nameof(snapshotUpdated));
         _allowEditing = allowEditing && snapshot.Family == SecurityPolicyFamily.Firewall;
 
         _identity = RequireControl<TextBox>("SecpolFirewallRuleIdentity");
-        _displayName = RequireControl<TextBox>("SecpolFirewallRuleDisplayName");
-        _description = RequireControl<TextBox>("SecpolFirewallRuleDescription");
-        _direction = RequireControl<ComboBox>("SecpolFirewallRuleDirection");
-        _action = RequireControl<ComboBox>("SecpolFirewallRuleAction");
-        _authentication = RequireControl<ComboBox>("SecpolFirewallRuleAuthentication");
-        _encryption = RequireControl<ComboBox>("SecpolFirewallRuleEncryption");
-        _enabled = RequireControl<CheckBox>("SecpolFirewallRuleEnabled");
-        _overrideBlockRules = RequireControl<CheckBox>("SecpolFirewallRuleOverrideBlockRules");
-        _protocol = RequireControl<TextBox>("SecpolFirewallRuleProtocol");
-        _localPorts = RequireControl<TextBox>("SecpolFirewallRuleLocalPorts");
-        _remotePorts = RequireControl<TextBox>("SecpolFirewallRuleRemotePorts");
-        _localAddresses = RequireControl<TextBox>("SecpolFirewallRuleLocalAddresses");
-        _remoteAddresses = RequireControl<TextBox>("SecpolFirewallRuleRemoteAddresses");
-        _program = RequireControl<TextBox>("SecpolFirewallRuleProgram");
-        _service = RequireControl<TextBox>("SecpolFirewallRuleService");
-        _profiles = RequireControl<TextBox>("SecpolFirewallRuleProfiles");
-        _interfaces = RequireControl<TextBox>("SecpolFirewallRuleInterfaces");
-        _interfaceTypes = RequireControl<TextBox>("SecpolFirewallRuleInterfaceTypes");
         _securityFilters = RequireControl<TextBox>("SecpolFirewallRuleSecurityFilters");
         _status = RequireControl<TextBlock>("SecpolFirewallRulePropertiesStatus");
-
-        AddEnumItems(_direction, [("inbound", SecpolStrings.Get("Inbound")), ("outbound", SecpolStrings.Get("Outbound"))]);
-        AddEnumItems(_action, [("allow", SecpolStrings.Get("FirewallActionAllow")), ("block", SecpolStrings.Get("FirewallActionBlock")), ("allow-bypass", SecpolStrings.Get("FirewallActionAllowBypass"))]);
-        AddEnumItems(_authentication, [
-            ("not-required", SecpolStrings.Get("FirewallAuthenticationNotRequired")),
-            ("required", SecpolStrings.Get("FirewallAuthenticationRequired")),
-            ("no-encap", SecpolStrings.Get("FirewallAuthenticationNoEncapsulation")),
-        ]);
-        AddEnumItems(_encryption, [
-            ("not-required", SecpolStrings.Get("FirewallEncryptionNotRequired")),
-            ("required", SecpolStrings.Get("FirewallEncryptionRequired")),
-            ("dynamic", SecpolStrings.Get("FirewallEncryptionDynamic")),
-        ]);
-        _displayName.TextChanged += OnEditorChanged;
-        _description.TextChanged += OnEditorChanged;
-        _direction.SelectionChanged += OnEditorChanged;
-        _action.SelectionChanged += OnEditorChanged;
-        _authentication.SelectionChanged += OnEditorChanged;
-        _encryption.SelectionChanged += OnEditorChanged;
-        _enabled.Checked += OnEditorChanged;
-        _enabled.Unchecked += OnEditorChanged;
-        _overrideBlockRules.Checked += OnEditorChanged;
-        _overrideBlockRules.Unchecked += OnEditorChanged;
-        foreach (TextBox editor in EditableTextBoxes())
-        {
-            editor.TextChanged += OnEditorChanged;
-        }
+        _editors =
+        [
+            TextEditor("display-name", "SecpolFirewallRuleDisplayName", text => new SecurityPolicyStringValue(text)),
+            TextEditor("description", "SecpolFirewallRuleDescription", text => new SecurityPolicyStringValue(text)),
+            ChoiceEditor("direction", "SecpolFirewallRuleDirection", [("inbound", "Inbound"), ("outbound", "Outbound")]),
+            ChoiceEditor("action", "SecpolFirewallRuleAction", [
+                ("allow", "FirewallActionAllow"),
+                ("block", "FirewallActionBlock"),
+                ("allow-bypass", "FirewallActionAllowBypass"),
+            ]),
+            ChoiceEditor("authentication", "SecpolFirewallRuleAuthentication", [
+                ("not-required", "FirewallAuthenticationNotRequired"),
+                ("required", "FirewallAuthenticationRequired"),
+                ("no-encap", "FirewallAuthenticationNoEncapsulation"),
+            ]),
+            ChoiceEditor("encryption", "SecpolFirewallRuleEncryption", [
+                ("not-required", "FirewallEncryptionNotRequired"),
+                ("required", "FirewallEncryptionRequired"),
+                ("dynamic", "FirewallEncryptionDynamic"),
+            ]),
+            SwitchEditor("enabled", "SecpolFirewallRuleEnabled"),
+            SwitchEditor("override-block-rules", "SecpolFirewallRuleOverrideBlockRules"),
+            TextEditor("protocol", "SecpolFirewallRuleProtocol", text => new SecurityPolicyStringValue(text.Trim())),
+            TextEditor("local-ports", "SecpolFirewallRuleLocalPorts", ListOf),
+            TextEditor("remote-ports", "SecpolFirewallRuleRemotePorts", ListOf),
+            TextEditor("local-addresses", "SecpolFirewallRuleLocalAddresses", ListOf),
+            TextEditor("remote-addresses", "SecpolFirewallRuleRemoteAddresses", ListOf),
+            TextEditor("program", "SecpolFirewallRuleProgram", text => new SecurityPolicyStringValue(text)),
+            TextEditor("service", "SecpolFirewallRuleService", text => new SecurityPolicyStringValue(text)),
+            TextEditor("profiles", "SecpolFirewallRuleProfiles", text => ListOf(text.ToLowerInvariant())),
+            TextEditor("interfaces", "SecpolFirewallRuleInterfaces", ListOf),
+            TextEditor("interface-types", "SecpolFirewallRuleInterfaceTypes", text => new SecurityPolicyIntegerValue(ParseInterfaceTypeMask(text))),
+        ];
 
         LoadSnapshot(snapshot);
     }
@@ -124,81 +95,67 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
             return true;
         }
 
-        var changeSet = new SecurityPolicyChangeSet(
-            SecurityPolicyFamily.Firewall,
-            SecurityPolicyTarget.LocalMachine,
-            _snapshot.Revision,
-            changes);
-        using var cancellation = new CancellationTokenSource();
-        SecurityPolicyApplyResult result;
+        FirewallRuleProblem? problem = changes
+            .OfType<SecurityPolicySetValueChange>()
+            .Select(change => FirewallRuleValidator.CheckField(change.EntryId[(_prefix.Length + 1)..], change.Value))
+            .FirstOrDefault(item => item is not null);
+        if (problem is not null)
+        {
+            SetStatus(FirewallTexts.Describe(problem));
+            return false;
+        }
+
+        SecurityPolicyApplyResult? result = await ApplyAsync(changes);
+        SecurityPolicyFamilySnapshot? latest = await FirewallRuleSaving.ReadLatestAsync(_provider, result);
+        bool savedNotRefreshed = result is not null && FirewallPolicyProvider.IsSavedButNotRefreshed(result);
+        bool complete = result?.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+        if (latest is not null && (complete || savedNotRefreshed))
+        {
+            _snapshotUpdated(latest);
+            LoadSnapshot(latest);
+            SetStatus(savedNotRefreshed ? FirewallTexts.DescribeOutcome(result) : SecpolStrings.Get("FirewallRuleAppliedStatus"));
+
+            // Nothing is open any more, but OK would close the sheet before anybody can read about the refresh.
+            return complete;
+        }
+
+        if (latest is not null)
+        {
+            KeepDraftOn(latest);
+        }
+        else
+        {
+            foreach (RuleEditor editor in _editors.Where(editor => editor.Edit is not null))
+            {
+                editor.StoredValueUnknown = true;
+            }
+        }
+
+        SetPageDirty(PageIndex, BuildChanges().Length > 0);
+        SetStatus(complete ? SecpolStrings.Get("FirewallRuleReadbackFailedStatus") : FirewallTexts.DescribeOutcome(result));
+        return false;
+    }
+
+    /// <summary>Asks for the changes. Null when the save ended with an error of the program.</summary>
+    private async Task<SecurityPolicyApplyResult?> ApplyAsync(ImmutableArray<SecurityPolicyEntryChange> changes)
+    {
         try
         {
-            result = await _provider.ApplyAsync(changeSet, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus(SecpolStrings.Get("FirewallRuleApplyCancelledStatus"));
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            FirewallApplyDiagnostics.LogFailure("rule apply", error);
-            SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", error.NativeErrorCode?.Code ?? error.Operation));
-            return false;
+            SecurityPolicyApplyResult result = await _provider.ApplyAsync(
+                new SecurityPolicyChangeSet(SecurityPolicyFamily.Firewall, SecurityPolicyTarget.LocalMachine, _snapshot.Revision, changes),
+                CancellationToken.None);
+            if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp or SecurityPolicyApplyStatus.StaleRevision))
+            {
+                FirewallApplyDiagnostics.LogFailure("rule apply", result);
+            }
+
+            return result;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             FirewallApplyDiagnostics.LogFailure("rule apply", error);
-            SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", SecpolStrings.Get("Failed")));
-            return false;
+            return null;
         }
-
-        if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
-        {
-            SecurityPolicyFamilySnapshot? latest = await TryReadLatestAsync(cancellation.Token);
-            if (latest is not null)
-            {
-                KeepDraftOn(latest);
-            }
-
-            SetPageDirty(PageIndex, BuildChanges().Length > 0);
-            SetStatus(SecpolStrings.Get("FirewallRuleStaleStatus"));
-            return false;
-        }
-
-        if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
-        {
-            SecurityPolicyFamilySnapshot? latest = result.RefreshedSnapshots.IsDefaultOrEmpty
-                ? await TryReadLatestAsync(cancellation.Token)
-                : result.RefreshedSnapshots[^1];
-            if (latest is not null)
-            {
-                KeepDraftOn(latest);
-            }
-
-            SetPageDirty(PageIndex, BuildChanges().Length > 0);
-            FirewallApplyDiagnostics.LogFailure("rule apply", result);
-            SetStatus(SecpolStrings.Format(
-                "FirewallRuleApplyFailedStatusFormat",
-                result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-            return false;
-        }
-
-        SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
-            ? await TryReadLatestAsync(cancellation.Token)
-            : result.RefreshedSnapshots[^1];
-        if (refreshed is null)
-        {
-            SetStatus(SecpolStrings.Get("FirewallRuleReadbackFailedStatus"));
-            return false;
-        }
-
-        _snapshot = refreshed;
-        _snapshotUpdated(refreshed);
-        LoadSnapshot(refreshed);
-        SetPageDirty(PageIndex, false);
-        SetStatus(SecpolStrings.Get("FirewallRuleAppliedStatus"));
-        return true;
     }
 
     private void OnEditorChanged(object? sender, RoutedEventArgs args)
@@ -209,37 +166,18 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         }
     }
 
+    /// <summary>
+    /// The fields that the user edited. Each one is measured against the policy that the sheet was filled from last, so a
+    /// field that another administrator changed is no edit of this user.
+    /// </summary>
     private ImmutableArray<SecurityPolicyEntryChange> BuildChanges()
     {
-        string prefix = _identityEntryId[..^".identity".Length];
-        var values = new (string Token, SecurityPolicyValue Value)[]
-        {
-            ("display-name", new SecurityPolicyStringValue(_displayName.Text)),
-            ("description", new SecurityPolicyStringValue(_description.Text)),
-            ("direction", new SecurityPolicyEnumValue(SelectedEnumId(_direction))),
-            ("action", new SecurityPolicyEnumValue(SelectedEnumId(_action))),
-            ("authentication", new SecurityPolicyEnumValue(SelectedEnumId(_authentication))),
-            ("encryption", new SecurityPolicyEnumValue(SelectedEnumId(_encryption))),
-            ("enabled", new SecurityPolicyBooleanValue(_enabled.IsChecked == true)),
-            ("override-block-rules", new SecurityPolicyBooleanValue(_overrideBlockRules.IsChecked == true)),
-            ("protocol", new SecurityPolicyStringValue(_protocol.Text)),
-            ("local-ports", new SecurityPolicyStringListValue(ParseList(_localPorts.Text))),
-            ("remote-ports", new SecurityPolicyStringListValue(ParseList(_remotePorts.Text))),
-            ("local-addresses", new SecurityPolicyStringListValue(ParseList(_localAddresses.Text))),
-            ("remote-addresses", new SecurityPolicyStringListValue(ParseList(_remoteAddresses.Text))),
-            ("program", new SecurityPolicyStringValue(_program.Text)),
-            ("service", new SecurityPolicyStringValue(_service.Text)),
-            ("profiles", new SecurityPolicyStringListValue(ParseList(_profiles.Text).Select(value => value.ToLowerInvariant()))),
-            ("interfaces", new SecurityPolicyStringListValue(ParseList(_interfaces.Text))),
-            ("interface-types", new SecurityPolicyIntegerValue(ParseInterfaceTypeMask(_interfaceTypes.Text))),
-        };
         var changes = ImmutableArray.CreateBuilder<SecurityPolicyEntryChange>();
-        foreach ((string token, SecurityPolicyValue value) in values)
+        foreach (RuleEditor editor in _editors)
         {
-            string entryId = prefix + "." + token;
-            if (ReadValue(_snapshot, entryId) is { } original && IsEditableEntry(_snapshot, entryId) && !ValuesEqual(original, value))
+            if (editor.Edit is { } value)
             {
-                changes.Add(new SecurityPolicySetValueChange(entryId, value));
+                changes.Add(new SecurityPolicySetValueChange(_prefix + "." + editor.Token, value));
             }
         }
 
@@ -247,134 +185,125 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
     }
 
     /// <summary>
-    /// Adopts a newer snapshot after a refused or failed save and keeps the user's draft. The editors reload only when the
-    /// rule is gone, because a reload replaces the draft with the configured values.
+    /// Adopts a newer snapshot after a refused or failed save. The edits of the user stay, and every other control shows the
+    /// new value. From now on the edits are measured against the new values, so the first value of a field can be an edit.
+    /// When the rule is gone, there is nothing to edit any more, and all controls are emptied.
     /// </summary>
     private void KeepDraftOn(SecurityPolicyFamilySnapshot latest)
     {
-        _snapshot = latest;
         _snapshotUpdated(latest);
         if (!IsEditableEntry(latest, _identityEntryId))
         {
             LoadSnapshot(latest);
+            return;
         }
+
+        _snapshot = latest;
+        Load(keepEdits: true);
+        _securityFilters.Text = FormatSecurityFilterDetails(latest, _prefix);
     }
 
     private void LoadSnapshot(SecurityPolicyFamilySnapshot snapshot)
     {
+        _snapshot = snapshot;
+        if (ReadValue(snapshot, _identityEntryId) is SecurityPolicyRuleReferenceValue identity)
+        {
+            _identity.Text = identity.RuleId;
+        }
+
+        Load(keepEdits: false);
+        _securityFilters.Text = FormatSecurityFilterDetails(snapshot, _prefix);
+        SetStatus(HasUnreadableDetails(snapshot, _prefix)
+            ? SecpolStrings.Get("FirewallRulePartialDetailsStatus")
+            : string.Empty);
+        SetPageDirty(PageIndex, false);
+    }
+
+    private void Load(bool keepEdits)
+    {
         _loading = true;
         try
         {
-            _snapshot = snapshot;
-            string prefix = _identityEntryId[..^".identity".Length];
-            _identity.Text = RuleIdentityText(snapshot, _identityEntryId);
-            SetTextEditor(_displayName, prefix + ".display-name");
-            SetTextEditor(_description, prefix + ".description");
-            SetCombo(_direction, prefix + ".direction");
-            SetCombo(_action, prefix + ".action");
-            SetCombo(_authentication, prefix + ".authentication");
-            SetCombo(_encryption, prefix + ".encryption");
-            SetCheckBox(_enabled, prefix + ".enabled");
-            SetCheckBox(_overrideBlockRules, prefix + ".override-block-rules");
-            SetTextEditor(_protocol, prefix + ".protocol");
-            SetTextEditor(_localPorts, prefix + ".local-ports");
-            SetTextEditor(_remotePorts, prefix + ".remote-ports");
-            SetTextEditor(_localAddresses, prefix + ".local-addresses");
-            SetTextEditor(_remoteAddresses, prefix + ".remote-addresses");
-            SetTextEditor(_program, prefix + ".program");
-            SetTextEditor(_service, prefix + ".service");
-            SetTextEditor(_profiles, prefix + ".profiles");
-            SetTextEditor(_interfaces, prefix + ".interfaces");
-            SetTextEditor(_interfaceTypes, prefix + ".interface-types");
-            _securityFilters.Text = FormatSecurityFilterDetails(snapshot, prefix);
-            _securityFilters.IsReadOnly = true;
-            _securityFilters.IsEnabled = true;
-            _identity.IsReadOnly = true;
-            _identity.IsEnabled = true;
-            SetStatus(HasUnreadableDetails(snapshot, prefix)
-                ? SecpolStrings.Get("FirewallRulePartialDetailsStatus")
-                : string.Empty);
+            foreach (RuleEditor editor in _editors)
+            {
+                string entryId = _prefix + "." + editor.Token;
+                bool editable = _allowEditing && IsEditableEntry(_snapshot, entryId);
+                editor.Load(ReadValue(_snapshot, entryId), editable, keepEdits);
+                SetControlEnabled(editor.AutomationId, editable);
+            }
         }
         finally
         {
             _loading = false;
         }
-
-        SetPageDirty(PageIndex, false);
     }
 
-    private void SetTextEditor(TextBox editor, string entryId, bool editable = true)
+    private RuleEditor TextEditor(string token, string automationId, Func<string, SecurityPolicyValue> parse)
     {
-        SecurityPolicyValue? value = ReadValue(_snapshot, entryId);
-        editor.Text = value switch
-        {
-            SecurityPolicyStringValue text => text.Value,
-            SecurityPolicyStringListValue list => string.Join(", ", list.Values.Select(FormatListItem)),
-            SecurityPolicyIntegerValue integer when entryId.EndsWith(".interface-types", StringComparison.Ordinal) => InterfaceTypeText(integer.Value),
-            SecurityPolicyIntegerValue integer => integer.Value.ToString(CultureInfo.InvariantCulture),
-            _ => string.Empty,
-        };
-        editor.IsEnabled = editable && _allowEditing && IsEditableEntry(_snapshot, entryId);
-    }
+        TextBox box = RequireControl<TextBox>(automationId);
+        var text = new ClassicEditText(box);
+        box.TextChanged += OnEditorChanged;
 
-    private void SetCombo(ComboBox combo, string entryId)
-    {
-        SecurityPolicyValue? value = ReadValue(_snapshot, entryId);
-        string? selected = value is SecurityPolicyEnumValue enumValue ? enumValue.ValueId : null;
-        combo.SelectedIndex = -1;
-        for (int index = 0; index < combo.Items.Count; index++)
+        // The text of the box can be another one than the value, for example without a line break. Untouched text is no edit.
+        return new RuleEditor(token, automationId, () => text.IsChanged ? parse(text.Text) : null, (value, keepEdit) =>
         {
-            if (combo.Items[index] is ComboBoxItem item && item.Tag is string token &&
-                string.Equals(token, selected, StringComparison.Ordinal))
+            string edit = box.Text;
+            text.Load(TextOf(value));
+            if (keepEdit)
             {
-                combo.SelectedIndex = index;
-                break;
+                box.Text = edit;
             }
+        });
+    }
+
+    private RuleEditor ChoiceEditor(string token, string automationId, IEnumerable<(string Token, string LabelKey)> choices)
+    {
+        ComboBox combo = RequireControl<ComboBox>(automationId);
+        foreach ((string choice, string labelKey) in choices)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = SecpolStrings.Get(labelKey), Tag = choice });
         }
 
-        combo.IsEnabled = _allowEditing && IsEditableEntry(_snapshot, entryId);
+        combo.SelectionChanged += OnEditorChanged;
+        return new RuleEditor(
+            token,
+            automationId,
+            () => combo.SelectedItem is ComboBoxItem { Tag: string choice } ? new SecurityPolicyEnumValue(choice) : null,
+            (value, keepEdit) =>
+            {
+                if (!keepEdit)
+                {
+                    combo.SelectedItem = combo.Items.OfType<ComboBoxItem>().FirstOrDefault(item =>
+                        value is SecurityPolicyEnumValue choice && string.Equals(item.Tag as string, choice.ValueId, StringComparison.Ordinal));
+                }
+            });
     }
 
-    private void SetCheckBox(CheckBox checkBox, string entryId)
+    private RuleEditor SwitchEditor(string token, string automationId)
     {
-        checkBox.IsChecked = ReadValue(_snapshot, entryId) is SecurityPolicyBooleanValue { Value: true };
-        checkBox.IsEnabled = _allowEditing && IsEditableEntry(_snapshot, entryId);
+        CheckBox box = RequireControl<CheckBox>(automationId);
+        box.Checked += OnEditorChanged;
+        box.Unchecked += OnEditorChanged;
+        return new RuleEditor(
+            token,
+            automationId,
+            () => new SecurityPolicyBooleanValue(box.IsChecked == true),
+            (value, keepEdit) => box.IsChecked = keepEdit ? box.IsChecked : value is SecurityPolicyBooleanValue { Value: true });
     }
+
+    private static string TextOf(SecurityPolicyValue? value) => value switch
+    {
+        SecurityPolicyStringValue text => text.Value,
+        SecurityPolicyStringListValue list => string.Join(", ", list.Values.Select(FormatListItem)),
+        SecurityPolicyIntegerValue interfaceTypes => InterfaceTypeText(interfaceTypes.Value),
+        _ => string.Empty,
+    };
 
     private static bool HasUnreadableDetails(SecurityPolicyFamilySnapshot snapshot, string prefix) =>
         snapshot.Entries.Any(outcome => outcome.EntryId.StartsWith(prefix + ".", StringComparison.Ordinal) &&
             outcome.Status is SecurityPolicyEntryReadStatus.Denied or SecurityPolicyEntryReadStatus.Failed or SecurityPolicyEntryReadStatus.Unsupported);
 
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _provider.ReadAsync(new SecurityPolicyReadRequest(_snapshot.Family), cancellationToken);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            Log.Warn($"Firewall rule readback failed with {error.GetType().Name}.");
-            return null;
-        }
-    }
-
     private void SetStatus(string message) => SetStaticText(_status, message);
-
-    private IEnumerable<TextBox> EditableTextBoxes()
-    {
-        yield return _displayName;
-        yield return _description;
-        yield return _protocol;
-        yield return _localPorts;
-        yield return _remotePorts;
-        yield return _localAddresses;
-        yield return _remoteAddresses;
-        yield return _program;
-        yield return _service;
-        yield return _profiles;
-        yield return _interfaces;
-        yield return _interfaceTypes;
-    }
 
     private static SecurityPolicyValue? ReadValue(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
         snapshot.Entries.FirstOrDefault(outcome => outcome.EntryId == entryId && outcome.Status == SecurityPolicyEntryReadStatus.Read)
@@ -387,24 +316,7 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         snapshot.Entries.First(outcome => outcome.EntryId == entryId) is
         { Status: SecurityPolicyEntryReadStatus.Read, Entry.Configured.Status: SecurityPolicyConfiguredValueStatus.Configured };
 
-    private static bool ValuesEqual(SecurityPolicyValue? left, SecurityPolicyValue? right) =>
-        left is SecurityPolicyStringListValue leftList && right is SecurityPolicyStringListValue rightList
-            ? leftList.Values.SequenceEqual(rightList.Values, StringComparer.Ordinal)
-            : Equals(left, right);
-
-    private static string RuleIdentityText(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
-        ReadValue(snapshot, entryId) is SecurityPolicyRuleReferenceValue identity ? identity.RuleId : entryId;
-
-    private static string SelectedEnumId(ComboBox combo) =>
-        combo.SelectedItem is ComboBoxItem { Tag: string token } ? token : string.Empty;
-
-    private static void AddEnumItems(ComboBox combo, IEnumerable<(string Token, string Label)> items)
-    {
-        foreach ((string token, string label) in items)
-        {
-            combo.Items.Add(new ComboBoxItem { Content = label, Tag = token });
-        }
-    }
+    private static SecurityPolicyStringListValue ListOf(string text) => new(ParseList(text));
 
     private static string[] ParseList(string text) => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
@@ -446,13 +358,10 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         long mask = 0;
         foreach (string item in ParseList(text))
         {
-            long bit = item switch
-            {
-                "Wired" => 1,
-                "Wireless" => 2,
-                "Remote access" => 4,
-                _ => 0,
-            };
+            long bit = IsInterfaceType(item, "FirewallInterfaceWired") ? 1
+                : IsInterfaceType(item, "FirewallInterfaceWireless") ? 2
+                : IsInterfaceType(item, "FirewallInterfaceRemoteAccess") ? 4
+                : 0;
             if (bit == 0 || (mask & bit) != 0)
             {
                 return -1;
@@ -464,13 +373,16 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
         return mask == 0 ? -1 : mask;
     }
 
+    private static bool IsInterfaceType(string text, string labelKey) =>
+        string.Equals(text, SecpolStrings.Get(labelKey), StringComparison.OrdinalIgnoreCase);
+
     private static string FormatSecurityFilterDetails(SecurityPolicyFamilySnapshot snapshot, string prefix)
     {
         var fields = new (string Token, string Label)[]
         {
-            ("local-users", "Local users"),
-            ("remote-users", "Remote users"),
-            ("remote-machines", "Remote machines"),
+            ("local-users", SecpolStrings.Get("FirewallRuleLocalUsersLabel")),
+            ("remote-users", SecpolStrings.Get("FirewallRuleRemoteUsersLabel")),
+            ("remote-machines", SecpolStrings.Get("FirewallRuleRemoteComputersLabel")),
         };
         var lines = new List<string>();
         foreach ((string token, string label) in fields)
@@ -494,11 +406,6 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
                     _ => SecpolStrings.Get("Unknown"),
                 },
             };
-            if (outcome.Status is not SecurityPolicyEntryReadStatus.Read)
-            {
-                value += $" ({outcome.Status})";
-            }
-
             lines.Add($"{label}: {value}");
         }
 
@@ -518,10 +425,7 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
     private static string EscapeControlCharacters(string value) => string.Concat(value.Select(character =>
         char.IsControl(character) ? $"\\u{(int)character:X4}" : character.ToString()));
 
-    private static ClassicPropertySheetDefinition CreateDefinition(
-        SecurityPolicyFamilySnapshot snapshot,
-        string identityEntryId,
-        bool allowEditing)
+    private static ClassicPropertySheetDefinition CreateDefinition(SecurityPolicyFamilySnapshot snapshot, bool allowEditing)
     {
         string caption = snapshot.Family == SecurityPolicyFamily.ConnectionSecurity
             ? SecpolStrings.Get("ConnectionSecurityRulePropertiesCaption")
@@ -618,4 +522,51 @@ internal sealed class FirewallRulePropertiesSheet : ClassicPropertySheet
 
     private static ClassicControlDefinition CheckBox(int id, string automationId, string text, int x, int y, int width, bool disabled) =>
         new(ClassicControlKind.CheckBox, id, automationId, text, x, y, width, 14) { Disabled = disabled, TabStop = !disabled };
+
+    /// <summary>One field of the rule: its control, and the value that filled it.</summary>
+    /// <param name="token">The field name of the engine.</param>
+    /// <param name="automationId">The control that shows the field.</param>
+    /// <param name="read">Gets the value in the control, or null when there is none or nobody touched it.</param>
+    /// <param name="show">
+    /// Takes a stored value and puts it in the control. Null empties it. When the second argument is true, the control keeps
+    /// what the user entered.
+    /// </param>
+    private sealed class RuleEditor(
+        string token,
+        string automationId,
+        Func<SecurityPolicyValue?> read,
+        Action<SecurityPolicyValue?, bool> show)
+    {
+        private SecurityPolicyValue? _loaded;
+
+        public string Token { get; } = token;
+
+        public string AutomationId { get; } = automationId;
+
+        /// <summary>
+        /// True after a save of this field when the policy could not be read again. The policy can hold the sent value then,
+        /// so the value that filled the control is an edit too.
+        /// </summary>
+        public bool StoredValueUnknown { get; set; }
+
+        /// <summary>The value of the user, or null when the control means the same as the value that filled it.</summary>
+        public SecurityPolicyValue? Edit =>
+            _loaded is not { } loaded ? null
+            : read() is { } value && !FirewallRuleValidator.SameValue(Token, loaded, value) ? value
+            : StoredValueUnknown ? loaded
+            : null;
+
+        /// <summary>
+        /// Takes the stored value. An edit of the user stays in the control when <paramref name="keepEdit"/> is true and it
+        /// means something else than the stored value.
+        /// </summary>
+        public void Load(SecurityPolicyValue? value, bool editable, bool keepEdit)
+        {
+            bool keep = keepEdit && editable && value is not null &&
+                Edit is { } edit && !FirewallRuleValidator.SameValue(Token, value, edit);
+            _loaded = editable ? value : null;
+            StoredValueUnknown = false;
+            show(value, keep);
+        }
+    }
 }

@@ -1,5 +1,4 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace Bwc.UI.Dialogs;
 
@@ -20,31 +19,31 @@ public sealed class ResourceDetailDialog : ClassicDialog
         switch (kind)
         {
             case ResourceDetailKind.Memory:
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("AccessValue"), ResourceText.MemoryAccess(row.Flags));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("LengthValue"), ResourceText.Hex(row.Length));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("AlignmentValue"), ResourceText.Hex(row.Alignment));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MinimumAddressValue"), ResourceText.Hex(row.Minimum));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MaximumAddressValue"), ResourceText.Hex(row.Maximum));
+                SetStaticText(RequireControl<FrameworkElement>("AccessValue"), ResourceText.MemoryAccess(row.Flags));
+                SetStaticText(RequireControl<FrameworkElement>("LengthValue"), ResourceText.Hex(row.Length));
+                SetStaticText(RequireControl<FrameworkElement>("AlignmentValue"), ResourceText.Hex(row.Alignment));
+                SetStaticText(RequireControl<FrameworkElement>("MinimumAddressValue"), ResourceText.Hex(row.Minimum));
+                SetStaticText(RequireControl<FrameworkElement>("MaximumAddressValue"), ResourceText.Hex(row.Maximum));
                 break;
             case ResourceDetailKind.Port:
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("TypeValue"), ResourceText.PortType(row.Flags));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("LengthValue"), ResourceText.Hex(row.Length));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("AlignmentValue"), ResourceText.Hex(row.Alignment));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MinimumAddressValue"), ResourceText.Hex(row.Minimum));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MaximumAddressValue"), ResourceText.Hex(row.Maximum));
+                SetStaticText(RequireControl<FrameworkElement>("TypeValue"), ResourceText.PortType(row.Flags));
+                SetStaticText(RequireControl<FrameworkElement>("LengthValue"), ResourceText.Hex(row.Length));
+                SetStaticText(RequireControl<FrameworkElement>("AlignmentValue"), ResourceText.Hex(row.Alignment));
+                SetStaticText(RequireControl<FrameworkElement>("MinimumAddressValue"), ResourceText.Hex(row.Minimum));
+                SetStaticText(RequireControl<FrameworkElement>("MaximumAddressValue"), ResourceText.Hex(row.Maximum));
                 break;
             case ResourceDetailKind.Interrupt:
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("TypeValue"), ResourceText.InterruptType(row.Flags));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MinimumVectorValue"), ResourceText.Decimal(row.MinimumVector));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MaximumVectorValue"), ResourceText.Decimal(row.MaximumVector));
+                SetStaticText(RequireControl<FrameworkElement>("TypeValue"), ResourceText.InterruptType(row.Flags));
+                SetStaticText(RequireControl<FrameworkElement>("MinimumVectorValue"), ResourceText.Decimal(row.MinimumVector));
+                SetStaticText(RequireControl<FrameworkElement>("MaximumVectorValue"), ResourceText.Decimal(row.MaximumVector));
                 break;
             default:
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MinimumChannelValue"), ResourceText.Decimal(row.MinimumChannel));
-                ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("MaximumChannelValue"), ResourceText.Decimal(row.MaximumChannel));
+                SetStaticText(RequireControl<FrameworkElement>("MinimumChannelValue"), ResourceText.Decimal(row.MinimumChannel));
+                SetStaticText(RequireControl<FrameworkElement>("MaximumChannelValue"), ResourceText.Decimal(row.MaximumChannel));
                 break;
         }
 
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("ShareDispositionValue"), ResourceText.ShareDisposition(row.ShareDisposition));
+        SetStaticText(RequireControl<FrameworkElement>("ShareDispositionValue"), ResourceText.ShareDisposition(row.ShareDisposition));
     }
 
     /// <summary>The caption of each detail viewer, as the template declares it.</summary>

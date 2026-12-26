@@ -1,10 +1,7 @@
 #if BWC_E2E
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32.System.Registry;
-
-[assembly: InternalsVisibleTo("Bwc.Registry.Tests")]
 
 namespace Bwc.Registry;
 

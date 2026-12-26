@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace Bwc.Oracle.Capture;
@@ -7,6 +8,62 @@ namespace Bwc.Oracle.Capture;
 internal static class RegeditProcess
 {
     internal const string RegeditPath = @"C:\Windows\regedit.exe";
+
+    // The processes this tool started, by id and start time. A process id alone can belong to another program later.
+    private static readonly List<(int Pid, DateTime Started)> Started = new();
+
+    // Whether any classic regedit is open. It writes its settings when it closes.
+    internal static bool IsAnyOpen()
+    {
+        Process[] open = Process.GetProcessesByName("regedit");
+        foreach (Process process in open)
+        {
+            process.Dispose();
+        }
+
+        return open.Length > 0;
+    }
+
+    // Ends every regedit that this tool started and that is still open. It is not asked to close, because its settings are restored next.
+    // Throws after the last one when one of them is still open.
+    internal static void EndStarted()
+    {
+        var open = new List<int>();
+        List<(int Pid, DateTime Started)> started;
+        lock (Started)
+        {
+            started = Started.ToList();
+        }
+
+        foreach ((int pid, DateTime time) in started)
+        {
+            try
+            {
+                using Process process = Process.GetProcessById(pid);
+                if (process.StartTime == time)
+                {
+                    process.Kill();
+                    if (!process.WaitForExit(3000))
+                    {
+                        open.Add(pid);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                // It has already ended.
+            }
+            catch (Win32Exception)
+            {
+                open.Add(pid);
+            }
+        }
+
+        if (open.Count > 0)
+        {
+            throw new TimeoutException($"Registry Editor is still open (process {string.Join(", ", open)}).");
+        }
+    }
 
     internal static Process Start(IEnumerable<string> arguments)
     {
@@ -21,7 +78,16 @@ internal static class RegeditProcess
         }
 
         psi.Environment["__COMPAT_LAYER"] = "RunAsInvoker";
-        Process process = Process.Start(psi) ?? throw new InvalidOperationException("regedit.exe did not start.");
+        Process process = SessionGate.Change(() =>
+        {
+            Process started = Process.Start(psi) ?? throw new InvalidOperationException("regedit.exe did not start.");
+            lock (Started)
+            {
+                Started.Add((started.Id, started.StartTime));
+            }
+
+            return started;
+        });
         Console.WriteLine($"regedit: started pid {process.Id}: regedit {string.Join(' ', arguments)}");
         return process;
     }

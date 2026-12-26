@@ -1,3 +1,4 @@
+using Bwc.Core;
 using Microsoft.Win32.SafeHandles;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -18,7 +19,7 @@ public sealed class FolderLocationTests
         Assert.IsNotNull(folder, "a folder opens with backup semantics, without elevation");
         using var file = File.Open(installer, FileMode.Open, FileAccess.Read, FileShare.Read);
 
-        Assert.IsTrue(InstallerPaths.InFolder(folder, InstallerPaths.FinalPathOf(file.SafeFileHandle)!));
+        Assert.IsTrue(InstallerPaths.InFolder(folder, ResolvedPath.Of(file.SafeFileHandle)!));
     }
 
     [TestMethod]
@@ -40,6 +41,6 @@ public sealed class FolderLocationTests
         var outside = Links.CanTraverseJunction(swap) ? swap : other;
         using var file = File.Open(Path.Combine(outside, InstallerPaths.InstallerName), FileMode.Open, FileAccess.Read, FileShare.Read);
 
-        Assert.IsFalse(InstallerPaths.InFolder(folder, InstallerPaths.FinalPathOf(file.SafeFileHandle)!), "a swapped installer is refused");
+        Assert.IsFalse(InstallerPaths.InFolder(folder, ResolvedPath.Of(file.SafeFileHandle)!), "a swapped installer is refused");
     }
 }

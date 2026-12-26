@@ -41,16 +41,16 @@ public sealed class ResourceDescriptorDialog : ClassicDialog
         // A malformed value with no readable header leaves the header fields empty.
         if (full is not null)
         {
-            ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("BusNumberValue"), ResourceText.Signed(full.BusNumber));
-            ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("VersionValue"), ResourceText.Decimal(full.Version));
-            ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("RevisionValue"), ResourceText.Decimal(full.Revision));
-            ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("InterfaceTypeValue"), ResourceText.InterfaceType(full.InterfaceType));
+            SetStaticText(RequireControl<FrameworkElement>("BusNumberValue"), ResourceText.Signed(full.BusNumber));
+            SetStaticText(RequireControl<FrameworkElement>("VersionValue"), ResourceText.Decimal(full.Version));
+            SetStaticText(RequireControl<FrameworkElement>("RevisionValue"), ResourceText.Decimal(full.Revision));
+            SetStaticText(RequireControl<FrameworkElement>("InterfaceTypeValue"), ResourceText.InterfaceType(full.InterfaceType));
         }
 
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("ShareUndetermined"), ResourceText.ShareDisposition(0));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("ShareShared"), ResourceText.ShareDisposition(3));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("ShareDeviceExclusive"), ResourceText.ShareDisposition(1));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("ShareDriverExclusive"), ResourceText.ShareDisposition(2));
+        SetStaticText(RequireControl<FrameworkElement>("ShareUndetermined"), ResourceText.ShareDisposition(0));
+        SetStaticText(RequireControl<FrameworkElement>("ShareShared"), ResourceText.ShareDisposition(3));
+        SetStaticText(RequireControl<FrameworkElement>("ShareDeviceExclusive"), ResourceText.ShareDisposition(1));
+        SetStaticText(RequireControl<FrameworkElement>("ShareDriverExclusive"), ResourceText.ShareDisposition(2));
 
         IReadOnlyList<ResourcePartialView> partials = full?.Partials ?? [];
         FillList("DmaColumns", partials.Where(p => p.Type == CmTypes.Dma), p => new[]

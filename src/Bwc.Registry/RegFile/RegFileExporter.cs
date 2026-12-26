@@ -9,9 +9,6 @@ namespace Bwc.Registry;
 /// </summary>
 public static class RegFileExporter
 {
-    private const int ErrorAccessDenied = 5;
-    private const int ErrorFileNotFound = 2;
-    private const int ErrorKeyDeleted = 1018;
     private const int ErrorInvalidName = 123;
     private const string ExportValueNameOperation = "ExportValueName";
     private const string ExportKeyNameOperation = "ExportKeyName";
@@ -49,7 +46,7 @@ public static class RegFileExporter
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(startKey);
-        ValidateFormat(format);
+        RegFileStreamWriter.ValidateFormat(format);
 
         var keys = new List<RegFileKey>();
         ExportSubtree(source, startKey, cancellationToken, progress, keys.Add);
@@ -81,7 +78,7 @@ public static class RegFileExporter
         IProgress<ExportProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(source);
-        ValidateFormat(format);
+        RegFileStreamWriter.ValidateFormat(format);
 
         var keys = new List<RegFileKey>();
         ExportWholeRegistryKeys(source, cancellationToken, progress, keys.Add);
@@ -107,7 +104,7 @@ public static class RegFileExporter
     /// section is passed only after all of its values are read, so an exception from the walk never
     /// leaves a half-read section behind.
     /// </summary>
-    internal static void ExportSubtree(
+    internal static RegistryExportSummary ExportSubtree(
         IRegistryExportSource source,
         RegistryPath startKey,
         CancellationToken cancellationToken,
@@ -126,15 +123,15 @@ public static class RegFileExporter
                 "A key path contains an unpaired surrogate and cannot be written to a .reg file.");
         }
 
-        var state = new ExportState();
         var gate = new ExportProgressGate(progress);
-        gate.Always(Starting(startKey, state));
-        Walk(source, startKey, isStart: true, depth: 0, cancellationToken, gate, state, emit);
-        gate.Always(Completed(startKey, state));
+        gate.Starting(startKey);
+        Walk(source, startKey, isStart: true, depth: 0, cancellationToken, gate, emit);
+        gate.Completed(startKey);
+        return gate.Summary;
     }
 
     /// <summary>Passes each key section of every classic root to <paramref name="emit"/>, in tree order.</summary>
-    internal static void ExportWholeRegistryKeys(
+    internal static RegistryExportSummary ExportWholeRegistryKeys(
         IRegistryExportSource source,
         CancellationToken cancellationToken,
         IProgress<ExportProgress>? progress,
@@ -145,7 +142,7 @@ public static class RegFileExporter
     /// Passes each key section of the given roots to <paramref name="emit"/>, in the order given. A root that cannot be
     /// read is skipped with its subtree, as a subkey is, so the other roots are still written.
     /// </summary>
-    internal static void ExportRootKeys(
+    internal static RegistryExportSummary ExportRootKeys(
         IRegistryExportSource source,
         IReadOnlyList<RegistryPath> roots,
         CancellationToken cancellationToken,
@@ -155,17 +152,17 @@ public static class RegFileExporter
         ArgumentOutOfRangeException.ThrowIfZero(roots.Count);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var state = new ExportState();
         var gate = new ExportProgressGate(progress);
-        gate.Always(Starting(roots[0], state));
+        gate.Starting(roots[0]);
 
         foreach (RegistryPath root in roots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Walk(source, root, isStart: false, depth: 0, cancellationToken, gate, state, emit);
+            Walk(source, root, isStart: false, depth: 0, cancellationToken, gate, emit);
         }
 
-        gate.Always(Completed(roots[^1], state));
+        gate.Completed(roots[^1]);
+        return gate.Summary;
     }
 
     private static void Walk(
@@ -175,7 +172,6 @@ public static class RegFileExporter
         int depth,
         CancellationToken cancellationToken,
         ExportProgressGate gate,
-        ExportState state,
         Action<RegFileKey> emit)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -183,7 +179,7 @@ public static class RegFileExporter
         if (depth > RegistryExportLimits.MaxSubtreeDepth)
         {
             // Deeper than the registry allows: only a link to an ancestor gets here. Skipped like an unreadable key.
-            SkipKey(path, gate, state);
+            gate.KeySkipped(path);
             return;
         }
 
@@ -196,10 +192,10 @@ public static class RegFileExporter
             cancellationToken.ThrowIfCancellationRequested();
             subKeyNames = source.EnumerateSubKeyNames(path, cancellationToken);
         }
-        catch (RegistryOperationException ex) when (!isStart && IsSkippableKeyError(ex.Win32Error))
+        catch (RegistryOperationException ex) when (!isStart && ExportProgressGate.IsSkippableKeyError(ex.Win32Error))
         {
             // Access denied, or a key that was deleted or never existed by the time it was read.
-            SkipKey(path, gate, state);
+            gate.KeySkipped(path);
             return;
         }
 
@@ -232,25 +228,11 @@ public static class RegFileExporter
             }
 
             fileValues.Add(new RegFileValue(value.Name, value.Type, value.Data));
-            state.ValuesExported += 1;
-            gate.Throttled(new ExportProgress(
-                ExportPhase.ValueExported,
-                path,
-                value.Name,
-                state.KeysExported,
-                state.ValuesExported,
-                state.KeysSkipped));
+            gate.ValueExported(path, value.Name);
         }
 
         emit(new RegFileKey(ToRegPath(path), fileValues));
-        state.KeysExported += 1;
-        gate.Throttled(new ExportProgress(
-            ExportPhase.KeyExported,
-            path,
-            null,
-            state.KeysExported,
-            state.ValuesExported,
-            state.KeysSkipped));
+        gate.KeyExported(path);
 
         foreach (string subKeyName in subKeyNames)
         {
@@ -266,37 +248,28 @@ public static class RegFileExporter
                     "A key name contains a NUL, line feed, or carriage return and cannot be written to a .reg file.");
             }
 
-            if (RegFileWriter.HasUnpairedSurrogate(subKeyName))
+            RegistryPath child;
+            try
             {
-                // Skipped with its subtree, as an unreadable key is. The child is not read, so its name is not written.
-                SkipKey(path.AppendEnumeratedName(subKeyName), gate, state);
+                child = path.AppendEnumeratedName(subKeyName);
+            }
+            catch (ArgumentException)
+            {
+                // A name that no path can hold. The key counts as skipped, as in the text export.
+                gate.KeySkipped(path);
                 continue;
             }
 
-            Walk(source, path.AppendEnumeratedName(subKeyName), isStart: false, depth + 1, cancellationToken, gate, state, emit);
+            if (RegFileWriter.HasUnpairedSurrogate(subKeyName))
+            {
+                // Skipped with its subtree, as an unreadable key is. The child is not read, so its name is not written.
+                gate.KeySkipped(child);
+                continue;
+            }
+
+            Walk(source, child, isStart: false, depth + 1, cancellationToken, gate, emit);
         }
     }
-
-    private static void SkipKey(RegistryPath path, ExportProgressGate gate, ExportState state)
-    {
-        state.KeysSkipped += 1;
-        gate.Always(new ExportProgress(
-            ExportPhase.KeySkipped,
-            path,
-            null,
-            state.KeysExported,
-            state.ValuesExported,
-            state.KeysSkipped));
-    }
-
-    private static bool IsSkippableKeyError(int win32Error) =>
-        win32Error is ErrorAccessDenied or ErrorFileNotFound or ErrorKeyDeleted;
-
-    private static ExportProgress Starting(RegistryPath path, ExportState state) =>
-        new(ExportPhase.Starting, path, null, state.KeysExported, state.ValuesExported, state.KeysSkipped);
-
-    private static ExportProgress Completed(RegistryPath path, ExportState state) =>
-        new(ExportPhase.Completed, path, null, state.KeysExported, state.ValuesExported, state.KeysSkipped);
 
     private static string ToRegPath(RegistryPath path)
     {
@@ -304,25 +277,5 @@ public static class RegFileExporter
         return display.StartsWith(ComputerPrefix, StringComparison.Ordinal)
             ? display[ComputerPrefix.Length..]
             : display;
-    }
-
-    private static void ValidateFormat(RegFileFormat format)
-    {
-        if (format is not (RegFileFormat.V5 or RegFileFormat.Regedit4))
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(format),
-                format,
-                "The document has an unknown .reg format.");
-        }
-    }
-
-    private sealed class ExportState
-    {
-        public int KeysExported { get; set; }
-
-        public int ValuesExported { get; set; }
-
-        public int KeysSkipped { get; set; }
     }
 }

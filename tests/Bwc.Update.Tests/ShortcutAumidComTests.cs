@@ -10,7 +10,6 @@ namespace Bwc.Update.Tests;
 [TestClass]
 public sealed unsafe class ShortcutAumidComTests
 {
-    private const int StgmReadWrite = 2;
     private static readonly Guid IidShellLinkW = new("000214F9-0000-0000-C000-000000000046");
 
     public TestContext TestContext { get; set; } = null!;

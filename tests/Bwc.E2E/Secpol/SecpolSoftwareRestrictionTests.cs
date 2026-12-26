@@ -73,8 +73,7 @@ public sealed class SecpolSoftwareRestrictionTests
             sandboxDefaultsCreated = clicked && commandsTransitioned &&
                 createdConfigured.Contains("Unrestricted", StringComparison.OrdinalIgnoreCase) &&
                 createdEffective.Contains("Disallowed", StringComparison.OrdinalIgnoreCase) &&
-                createdStatus.Contains("sandbox", StringComparison.OrdinalIgnoreCase) &&
-                createdStatus.Contains("unverified", StringComparison.OrdinalIgnoreCase);
+                createdStatus.Contains("created with the documented defaults", StringComparison.OrdinalIgnoreCase);
             E2EResults.Record(
                 "secpol.srp.sandbox-create-keeps-effective-source-separate",
                 sandboxDefaultsCreated,
@@ -161,6 +160,7 @@ public sealed class SecpolSoftwareRestrictionTests
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int checkStart = E2EResults.CheckCount;
+        long started = DateTime.UtcNow.ToFileTimeUtc();
         SecpolSoftwareRestrictionFixture.FixturePaths fixture = SecpolSoftwareRestrictionFixture.Create(
             GuiGate.Config.DataRootFor("secpol-software-restriction-sparse-edit"));
         PolDocument original = PolDocument.Parse(File.ReadAllBytes(fixture.RegistryPolPath));
@@ -223,7 +223,7 @@ public sealed class SecpolSoftwareRestrictionTests
                 run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
             bool stagedNew = newRule && run.SetDialogValue("SecpolSoftwareRestrictionPathDescription", "Created path sibling") &&
                 run.SetDialogValue("SecpolSoftwareRestrictionPathValue", @"%SYSTEM32%\NOTEPAD.EXE") &&
-                run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Unrestricted");
+                run.SetDialogEnum("SecpolSoftwareRestrictionLevel", "Unrestricted");
             created = stagedNew && run.ClickDialogButton("SecpolSoftwareRestrictionApply") &&
                 run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout) && run.WaitForRowsContaining("Created path sibling", WaitTimeout);
             E2EResults.Record("secpol.srp.path-create-readback", created, $"Staged={stagedNew}; status='{run.SoftwareRestrictionDialogStatus}'.");
@@ -241,7 +241,7 @@ public sealed class SecpolSoftwareRestrictionTests
                 run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
             bool stagedTarget = removalTarget && run.SetDialogValue("SecpolSoftwareRestrictionPathDescription", "Removal target sample") &&
                 run.SetDialogValue("SecpolSoftwareRestrictionPathValue", @"%SYSTEM32%\CALC.EXE") &&
-                run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Unrestricted");
+                run.SetDialogEnum("SecpolSoftwareRestrictionLevel", "Unrestricted");
             bool targetCreated = stagedTarget && run.ClickDialogButton("SecpolSoftwareRestrictionApply") &&
                 run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout) &&
                 run.WaitForRowsContaining("Removal target sample", WaitTimeout);
@@ -275,15 +275,14 @@ public sealed class SecpolSoftwareRestrictionTests
             ? System.Text.Encoding.Unicode.GetString(sentinel.Data.Span).TrimEnd('\0')
             : string.Empty;
         byte[]? pathMetadata = after.GetValue(pathKey, "VendorMetadata")?.Data.ToArray();
-        PolRecord? originalPathLastModified = original.GetValue(pathKey, "LastModified");
-        PolRecord? retainedPathLastModified = after.GetValue(pathKey, "LastModified");
+        // The time in the sample is in 2028, so the new time is compared with the run and not with the old one.
+        bool newPathTime = after.GetValue(pathKey, "LastModified") is { Type: (uint)PolValueType.QWord, Data.Length: sizeof(long) } pathTime &&
+            BitConverter.ToInt64(pathTime.Data.Span) is var savedAt && savedAt >= started && savedAt <= DateTime.UtcNow.ToFileTimeUtc();
         bool editedVendorRulePreserved =
             rulePath.Equals(@"%SYSTEM32%\CALC.EXE", StringComparison.OrdinalIgnoreCase) &&
             after.GetValue(pathKey, "Description") is { } retainedDescription &&
             System.Text.Encoding.Unicode.GetString(retainedDescription.Data.Span).TrimEnd('\0') == "Edited path sample" &&
-            originalPathLastModified is not null && retainedPathLastModified is not null &&
-            originalPathLastModified.Type == retainedPathLastModified.Type &&
-            originalPathLastModified.Data.Span.SequenceEqual(retainedPathLastModified.Data.Span) &&
+            newPathTime &&
             unknownValue == fixture.OutsideRecordValue &&
             pathMetadata is not null && pathMetadata.AsSpan().SequenceEqual(new byte[] { 0x71, 0x00, 0xFF, 0x18 }) &&
             original.GetValue(SecpolSoftwareRestrictionFixture.PathRuleVendorChildKey, "VendorChildMetadata") is { } originalNested &&
@@ -341,7 +340,7 @@ public sealed class SecpolSoftwareRestrictionTests
 
         bool preserved = edited && created && removed && vendorRemovalRefused && backendRefusedWithoutWrite && editedVendorRulePreserved;
         E2EResults.Record("secpol.srp.registrypol-sparse-preservation", preserved,
-            $"Edited vendor rule retained={editedVendorRulePreserved}; known target removed={removalTargetKey is not null && !after.EnumerateRecords().Any(record => record.Key.Equals(removalTargetKey, StringComparison.OrdinalIgnoreCase))}; sibling='{siblingKey}' exact records retained={siblingKey is not null && SameRecords(siblingRecordsBeforeRemoval, CaptureRecords(after, siblingKey))}; outside='{unknownValue}'.");
+            $"Edited vendor rule retained={editedVendorRulePreserved}; time of the edit saved={newPathTime}; known target removed={removalTargetKey is not null && !after.EnumerateRecords().Any(record => record.Key.Equals(removalTargetKey, StringComparison.OrdinalIgnoreCase))}; sibling='{siblingKey}' exact records retained={siblingKey is not null && SameRecords(siblingRecordsBeforeRemoval, CaptureRecords(after, siblingKey))}; outside='{unknownValue}'.");
         AssertNoFailuresSince(checkStart, "Software Restriction Policy sparse authoring failed.");
     }
 
@@ -404,7 +403,7 @@ public sealed class SecpolSoftwareRestrictionTests
                 && run.WaitForDialog("SecpolSoftwareRestrictionPathDescription", WaitTimeout);
             bool stagedCreate = newRule && run.SetDialogValue("SecpolSoftwareRestrictionPathDescription", createdDescription)
                 && run.SetDialogValue("SecpolSoftwareRestrictionPathValue", @"%SYSTEM32%\WORDPAD.EXE")
-                && run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Unrestricted");
+                && run.SetDialogEnum("SecpolSoftwareRestrictionLevel", "Unrestricted");
             created = stagedCreate && run.ClickDialogButton("SecpolSoftwareRestrictionApply")
                 && run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout)
                 && run.WaitForRowsContaining(createdDescription, WaitTimeout);
@@ -413,7 +412,7 @@ public sealed class SecpolSoftwareRestrictionTests
                 created,
                 $"Staged={stagedCreate}; status='{run.SoftwareRestrictionDialogStatus}'.");
 
-            bool stagedRelevel = created && run.SetDialogEnum("SecpolSoftwareRestrictionPathLevel", "Basic User")
+            bool stagedRelevel = created && run.SetDialogEnum("SecpolSoftwareRestrictionLevel", "Basic User")
                 && run.WaitForSoftwareRestrictionDialogStatus("Changes are staged", WaitTimeout);
             releveled = stagedRelevel && run.ClickDialogButton("SecpolSoftwareRestrictionApply")
                 && run.WaitForSoftwareRestrictionDialogStatus("Applied and verified", WaitTimeout);
@@ -480,7 +479,8 @@ public sealed class SecpolSoftwareRestrictionTests
         {
             if (!after.TryGetValue(pair.Key, out PolValueFingerprint? value) || value is null) return false;
             if (pair.Key.Equals("Description", StringComparison.OrdinalIgnoreCase) ||
-                pair.Key.Equals("ItemData", StringComparison.OrdinalIgnoreCase)) return value.Type == pair.Value.Type;
+                pair.Key.Equals("ItemData", StringComparison.OrdinalIgnoreCase) ||
+                pair.Key.Equals("LastModified", StringComparison.OrdinalIgnoreCase)) return value.Type == pair.Value.Type;
             return value.Type == pair.Value.Type && value.Data.AsSpan().SequenceEqual(pair.Value.Data);
         });
 

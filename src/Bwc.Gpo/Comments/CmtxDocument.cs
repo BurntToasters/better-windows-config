@@ -143,12 +143,12 @@ public sealed class CmtxDocument
     /// <param name="namespaceUri">The policy namespace.</param>
     /// <param name="policyName">The policy name.</param>
     /// <param name="text">The text; null or empty removes the comment.</param>
-    /// <exception cref="ArgumentException">A name is empty or the text has a character XML 1.0 cannot carry.</exception>
+    /// <exception cref="ArgumentException">A name is empty, or a text fails <see cref="CanStoreText"/>.</exception>
     public void SetComment(string namespaceUri, string policyName, string? text)
     {
         ArgumentException.ThrowIfNullOrEmpty(namespaceUri);
         ArgumentException.ThrowIfNullOrEmpty(policyName);
-        if (!IsXmlText(namespaceUri) || !IsXmlText(policyName) || (text is not null && !IsXmlText(text)))
+        if (!CanStoreText(namespaceUri) || !CanStoreText(policyName) || (text is not null && !CanStoreText(text)))
         {
             throw new ArgumentException("A name or comment holds a character that XML 1.0 cannot carry.", nameof(text));
         }
@@ -190,15 +190,15 @@ public sealed class CmtxDocument
     }
 
     /// <summary>
-    /// Keeps only the namespace of the edited policy and any namespace a comment still uses (adds it when absent). Verify
-    /// against oracle (group C): classic rewrote the list this way on the first save of a session. The store does not
-    /// call this; the policy layer does, inside its edit.
+    /// Keeps only the namespace of the edited policy and any namespace a comment still uses (adds it when absent). Captures
+    /// A/Machine_Enabled and A/User_Enabled show this for a file with one namespace; no capture has a second one (gap GAP-07
+    /// in docs/parity/gpedit-audit.md). The store does not call this; the policy layer does, inside its edit.
     /// </summary>
     /// <param name="namespaceUri">The namespace of the policy being edited.</param>
     public void RestrictNamespacesTo(string namespaceUri)
     {
         ArgumentException.ThrowIfNullOrEmpty(namespaceUri);
-        if (!IsXmlText(namespaceUri))
+        if (!CanStoreText(namespaceUri))
         {
             throw new ArgumentException("The namespace holds a character that XML 1.0 cannot carry.", nameof(namespaceUri));
         }
@@ -224,9 +224,15 @@ public sealed class CmtxDocument
     /// <returns>A new array.</returns>
     public byte[] ToBytes() => CmtxFormat.Serialize(_document);
 
-    /// <summary>True when every character is valid in XML 1.0. A surrogate counts only as half of a valid pair.</summary>
-    private static bool IsXmlText(string text)
+    /// <summary>
+    /// True when the file can hold the text: every character is valid in XML 1.0, and a surrogate is half of a valid pair.
+    /// An editor asks this before it saves a comment, so it can name the comment as the cause.
+    /// </summary>
+    /// <param name="text">A comment, a namespace or a policy name.</param>
+    /// <returns>False for a control character other than tab and line ends, or half of a surrogate pair.</returns>
+    public static bool CanStoreText(string text)
     {
+        ArgumentNullException.ThrowIfNull(text);
         for (var i = 0; i < text.Length; i++)
         {
             var c = text[i];
@@ -348,12 +354,19 @@ public sealed class CmtxDocument
     private string AddNamespace(string namespaceUri)
     {
         EnsureSkeleton();
-        var next = UsingElements()
-            .Select(u => PrefixNumber.Match((string?)u.Attribute("prefix") ?? string.Empty))
-            .Where(m => m.Success)
-            .Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
-            .DefaultIfEmpty(-1)
-            .Max() + 1;
+        var taken = UsingElements().Select(u => (string?)u.Attribute("prefix") ?? string.Empty).ToHashSet(StringComparer.Ordinal);
+
+        // Another tool can write a number that does not fit. It is not counted, so the next prefix is checked against the rest.
+        var next = 1 + taken
+            .Select(p => PrefixNumber.Match(p).Groups[1].Value)
+            .Select(digits => int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ? number : -1L)
+            .DefaultIfEmpty(-1L)
+            .Max();
+        while (taken.Contains("ns" + next.ToString(CultureInfo.InvariantCulture)))
+        {
+            next++;
+        }
+
         var prefix = "ns" + next.ToString(CultureInfo.InvariantCulture);
         _document.Root!.Element(CmtxFormat.PolicyNamespaces)!.Add(
             new XElement(CmtxFormat.Using, new XAttribute("prefix", prefix), new XAttribute("namespace", namespaceUri)));

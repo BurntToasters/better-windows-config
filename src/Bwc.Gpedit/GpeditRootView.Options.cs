@@ -1,9 +1,14 @@
+#if !BWC_E2E
 using System.ComponentModel;
 using System.Diagnostics;
+#endif
 using Bwc.Core;
 using Bwc.Gpedit.Tree;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Menu;
+#if !BWC_E2E
+using Bwc.Update;
+#endif
 
 namespace Bwc.Gpedit;
 
@@ -67,9 +72,29 @@ public sealed partial class GpeditRootView
             return;
         }
 
+        // The desktop shell can take long to answer, so the window does not wait for it.
+        Task.Run(() => StartBrowser(uri.AbsoluteUri)).Forget("the web site entry");
+    }
+
+    /// <summary>
+    /// Opens the address in the default browser. A browser that this process starts gets the rights of this process, so an
+    /// editor that runs as administrator asks the desktop shell to do it.
+    /// </summary>
+    private static void StartBrowser(string address)
+    {
+        if (ElevationProbe.IsElevatedOrHighIntegrity())
+        {
+            if (ShellLaunch.TryStartUnelevated(address, [], string.Empty))
+            {
+                return;
+            }
+
+            Log.Warn("The desktop shell did not open the web site, so the editor opens it with its own rights.");
+        }
+
         try
         {
-            using Process? process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            using Process? process = Process.Start(new ProcessStartInfo(address) { UseShellExecute = true });
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or PlatformNotSupportedException)
         {

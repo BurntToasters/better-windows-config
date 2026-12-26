@@ -36,13 +36,14 @@ public sealed class RegistryTreeSource : ITreeNodeSource
         Computer = new TreeNode("Computer", registryPath: null, hasChildren: true, source: this)
         {
             IsExpanded = true,
+            CanRename = false,
         };
 
         foreach (RegistryRoot root in RootOrder)
         {
             string displayName = root.DisplayName();
             string displayPath = RegistryPath.Parse(displayName).ToDisplayString();
-            Computer.AddChild(new TreeNode(displayName, displayPath, hasChildren: true, source: this));
+            Computer.AddChild(new TreeNode(displayName, displayPath, hasChildren: true, source: this) { CanRename = false });
         }
 
         Roots = [Computer];
@@ -93,7 +94,10 @@ public sealed class RegistryTreeSource : ITreeNodeSource
             nodeName,
             registryPath: nodeName,
             hasChildren: true,
-            source: source));
+            source: source)
+        {
+            CanRename = false,
+        });
     }
 
     public Task<IReadOnlyList<TreeNode>> LoadChildrenAsync(TreeNode node, CancellationToken cancellationToken)
@@ -153,8 +157,7 @@ public sealed class RegistryTreeSource : ITreeNodeSource
 
             foreach (string component in path.Components)
             {
-                await current.LoadChildrenAsync(CancellationToken.None).ConfigureAwait(true);
-                TreeNode? next = FindChild(current, component);
+                TreeNode? next = await FindOrReadChildAsync(current, component).ConfigureAwait(true);
                 if (next is null)
                 {
                     return null;
@@ -200,8 +203,7 @@ public sealed class RegistryTreeSource : ITreeNodeSource
 
         foreach (string component in displayPath[(separator + 1)..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
         {
-            _ = await current.LoadChildrenAsync(CancellationToken.None).ConfigureAwait(true);
-            TreeNode? next = FindChild(current, component);
+            TreeNode? next = await FindOrReadChildAsync(current, component).ConfigureAwait(true);
             if (next is null)
             {
                 Log.Warn($"Registry tree found no '{component}' under '{current.Name}' on the way to '{displayPath}'.");
@@ -306,7 +308,7 @@ public sealed class RegistryTreeSource : ITreeNodeSource
 
     /// <summary>
     /// True when the key has at least one subkey, from RegQueryInfoKey. A key that cannot be opened
-    /// keeps its expander, as classic regedit does: expanding it shows nothing.
+    /// keeps its expander, as classic regedit does: expanding it shows the "cannot be opened" message.
     /// </summary>
     private bool HasSubKeys(RegistryPath key, CancellationToken cancellationToken)
     {
@@ -320,11 +322,30 @@ public sealed class RegistryTreeSource : ITreeNodeSource
         }
     }
 
-    private static TreeNode? FindChild(TreeNode parent, string name)
+    /// <summary>
+    /// The child with this name. A level that is loaded but does not have it is read again once, because another
+    /// program can have made the key since.
+    /// </summary>
+    private static async Task<TreeNode?> FindOrReadChildAsync(TreeNode parent, string name)
+    {
+        _ = await parent.LoadChildrenAsync(CancellationToken.None).ConfigureAwait(true);
+        if (FindChild(parent, name) is { } known)
+        {
+            return known;
+        }
+
+        _ = await parent.ReadMissingChildAsync(name, CancellationToken.None).ConfigureAwait(true);
+
+        // Searched again here, because the tree control compares names as .NET does and could give another key.
+        return FindChild(parent, name);
+    }
+
+    /// <summary>The loaded child with this name, compared as the registry compares names.</summary>
+    internal static TreeNode? FindChild(TreeNode parent, string name)
     {
         foreach (TreeNode child in parent.Children)
         {
-            if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
+            if (RegistryNameComparer.Instance.Equals(child.Name, name))
             {
                 return child;
             }

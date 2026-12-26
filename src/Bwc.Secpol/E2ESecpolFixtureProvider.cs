@@ -22,6 +22,19 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
     internal const string FailApplyAccessDeniedEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_FAIL_APPLY_ACCESS_DENIED";
     internal const string PartialUncertainResultEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_PARTIAL_UNCERTAIN";
     internal const string OmitChangedEntryAfterWriteEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_OMIT_CHANGED_ENTRY_AFTER_WRITE";
+
+    /// <summary>
+    /// The result of a saved firewall change: <c>refresh-failed</c>, <c>verify-mismatch</c>, or <c>write-not-reported</c>.
+    /// The last one saves and says that nothing was written, as an engine that lost the answer of Windows.
+    /// </summary>
+    internal const string FirewallResultEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_FIREWALL_RESULT";
+
+    /// <summary>Waits this many milliseconds before each write, so that a test can act while a write runs.</summary>
+    internal const string ApplyDelayEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_APPLY_DELAY_MS";
+
+    /// <summary>Waits this many milliseconds before each read, so that a test can act while a page is read.</summary>
+    internal const string ReadDelayEnvironmentVariable = "BWC_E2E_SECPOL_FIXTURE_READ_DELAY_MS";
+    private const int MaximumDelay = 20000;
     private const int SchemaVersion = 1;
     private const int MaximumFixtureBytes = 64 * 1024;
     private const int MaximumOperationJournalEntries = 128;
@@ -35,6 +48,9 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
     private readonly bool _injectApplyAccessDenied;
     private readonly bool _injectPartialUncertainResult;
     private readonly bool _omitChangedEntryAfterWrite;
+    private readonly string? _firewallResult;
+    private readonly int _applyDelay;
+    private readonly int _readDelay;
     private bool _readbackFailedAfterWrite;
 
     public SecurityPolicyFamily Family { get; }
@@ -60,7 +76,17 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             Environment.GetEnvironmentVariable(OmitChangedEntryAfterWriteEnvironmentVariable),
             "1",
             StringComparison.Ordinal);
+        _firewallResult = family == SecurityPolicyFamily.Firewall
+            ? Environment.GetEnvironmentVariable(FirewallResultEnvironmentVariable)
+            : null;
+        _applyDelay = Delay(ApplyDelayEnvironmentVariable);
+        _readDelay = Delay(ReadDelayEnvironmentVariable);
     }
+
+    private static int Delay(string environmentVariable) =>
+        int.TryParse(Environment.GetEnvironmentVariable(environmentVariable), NumberStyles.None, CultureInfo.InvariantCulture, out int delay)
+            ? Math.Min(delay, MaximumDelay)
+            : 0;
 
     public static ISecurityPolicyProvider? CreateIfRequested(SecurityPolicyFamily family)
     {
@@ -79,6 +105,11 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
     {
         ArgumentNullException.ThrowIfNull(request);
         ValidateRequest(request);
+        if (_readDelay > 0)
+        {
+            await Task.Delay(_readDelay, cancellationToken).ConfigureAwait(false);
+        }
+
         await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -131,6 +162,11 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
                 Error: FixtureError("Apply", "AccessDenied"));
         }
 
+        if (_applyDelay > 0)
+        {
+            await Task.Delay(_applyDelay, cancellationToken).ConfigureAwait(false);
+        }
+
         await _fileLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         bool mutationCommitted = false;
         ImmutableArray<SecurityPolicyApplyOperation> operations = ImmutableArray<SecurityPolicyApplyOperation>.Empty;
@@ -138,13 +174,17 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
         {
             FixtureDocument document = ReadDocument();
             string currentRevision = document.Revision.ToString(CultureInfo.InvariantCulture);
-            if (!string.Equals(changes.ExpectedRevision, currentRevision, StringComparison.Ordinal))
+            if (!string.Equals(changes.ExpectedRevision, currentRevision, StringComparison.Ordinal) ||
+                changes.StartedFromOtherValue(ToSnapshot(document, DateTimeOffset.UtcNow)))
             {
                 return new SecurityPolicyApplyResult(
                     Family,
                     changes.Target,
                     SecurityPolicyApplyStatus.StaleRevision,
                     Wrote: false,
+                    RefreshedSnapshots: Family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity
+                        ? [ToSnapshot(document, DateTimeOffset.UtcNow)]
+                        : [],
                     Error: FixtureError("Apply", "StaleRevision"));
             }
 
@@ -164,7 +204,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             {
                 if (change is FirewallRuleCreateChange createRule)
                 {
-                    AddFirewallRule(document, createRule.Draft);
+                    AddFirewallRule(document, E2ESecpolFirewallForms.AsReturned(createRule.Draft));
                     continue;
                 }
 
@@ -191,7 +231,10 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
                     }
                     else
                     {
-                        FixtureValue updated = FixtureValue.FromValue(setValue.Value, entry.Kind);
+                        SecurityPolicyValue stored = Family == SecurityPolicyFamily.Firewall
+                            ? E2ESecpolFirewallForms.AsReturned(RuleField(change.EntryId), setValue.Value)
+                            : setValue.Value;
+                        FixtureValue updated = FixtureValue.FromValue(stored, entry.Kind);
                         entry.Configured = updated with { Status = SecurityPolicyConfiguredValueStatus.Configured };
                         if (Family is not (SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity or
                             SecurityPolicyFamily.BasicAudit or SecurityPolicyFamily.AdvancedAudit or
@@ -272,6 +315,11 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
                         .Where(item => !entryIds.Contains(item.EntryId, StringComparer.Ordinal))
                         .ToImmutableArray(),
                 };
+            }
+
+            if (FirewallPartialResult(changes, entryIds, operations, snapshot) is { } partial)
+            {
+                return partial;
             }
 
             return new SecurityPolicyApplyResult(
@@ -421,64 +469,54 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
         }
     }
 
-    private static bool IsValidFirewallRuleDraft(FirewallRuleDraft draft)
+    /// <summary>The field name of a rule entry ID, which is its last part.</summary>
+    private static string RuleField(string entryId) => entryId[(entryId.LastIndexOf('.') + 1)..];
+
+    /// <summary>The check that the engine makes for a changed field of a rule. An unknown field is refused there too.</summary>
+    private static bool IsValidFirewallRuleValue(string entryId, SecurityPolicyValue value)
     {
-        if (string.IsNullOrWhiteSpace(draft.DisplayName) || draft.DisplayName.Length > 256 ||
-            draft.DisplayName.Any(char.IsControl) || draft.Description.Length > 32768 || draft.Description.Any(char.IsControl) ||
-            draft.Direction is not ("inbound" or "outbound") ||
-            draft.Action is not ("allow" or "block" or "allow-bypass") ||
-            draft.Protocol is not ("Any" or "TCP" or "UDP" or "ICMPv4" or "ICMPv6") ||
-            draft.Profiles.Length == 0 || draft.Profiles.Length > 3 ||
-            draft.Profiles.Any(profile => profile is not ("any" or "domain" or "private" or "public")) ||
-            draft.Profiles.Contains("any", StringComparer.OrdinalIgnoreCase) && draft.Profiles.Length != 1)
+        try
+        {
+            return FirewallRuleValidator.CheckField(RuleField(entryId), value) is null;
+        }
+        catch (ArgumentOutOfRangeException)
         {
             return false;
         }
-
-        if (draft.LocalPorts.Any(port => !IsValidPort(port)) || draft.RemotePorts.Any(port => !IsValidPort(port)) ||
-            draft.LocalAddresses.Any(address => !IsValidAddress(address)) || draft.RemoteAddresses.Any(address => !IsValidAddress(address)))
-        {
-            return false;
-        }
-
-        if (!string.IsNullOrEmpty(draft.Program) && draft.Program != "Any" && !Path.IsPathFullyQualified(draft.Program))
-        {
-            return false;
-        }
-
-        return true;
     }
 
-    private static bool IsValidPort(string value)
+    /// <summary>The partial result that a test asked for, in the shape of the engine, or null for a complete save.</summary>
+    private SecurityPolicyApplyResult? FirewallPartialResult(
+        SecurityPolicyChangeSet changes,
+        string[] entryIds,
+        ImmutableArray<SecurityPolicyApplyOperation> operations,
+        SecurityPolicyFamilySnapshot snapshot)
     {
-        if (value.Equals("Any", StringComparison.OrdinalIgnoreCase))
+        SecurityPolicyException? error = _firewallResult switch
         {
-            return true;
-        }
-
-        string[] range = value.Split('-', StringSplitOptions.None);
-        if (range.Length == 1)
-        {
-            return ushort.TryParse(range[0], NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) && port > 0;
-        }
-
-        return range.Length == 2 &&
-            ushort.TryParse(range[0], NumberStyles.None, CultureInfo.InvariantCulture, out ushort first) &&
-            ushort.TryParse(range[1], NumberStyles.None, CultureInfo.InvariantCulture, out ushort last) &&
-            first > 0 && last >= first;
+            "refresh-failed" => new SecurityPolicyException(
+                Family,
+                "RefreshLocalPolicy",
+                null,
+                new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, "1460"),
+                "The local firewall policy is saved, but Windows did not refresh its policy (1460)."),
+            "verify-mismatch" => FixtureError("VerifyLocalFirewallRuleEdit", "ReadbackMismatch"),
+            "write-not-reported" => FixtureError("ApplyLocalFirewallRule", "RpcCallFailed"),
+            _ => null,
+        };
+        return error is null
+            ? null
+            : new SecurityPolicyApplyResult(
+                Family,
+                changes.Target,
+                SecurityPolicyApplyStatus.PartialFailure,
+                Wrote: _firewallResult != "write-not-reported",
+                Validation: _firewallResult == "refresh-failed" ? SecurityPolicyValidationResult.Valid : null,
+                Operations: operations.Add(new SecurityPolicyApplyOperation(
+                    error.Operation, [.. entryIds], SecurityPolicyOperationStatus.Failed, error.NativeErrorCode)),
+                RefreshedSnapshots: [snapshot],
+                Error: error);
     }
-
-    private static bool IsValidAddress(string value) =>
-        value.Equals("Any", StringComparison.OrdinalIgnoreCase) ||
-        value.Equals("LocalSubnet", StringComparison.OrdinalIgnoreCase) ||
-        value is "DNS" or "DHCP" or "WINS" or "DefaultGateway" ||
-        System.Net.IPAddress.TryParse(value.Split('/')[0], out _);
-
-    /// <summary>
-    /// Windows stores no program for a rule that has none, so the "Any" the wizards send is an absent value here.
-    /// </summary>
-    private static bool IsAbsentFirewallProgram(string program) =>
-        string.IsNullOrEmpty(program) || string.Equals(program, "Any", StringComparison.Ordinal);
 
     private static void AddFirewallRule(FixtureDocument document, FirewallRuleDraft draft)
     {
@@ -511,15 +549,6 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
             new SecurityPolicyStringListValue(draft.RemoteAddresses), null, maximumCount: 256);
         Add(prefix + ".program", SecurityPolicyValueKind.String, "String",
             new SecurityPolicyStringValue(draft.Program), null, maximumLength: 32768);
-        if (IsAbsentFirewallProgram(draft.Program))
-        {
-            document.Entries[^1].Configured = new FixtureValue
-            {
-                Kind = SecurityPolicyValueKind.String,
-                Status = SecurityPolicyConfiguredValueStatus.NotConfigured,
-            };
-        }
-
         Add(prefix + ".service", SecurityPolicyValueKind.String, "String",
             new SecurityPolicyStringValue(draft.Service), null, maximumLength: 256);
         FixtureEntry? countEntry = document.Entries.FirstOrDefault(entry => entry.Id == "firewall.rules.enumeration");
@@ -595,7 +624,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
                     definition,
                     entry.Configured.ToConfigured(),
                     entry.Effective.ToEffective());
-                return new SecurityPolicyEntryReadOutcome(entry.Id, SecurityPolicyEntryReadStatus.Read, snapshot);
+                return new SecurityPolicyEntryReadOutcome(entry.Id, entry.ReadStatus ?? SecurityPolicyEntryReadStatus.Read, snapshot);
             })
             .ToImmutableArray();
 
@@ -623,7 +652,7 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
 
             if (change is FirewallRuleCreateChange createRule)
             {
-                if (Family != SecurityPolicyFamily.Firewall || !IsValidFirewallRuleDraft(createRule.Draft) ||
+                if (Family != SecurityPolicyFamily.Firewall || !FirewallRuleValidator.CheckDraft(createRule.Draft).IsEmpty ||
                     document.Entries.Any(entry => string.Equals(entry.Id, createRule.EntryId, StringComparison.Ordinal)))
                 {
                     errors.Add(new SecurityPolicyValidationError(SecurityPolicyValidationErrorCode.ConstraintViolation, change.EntryId));
@@ -680,7 +709,10 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
                 continue;
             }
 
-            if (!WithinConstraint(entry, setValue.Value))
+            bool allowed = Family == SecurityPolicyFamily.Firewall && !IsSupportedFirewallProfileEntry(change.EntryId)
+                ? IsValidFirewallRuleValue(change.EntryId, setValue.Value)
+                : WithinConstraint(entry, setValue.Value);
+            if (!allowed)
             {
                 errors.Add(new SecurityPolicyValidationError(SecurityPolicyValidationErrorCode.ConstraintViolation, change.EntryId));
             }
@@ -933,6 +965,9 @@ internal sealed class E2ESecpolFixtureProvider : ISecurityPolicyProvider
         public FixtureConstraint Constraint { get; set; } = new();
         public FixtureValue Configured { get; set; } = new();
         public FixtureValue Effective { get; set; } = new();
+
+        /// <summary>Read without it. A real provider says Denied when Windows refused one of the two values.</summary>
+        public SecurityPolicyEntryReadStatus? ReadStatus { get; set; }
     }
 
     private sealed class FixtureConstraint

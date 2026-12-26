@@ -49,7 +49,8 @@ internal sealed partial class SecpolRun
     {
         "ConsoleListHeader_rule",
         "ConsoleListHeader_identity",
-        "ConsoleListHeader_direction",
+        "ConsoleListHeader_enabled",
+        "ConsoleListHeader_action",
         "ConsoleListHeader_inboundSecurity",
         "ConsoleListHeader_outboundSecurity",
         "ConsoleListHeader_configured",
@@ -101,6 +102,9 @@ internal sealed partial class SecpolRun
     internal bool ClickFirewallDisableRule() => ClickFirewallCommand("SecpolFirewallDisableRule");
 
     internal bool ClickFirewallDeleteRule() => ClickFirewallCommand("SecpolFirewallDeleteRule");
+
+    internal bool FirewallCommandEnabled(string automationId) =>
+        Session.Find("ConsoleToolbar_" + automationId)?.IsEnabled == true;
 
     private bool ClickFirewallCommand(string automationId)
     {
@@ -201,6 +205,25 @@ internal sealed partial class SecpolRun
         return !requirePropertiesEnabled || ControlTestSupport.WaitUntil(
             () => Session.Find("ConsoleToolbar_Properties")?.IsEnabled == true,
             TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>Presses Refresh. False when the button refuses, for example while a dialog is open.</summary>
+    internal bool TryClickToolbarRefresh()
+    {
+        try
+        {
+            if (Session.Find("ConsoleToolbar_Refresh") is not { IsEnabled: true } refresh)
+            {
+                return false;
+            }
+
+            refresh.Patterns.Invoke.Pattern.Invoke();
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     internal bool ClickProperties()
@@ -541,25 +564,10 @@ internal sealed partial class SecpolRun
             (expectedPropertiesWindow == 0 || OwnerChainContains(window, expectedPropertiesWindow));
     }
 
-    private bool IsAuditPageVisible(nint window)
-    {
-        return IsAdvancedSecurityWindow(window) &&
-            NativeListIsVisibleAndEnabled(window, 1) &&
-            !NativeListIsVisibleAndEnabled(window, 0);
-    }
-
     private bool IsAuditPageVisible(nint window, nint basicWindow, nint propertiesWindow) =>
         IsAdvancedSecurityWindow(window, basicWindow, propertiesWindow) &&
         NativeListIsVisibleAndEnabled(window, 1) &&
         !NativeListIsVisibleAndEnabled(window, 0);
-
-    private bool IsPermissionsPageReadyToSwitch(nint window)
-    {
-        return IsAdvancedSecurityWindow(window) &&
-            !NativeListIsVisibleAndEnabled(window, 1) &&
-            IsNativeDialogButtonVisibleAndEnabled(window, "Add") &&
-            IsNativeDialogButtonVisibleAndEnabled(window, "Disable inheritance");
-    }
 
     private bool IsPermissionsPageReadyToSwitch(nint window, nint basicWindow, nint propertiesWindow) =>
         IsAdvancedSecurityWindow(window, basicWindow, propertiesWindow) &&
@@ -1299,6 +1307,21 @@ internal sealed partial class SecpolRun
         {
             return false;
         }
+    }
+
+    /// <summary>Selects an item of a list box in a dialog by its text.</summary>
+    internal bool SelectDialogListItem(string automationId, string name)
+    {
+        AutomationElement? item = FindDialog(automationId, DialogTimeout)
+            ?.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
+            .FirstOrDefault(element => NameMatches(element, name));
+        if (item?.Patterns.SelectionItem.IsSupported != true)
+        {
+            return false;
+        }
+
+        item.Patterns.SelectionItem.Pattern.Select();
+        return true;
     }
 
     internal bool SetDialogToggle(string automationId, bool isChecked)

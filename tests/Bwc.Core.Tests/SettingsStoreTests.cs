@@ -192,6 +192,32 @@ public sealed class SettingsStoreTests
     }
 
     [TestMethod]
+    public void RefusedSaveReturnsFalseAndIsWrittenToTheLogFile()
+    {
+        using var temp = new TempDirectory();
+        SettingsStore<TestSettings> store = NewStore(temp.Path);
+        File.WriteAllText(store.Path, "{\"Name\":\"user\",\"Count\":1}");
+        try
+        {
+            Log.Initialize("settings-test", new LogOptions { Directory = Path.Combine(temp.Path, "logs") });
+            LoadWhileExclusivelyHeld(store);
+
+            Assert.IsFalse(store.Save(new TestSettings { Name = "choice" }), "a refused save must not report success.");
+            Assert.IsFalse(store.Save(new TestSettings { Name = "choice" }), "every refused save must be reported to its caller.");
+            string log = File.ReadAllText(Log.CurrentFile!);
+            Assert.AreEqual(1, log.Split(store.Path).Length - 1, "the log file must name the settings file once: " + log);
+
+            Assert.AreEqual("user", store.Load().Name, "the user's file must be unchanged.");
+            Assert.IsTrue(store.Save(new TestSettings { Name = "choice" }), "a save that wrote the file must report success.");
+            Assert.AreEqual("choice", store.Load().Name);
+        }
+        finally
+        {
+            Log.Shutdown();
+        }
+    }
+
+    [TestMethod]
     public void SaveWritesAgainOnceALaterLoadSucceeds()
     {
         using var temp = new TempDirectory();

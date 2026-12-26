@@ -48,8 +48,13 @@ internal sealed class GpeditContext : IMmcContext
             UseShellExecute = false,
         };
         psi.ArgumentList.Add(consolePath);
-        Process process = Process.Start(psi) ?? throw new InvalidOperationException("mmc.exe did not start.");
-        RegisterProcess(process, process.StartTime.ToUniversalTime().Ticks);
+        Process? started = null;
+        GpeditRestorer.ChangeLive(Paths, Token, () =>
+        {
+            started = Process.Start(psi) ?? throw new InvalidOperationException("mmc.exe did not start.");
+            RegisterProcess(started, started.StartTime.ToUniversalTime().Ticks);
+        });
+        Process process = started!;
         Log($"started mmc.exe pid {process.Id}");
         return process;
     }

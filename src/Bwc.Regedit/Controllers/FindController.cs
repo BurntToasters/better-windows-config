@@ -1,11 +1,12 @@
+#if BWC_E2E
 using System.Security.Principal;
+#endif
 using Bwc.Core;
 using Bwc.Regedit.Registry;
 using Bwc.Registry;
 using Bwc.UI.Dialogs;
 using Bwc.UI.List;
 using Bwc.UI.Tree;
-using Microsoft.UI.Xaml;
 
 namespace Bwc.Regedit.Controllers;
 
@@ -213,14 +214,13 @@ internal sealed class FindController
         SearchInSubtree = Mnemonic(Get("DialogFindSubtree"), "subtree"),
         FindNext = Mnemonic(Get("DialogFindNext"), "Find Next"),
         Cancel = Get("DialogFindCancel"),
-        Searching = SearchingRegistryText,
-        Finished = Get("DialogFindFinished"),
         EmptyText = Get("DialogFindEmptyText"),
         NoScope = Get("DialogFindNoScope"),
     };
 
     /// <summary>
-    /// Marks the template mnemonic letter. The resource strings carry no ampersands, and the shared
+    /// Puts the mnemonic mark of the classic template in front of the marker text. The strings of the Find dialog have
+    /// no mark of their own, because the texts are also accessible names.
     /// </summary>
     private static string Mnemonic(string text, string marker)
     {
@@ -446,7 +446,7 @@ internal sealed class FindController
     private bool SelectionMovedSinceHit(RegistryFindHit hit)
     {
         if (!_context.TryGetSelectedLocation(out KeyLocation location) ||
-            !string.Equals(location.DisplayPath, DisplayOfHit(hit), StringComparison.OrdinalIgnoreCase))
+            !RegistryNameComparer.Instance.Equals(location.DisplayPath, DisplayOfHit(hit)))
         {
             return true;
         }
@@ -474,7 +474,7 @@ internal sealed class FindController
     {
         if (!_restoredFindHit || hit.ValueName is null ||
             !_context.TryGetSelectedLocation(out KeyLocation location) ||
-            !string.Equals(location.DisplayPath, DisplayOfHit(hit), StringComparison.OrdinalIgnoreCase))
+            !RegistryNameComparer.Instance.Equals(location.DisplayPath, DisplayOfHit(hit)))
         {
             return false;
         }
@@ -583,38 +583,6 @@ internal sealed class FindController
         return (int)flags;
     }
 
-    private static int QueryFlags(RegistryFindQuery query)
-    {
-        RegeditFindFlags flags = RegeditFindFlags.None;
-
-        if (query.LookAtKeys)
-        {
-            flags |= RegeditFindFlags.Keys;
-        }
-
-        if (query.LookAtValues)
-        {
-            flags |= RegeditFindFlags.Values;
-        }
-
-        if (query.LookAtData)
-        {
-            flags |= RegeditFindFlags.Data;
-        }
-
-        if (query.MatchWholeStringOnly)
-        {
-            flags |= RegeditFindFlags.MatchWholeString;
-        }
-
-        if (query.SearchInSubtree)
-        {
-            flags |= RegeditFindFlags.SearchInSubtree;
-        }
-
-        return (int)flags;
-    }
-
     private static bool HasFindFlag(int flags, RegeditFindFlags flag) =>
         ((RegeditFindFlags)flags & flag) == flag;
 
@@ -681,7 +649,7 @@ internal sealed class FindController
     {
         RegeditSettings settings = _context.Settings;
         settings.FindQueryText = query.SearchText;
-        settings.FindQueryFlags = QueryFlags(query);
+        settings.FindQueryFlags = ToFlags(ToOptions(query));
 
         if (hit is null)
         {

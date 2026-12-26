@@ -12,8 +12,8 @@ internal sealed partial class SecpolRun
         ControlTestSupport.WaitUntil(() => NetworkListHeaderNames().SequenceEqual(
             ["Network Name", "Description"], StringComparer.Ordinal), TimeSpan.FromSeconds(10)) &&
         ControlTestSupport.WaitUntil(
-            () => PageStatus.Contains("Runtime networks:", StringComparison.Ordinal) ||
-                PageStatus.Contains("Runtime enumeration failed", StringComparison.OrdinalIgnoreCase),
+            () => PageStatus.Contains("Networks on this computer:", StringComparison.Ordinal) ||
+                PageStatus.Contains("networks of this computer could not be read", StringComparison.OrdinalIgnoreCase),
             TimeSpan.FromSeconds(10));
 
     internal IReadOnlyList<string> NetworkListHeaderNames() => new[]

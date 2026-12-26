@@ -1,6 +1,8 @@
 using System.Text.Json;
 using Bwc.E2E.Controls;
+using Bwc.E2E.Editing;
 using Bwc.E2E.Harness;
+using Bwc.E2E.Services;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
@@ -18,6 +20,7 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_TabsKeyboardMnemonicsAndPageScopes()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int start = E2EResults.CheckCount;
         using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet");
 
@@ -99,6 +102,7 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_ApplyDirtyPagesAndRunFrameHooks()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int start = E2EResults.CheckCount;
         using (ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet"))
         {
@@ -156,6 +160,7 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_ApplyKeepsControlStateItSet()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int start = E2EResults.CheckCount;
         using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet-apply-disables");
         bool entered = host.Driver.SetText("PageOneEdit", "changed");
@@ -195,6 +200,7 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_RejectsDuplicateIdsAndFrameMnemonicCollisions()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int start = E2EResults.CheckCount;
         foreach ((string scenario, string detail) in new[]
         {
@@ -235,6 +241,7 @@ public sealed class ClassicPropertySheetTests
     [TestCategory("E2EOnly")]
     public void ClassicPropertySheet_ApplyFailureShowsErrorAndSelectsPage()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         int start = E2EResults.CheckCount;
         using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("sheet-apply-throws");
         host.Driver.WaitForElement("ClassicDialogTab_1", TimeSpan.FromSeconds(2))?.Patterns.SelectionItem.Pattern.Select();
@@ -280,6 +287,121 @@ public sealed class ClassicPropertySheetTests
                 $"accepted={report.GetProperty("accepted").GetBoolean()}.");
 
         ClassicDialogHostTestSupport.Finish(start, "classic property sheet apply failure");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("Accessibility")]
+    [TestCategory("E2EOnly")]
+    public void ClassicPropertySheet_FocusComesBackAfterApply()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int start = E2EResults.CheckCount;
+
+        // The apply takes one second. During that time the page and the buttons are disabled.
+        foreach (string scenario in new[] { "sheet-slow", "sheet-slow-refuses" })
+        {
+            bool refuses = scenario == "sheet-slow-refuses";
+            using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start(scenario);
+            bool foreground = ClassicDialogTests.EnsureForeground(host.Hwnd);
+            bool entered = host.Driver.SetText("PageOneEdit", "changed");
+            bool dirty = ControlTestSupport.WaitUntil(() => host.FindElement("SheetApply")?.IsEnabled == true, TimeSpan.FromSeconds(2));
+
+            E2EResults.Record($"classic-dialog.{scenario}.dirty", foreground && entered && dirty, $"foreground={foreground}, page changed={entered}, Apply enabled={dirty}.");
+            if (refuses)
+            {
+                // The second radio button is not the first control of the page, which WinUI would choose by itself. Enter
+                // presses OK, the refused apply keeps the sheet open, and the focus was never on a button.
+                _ = ClassicDialogTests.SendAltLetter('B');
+                bool onRadio = ControlTestSupport.WaitUntil(() => ClassicDialogTests.FocusedId(host.Automation) == "PageOneRadioB", TimeSpan.FromSeconds(2));
+                Keyboard.Type(VirtualKeyShort.RETURN);
+                Thread.Sleep(300);
+                bool held = host.FindElement("SheetOk")?.IsEnabled == false;
+                bool released = ControlTestSupport.WaitUntil(() => host.FindElement("SheetOk")?.IsEnabled == true, TimeSpan.FromSeconds(5));
+                bool focusBack = ControlTestSupport.WaitUntil(() => ClassicDialogTests.FocusedId(host.Automation) == "PageOneRadioB", TimeSpan.FromSeconds(2));
+                E2EResults.Record(
+                    $"classic-dialog.{scenario}.focus-back",
+                    onRadio && held && released && focusBack,
+                    $"second radio focused={onRadio}, held={held}, released={released}, " +
+                        $"focus after the refused OK='{ClassicDialogTests.FocusedId(host.Automation)}', expected PageOneRadioB.");
+            }
+
+            // With the focus on Apply itself: it is disabled after a good apply, and enabled again after a refused one.
+            _ = host.Driver.SetText("PageOneEdit", "changed again");
+            _ = ControlTestSupport.WaitUntil(() => host.FindElement("SheetApply")?.IsEnabled == true, TimeSpan.FromSeconds(2));
+            bool onApply = ClassicDialogTests.FocusAutomationId(host.Automation, "SheetApply");
+            Keyboard.Type(VirtualKeyShort.RETURN);
+            Thread.Sleep(300);
+            bool heldAgain = host.FindElement("SheetOk")?.IsEnabled == false;
+            _ = ControlTestSupport.WaitUntil(() => host.FindElement("SheetOk")?.IsEnabled == true, TimeSpan.FromSeconds(5));
+            string expected = refuses ? "SheetApply" : "SheetOk";
+            bool focusOnButton = ControlTestSupport.WaitUntil(() => ClassicDialogTests.FocusedId(host.Automation) == expected, TimeSpan.FromSeconds(2));
+            E2EResults.Record(
+                $"classic-dialog.{scenario}.focus-from-apply",
+                onApply && heldAgain && focusOnButton,
+                $"Apply focused={onApply}, held={heldAgain}, focus after apply='{ClassicDialogTests.FocusedId(host.Automation)}', expected {expected}.");
+
+            bool cancelled = host.Driver.Invoke("SheetCancel");
+            E2EResults.Record($"classic-dialog.{scenario}.close", cancelled && host.Driver.WaitForNoDialog(), "Cancel closed the sheet.");
+            int applied = host.Report().GetProperty("appliedPages").GetArrayLength();
+            int expectedApplies = refuses ? 2 : 1;
+            E2EResults.Record(
+                $"classic-dialog.{scenario}.applied",
+                applied == expectedApplies,
+                $"page applies={applied}, expected {expectedApplies}: one press of Enter runs one apply.");
+        }
+
+        ClassicDialogHostTestSupport.Finish(start, "focus after apply");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("E2EOnly")]
+    public void ClassicPropertySheet_TabsFillTheStrip()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int start = E2EResults.CheckCount;
+
+        // The service sheet has four tabs, so a rounded tab width adds up to a visible error.
+        foreach (string scale in new[] { "1.0", "1.5", "2.0" })
+        {
+            string checkId = "classic-dialog.tabs.scale-" + scale;
+            ServicesSandbox sandbox = ServicesSandbox.Create("dialog-tabs-" + scale, new ServicesFixture("Tab Fixture"));
+            using ServicesRun run = ServicesRun.Open("dialog-tabs-" + scale, sandbox, textScale: scale);
+            using var driver = new EditingDriver(run.Session);
+            bool opened = run.SelectService("Tab Fixture") && run.InvokeToolbar("Properties") &&
+                driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(10)) is not null;
+            AutomationElement? strip = driver.WaitForElement("ClassicDialogTabs", TimeSpan.FromSeconds(3));
+            AutomationElement[] tabs = strip?.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem)) ?? [];
+            if (!opened || strip is null || tabs.Length != 4)
+            {
+                E2EResults.Record(checkId, false, $"service properties opened={opened}, tabs={tabs.Length}.");
+                driver.CloseDialogs();
+                continue;
+            }
+
+            System.Drawing.Rectangle area = strip.BoundingRectangle;
+            IntPtr hwnd = ClassicDialogTests.DialogHandle(strip);
+            _ = ClassicDialogTests.EnsureForeground(hwnd);
+            using System.Drawing.Bitmap picture = WindowCapture.CaptureRegion(hwnd, area.Location, area.Width, area.Height);
+
+            // The row lies below the top border and above the text, so only the side borders differ from the tab face there.
+            int row = Math.Max(3, area.Height / 8);
+            int[] borders = Enumerable.Range(0, picture.Width)
+                .Where(x => x == 0 || picture.GetPixel(x, row).ToArgb() != picture.GetPixel(x - 1, row).ToArgb())
+                .ToArray();
+
+            // The first change after x=0 is the end of the left border. The right border of the last tab is as wide.
+            bool rightBorder = borders.Length > 1 && borders[^1] == picture.Width - borders[1];
+            int right = tabs.Max(tab => tab.BoundingRectangle.Right);
+            E2EResults.Record(
+                checkId,
+                rightBorder && Math.Abs(right - area.Right) <= 1,
+                $"strip right={area.Right}, last tab right={right}, right border drawn={rightBorder}, color changes at x=[{string.Join(",", borders)}] of {picture.Width}.");
+            driver.CloseDialogs();
+        }
+
+        ClassicDialogHostTestSupport.Finish(start, "tab strip borders");
     }
 
     private static bool WaitForPage(ClassicDialogHostTestSupport host, string focusId, string hiddenId) =>

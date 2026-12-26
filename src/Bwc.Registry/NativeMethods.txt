@@ -4,7 +4,6 @@ RegQueryInfoKey
 RegEnumKeyEx
 RegEnumValue
 RegQueryValueEx
-RegGetValue
 RegCreateKeyEx
 RegSetValueEx
 RegDeleteKeyEx
@@ -21,8 +20,6 @@ RegSetKeySecurity
 RegGetKeySecurity
 GetSecurityDescriptorLength
 IsValidSecurityDescriptor
-RegFlushKey
-RegNotifyChangeKeyValue
 RegConnectRegistry
 OpenProcessToken
 GetCurrentProcess

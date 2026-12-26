@@ -69,7 +69,6 @@ internal sealed class UndefinedSoftwareRestrictionLiveCase
         "SecpolSoftwareRestrictionNewZoneRule",
     ];
 
-    private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PageTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan NativeSettleTimeout = TimeSpan.FromSeconds(NativeSettleSeconds);
 

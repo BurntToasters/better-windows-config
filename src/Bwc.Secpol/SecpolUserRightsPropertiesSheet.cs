@@ -1,5 +1,5 @@
 using System.Collections.Immutable;
-using System.Security.Principal;
+using System.Diagnostics.CodeAnalysis;
 using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.UserRights;
@@ -7,10 +7,14 @@ using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Secpol.SecpolDialogControls;
 
 namespace Bwc.Secpol;
 
-/// <summary>A staged principal-list editor for one User Rights Assignment row.</summary>
+/// <summary>
+/// The editor for the accounts of one user right. A saved list replaces the whole list, so the editor starts with the
+/// accounts that have the right now, also when the local policy does not define it yet.
+/// </summary>
 internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 {
     private const int PageIndex = 0;
@@ -21,10 +25,10 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 
     private readonly ISecurityPolicyProvider _provider;
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
-    private SecurityPolicyEntryReadOutcome _outcome;
     private readonly bool _allowEditing;
     private readonly TextBox _configuredValue;
     private readonly TextBox _effectiveValue;
+    private readonly CheckBox _define;
     private readonly ListBox _principals;
     private readonly TextBlock _status;
     private readonly Button _add;
@@ -32,10 +36,10 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
     private readonly Button _undo;
     private readonly Button _removeOverride;
     private SecurityPolicyFamilySnapshot _snapshot;
-    private List<SecurityPolicyPrincipal> _originalPrincipals = [];
-    private List<SecurityPolicyPrincipal> _stagedPrincipals = [];
-    private bool _originalOverridePresent;
-    private bool _removeOverrideStaged;
+    private SecurityPolicyEntryReadOutcome _outcome;
+    private UserRightAssignment _assignment;
+    private List<SecurityPolicyPrincipal> _staged = [];
+    private bool _defined;
     private bool _unsupportedNamePrincipal;
     private bool _updatingControls;
     private bool _readbackLocked;
@@ -46,16 +50,18 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         SecurityPolicyEntryReadOutcome outcome,
         Action<SecurityPolicyFamilySnapshot> snapshotUpdated,
         bool allowEditing)
-        : base(CreateDefinition(outcome, allowEditing))
+        : base(CreateDefinition(outcome))
     {
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
-        _outcome = outcome ?? throw new ArgumentNullException(nameof(outcome));
+        _outcome = outcome;
         _snapshotUpdated = snapshotUpdated ?? throw new ArgumentNullException(nameof(snapshotUpdated));
         _allowEditing = allowEditing;
+        _assignment = Assignment(outcome);
 
         _configuredValue = RequireControl<TextBox>("SecpolUserRightsConfiguredValue");
         _effectiveValue = RequireControl<TextBox>("SecpolUserRightsEffectiveValue");
+        _define = RequireControl<CheckBox>("SecpolUserRightsDefine");
         _principals = RequireControl<ListBox>("SecpolUserRightsPrincipals");
         _status = RequireControl<TextBlock>("SecpolUserRightsStatus");
         _add = RequireControl<Button>("SecpolUserRightsAdd");
@@ -63,6 +69,8 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         _undo = RequireControl<Button>("SecpolUserRightsUndo");
         _removeOverride = RequireControl<Button>("SecpolUserRightsRemoveOverride");
 
+        _define.Checked += OnDefineChanged;
+        _define.Unchecked += OnDefineChanged;
         _add.Click += OnAddClicked;
         _remove.Click += OnRemoveClicked;
         _undo.Click += OnUndoClicked;
@@ -72,6 +80,13 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
     }
 
     internal bool ReadbackLocked => _readbackLocked;
+
+    private bool OverridePresent => _assignment.Definition == UserRightDefinition.Defined;
+
+    private bool CanEdit => !_readbackLocked && _allowEditing && !_unsupportedNamePrincipal &&
+        _assignment.Definition != UserRightDefinition.Unknown;
+
+    private ImmutableArray<SecurityPolicyPrincipal> StartingAccounts => _assignment.StartingAccounts ?? [];
 
     protected override void OnApplyCompleted()
     {
@@ -85,307 +100,212 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
 
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
-        if (_readbackLocked)
+        if (pageIndex != PageIndex || !CanEdit)
         {
             return false;
         }
 
-        if (pageIndex != PageIndex || !_allowEditing || _unsupportedNamePrincipal)
-        {
-            SetStatus(_unsupportedNamePrincipal ? SecpolStrings.Get("UserRightsStatusNameUnsupported") : SecpolStrings.Get("UserRightsStatusReadOnly"));
-            return false;
-        }
+        SecurityPolicyEntryChange change = _defined
+            ? new SecurityPolicySetValueChange(_outcome.EntryId, new SecurityPolicyPrincipalListValue([.. _staged]))
+            {
+                StartedFrom = _outcome.Entry?.Effective,
+            }
+            : new SecurityPolicyRemoveValueChange(_outcome.EntryId);
 
-        SecurityPolicyEntryChange change;
-        if (_removeOverrideStaged)
+        // Nobody can see here who loses the right, so the user has to know that the list replaces an unknown one.
+        if (_defined && _assignment.StartingAccounts is null && !await ConfirmReplaceUnknownAsync())
         {
-            change = new SecurityPolicyRemoveValueChange(_outcome.EntryId);
-        }
-        else
-        {
-            change = new SecurityPolicySetValueChange(
-                _outcome.EntryId,
-                new SecurityPolicyPrincipalListValue(_stagedPrincipals.ToImmutableArray()));
+            return false;
         }
 
         var changes = new SecurityPolicyChangeSet(
             SecurityPolicyFamily.UserRights,
             SecurityPolicyTarget.LocalMachine,
             _snapshot.Revision,
-            ImmutableArray.Create(change));
-        using var cancellation = new CancellationTokenSource();
+            [change]);
         SecurityPolicyApplyResult result;
         try
         {
-            result = await _provider.ApplyAsync(changes, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus(SecpolStrings.Get("UserRightsStatusApplyCancelled"));
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            SetStatus(SecpolStrings.Format("UserRightsStatusApplyFailedFormat", error.NativeErrorCode?.Code ?? error.Operation));
-            return false;
+            result = await _provider.ApplyAsync(changes, CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Log.Warn($"User Rights apply failed with {error.GetType().Name}.");
-            SetStatus(SecpolStrings.Format("UserRightsStatusApplyFailedFormat", SecpolStrings.Get("Failed")));
+            SetStatus(SecpolSaveText.Failure(error));
             return false;
         }
 
         if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
         {
-            await ReloadLatestAsync(cancellation.Token);
-            SetStatus(SecpolStrings.Get("UserRightsStatusStale"));
+            var (latest, _) = await TryReadLatestAsync();
+            if (latest is not null)
+            {
+                _snapshotUpdated(latest);
+                LoadOutcome(latest, SecpolConfiguredReadback.FindOutcome(latest, _outcome.EntryId));
+            }
+
+            SetStatus(latest is null ? SecpolSaveText.Failure(result) : SecpolStrings.Get("StaleRevisionStatus"));
             return false;
         }
 
-        string? readbackCode = null;
-        if (result.Wrote || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
+        bool saved = result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+
+        // After a rollback the old files are back, so there is nothing to read again and the edit stays in the list.
+        if (result.RolledBack || !result.Wrote && !saved)
         {
-            SecurityPolicyFamilySnapshot? refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
-            if (refreshed is null)
-            {
-                (refreshed, readbackCode) = await TryReadLatestAsync(cancellation.Token);
-            }
-
-            SecurityPolicyEntryReadOutcome verifiedOutcome = null!;
-            string? verificationCode = null;
-            if (refreshed is null || !TryVerifyConfiguredTarget(
-                    refreshed,
-                    changes,
-                    change,
-                    out verifiedOutcome,
-                    out verificationCode))
-            {
-                Log.Warn("User Rights readback did not confirm the edited configured target.");
-                LockOrDiscardAfterUnverifiedReadback(
-                    pageIndex,
-                    result,
-                    readbackCode ?? verificationCode ?? result.Error?.NativeErrorCode?.Code);
-                return false;
-            }
-
-            _snapshot = refreshed;
-            _snapshotUpdated(refreshed);
-            LoadOutcome(refreshed, verifiedOutcome);
+            SetStatus(SecpolSaveText.Failure(result));
+            return false;
         }
 
-        if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
+        SecurityPolicyFamilySnapshot? refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
+        SecurityPolicyNativeErrorCode? readbackError = null;
+        if (refreshed is null)
         {
-            SetPageDirty(PageIndex, false);
-            SetStatus(SecpolStrings.Get("UserRightsStatusApplied"));
-            return true;
+            (refreshed, readbackError) = await TryReadLatestAsync();
         }
 
-        SetStatus(SecpolStrings.Format("UserRightsStatusApplyFailedFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-        SetPageDirty(PageIndex, result.Wrote ? false : true);
-        return false;
+        SecurityPolicyEntryReadOutcome? verified = null;
+        if (refreshed is null || !TryVerifyConfiguredTarget(refreshed, changes, change, out verified))
+        {
+            Log.Warn("User Rights readback did not confirm the edited configured target.");
+            LockOrDiscardAfterUnverifiedReadback(result, readbackError ?? verified?.Error?.NativeErrorCode);
+            return false;
+        }
+
+        _snapshotUpdated(refreshed);
+        LoadOutcome(refreshed, verified);
+        SetStatus(saved ? SecpolStrings.Get("ApplySuccess") : SecpolSaveText.Failure(result));
+        return saved;
+    }
+
+    private async Task<bool> ConfirmReplaceUnknownAsync()
+    {
+        string caption = UserRightsPolicyProvider.GetDisplayName(_outcome.EntryId);
+        var prompt = new ConfirmDialog(
+            SecpolStrings.Format("PropertiesCaptionFormat", caption),
+            SecpolStrings.Format("UserRightsReplaceQuestion", caption));
+        return await prompt.ShowAsync(DialogWindowHandle) && prompt.Result == ClassicMessageResult.Yes;
+    }
+
+    private void OnDefineChanged(object sender, RoutedEventArgs args)
+    {
+        if (_updatingControls)
+        {
+            return;
+        }
+
+        if (_define.IsChecked == true)
+        {
+            _defined = true;
+            RefreshDraft();
+            return;
+        }
+
+        RestoreStart();
+        SetStatus(OpeningStatus());
     }
 
     private void OnAddClicked(object sender, RoutedEventArgs args)
     {
-        if (_readbackLocked || !_allowEditing || _unsupportedNamePrincipal)
+        if (!CanEdit)
         {
             return;
         }
 
-        if (!TryGetMountedPickerOwner(out nint pickerOwner))
+        // The list is empty while the removal of the override waits for Apply. Picking an account takes the removal back,
+        // so the account goes to the list that the user wanted to remove, and not to an empty one.
+        bool removalStaged = OverridePresent && !_defined;
+        List<SecurityPolicyPrincipal> accounts = removalStaged ? [.. StartingAccounts] : _staged;
+        int? added = SecpolAccountPicker.PickAndAdd(PickerOwner(), serviceAccounts: true, accounts, out string status);
+        if (added > 0 || added is not null && removalStaged)
         {
-            SetStatus(SecpolStrings.Get("UserRightsStatusPickerUnavailable"));
-            return;
+            _staged = accounts;
+            _defined = true;
+            RefreshDraft();
         }
 
-        DirectoryObjectPickerResult result = SecpolUserRightsDirectoryObjectPicker.Show(pickerOwner);
-        if (result.Outcome == DirectoryObjectPickerOutcome.Unavailable)
-        {
-            SetStatus(SecpolStrings.Get("UserRightsStatusPickerUnavailable"));
-            return;
-        }
-
-        if (result.Outcome != DirectoryObjectPickerOutcome.Selected || result.Selections.IsDefaultOrEmpty)
-        {
-            SetStatus(SecpolStrings.Get("UserRightsStatusPickerCanceled"));
-            return;
-        }
-
-        bool restoredPendingRemoval = _removeOverrideStaged;
-        if (_removeOverrideStaged)
-        {
-            _removeOverrideStaged = false;
-            _stagedPrincipals = [.. _originalPrincipals];
-            PopulatePrincipals();
-        }
-
-        int added = 0;
-        int duplicates = 0;
-        foreach (DirectoryObjectPickerSelection selection in result.Selections)
-        {
-            if (string.IsNullOrWhiteSpace(selection.ObjectSid))
-            {
-                SetStatus(SecpolStrings.Get("UserRightsStatusPickerUnavailable"));
-                return;
-            }
-
-            string canonical;
-            try
-            {
-                canonical = new SecurityIdentifier(selection.ObjectSid).Value;
-            }
-            catch (ArgumentException)
-            {
-                SetStatus(SecpolStrings.Get("UserRightsStatusPickerUnavailable"));
-                return;
-            }
-
-            if (_stagedPrincipals.Any(principal => SidEquals(principal.Sid, canonical)))
-            {
-                duplicates++;
-                continue;
-            }
-
-            string label = !string.IsNullOrWhiteSpace(selection.Upn)
-                ? selection.Upn
-                : !string.IsNullOrWhiteSpace(selection.Name)
-                    ? selection.Name
-                    : canonical;
-            _stagedPrincipals.Add(new SecurityPolicyPrincipal(canonical) { DisplayName = label });
-            added++;
-        }
-
-        if (added > 0)
-        {
-            PopulatePrincipals();
-        }
-
-        if (added > 0 || restoredPendingRemoval)
-        {
-            MarkDirtyIfChanged();
-        }
-
-        SetStatus(SecpolStrings.Format("UserRightsStatusAddedFormat", added, duplicates));
+        SetStatus(status);
     }
 
     private void OnRemoveClicked(object sender, RoutedEventArgs args)
     {
-        if (_readbackLocked || !_allowEditing || _unsupportedNamePrincipal)
+        SecurityPolicyPrincipal[] selected =
+        [
+            .. _principals.SelectedItems.OfType<ListBoxItem>().Select(item => item.Tag).OfType<SecurityPolicyPrincipal>(),
+        ];
+        if (!CanEdit || selected.Length == 0)
         {
             return;
         }
 
-        SecurityPolicyPrincipal[] selected = _principals.SelectedItems
-            .OfType<ListBoxItem>()
-            .Select(item => item.Tag as SecurityPolicyPrincipal)
-            .Where(principal => principal is not null)
-            .Cast<SecurityPolicyPrincipal>()
-            .ToArray();
-        if (selected.Length == 0)
-        {
-            return;
-        }
-
-        foreach (SecurityPolicyPrincipal principal in selected)
-        {
-            int index = _stagedPrincipals.FindIndex(candidate => SidEquals(candidate.Sid, principal.Sid));
-            if (index >= 0)
-            {
-                _stagedPrincipals.RemoveAt(index);
-            }
-        }
-
-        PopulatePrincipals();
-        MarkDirtyIfChanged();
+        _ = _staged.RemoveAll(account => selected.Any(item => SecpolAccountPicker.SameSid(item.Sid, account.Sid)));
+        _defined = true;
+        RefreshDraft();
         SetStatus(SecpolStrings.Get("UserRightsStatusRemoved"));
-    }
-
-    private bool TryGetMountedPickerOwner(out nint owner)
-    {
-        owner = 0;
-        if (OwnerWindowHandle == 0 || IsClosedOrClosing || !IsOwnerWindowOpen)
-        {
-            return false;
-        }
-
-        owner = DialogWindowHandle;
-        return owner != 0;
     }
 
     private void OnUndoClicked(object sender, RoutedEventArgs args)
     {
-        if (_readbackLocked)
-        {
-            return;
-        }
-
-        _stagedPrincipals = [.. _originalPrincipals];
-        _removeOverrideStaged = false;
-        PopulatePrincipals();
-        SetPageDirty(PageIndex, false);
-        SetStatus(SecpolStrings.Get("UserRightsStatusUndo"));
+        RestoreStart();
+        SetStatus(SecpolStrings.Get("ChangesUndone"));
     }
 
     private void OnRemoveOverrideClicked(object sender, RoutedEventArgs args)
     {
-        if (_readbackLocked || !_allowEditing || !_originalOverridePresent || _unsupportedNamePrincipal)
+        if (!CanEdit || !OverridePresent)
         {
             return;
         }
 
-        _removeOverrideStaged = true;
-        _stagedPrincipals.Clear();
-        PopulatePrincipals();
-        SetPageDirty(PageIndex, true);
+        _defined = false;
+        _staged = [];
+        RefreshDraft();
         SetStatus(SecpolStrings.Get("UserRightsStatusOverrideRemovalStaged"));
     }
+
+    private nint PickerOwner() =>
+        OwnerWindowHandle == 0 || IsClosedOrClosing || !IsOwnerWindowOpen ? 0 : DialogWindowHandle;
 
     private void LoadOutcome(SecurityPolicyFamilySnapshot snapshot, SecurityPolicyEntryReadOutcome outcome)
     {
         _snapshot = snapshot;
-        _updatingControls = true;
-        try
-        {
-            _outcome = outcome;
-            _configuredValue.Text = outcome.Entry is null
-                ? SecpolValueFormatter.EntryStatus(outcome.Status)
-                : SecpolValueFormatter.Configured(outcome.Entry.Configured, SecurityPolicyFamily.UserRights);
-            _effectiveValue.Text = outcome.Entry is null
-                ? SecpolValueFormatter.EntryStatus(outcome.Status)
-                : SecpolValueFormatter.Effective(outcome.Entry.Effective);
-
-            SecurityPolicyPrincipalListValue? configured = outcome.Entry?.Configured.Value as SecurityPolicyPrincipalListValue;
-            _originalPrincipals = configured?.Principals.ToList() ?? [];
-            _stagedPrincipals = [.. _originalPrincipals];
-            _originalOverridePresent = outcome.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured;
-            _unsupportedNamePrincipal = _originalPrincipals.Any(principal => !string.IsNullOrWhiteSpace(principal.UnresolvedName));
-            _removeOverrideStaged = false;
-            PopulatePrincipals();
-            SetPageDirty(PageIndex, false);
-            SetStatus(_unsupportedNamePrincipal
-                ? SecpolStrings.Get("UserRightsStatusNameUnsupported")
-                : _allowEditing
-                    ? string.Empty
-                    : SecpolStrings.Get("UserRightsStatusReadOnly"));
-        }
-        finally
-        {
-            _updatingControls = false;
-        }
-
-        UpdateCommandState();
+        _outcome = outcome;
+        _assignment = Assignment(outcome);
+        _configuredValue.Text = outcome.Entry is null
+            ? SecpolValueFormatter.EntryStatus(outcome.Status)
+            : SecpolValueFormatter.Configured(outcome.Entry.Configured, SecurityPolicyFamily.UserRights);
+        _effectiveValue.Text = outcome.Entry is null
+            ? SecpolValueFormatter.EntryStatus(outcome.Status)
+            : SecpolValueFormatter.Effective(outcome.Entry.Effective);
+        _unsupportedNamePrincipal = StartingAccounts.Any(principal => !string.IsNullOrWhiteSpace(principal.UnresolvedName));
+        RestoreStart();
+        SetStatus(OpeningStatus());
     }
 
-    private void PopulatePrincipals()
+    private void RestoreStart()
+    {
+        _staged = [.. StartingAccounts];
+        _defined = OverridePresent;
+        RefreshDraft();
+    }
+
+    private string OpeningStatus() =>
+        !_allowEditing ? SecpolStrings.Get("ReadOnlyProperties")
+        : _assignment.Definition == UserRightDefinition.Unknown ? SecpolStrings.Get("LocalPolicyUnreadable")
+        : _unsupportedNamePrincipal ? SecpolStrings.Get("UserRightsStatusNameUnsupported")
+        : _assignment.StartingAccounts is null ? SecpolStrings.Get("UserRightsStatusHoldersUnknown")
+        : string.Empty;
+
+    /// <summary>Shows the draft and marks the page as changed when it differs from the saved state.</summary>
+    private void RefreshDraft()
     {
         _updatingControls = true;
         try
         {
+            _define.IsChecked = _defined;
             _principals.Items.Clear();
-            foreach (SecurityPolicyPrincipal principal in _stagedPrincipals)
+            foreach (SecurityPolicyPrincipal principal in _staged)
             {
-                string label = SecpolValueFormatter.PrincipalLabel(principal, _stagedPrincipals);
+                string label = SecpolValueFormatter.PrincipalLabel(principal, _staged);
                 var item = new ListBoxItem { Content = label, Tag = principal };
                 AutomationProperties.SetAutomationId(item, PrincipalAutomationId(principal));
                 AutomationProperties.SetName(item, label);
@@ -397,13 +317,8 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
             _updatingControls = false;
         }
 
+        SetPageDirty(PageIndex, _defined != OverridePresent || _defined && !SameAccounts(StartingAccounts, _staged));
         UpdateCommandState();
-    }
-
-    private void MarkDirtyIfChanged()
-    {
-        bool changed = _removeOverrideStaged || !_originalPrincipals.SequenceEqual(_stagedPrincipals, PrincipalIdentityComparer.Instance);
-        SetPageDirty(PageIndex, changed);
     }
 
     private void UpdateCommandState()
@@ -413,205 +328,67 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
             return;
         }
 
-        bool canEdit = !_readbackLocked && _allowEditing && !_unsupportedNamePrincipal;
-        _add.IsEnabled = canEdit;
-        _remove.IsEnabled = canEdit && _principals.SelectedItems.Count > 0;
-        _undo.IsEnabled = !_readbackLocked && _allowEditing && (IsPageDirty(PageIndex) || _removeOverrideStaged);
-        _removeOverride.IsEnabled = canEdit && _originalOverridePresent && !_removeOverrideStaged;
+        _define.IsEnabled = CanEdit && !OverridePresent;
+        _add.IsEnabled = CanEdit;
+        _remove.IsEnabled = CanEdit && _principals.SelectedItems.Count > 0;
+        _undo.IsEnabled = CanEdit && IsPageDirty(PageIndex);
+        _removeOverride.IsEnabled = CanEdit && OverridePresent && _defined;
         _principals.IsEnabled = !_readbackLocked;
     }
 
-    private async Task ReloadLatestAsync(CancellationToken cancellationToken)
-    {
-        var (latest, _) = await TryReadLatestAsync(cancellationToken);
-        if (latest is null)
-        {
-            return;
-        }
+    private Task<(SecurityPolicyFamilySnapshot? Snapshot, SecurityPolicyNativeErrorCode? Error)> TryReadLatestAsync() =>
+        SecpolConfiguredReadback.TryReadLatestAsync(
+            _provider, SecurityPolicyFamily.UserRights, SecurityPolicyTarget.LocalMachine);
 
-        _snapshot = latest;
-        _snapshotUpdated(latest);
-        LoadOutcome(latest, FindOutcome(latest, _outcome.EntryId));
-    }
-
-    private async Task<(SecurityPolicyFamilySnapshot? Snapshot, string? ErrorCode)> TryReadLatestAsync(
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            SecurityPolicyFamilySnapshot snapshot = await _provider.ReadAsync(
-                new SecurityPolicyReadRequest(SecurityPolicyFamily.UserRights, SecurityPolicyTarget.LocalMachine),
-                cancellationToken);
-            return (snapshot, null);
-        }
-        catch (OperationCanceledException)
-        {
-            Log.Warn("User Rights readback was cancelled.");
-            return (null, null);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            Log.Warn($"User Rights readback failed with {error.GetType().Name}.");
-            return (null, (error as SecurityPolicyException)?.NativeErrorCode?.Code);
-        }
-    }
-
-    private void SetStatus(string text)
-    {
-        _status.Text = text;
-        AutomationProperties.SetName(_status, text);
-    }
+    private void SetStatus(string text) => SetStaticText(_status, text);
 
     private void LockOrDiscardAfterUnverifiedReadback(
-        int pageIndex,
         SecurityPolicyApplyResult result,
-        string? code = null)
+        SecurityPolicyNativeErrorCode? error)
     {
-        if (result.Wrote)
+        if (!result.Wrote)
         {
-            LockAfterFailedReadback();
-            SetStatus(ApplyErrorText(
-                SecpolStrings.Get("UserRightsStatusReadbackFailed"),
-                code ?? result.Error?.NativeErrorCode?.Code));
+            SetPageDirty(PageIndex, false);
+            SetStatus(SecpolSaveText.WithCode(SecpolStrings.Get("ApplyReadbackFailedWithoutWrite"), error));
             return;
         }
 
-        SetPageDirty(pageIndex, false);
-        SetStatus(ApplyErrorText(
-            SecpolStrings.Format("UserRightsStatusApplyFailedFormat", result.Status.ToString()),
-            code ?? result.Error?.NativeErrorCode?.Code));
-    }
-
-    private void LockAfterFailedReadback()
-    {
         _readbackLocked = true;
-        _removeOverrideStaged = false;
-        _stagedPrincipals = [];
-        PopulatePrincipals();
-        _updatingControls = true;
-        try
-        {
-            _configuredValue.Text = SecpolStrings.Get("Unknown");
-            _effectiveValue.Text = SecpolStrings.Get("Unknown");
-        }
-        finally
-        {
-            _updatingControls = false;
-        }
-
+        _staged = [];
+        _defined = OverridePresent;
+        RefreshDraft();
+        _configuredValue.Text = SecpolStrings.Get("Unknown");
+        _effectiveValue.Text = SecpolStrings.Get("Unknown");
         SetPageDirty(PageIndex, false);
-        UpdateCommandState();
+        SetStatus(SecpolSaveText.WithCode(
+            SecpolStrings.Get("UserRightsStatusReadbackFailed"),
+            error ?? result.Error?.NativeErrorCode));
     }
 
-    private static string ApplyErrorText(string message, string? code) =>
-        string.IsNullOrWhiteSpace(code)
-            ? message
-            : SecpolStrings.Format("ApplyErrorCodeFormat", message, code);
+    private static UserRightAssignment Assignment(SecurityPolicyEntryReadOutcome outcome) => outcome.Entry is { } entry
+        ? UserRightsPolicyProvider.GetAssignment(entry)
+        : new UserRightAssignment(UserRightDefinition.Unknown, null, null);
 
-    private static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
-        snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
-        ?? throw new InvalidDataException($"The refreshed User Rights snapshot omitted '{entryId}'.");
-
+    /// <summary>Checks that the saved row says what was sent. The caller gets the row in any case, for its error.</summary>
     private static bool TryVerifyConfiguredTarget(
         SecurityPolicyFamilySnapshot snapshot,
         SecurityPolicyChangeSet changes,
         SecurityPolicyEntryChange change,
-        out SecurityPolicyEntryReadOutcome outcome,
-        out string? failureCode)
-    {
-        outcome = null!;
-        failureCode = null;
-        if (!SecpolConfiguredReadback.TryFindConfiguredEntry(
-                snapshot, changes, change, out SecurityPolicyEntryReadOutcome? match))
-        {
-            failureCode = match?.Error?.NativeErrorCode?.Code;
-            return false;
-        }
+        [NotNullWhen(true)] out SecurityPolicyEntryReadOutcome? match) =>
+        SecpolConfiguredReadback.TryFindConfiguredEntry(snapshot, changes, change, out match) &&
+        match is not null &&
+        (change is not SecurityPolicySetValueChange { Value: SecurityPolicyPrincipalListValue expected } ||
+         match.Entry?.Configured.Value is SecurityPolicyPrincipalListValue actual &&
+         actual.Principals.Length == expected.Principals.Length &&
+         actual.Principals.All(account => string.IsNullOrWhiteSpace(account.UnresolvedName)) &&
+         SameAccounts(expected.Principals, actual.Principals));
 
-        SecurityPolicyEntryReadOutcome matched = match!;
-        string? matchCode = matched.Error?.NativeErrorCode?.Code;
-        SecurityPolicyEntrySnapshot entry = matched.Entry!;
-        if (entry.Definition.ValueKind != SecurityPolicyValueKind.PrincipalList)
-        {
-            failureCode = matchCode;
-            return false;
-        }
-
-        if (change is SecurityPolicySetValueChange { Value: SecurityPolicyPrincipalListValue expected })
-        {
-            if (entry.Configured.Value is not SecurityPolicyPrincipalListValue actual ||
-                !PrincipalListsMatchByCanonicalSid(expected, actual))
-            {
-                failureCode = matchCode;
-                return false;
-            }
-        }
-        else if (change is not SecurityPolicyRemoveValueChange)
-        {
-            failureCode = matchCode;
-            return false;
-        }
-
-        outcome = matched;
-        return true;
-    }
-
-    private static bool PrincipalListsMatchByCanonicalSid(
-        SecurityPolicyPrincipalListValue expected,
-        SecurityPolicyPrincipalListValue actual)
-    {
-        if (expected.Principals.Length != actual.Principals.Length)
-        {
-            return false;
-        }
-
-        return TryCanonicalSidSet(expected.Principals, out HashSet<string> expectedSids) &&
-            TryCanonicalSidSet(actual.Principals, out HashSet<string> actualSids) &&
-            expectedSids.SetEquals(actualSids);
-    }
-
-    private static bool TryCanonicalSidSet(
-        ImmutableArray<SecurityPolicyPrincipal> principals,
-        out HashSet<string> sids)
-    {
-        sids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (SecurityPolicyPrincipal principal in principals)
-        {
-            if (string.IsNullOrWhiteSpace(principal.Sid) || !string.IsNullOrWhiteSpace(principal.UnresolvedName))
-            {
-                return false;
-            }
-
-            string canonical;
-            try
-            {
-                canonical = new SecurityIdentifier(principal.Sid).Value;
-            }
-            catch (ArgumentException)
-            {
-                return false;
-            }
-
-            if (!sids.Add(canonical))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool SidEquals(string left, string right)
-    {
-        try
-        {
-            return string.Equals(new SecurityIdentifier(left).Value, new SecurityIdentifier(right).Value, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (ArgumentException)
-        {
-            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    /// <summary>The order of the accounts has no meaning in a user right.</summary>
+    private static bool SameAccounts(
+        IReadOnlyCollection<SecurityPolicyPrincipal> left,
+        IReadOnlyCollection<SecurityPolicyPrincipal> right) =>
+        left.Count == right.Count &&
+        left.All(account => right.Any(other => SecpolAccountPicker.SameSid(account.Sid, other.Sid)));
 
     private static string PrincipalAutomationId(SecurityPolicyPrincipal principal)
     {
@@ -625,9 +402,13 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         return "SecpolUserRightsPrincipal_Name_" + Convert.ToHexString(hash.AsSpan(0, 8));
     }
 
-    private static ClassicPropertySheetDefinition CreateDefinition(SecurityPolicyEntryReadOutcome outcome, bool editable)
+    private static ClassicPropertySheetDefinition CreateDefinition(SecurityPolicyEntryReadOutcome outcome)
     {
+        ArgumentNullException.ThrowIfNull(outcome);
         string caption = UserRightsPolicyProvider.GetDisplayName(outcome.EntryId);
+        string configuredLabel = SecpolStrings.Get("UserRightsLocalGpoConfiguredValueLabel");
+        string effectiveLabel = SecpolStrings.Get("EffectiveValueLabel");
+        string accountsLabel = SecpolStrings.Get("UserRightsPrincipalsLabel");
         ClassicDialogDefinition frame = new(
             SecpolStrings.Format("PropertiesCaptionFormat", caption),
             "BWC User Rights principal properties sheet",
@@ -643,30 +424,34 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
             FontPointSize = 8,
         };
 
-        var pageControls = new List<ClassicControlDefinition>
-        {
-            Label(6301, "SecpolUserRightsConfiguredLabel", SecpolStrings.Get("UserRightsLocalGpoConfiguredValueLabel"), 7, 8, 112, 10),
-            Edit(6302, "SecpolUserRightsConfiguredValue", SecpolStrings.Get("UserRightsLocalGpoConfiguredValueLabel"), 120, 6, 246, 14),
-            Label(6303, "SecpolUserRightsEffectiveLabel", SecpolStrings.Get("EffectiveValueLabel"), 7, 26, 112, 10),
-            Edit(6304, "SecpolUserRightsEffectiveValue", SecpolStrings.Get("EffectiveValueLabel"), 120, 24, 246, 14),
-            Label(6305, "SecpolUserRightsPrincipalsLabel", SecpolStrings.Get("UserRightsPrincipalsLabel"), 7, 45, 240, 12),
-            new(ClassicControlKind.ListBox, 6306, "SecpolUserRightsPrincipals", SecpolStrings.Get("UserRightsPrincipalsLabel"), 7, 59, 270, 126)
-            {
-                MultiSelect = true,
-                TabStop = true,
-            },
-            Button(AddButtonId, "SecpolUserRightsAdd", SecpolStrings.Get("UserRightsAdd"), 285, 59, 82, disabled: !editable),
-            Button(RemoveButtonId, "SecpolUserRightsRemove", SecpolStrings.Get("UserRightsRemove"), 285, 77, 82, disabled: true),
-            Button(UndoButtonId, "SecpolUserRightsUndo", SecpolStrings.Get("UserRightsUndo"), 285, 95, 82, disabled: true),
-            Button(RemoveOverrideButtonId, "SecpolUserRightsRemoveOverride", SecpolStrings.Get("UserRightsRemoveOverride"), 285, 113, 82, disabled: true),
-            Label(6307, "SecpolUserRightsStatus", SecpolStrings.Get("UserRightsStatusReadOnly"), 7, 194, 360, 54, wrap: true),
-        };
+        // LoadOutcome fills the controls and turns on the ones that can be used.
         ClassicDialogDefinition page = new(
             string.Empty,
             "BWC User Rights Assignment editor page",
             374,
             256,
-            pageControls)
+            [
+                Label(6301, "SecpolUserRightsConfiguredLabel", configuredLabel, 7, 8, 112, 10),
+                Edit(6302, "SecpolUserRightsConfiguredValue", configuredLabel, 120, 6, 246, 14, readOnly: true),
+                Label(6303, "SecpolUserRightsEffectiveLabel", effectiveLabel, 7, 26, 112, 10),
+                Edit(6304, "SecpolUserRightsEffectiveValue", effectiveLabel, 120, 24, 246, 14, readOnly: true),
+                new(ClassicControlKind.CheckBox, 6308, "SecpolUserRightsDefine", SecurityOptionsStrings.Get("DefineSetting"), 7, 43, 270, 14)
+                {
+                    Disabled = true,
+                    TabStop = true,
+                },
+                Label(6305, "SecpolUserRightsPrincipalsLabel", accountsLabel, 7, 60, 240, 12),
+                new(ClassicControlKind.ListBox, 6306, "SecpolUserRightsPrincipals", accountsLabel, 7, 72, 270, 113)
+                {
+                    MultiSelect = true,
+                    TabStop = true,
+                },
+                Button(AddButtonId, "SecpolUserRightsAdd", SecpolStrings.Get("UserRightsAdd"), 285, 72, 82, disabled: true),
+                Button(RemoveButtonId, "SecpolUserRightsRemove", SecpolStrings.Get("UserRightsRemove"), 285, 90, 82, disabled: true),
+                Button(UndoButtonId, "SecpolUserRightsUndo", SecpolStrings.Get("UserRightsUndo"), 285, 108, 82, disabled: true),
+                Button(RemoveOverrideButtonId, "SecpolUserRightsRemoveOverride", SecpolStrings.Get("UserRightsRemoveOverride"), 285, 126, 82, disabled: true),
+                Label(6307, "SecpolUserRightsStatus", string.Empty, 7, 194, 360, 54, wrap: true),
+            ])
         {
             FontFace = ClassicDialogMetrics.TemplateFontFace,
             FontPointSize = 8,
@@ -675,189 +460,4 @@ internal sealed class SecpolUserRightsPropertiesSheet : ClassicPropertySheet
         return new ClassicPropertySheetDefinition(frame,
             [new ClassicPropertySheetPageDefinition(SecpolStrings.Get("PropertiesTab"), page, 7, 24)]);
     }
-
-    private static ClassicControlDefinition Button(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        bool isDefault = false,
-        bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14)
-        {
-            IsDefault = isDefault,
-            Disabled = disabled,
-            TabStop = true,
-        };
-
-    private static ClassicControlDefinition Label(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        int height,
-        bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height)
-        {
-            WrapText = wrap,
-        };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string name,
-        int x,
-        int y,
-        int width,
-        int height) =>
-        new(ClassicControlKind.Edit, id, automationId, name, x, y, width, height)
-        {
-            ReadOnly = true,
-            TabStop = false,
-        };
-
-    private sealed class PrincipalIdentityComparer : IEqualityComparer<SecurityPolicyPrincipal>
-    {
-        public static PrincipalIdentityComparer Instance { get; } = new();
-
-        public bool Equals(SecurityPolicyPrincipal? left, SecurityPolicyPrincipal? right) => left is not null && right is not null &&
-            SidEquals(left.Sid, right.Sid);
-
-        public int GetHashCode(SecurityPolicyPrincipal principal) =>
-            StringComparer.OrdinalIgnoreCase.GetHashCode(principal.Sid);
-    }
-}
-
-internal static class SecpolUserRightsDirectoryObjectPicker
-{
-#if BWC_E2E
-    internal const string FixtureEnvironmentVariable = "BWC_E2E_SECPOL_USER_RIGHTS_PICKER_RESULT";
-#endif
-
-    private const uint ScopeTypeTargetComputer = 0x00000001;
-    private const uint ScopeTypeUplevelJoinedDomain = 0x00000002;
-    private const uint ScopeTypeDownlevelJoinedDomain = 0x00000004;
-    private const uint ScopeTypeEnterpriseDomain = 0x00000008;
-    private const uint ScopeTypeGlobalCatalog = 0x00000010;
-    private const uint ScopeTypeExternalUplevelDomain = 0x00000020;
-    private const uint ScopeTypeExternalDownlevelDomain = 0x00000040;
-    private const uint ScopeTypeWorkgroup = 0x00000080;
-    private const uint ScopeTypeUserEnteredUplevelScope = 0x00000100;
-    private const uint ScopeTypeUserEnteredDownlevelScope = 0x00000200;
-    private const uint ScopeFlagStartingScope = 0x00000001;
-    private const uint ScopeFlagDefaultFilterUsers = 0x00000040;
-    private const uint ScopeFlagDefaultFilterGroups = 0x00000080;
-    private const uint ScopeFlagDefaultFilterServiceAccounts = 0x00000400;
-    private const uint FilterUsers = 0x00000002;
-    private const uint FilterBuiltInGroups = 0x00000004;
-    private const uint FilterWellKnownPrincipals = 0x00000008;
-    private const uint FilterUniversalSecurityGroups = 0x00000020;
-    private const uint FilterGlobalSecurityGroups = 0x00000080;
-    private const uint FilterDomainLocalSecurityGroups = 0x00000200;
-    private const uint FilterServiceAccounts = 0x00001000;
-    private const uint FilterDownlevelUsers = 0x80000001;
-    private const uint FilterDownlevelLocalGroups = 0x80000002;
-    private const uint FilterDownlevelGlobalGroups = 0x80000004;
-    private const uint FilterDownlevelAllWellKnownSids = 0x80020000;
-
-    internal static DirectoryObjectPickerResult Show(nint ownerHwnd)
-    {
-#if BWC_E2E
-        string? fixture = Environment.GetEnvironmentVariable(FixtureEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(fixture))
-        {
-            return ReadFixture(fixture);
-        }
-#endif
-
-        return DirectoryObjectPicker.ShowMultiple(ownerHwnd, Scopes());
-    }
-
-    private static DirectoryObjectPickerScope[] Scopes()
-    {
-        uint uplevel = FilterUsers | FilterBuiltInGroups | FilterWellKnownPrincipals | FilterUniversalSecurityGroups |
-            FilterGlobalSecurityGroups | FilterDomainLocalSecurityGroups | FilterServiceAccounts;
-        uint downlevel = FilterDownlevelUsers | FilterDownlevelLocalGroups | FilterDownlevelGlobalGroups | FilterDownlevelAllWellKnownSids;
-
-        // The default filter preselects users, groups, and service accounts, like the classic console, so that a typed
-        // group name such as Administrators resolves without the user changing Object Types.
-        const uint defaultFilter = ScopeFlagDefaultFilterUsers | ScopeFlagDefaultFilterGroups | ScopeFlagDefaultFilterServiceAccounts;
-        return
-        [
-            new DirectoryObjectPickerScope(
-                ScopeTypeTargetComputer,
-                ScopeFlagStartingScope | defaultFilter,
-                uplevel,
-                uplevel,
-                uplevel,
-                downlevel),
-            new DirectoryObjectPickerScope(
-                ScopeTypeUplevelJoinedDomain | ScopeTypeEnterpriseDomain | ScopeTypeGlobalCatalog |
-                    ScopeTypeExternalUplevelDomain | ScopeTypeUserEnteredUplevelScope,
-                defaultFilter,
-                uplevel,
-                uplevel,
-                uplevel,
-                0),
-            new DirectoryObjectPickerScope(
-                ScopeTypeDownlevelJoinedDomain | ScopeTypeWorkgroup | ScopeTypeExternalDownlevelDomain |
-                    ScopeTypeUserEnteredDownlevelScope,
-                defaultFilter,
-                0,
-                0,
-                0,
-                downlevel),
-        ];
-    }
-
-#if BWC_E2E
-    private static DirectoryObjectPickerResult ReadFixture(string fixture)
-    {
-        if (string.Equals(fixture, "cancel", StringComparison.OrdinalIgnoreCase))
-        {
-            return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Cancelled, 0, null);
-        }
-
-        string[] parts = fixture.Split('|', 2);
-        if (parts.Length != 2 || !string.Equals(parts[0], "selected", StringComparison.OrdinalIgnoreCase))
-        {
-            return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Unavailable, 0, null);
-        }
-
-        ImmutableArray<DirectoryObjectPickerSelection>.Builder selections = ImmutableArray.CreateBuilder<DirectoryObjectPickerSelection>();
-        foreach (string item in parts[1].Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            string[] values = item.Split('|', 2);
-            if (values.Length != 2 || string.IsNullOrWhiteSpace(values[0]) || string.IsNullOrWhiteSpace(values[1]))
-            {
-                return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Unavailable, 0, null);
-            }
-
-            try
-            {
-                string sid = new SecurityIdentifier(values[0]).Value;
-                selections.Add(new DirectoryObjectPickerSelection(values[1], null, null, null, 0) { ObjectSid = sid });
-            }
-            catch (ArgumentException)
-            {
-                return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Unavailable, 0, null);
-            }
-        }
-
-        if (selections.Count == 0)
-        {
-            return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Cancelled, 0, null);
-        }
-
-        ImmutableArray<DirectoryObjectPickerSelection> picked = selections.ToImmutable();
-        return new DirectoryObjectPickerResult(DirectoryObjectPickerOutcome.Selected, (uint)picked.Length, picked[0])
-        {
-            Selections = picked,
-        };
-    }
-#endif
 }

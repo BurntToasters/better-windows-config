@@ -88,10 +88,16 @@ public sealed class GpoStoreException : Exception
             _ => 0,
         };
 
+    /// <summary>
+    /// True when a short wait can help, because another program has the file open. A replace gives 1175 when Windows could
+    /// not remove the old file. Both files keep their names and contents then, so another try is safe.
+    /// </summary>
+    internal static bool IsInUse(int code) => code is 32 or 33 or 1175;
+
     internal static GpoStoreException FromIo(string operation, string path, Exception exception, GpoStoreFailure? reason = null)
     {
         var code = Win32Of(exception);
-        var chosen = reason ?? (code is 32 or 33 ? GpoStoreFailure.InUse : GpoStoreFailure.Io);
+        var chosen = reason ?? (IsInUse(code) ? GpoStoreFailure.InUse : GpoStoreFailure.Io);
         return new GpoStoreException(chosen, operation, path, code, $"{operation} failed for '{path}' (Win32 {code}): {exception.Message}", exception);
     }
 }

@@ -100,9 +100,13 @@ internal sealed class PersistenceController
             TreePaneWidth = _context.Shell.TreePaneWidth,
         };
 
-        foreach (DetailsColumn column in _context.Shell.ListContent.Columns)
+        // The last column fills the list until the user sets a width, and a filled width is not worth keeping.
+        if (_context.Shell.ListContent.HasSetColumnWidths)
         {
-            snapshot.ListColumnWidths[column.Key] = column.Width;
+            foreach (DetailsColumn column in _context.Shell.ListContent.Columns)
+            {
+                snapshot.ListColumnWidths[column.Key] = column.Width;
+            }
         }
 
         return snapshot;

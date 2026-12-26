@@ -130,7 +130,9 @@ internal sealed class UpdateDownloader : IDisposable
             FileStream file;
             try
             {
-                file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize);
+                // No buffer: each write below reports its own error. With a buffer, the close would write the rest, and an
+                // error there would leave as an exception instead of a result.
+                file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -168,7 +170,7 @@ internal sealed class UpdateDownloader : IDisposable
                     {
                         return deadline.Classify<long>();
                     }
-                    catch (IOException ex)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         return Outcome<long>.Fail(UpdateFailure.Io, $"cannot write the installer: {ex.GetType().Name}");
                     }
@@ -181,19 +183,6 @@ internal sealed class UpdateDownloader : IDisposable
                     return Outcome<long>.Fail(
                         UpdateFailure.InstallerSizeMismatch,
                         $"installer is {total} bytes, the manifest says {expectedSize}");
-                }
-
-                try
-                {
-                    await file.FlushAsync(deadline.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    return deadline.Classify<long>();
-                }
-                catch (IOException ex)
-                {
-                    return Outcome<long>.Fail(UpdateFailure.Io, $"cannot flush the installer: {ex.GetType().Name}");
                 }
 
                 return Outcome<long>.Success(total);

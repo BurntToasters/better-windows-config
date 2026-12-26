@@ -37,7 +37,6 @@
                 </controls:ItemsRepeater>
 
                 <Canvas
-                    x:Name="Overlay"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch">
                     <TextBox

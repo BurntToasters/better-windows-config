@@ -137,7 +137,7 @@ public sealed class PolInstructionTests
 
         AssertFile(document, Delvals(), mystery, SzRecord(Key, "a", "a"), other, Soft("a"));
         Assert.IsTrue(document.RemoveDeleteValuesInstruction(Key));
-        Assert.IsTrue(document.RemoveSoftInstruction(Key, "a"));
+        Assert.IsTrue(document.RemoveValue(Key, PolFormat.SoftPrefix + "a"));
         AssertFile(document, mystery, SzRecord(Key, "a", "a"), other);
     }
 
@@ -197,7 +197,7 @@ public sealed class PolInstructionTests
 
         Assert.IsFalse(document.RemoveDeleteValuesInstruction(Key));
         Assert.IsFalse(document.RemoveDeleteValuesInstruction("Other"));
-        Assert.IsFalse(document.RemoveSoftInstruction(Key, "a"));
+        Assert.IsFalse(document.RemoveValue(Key, PolFormat.SoftPrefix + "a"));
 
         Assert.AreEqual(version, document.Version);
         Assert.IsFalse(document.HasChanges);

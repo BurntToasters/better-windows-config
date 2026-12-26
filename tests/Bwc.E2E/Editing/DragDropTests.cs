@@ -1,4 +1,5 @@
 using System.Drawing;
+using Bwc.E2E.AppServices;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
@@ -137,10 +138,14 @@ public sealed class DragDropTests
     private static AutomationElement? Row(AppSession session, string rootId, ControlType type, string name) =>
         ControlTestSupport.FindRowByName(session, rootId, type, name);
 
-    /// <summary>Presses the left button on one element, moves across the other, and releases it. Real input only.</summary>
+    /// <summary>
+    /// Presses the left button on one element, moves across the other, and releases it. Real input only. The registry checks
+    /// after a drag prove nothing when the press went to another window, so the window has to be in front and has to be the
+    /// one under both ends of the drag.
+    /// </summary>
     private static void Drag(AppSession session, AutomationElement from, AutomationElement to)
     {
-        _ = ControlTestSupport.EnsureForeground(session);
+        bool foreground = ControlTestSupport.EnsureForeground(session);
         Rectangle a = from.BoundingRectangle;
         Rectangle b = to.BoundingRectangle;
         var start = new Point(a.Left + (a.Width / 2), a.Top + (a.Height / 2));
@@ -149,6 +154,13 @@ public sealed class DragDropTests
         // The approach has no button down, so the cursor is placed on the source. The press and the move are real.
         Mouse.Position = start;
         Thread.Sleep(150);
+        string source = ControlTestSupport.SafeName(from);
+        bool overWindow = AppServicesSupport.RootWindowAt(start) == session.MainHwnd &&
+            AppServicesSupport.RootWindowAt(end) == session.MainHwnd;
+        E2EResults.Record(
+            $"drag.press.{source}",
+            foreground && overWindow && a.Width > 0 && b.Width > 0,
+            $"window in front={foreground}, both ends of the drag are in it={overWindow}, from {start} to {end}.");
         Mouse.Down(MouseButton.Left);
         Thread.Sleep(150);
         const int steps = 12;

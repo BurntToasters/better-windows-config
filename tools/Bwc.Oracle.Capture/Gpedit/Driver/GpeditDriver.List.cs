@@ -389,8 +389,6 @@ internal sealed partial class GpeditDriver
     private IntPtr FindTreeWindow() =>
         ProbeWindows.Children(main).FirstOrDefault(c => c.Class == "SysTreeView32" && c.Visible)?.Hwnd ?? main;
 
-    private List<AutomationElement> DistinctTabs() => DistinctTabs(UiaScope.Route(VisibleListRows()));
-
     // The tab items of the view. On the narrow route they come from the tab strip window (class AMCCustomTab) and not from a search of the
     // whole main window; a missing strip gives no tab, so the caller fails at once (failure mode 40).
     private List<AutomationElement> DistinctTabs(string route)

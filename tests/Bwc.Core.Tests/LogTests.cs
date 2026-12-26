@@ -79,6 +79,29 @@ public sealed class LogTests
     }
 
     [TestMethod]
+    public void LaterStartContinuesTheNewestPartOfTheDay()
+    {
+        using var temp = new TempDirectory();
+        var options = new LogOptions { Directory = temp.Path, MaxFileBytes = 2000, MaxFilesPerDay = 10 };
+        try
+        {
+            LogStarts.AssertStartsShareParts(temp.Path, () => Log.Initialize("log-start", options));
+        }
+        finally
+        {
+            Log.Shutdown();
+        }
+    }
+
+    [TestMethod]
+    public void TwoWritersOfOneFileLoseNoEntry()
+    {
+        using var temp = new TempDirectory();
+        SeparateLog[] writers = [new("one"), new("two")];
+        SeparateLog.AssertNoEntryIsLost(temp.Path, writers, writer => writer.Initialize(temp.Path, elevatedRoot: null));
+    }
+
+    [TestMethod]
     public void RetentionDeletesOnlyOldMatchingLogFiles()
     {
         using var temp = new TempDirectory();

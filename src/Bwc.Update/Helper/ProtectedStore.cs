@@ -1,5 +1,5 @@
 using System.Security.AccessControl;
-using System.Text.RegularExpressions;
+using Bwc.Core;
 
 namespace Bwc.Update;
 
@@ -10,14 +10,11 @@ namespace Bwc.Update;
 /// no inheritance), and an existing one is used only when its owner and DACL pass the same rule. Each run uses a new 32-hex
 /// folder name. Older folders of that shape are removed at the start of the next run, and never through a link.
 /// </summary>
-public static partial class ProtectedStore
+public static class ProtectedStore
 {
     public const string FolderSuffix = ".upd";
 
     private const int CopyBufferBytes = 1024 * 1024;
-
-    [GeneratedRegex("^[0-9a-f]{32}\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex CopyFolderPattern();
 
     /// <summary><c>&lt;install dir&gt;.upd</c>, next to the install dir (a trailing separator is ignored).</summary>
     public static string RootFor(string installDir) => Path.TrimEndingDirectorySeparator(installDir) + FolderSuffix;
@@ -127,7 +124,7 @@ public static partial class ProtectedStore
 
         foreach (var folder in folders)
         {
-            if (!CopyFolderPattern().IsMatch(Path.GetFileName(folder)) || !IsRealFolder(folder))
+            if (!StagingCleanup.IsStagingFolderName(Path.GetFileName(folder)) || !IsRealFolder(folder))
             {
                 continue;
             }
@@ -228,47 +225,12 @@ public static partial class ProtectedStore
     {
         try
         {
-            DeleteTree(folder);
+            FolderTree.Delete(folder);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
         }
-    }
-
-    // A link entry is removed as a link. Its target is never entered, so a planted junction cannot reach other folders.
-    private static void DeleteTree(string folder)
-    {
-        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
-        {
-            var attributes = File.GetAttributes(entry);
-            var isFolder = (attributes & FileAttributes.Directory) != 0;
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                if (isFolder)
-                {
-                    Directory.Delete(entry, recursive: false);
-                }
-                else
-                {
-                    File.Delete(entry);
-                }
-
-                continue;
-            }
-
-            if (isFolder)
-            {
-                DeleteTree(entry);
-            }
-            else
-            {
-                File.SetAttributes(entry, FileAttributes.Normal);
-                File.Delete(entry);
-            }
-        }
-
-        Directory.Delete(folder, recursive: false);
     }
 }

@@ -1,3 +1,4 @@
+using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -207,7 +208,7 @@ public sealed class SecpolBasicAuditTests
                 && partial.SetDialogEnum("SecpolPropertyEnumValue", "Failure")
                 && partial.ClickDialogButton("SecpolPropertiesApply")
                 && partial.WaitForDialogStatus("change was written", DialogTimeout)
-                && partial.DialogStatus.Contains("readback failed", StringComparison.OrdinalIgnoreCase);
+                && partial.DialogStatus.Contains("new value could not be read", StringComparison.OrdinalIgnoreCase);
             E2EResults.Record(
                 "secpol.basic-audit.post-write-readback-failure",
                 partialVisible && SecpolPolicyFixture.ConfiguredDescriptor(partialPath, selectedId) == "Configured:failure",
@@ -216,6 +217,41 @@ public sealed class SecpolBasicAuditTests
         }
 
         AssertNoFailuresSince(checkStart, "Basic Audit stale, denied or partial status was lost.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolBasicAudit_DeniedEffectiveValueKeepsRowEditable()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-basic-audit-denied-effective");
+        string fixturePath = SecpolPolicyFixture.CreateBasicAudit(dataRoot);
+        const string selectedId = "basic-audit.account-logon";
+        SecpolPolicyFixture.DenyEffective(fixturePath, selectedId);
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot))
+        {
+            bool page = run.OpenBasicAudit();
+            string effective = run.ListCellValue(CapturedRows[0], 2);
+            bool opened = page && run.SelectPolicyRow(CapturedRows[0]) && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyEnumValue", DialogTimeout);
+            bool editable = opened && run.DialogControlEnabled("SecpolPropertyEnumValue")
+                && run.SetDialogEnum("SecpolPropertyEnumValue", "Failure")
+                && ControlTestSupport.WaitUntil(() => run.DialogButtonEnabled("SecpolPropertiesApply"), DialogTimeout);
+            bool saved = editable && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", DialogTimeout)
+                && SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, selectedId) == "Configured:failure";
+            E2EResults.Record(
+                "secpol.basic-audit.denied-effective-value-keeps-row-editable",
+                effective == "Access denied" && editable && saved,
+                $"Effective='{effective}'; opened={opened}; a choice enabled Apply={editable}; saved={saved}; status='{run.DialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "A denied effective audit value locked a row whose local policy was read.");
     }
 
     private static readonly string[] CapturedIds =

@@ -11,7 +11,8 @@ namespace Bwc.E2E.Accessibility;
 
 /// <summary>
 /// UI Automation checks for the value list on a seeded HKCU sandbox. The list is a Table and a Grid: the row and column
-/// counts match the values, the headers are Name, Type, and Data, and each row supports SelectionItem. The name cell
+/// counts match the values, the headers are Name, Type, and Data, and each row supports SelectionItem. A row names the
+/// list as its container, and the Selection pattern of the list gives the selected rows. The name cell
 /// of each row has the value name (the default value is "(Default)"), the Data cell has its own text, and both are
 /// reachable through GridPattern.GetItem. F2 opens the rename box named "Rename value". Failure modes:
 /// docs/failure-modes/accessibility.md section 2.
@@ -198,6 +199,15 @@ public sealed class ListAccessibilityTests
             () => ControlTestSupport.IsSelected(FindRow(session, AlphaName)),
             TimeSpan.FromSeconds(3));
         E2EResults.Record("a11y.list.select", selected, $"Select on '{AlphaName}' set IsSelected={selected}.");
+
+        AutomationElement? list = session.Find(ControlTestSupport.ListControl);
+        string container = AccessibilitySupport.TextOf(() => alpha.Patterns.SelectionItem.Pattern.SelectionContainer.ValueOrDefault?.AutomationId ?? string.Empty);
+        AutomationElement[] selection = list?.Patterns.Selection.PatternOrDefault?.Selection.ValueOrDefault ?? [];
+        bool multiple = list?.Patterns.Selection.PatternOrDefault?.CanSelectMultiple.ValueOrDefault ?? false;
+        E2EResults.Record(
+            "a11y.list.selection-pattern",
+            container == ControlTestSupport.ListControl && multiple && selection.Length == 1 && AccessibilitySupport.NameOf(selection[0]) == AlphaName,
+            $"SelectionContainer='{container}', several rows allowed={multiple}, selected rows=[{string.Join(", ", selection.Select(AccessibilitySupport.NameOf))}].");
     }
 
     private static AutomationElement? FindRow(AppSession session, string name) =>

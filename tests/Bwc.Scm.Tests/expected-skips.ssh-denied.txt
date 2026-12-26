@@ -1,0 +1,8 @@
+# Extra skips of the SCM steps in a quick release gate over SSH. The gate reads this file only when the test process
+# proved that Windows denies service enumeration there (OpenSCManager error 5 for both Windows and BWC). Any other
+# run must run these tests. One <class>.<method> per line, # starts a comment.
+
+# Read the list of real services, which the SSH session may not enumerate.
+NativeReadOnlyTests.LocalReadOnlyManager_QueriesRealServiceSnapshots
+NativeReadOnlyTests.LocalReadOnlyManager_EnumeratesWin32ServicesOnly
+NativeReadOnlyTests.LocalReadOnlyManager_OptionalDescriptionResourcesDoNotHideConfiguration

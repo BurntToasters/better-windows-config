@@ -10,6 +10,7 @@ using Bwc.SecurityPolicy.Firewall;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Secpol.SecpolDialogControls;
 
 namespace Bwc.Secpol;
 
@@ -33,7 +34,8 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private readonly TextBox? _saclPreview;
     private readonly Button? _editSacl;
     private readonly Button? _undoSacl;
-    private readonly bool _allowRemoveOverride;
+    private readonly ClassicEditText? _integerText;
+    private readonly ClassicEditText? _durationText;
     private SecurityPolicyFamilySnapshot _snapshot;
     private SecurityPolicyEntryReadOutcome _outcome;
     private bool _editable;
@@ -55,7 +57,6 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         _snapshot = snapshot ?? throw new ArgumentNullException(nameof(snapshot));
         _outcome = outcome ?? throw new ArgumentNullException(nameof(outcome));
         _snapshotUpdated = snapshotUpdated ?? throw new ArgumentNullException(nameof(snapshotUpdated));
-        _allowRemoveOverride = allowRemoveOverride;
 
         _configuredValue = RequireControl<TextBox>("SecpolPropertyConfiguredValue");
         _effectiveValue = RequireControl<TextBox>("SecpolPropertyEffectiveValue");
@@ -72,12 +73,14 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         _saclPreview = FindControl<TextBox>("SecpolPropertySaclPreview");
         _editSacl = FindControl<Button>("SecpolPropertyEditSacl");
         _undoSacl = FindControl<Button>("SecpolPropertyUndoSacl");
+        _integerText = _integerValue is null ? null : new ClassicEditText(_integerValue);
+        _durationText = _durationSeconds is null ? null : new ClassicEditText(_durationSeconds);
 
         if (_enumValue is not null && _outcome.Entry?.Definition.Constraint is SecurityPolicyEnumConstraint enumConstraint)
         {
             foreach (string valueId in enumConstraint.AllowedValueIds)
             {
-                _enumValue.Items.Add(new ComboBoxItem { Content = EnumDisplayValue(_snapshot.Family, valueId), Tag = valueId });
+                _enumValue.Items.Add(new ComboBoxItem { Content = SecpolValueFormatter.EnumValue(valueId, _snapshot.Family), Tag = valueId });
             }
         }
 
@@ -115,34 +118,29 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
     protected override async Task<bool> OnApplyPageAsync(int pageIndex)
     {
-        bool removingOverride = _removeOverride?.IsChecked == true;
-        if (pageIndex != 0 || _readbackLocked || (removingOverride
-                ? !_allowRemoveOverride || !CanRemoveOverride(_outcome)
-                : !_editable))
+        bool removeOverride = IsRemovalStaged;
+        if (pageIndex != 0 || _readbackLocked || !removeOverride && !_editable)
         {
             return false;
         }
 
         SecurityPolicyEntryChange change;
-        if (_removeOverride?.IsChecked == true)
+        if (removeOverride)
         {
-            if (!_allowRemoveOverride || !CanRemoveOverride(_outcome))
-            {
-                SetStatus(SecpolStrings.Get("ReadOnlyProperties"));
-                return false;
-            }
-
             change = new SecurityPolicyRemoveValueChange(_outcome.EntryId);
+        }
+        else if (TryBuildValue(out SecurityPolicyValue? value, out string validationText))
+        {
+            // An audit list without a local definition starts from the one in force and is saved as a whole.
+            change = new SecurityPolicySetValueChange(_outcome.EntryId, value!)
+            {
+                StartedFrom = _snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit ? _outcome.Entry?.Effective : null,
+            };
         }
         else
         {
-            if (!TryBuildValue(out SecurityPolicyValue? value, out string validationText))
-            {
-                SetStatus(validationText);
-                return false;
-            }
-
-            change = new SecurityPolicySetValueChange(_outcome.EntryId, value!);
+            SetStatus(validationText);
+            return false;
         }
 
         var changes = new SecurityPolicyChangeSet(
@@ -150,84 +148,71 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             _snapshot.Target,
             _snapshot.Revision,
             ImmutableArray.Create(change));
-
-        using var cancellation = new CancellationTokenSource();
+        SecurityPolicyApplyResult result;
         try
         {
-            SecurityPolicyApplyResult result = await _provider.ApplyAsync(changes, cancellation.Token);
-            if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
-            {
-                SecurityPolicyFamilySnapshot latest = await _provider.ReadAsync(
-                    new SecurityPolicyReadRequest(_snapshot.Family, _snapshot.Target),
-                    cancellation.Token);
-                ApplySnapshotToControls(latest, FindOutcome(latest, _outcome.EntryId));
-                _snapshotUpdated(latest);
-                SetPageDirty(pageIndex, false);
-                SetStatus(SecpolStrings.Get("StaleRevisionStatus"));
-                return false;
-            }
-
-            SecurityPolicyFamilySnapshot? refreshed = null;
-            if (result.Wrote || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
-            {
-                try
-                {
-                    refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result) ?? await _provider.ReadAsync(
-                        new SecurityPolicyReadRequest(_snapshot.Family, _snapshot.Target),
-                        cancellation.Token);
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    Log.Warn($"Security Policy readback failed with {error.GetType().Name}.");
-                    string? code = (error as SecurityPolicyException)?.NativeErrorCode?.Code
-                        ?? result.Error?.NativeErrorCode?.Code;
-                    LockOrDiscardAfterUnverifiedReadback(pageIndex, result, code);
-                    return false;
-                }
-
-                if (refreshed is null || !TryVerifyConfiguredTarget(refreshed, changes, change, out SecurityPolicyEntryReadOutcome verifiedOutcome))
-                {
-                    Log.Warn("Security Policy readback did not confirm the edited configured target.");
-                    LockOrDiscardAfterUnverifiedReadback(pageIndex, result);
-                    return false;
-                }
-
-                ApplySnapshotToControls(refreshed, verifiedOutcome);
-                _snapshotUpdated(refreshed);
-            }
-
-            if (result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp)
-            {
-                SetPageDirty(pageIndex, false);
-                SetStatus(SecpolStrings.Get("ApplySuccess"));
-                return true;
-            }
-
-            SetStatus(ApplyResultText(result));
-            if (result.Wrote)
-            {
-                SetPageDirty(pageIndex, false);
-            }
-
-            return false;
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            SetStatus(SecpolStrings.Get("ApplyCancelled"));
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            SetStatus(ApplyErrorText(SecpolStrings.Get("ApplyUnknownFailure"), error.NativeErrorCode?.Code));
-            return false;
+            result = await _provider.ApplyAsync(changes, CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Log.Warn($"Security Policy apply failed with {error.GetType().Name}.");
-            SetStatus(SecpolStrings.Get("ApplyUnknownFailure"));
+            SetStatus(SecpolSaveText.Failure(error));
             return false;
         }
+
+        if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
+        {
+            var (latest, _) = await TryReadLatestAsync();
+            if (latest is not null)
+            {
+                ShowSnapshot(latest, SecpolConfiguredReadback.FindOutcome(latest, _outcome.EntryId));
+            }
+
+            SetStatus(latest is null ? SecpolSaveText.Failure(result) : SecpolStrings.Get("StaleRevisionStatus"));
+            return false;
+        }
+
+        // Only the policy refresh of Windows failed then. The new value is saved and was checked.
+        bool savedButNotRefreshed = _snapshot.Family == SecurityPolicyFamily.Firewall && FirewallPolicyProvider.IsSavedButNotRefreshed(result);
+        bool saved = savedButNotRefreshed || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+
+        // After a rollback the old files are back, so there is nothing to read again and the edit stays on the page.
+        if (result.RolledBack || !result.Wrote && !saved)
+        {
+            SetStatus(SecpolSaveText.Failure(result));
+            return false;
+        }
+
+        SecurityPolicyFamilySnapshot? refreshed = SecpolConfiguredReadback.FindRefreshedSnapshot(result);
+        SecurityPolicyNativeErrorCode? readbackError = null;
+        if (refreshed is null)
+        {
+            (refreshed, readbackError) = await TryReadLatestAsync();
+        }
+
+        if (refreshed is null || !TryVerifyConfiguredTarget(refreshed, changes, change, out SecurityPolicyEntryReadOutcome verifiedOutcome))
+        {
+            Log.Warn("Security Policy readback did not confirm the edited configured target.");
+            LockOrDiscardAfterUnverifiedReadback(result, readbackError);
+            return false;
+        }
+
+        ShowSnapshot(refreshed, verifiedOutcome);
+        SetStatus(savedButNotRefreshed ? SecpolStrings.Get("FirewallRuleSavedNotRefreshedStatus")
+            : saved ? SecpolStrings.Get("ApplySuccess")
+            : SecpolSaveText.Failure(result));
+        return saved;
     }
+
+    /// <summary>Shows values that were read again. The page has no change after that.</summary>
+    private void ShowSnapshot(SecurityPolicyFamilySnapshot snapshot, SecurityPolicyEntryReadOutcome outcome)
+    {
+        ApplySnapshotToControls(snapshot, outcome);
+        _snapshotUpdated(snapshot);
+        SetPageDirty(0, false);
+    }
+
+    private Task<(SecurityPolicyFamilySnapshot? Snapshot, SecurityPolicyNativeErrorCode? Error)> TryReadLatestAsync() =>
+        SecpolConfiguredReadback.TryReadLatestAsync(_provider, _snapshot.Family, _snapshot.Target);
 
     private static ClassicPropertySheetDefinition CreateDefinition(
         SecurityPolicyFamilySnapshot snapshot,
@@ -237,15 +222,17 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(outcome);
         string caption = DisplayName(snapshot.Family, outcome);
+        bool globalSacl = snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit;
+        int buttonTop = globalSacl ? 277 : 247;
         ClassicDialogDefinition frame = new(
             SecpolStrings.Format("PropertiesCaptionFormat", caption),
             "BWC Security Policy typed properties sheet",
             330,
-            snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit ? 300 : 270,
+            globalSacl ? 300 : 270,
             [
-                Button(1, "SecpolPropertiesOk", SecpolStrings.Get("PropertiesOk"), 152, snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit ? 277 : 247, 52, isDefault: true),
-                Button(2, "SecpolPropertiesCancel", SecpolStrings.Get("PropertiesCancel"), 208, snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit ? 277 : 247, 60),
-                Button(ApplyButtonId, "SecpolPropertiesApply", SecpolStrings.Get("PropertiesApply"), 272, snapshot.Family == SecurityPolicyFamily.GlobalObjectAccessAudit ? 277 : 247, 52, disabled: true),
+                Button(1, "SecpolPropertiesOk", SecpolStrings.Get("PropertiesOk"), 152, buttonTop, 52, isDefault: true),
+                Button(2, "SecpolPropertiesCancel", SecpolStrings.Get("PropertiesCancel"), 208, buttonTop, 60),
+                Button(ApplyButtonId, "SecpolPropertiesApply", SecpolStrings.Get("PropertiesApply"), 272, buttonTop, 52, disabled: true),
             ])
         {
             FontFace = ClassicDialogMetrics.TemplateFontFace,
@@ -263,16 +250,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         SecurityPolicyEntryReadOutcome outcome,
         bool allowRemoveOverride)
     {
-        SecurityPolicyEntrySnapshot? entry = outcome.Entry;
-        bool editable = IsEditable(outcome, family);
-        bool firstDefinitionAccountValue = IsFirstDefinitionAccountValue(outcome, family);
-        SecurityPolicyValue? initialValue = firstDefinitionAccountValue ? null : CurrentValue(entry);
-        string configuredText = entry is null
-            ? SecpolValueFormatter.EntryStatus(outcome.Status)
-            : SecpolValueFormatter.Configured(entry.Configured, family, outcome.EntryId);
-        string effectiveText = entry is null
-            ? SecpolValueFormatter.EntryStatus(outcome.Status)
-            : SecpolValueFormatter.Effective(entry.Effective, family, outcome.EntryId);
+        // ApplySnapshotToControls fills the controls and turns on the ones that can be used.
         string configuredLabel = family is SecurityPolicyFamily.AccountPassword or SecurityPolicyFamily.AccountLockout or SecurityPolicyFamily.BasicAudit or
             SecurityPolicyFamily.AdvancedAudit or SecurityPolicyFamily.GlobalObjectAccessAudit or SecurityPolicyFamily.AppLocker
             ? SecpolStrings.Get("LocalGpoOverrideConfiguredValueLabel")
@@ -280,20 +258,16 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         var controls = new List<ClassicControlDefinition>
         {
             Label(5101, "SecpolPropertyConfiguredLabel", configuredLabel, 7, 8, 90, 10),
-            Edit(5102, "SecpolPropertyConfiguredValue", configuredLabel, configuredText, 100, 6, 200, 14, readOnly: true),
+            Edit(5102, "SecpolPropertyConfiguredValue", configuredLabel, 100, 6, 200, 14, readOnly: true),
             Label(5103, "SecpolPropertyEffectiveLabel", SecpolStrings.Get("EffectiveValueLabel"), 7, 26, 90, 10),
-            Edit(5104, "SecpolPropertyEffectiveValue", SecpolStrings.Get("EffectiveValueLabel"), effectiveText, 100, 24, 200, 14, readOnly: true),
+            Edit(5104, "SecpolPropertyEffectiveValue", SecpolStrings.Get("EffectiveValueLabel"), 100, 24, 200, 14, readOnly: true),
             Label(5105, "SecpolPropertyConstraintLabel", SecpolStrings.Get("ConstraintLabel"), 7, 44, 90, 10),
-            Edit(5106, "SecpolPropertyConstraint", SecpolStrings.Get("ConstraintLabel"), entry is null ? SecpolStrings.Get("Unknown") : ConstraintText(entry.Definition, family), 7, 56, 293, 22, readOnly: true, multiline: true),
+            Edit(5106, "SecpolPropertyConstraint", SecpolStrings.Get("ConstraintLabel"), 7, 56, 293, 22, readOnly: true, multiline: true),
         };
 
-        if (entry is null)
+        if (outcome.Entry is { } entry)
         {
-            controls.Add(Label(5107, "SecpolPropertyEditorUnavailable", SecpolStrings.Get("ReadOnlyProperties"), 7, 91, 293, 26, wrap: true));
-        }
-        else
-        {
-            AddEditorControls(controls, family, outcome, initialValue, editable);
+            AddEditorControls(controls, family, entry.Definition);
         }
 
         bool globalSacl = family == SecurityPolicyFamily.GlobalObjectAccessAudit;
@@ -309,13 +283,12 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                 292,
                 14)
             {
-                Checked = false,
-                Disabled = !CanRemoveOverride(outcome),
-                TabStop = CanRemoveOverride(outcome),
+                Disabled = true,
+                TabStop = true,
             });
         }
 
-        controls.Add(Label(5108, "SecpolPropertyStatus", editable ? string.Empty : SecpolStrings.Get("ReadOnlyProperties"), 7, globalSacl ? 180 : 154, 293, globalSacl ? 38 : 27, wrap: true));
+        controls.Add(Label(5108, "SecpolPropertyStatus", string.Empty, 7, globalSacl ? 180 : 154, 293, globalSacl ? 38 : 27, wrap: true));
         return new ClassicDialogDefinition(
             SecpolStrings.Get("PropertiesTab"),
             "BWC Security Policy typed properties page",
@@ -331,123 +304,59 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private static void AddEditorControls(
         ICollection<ClassicControlDefinition> controls,
         SecurityPolicyFamily family,
-        SecurityPolicyEntryReadOutcome outcome,
-        SecurityPolicyValue? currentValue,
-        bool editable)
+        SecurityPolicyEntryDefinition definition)
     {
-        SecurityPolicyEntrySnapshot entry = outcome.Entry!;
-        SecurityPolicyValueKind kind = entry.Definition.ValueKind;
-        switch (kind)
+        switch (definition.ValueKind)
         {
             case SecurityPolicyValueKind.Boolean:
-                controls.Add(new ClassicControlDefinition(
-                    ClassicControlKind.CheckBox,
-                    5110,
-                    "SecpolPropertyBooleanValue",
-                    SecpolStrings.Get("BooleanEditorName"),
-                    8,
-                    91,
-                    292,
-                    14)
+                controls.Add(new(ClassicControlKind.CheckBox, 5110, "SecpolPropertyBooleanValue", SecpolStrings.Get("BooleanEditorName"), 8, 91, 292, 14)
                 {
-                    Checked = currentValue is SecurityPolicyBooleanValue { Value: true },
-                    Disabled = !editable,
-                    TabStop = editable,
+                    TabStop = true,
                 });
                 controls.Add(Label(5124, "SecpolPropertyBooleanChoiceLabel", SecpolStrings.Get("NewValueLabel"), 7, 89, 90, 12));
-                controls.Add(new ClassicControlDefinition(
-                    ClassicControlKind.ComboBox,
-                    5125,
-                    "SecpolPropertyBooleanChoice",
-                    SecpolStrings.Get("BooleanEditorName"),
-                    101,
-                    86,
-                    199,
-                    18)
+                controls.Add(new(ClassicControlKind.ComboBox, 5125, "SecpolPropertyBooleanChoice", SecpolStrings.Get("BooleanEditorName"), 101, 86, 199, 18)
                 {
-                    Disabled = !editable,
-                    TabStop = editable,
+                    TabStop = true,
                 });
                 break;
             case SecurityPolicyValueKind.Integer:
                 controls.Add(Label(5111, "SecpolPropertyIntegerLabel", SecpolStrings.Get("IntegerEditorName"), 7, 89, 90, 12));
-                controls.Add(Edit(
-                    5112,
-                    "SecpolPropertyIntegerValue",
-                    SecpolStrings.Get("IntegerEditorName"),
-                    currentValue is SecurityPolicyIntegerValue integer
-                        ? integer.Value.ToString(CultureInfo.CurrentCulture)
-                        : string.Empty,
-                    101,
-                    87,
-                    199,
-                    16,
-                    disabled: !editable,
-                    tabStop: editable));
+                controls.Add(Edit(5112, "SecpolPropertyIntegerValue", SecpolStrings.Get("IntegerEditorName"), 101, 87, 199, 16, tabStop: true));
                 break;
             case SecurityPolicyValueKind.Duration:
-                controls.Add(Label(5113, "SecpolPropertyDurationLabel", SecpolStrings.Get("DurationEditorName"), 7, 89, 90, 12));
-                controls.Add(Edit(
-                    5114,
-                    "SecpolPropertyDurationSeconds",
-                    SecpolStrings.Get("DurationEditorName"),
-                    currentValue is SecurityPolicyDurationValue duration
-                        ? duration.Value.TotalSeconds.ToString("0.################", CultureInfo.CurrentCulture)
-                        : string.Empty,
-                    101,
-                    87,
-                    199,
-                    16,
-                    disabled: !editable || currentValue is SecurityPolicyIndefiniteDurationValue,
-                    tabStop: editable));
-                controls.Add(new ClassicControlDefinition(
+                string durationName = SecpolStrings.Get(DurationUnit(definition) switch
+                {
+                    SecurityPolicyDurationUnit.Days => "DurationEditorNameDays",
+                    SecurityPolicyDurationUnit.Minutes => "DurationEditorNameMinutes",
+                    _ => "DurationEditorName",
+                });
+                controls.Add(Label(5113, "SecpolPropertyDurationLabel", durationName, 7, 89, 90, 12));
+                controls.Add(Edit(5114, "SecpolPropertyDurationSeconds", durationName, 101, 87, 199, 16, tabStop: true));
+                controls.Add(new(
                     ClassicControlKind.CheckBox,
                     5115,
                     "SecpolPropertyForever",
-                    family == SecurityPolicyFamily.AccountLockout && entry.Definition.Id == "lockout.duration"
-                        ? SecpolStrings.Get("LockoutIndefiniteDuration")
-                        : SecpolStrings.Get("Forever"),
+                    SecpolValueFormatter.Value(new SecurityPolicyIndefiniteDurationValue(), family, definition.Id),
                     101,
                     107,
                     199,
                     14)
                 {
-                    Checked = currentValue is SecurityPolicyIndefiniteDurationValue,
-                    Disabled = !editable || !AllowsIndefinite(family, entry.Definition),
-                    TabStop = editable && AllowsIndefinite(family, entry.Definition),
+                    TabStop = true,
                 });
                 break;
             case SecurityPolicyValueKind.Enum:
                 controls.Add(Label(5116, "SecpolPropertyEnumLabel", SecpolStrings.Get("EnumEditorName"), 7, 89, 90, 12));
-                controls.Add(new ClassicControlDefinition(
-                    ClassicControlKind.ComboBox,
-                    5117,
-                    "SecpolPropertyEnumValue",
-                    SecpolStrings.Get("EnumEditorName"),
-                    101,
-                    86,
-                    199,
-                    18)
+                controls.Add(new(ClassicControlKind.ComboBox, 5117, "SecpolPropertyEnumValue", SecpolStrings.Get("EnumEditorName"), 101, 86, 199, 18)
                 {
-                    Disabled = !editable,
-                    TabStop = editable,
+                    TabStop = true,
                 });
                 break;
             case SecurityPolicyValueKind.String when family == SecurityPolicyFamily.GlobalObjectAccessAudit:
                 controls.Add(Label(5120, "SecpolPropertySaclLabel", SecpolStrings.Get("SaclPreviewLabel"), 7, 88, 293, 12));
-                controls.Add(Edit(
-                    5121,
-                    "SecpolPropertySaclPreview",
-                    SecpolStrings.Get("SaclPreviewLabel"),
-                    currentValue is SecurityPolicyStringValue sddl ? sddl.Value : "S:",
-                    7,
-                    101,
-                    293,
-                    32,
-                    readOnly: true,
-                    multiline: true));
-                controls.Add(Button(5122, "SecpolPropertyEditSacl", SecpolStrings.Get("SaclEdit"), 7, 140, 100, disabled: !editable));
-                controls.Add(Button(5123, "SecpolPropertyUndoSacl", SecpolStrings.Get("SaclUndo"), 112, 140, 80, disabled: !editable));
+                controls.Add(Edit(5121, "SecpolPropertySaclPreview", SecpolStrings.Get("SaclPreviewLabel"), 7, 101, 293, 32, readOnly: true, multiline: true));
+                controls.Add(Button(5122, "SecpolPropertyEditSacl", SecpolStrings.Get("SaclEdit"), 7, 140, 100));
+                controls.Add(Button(5123, "SecpolPropertyUndoSacl", SecpolStrings.Get("SaclUndo"), 112, 140, 80));
                 break;
             default:
                 controls.Add(Label(5118, "SecpolPropertyEditorUnavailable", SecpolStrings.Get("UnsupportedEditor"), 7, 91, 293, 26, wrap: true));
@@ -459,12 +368,12 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     {
         if (_integerValue is not null)
         {
-            _integerValue.TextChanged += OnEditorChanged;
+            _integerValue.TextChanged += (_, _) => OnTextChanged(_integerText);
         }
 
         if (_durationSeconds is not null)
         {
-            _durationSeconds.TextChanged += OnEditorChanged;
+            _durationSeconds.TextChanged += (_, _) => OnTextChanged(_durationText);
         }
 
         if (_booleanValue is not null)
@@ -496,27 +405,34 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
     }
 
-    private void OnEditorChanged(object sender, RoutedEventArgs args)
-    {
-        if (!_updatingControls)
-        {
-            _valueEditorDirty = true;
-            SetPageDirty(0, _editable);
-        }
-    }
+    private void OnEditorChanged(object sender, RoutedEventArgs args) => MarkEdited();
 
     private void OnEditorChanged(object sender, SelectionChangedEventArgs args)
     {
+        if (!_updatingControls && ReferenceEquals(sender, _booleanChoice))
+        {
+            SetStatus(OpeningStatus());
+        }
+
+        MarkEdited();
+    }
+
+    /// <summary>
+    /// WinUI raises the event of a text that the app put into the box after the app has finished, so a flag cannot tell it
+    /// from an edit. Taking it for one wrote an override back that the user had just removed.
+    /// </summary>
+    private void OnTextChanged(ClassicEditText? text)
+    {
+        if (text?.IsChanged == true)
+        {
+            MarkEdited();
+        }
+    }
+
+    private void MarkEdited()
+    {
         if (!_updatingControls)
         {
-            if (ReferenceEquals(sender, _booleanChoice) &&
-                IsFirstDefinitionAccountValue(_outcome, _snapshot.Family))
-            {
-                SetStatus(_booleanChoice?.SelectedItem is ComboBoxItem { Tag: bool }
-                    ? string.Empty
-                    : SecpolStrings.Get("BooleanChoiceRequired"));
-            }
-
             _valueEditorDirty = true;
             SetPageDirty(0, _editable);
         }
@@ -524,16 +440,8 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
 
     private void OnForeverChanged(object sender, RoutedEventArgs args)
     {
-        if (_durationSeconds is not null)
-        {
-            _durationSeconds.IsEnabled = _editable && _removeOverride?.IsChecked != true && _forever?.IsChecked != true;
-        }
-
-        if (!_updatingControls)
-        {
-            _valueEditorDirty = true;
-            SetPageDirty(0, _editable);
-        }
+        UpdateEditorEnabledState();
+        MarkEdited();
     }
 
     private void OnRemoveOverrideChanged(object sender, RoutedEventArgs args)
@@ -541,18 +449,14 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         UpdateEditorEnabledState();
         if (!_updatingControls)
         {
-            bool removeOverride = _allowRemoveOverride && _removeOverride?.IsChecked == true && CanRemoveOverride(_outcome);
-            if (_booleanChoice is not null)
-            {
-                SetStatus(removeOverride || _booleanChoice.SelectedItem is ComboBoxItem { Tag: bool }
-                    ? string.Empty
-                    : SecpolStrings.Get("BooleanChoiceRequired"));
-            }
-
-            bool saclChanged = _saclPreview is not null && !string.Equals(_stagedSacl, _initialSacl, StringComparison.Ordinal);
-            SetPageDirty(0, removeOverride || _valueEditorDirty || saclChanged);
+            SetStatus(IsRemovalStaged ? string.Empty : OpeningStatus());
+            SetPageDirty(0, IsRemovalStaged || _valueEditorDirty || SaclChanged);
         }
     }
+
+    private bool IsRemovalStaged => _removeOverride?.IsChecked == true && CanRemoveOverride(_outcome);
+
+    private bool SaclChanged => !string.Equals(_stagedSacl, _initialSacl, StringComparison.Ordinal);
 
     private void OnEditSaclClicked(object sender, RoutedEventArgs args)
     {
@@ -604,12 +508,8 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             _saclPreview.Text = value;
         }
 
-        if (!_updatingControls)
-        {
-            bool removeOverride = _allowRemoveOverride && _removeOverride?.IsChecked == true && CanRemoveOverride(_outcome);
-            SetPageDirty(0, removeOverride || !string.Equals(_stagedSacl, _initialSacl, StringComparison.Ordinal));
-            UpdateEditorEnabledState();
-        }
+        SetPageDirty(0, IsRemovalStaged || SaclChanged);
+        UpdateEditorEnabledState();
     }
 
     private void ApplySnapshotToControls(
@@ -623,6 +523,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             _outcome = outcome;
             _valueEditorDirty = false;
             SecurityPolicyEntrySnapshot? entry = outcome.Entry;
+            SecurityPolicyValue? current = CurrentValue(entry);
             _editable = IsEditable(outcome, snapshot.Family);
             _configuredValue.Text = entry is null
                 ? SecpolValueFormatter.EntryStatus(outcome.Status)
@@ -633,83 +534,37 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             _constraintDescription.Text = entry is null
                 ? SecpolStrings.Get("Unknown")
                 : ConstraintText(entry.Definition, snapshot.Family);
-
-            bool firstDefinitionAccountValue = IsFirstDefinitionAccountValue(outcome, snapshot.Family);
-            SecurityPolicyValue? current = firstDefinitionAccountValue ? null : CurrentValue(entry);
-            bool removeOverrideAvailable = _allowRemoveOverride && CanRemoveOverride(outcome);
             if (_removeOverride is not null)
             {
                 _removeOverride.IsChecked = false;
-                _removeOverride.IsEnabled = removeOverrideAvailable;
             }
 
-            if (_integerValue is not null)
+            _integerText?.Load((current as SecurityPolicyIntegerValue)?.Value.ToString(CultureInfo.CurrentCulture));
+            if (_booleanValue is not null && _booleanChoice is not null && _booleanChoiceLabel is not null)
             {
-                _integerValue.Text = current is SecurityPolicyIntegerValue integer
-                    ? integer.Value.ToString(CultureInfo.CurrentCulture)
-                    : string.Empty;
-                _integerValue.IsEnabled = _editable;
+                bool choose = NeedsBooleanChoice(outcome, snapshot.Family);
+                _booleanValue.IsChecked = current is SecurityPolicyBooleanValue { Value: true };
+                _booleanValue.Visibility = choose ? Visibility.Collapsed : Visibility.Visible;
+                _booleanChoice.SelectedIndex = -1;
+                _booleanChoice.Visibility = choose ? Visibility.Visible : Visibility.Collapsed;
+                _booleanChoiceLabel.Visibility = _booleanChoice.Visibility;
             }
 
-            if (_booleanValue is not null)
-            {
-                bool firstDefinition = firstDefinitionAccountValue;
-                _booleanValue.IsThreeState = firstDefinition;
-                _booleanValue.IsChecked = firstDefinition
-                    ? null
-                    : current is SecurityPolicyBooleanValue { Value: true };
-                _booleanValue.Visibility = firstDefinition ? Visibility.Collapsed : Visibility.Visible;
-                _booleanValue.IsEnabled = _editable && !firstDefinition;
-                _booleanValue.IsTabStop = _editable && !firstDefinition;
-            }
-
-            if (_booleanChoice is not null)
-            {
-                bool firstDefinition = firstDefinitionAccountValue;
-                bool? selectedValue = firstDefinition
-                    ? null
-                    : current is SecurityPolicyBooleanValue boolean ? boolean.Value : null;
-                _booleanChoice.SelectedIndex = selectedValue switch
-                {
-                    false => 0,
-                    true => 1,
-                    null => -1,
-                };
-                _booleanChoice.Visibility = firstDefinition ? Visibility.Visible : Visibility.Collapsed;
-                _booleanChoice.IsEnabled = _editable && firstDefinition;
-                _booleanChoice.IsTabStop = _editable && firstDefinition;
-            }
-
-            if (_booleanChoiceLabel is not null)
-            {
-                _booleanChoiceLabel.Visibility = IsFirstDefinitionAccountValue(outcome, snapshot.Family)
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            }
-
-            if (_durationSeconds is not null)
-            {
-                _durationSeconds.Text = current is SecurityPolicyDurationValue duration
-                    ? duration.Value.TotalSeconds.ToString("0.################", CultureInfo.CurrentCulture)
-                    : string.Empty;
-                _durationSeconds.IsEnabled = _editable && current is not SecurityPolicyIndefiniteDurationValue;
-            }
-
+            // A value that is not a whole number of the unit cannot be typed here, so the box stays empty and only the
+            // line above shows it.
+            _durationText?.Load(current is SecurityPolicyDurationValue duration
+                ? SecpolValueFormatter.WholeUnits(duration.Value, DurationUnit(entry!.Definition))?.ToString(CultureInfo.CurrentCulture)
+                : null);
             if (_forever is not null)
             {
                 _forever.IsChecked = current is SecurityPolicyIndefiniteDurationValue;
-                _forever.IsEnabled = _editable && entry is not null && AllowsIndefinite(snapshot.Family, entry.Definition);
             }
 
             if (_enumValue is not null)
             {
-                string? currentId = current is SecurityPolicyEnumValue choice ? choice.ValueId : null;
-                _enumValue.SelectedIndex = currentId is null
-                    ? -1
-                    : Enumerable.Range(0, _enumValue.Items.Count)
-                        .FirstOrDefault(index => _enumValue.Items[index] is ComboBoxItem item &&
-                            string.Equals(item.Tag as string, currentId, StringComparison.Ordinal), -1);
-                _enumValue.IsEnabled = _editable;
+                string? currentId = (current as SecurityPolicyEnumValue)?.ValueId;
+                _enumValue.SelectedItem = _enumValue.Items.OfType<ComboBoxItem>()
+                    .FirstOrDefault(item => string.Equals(item.Tag as string, currentId, StringComparison.Ordinal));
             }
 
             if (_saclPreview is not null)
@@ -719,19 +574,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                 _saclPreview.Text = _stagedSacl;
             }
 
-            string status = _editable ? string.Empty : SecpolStrings.Get("ReadOnlyProperties");
-            if (IsFirstDefinitionAccountValue(outcome, snapshot.Family) &&
-                entry?.Definition.ValueKind == SecurityPolicyValueKind.Boolean)
-            {
-                status = SecpolStrings.Get("BooleanChoiceRequired");
-            }
-
-            if (entry?.Definition.Constraint is SecurityPolicyUnknownValueConstraint)
-            {
-                status = SecpolStrings.Get("NoKnownConstraints");
-            }
-
-            SetStatus(status);
+            SetStatus(OpeningStatus());
         }
         finally
         {
@@ -740,10 +583,30 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
     }
 
+    /// <summary>Says why the value cannot be edited, or what the user has to do first.</summary>
+    private string OpeningStatus()
+    {
+        if (_outcome.Entry is not { } entry ||
+            entry.Configured.Status is SecurityPolicyConfiguredValueStatus.Unknown or SecurityPolicyConfiguredValueStatus.Denied)
+        {
+            return SecpolStrings.Get("LocalPolicyUnreadable");
+        }
+
+        if (!_editable)
+        {
+            return SecpolStrings.Get(entry.Definition.Constraint is SecurityPolicyUnknownValueConstraint
+                ? "NoKnownConstraints"
+                : "ReadOnlyProperties");
+        }
+
+        return NeedsBooleanChoice(_outcome, _snapshot.Family) && _booleanChoice?.SelectedItem is null
+            ? SecpolStrings.Get("BooleanChoiceRequired")
+            : string.Empty;
+    }
+
     private void LockOrDiscardAfterUnverifiedReadback(
-        int pageIndex,
         SecurityPolicyApplyResult result,
-        string? code = null)
+        SecurityPolicyNativeErrorCode? readbackError)
     {
         string message = SecpolStrings.Get(result.Wrote
             ? "ApplyReadbackFailedAfterWrite"
@@ -754,10 +617,10 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
         else
         {
-            SetPageDirty(pageIndex, false);
+            SetPageDirty(0, false);
         }
 
-        SetStatus(ApplyErrorText(message, code ?? result.Error?.NativeErrorCode?.Code));
+        SetStatus(SecpolSaveText.WithCode(message, readbackError ?? result.Error?.NativeErrorCode));
     }
 
     private void LockAfterFailedReadback()
@@ -798,25 +661,16 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         switch (definition.ValueKind)
         {
             case SecurityPolicyValueKind.Boolean:
-                if (IsFirstDefinitionAccountValue(_outcome, _snapshot.Family))
-                {
-                    if (_booleanChoice?.SelectedItem is not ComboBoxItem { Tag: bool selectedValue })
-                    {
-                        errorText = SecpolStrings.Get("BooleanChoiceRequired");
-                        return false;
-                    }
-
-                    value = new SecurityPolicyBooleanValue(selectedValue);
-                    return true;
-                }
-
-                if (_booleanValue?.IsChecked is not bool checkedValue)
+                bool? chosen = NeedsBooleanChoice(_outcome, _snapshot.Family)
+                    ? (_booleanChoice?.SelectedItem as ComboBoxItem)?.Tag as bool?
+                    : _booleanValue?.IsChecked;
+                if (chosen is null)
                 {
                     errorText = SecpolStrings.Get("BooleanChoiceRequired");
                     return false;
                 }
 
-                value = new SecurityPolicyBooleanValue(checkedValue);
+                value = new SecurityPolicyBooleanValue(chosen.Value);
                 return true;
             case SecurityPolicyValueKind.Integer:
                 if (_integerValue is null || !long.TryParse(_integerValue.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out long integer))
@@ -846,16 +700,22 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
                     return true;
                 }
 
+                SecurityPolicyDurationUnit? unit = DurationUnit(definition);
+                long unitTicks = SecpolValueFormatter.UnitTicks(unit);
                 if (_durationSeconds is null ||
-                    !long.TryParse(_durationSeconds.Text, NumberStyles.None, CultureInfo.CurrentCulture, out long seconds) ||
-                    seconds < 0 ||
-                    seconds > TimeSpan.MaxValue.Ticks / TimeSpan.TicksPerSecond)
+                    !long.TryParse(_durationSeconds.Text, NumberStyles.None, CultureInfo.CurrentCulture, out long count) ||
+                    count > TimeSpan.MaxValue.Ticks / unitTicks)
                 {
-                    errorText = SecpolStrings.Get("ValueMustBeDuration");
+                    errorText = SecpolStrings.Get(unit switch
+                    {
+                        SecurityPolicyDurationUnit.Days => "ValueMustBeDays",
+                        SecurityPolicyDurationUnit.Minutes => "ValueMustBeMinutes",
+                        _ => "ValueMustBeDuration",
+                    });
                     return false;
                 }
 
-                TimeSpan duration = TimeSpan.FromTicks(seconds * TimeSpan.TicksPerSecond);
+                TimeSpan duration = TimeSpan.FromTicks(count * unitTicks);
                 if (!WithinDurationConstraint(duration, definition.Constraint, out string durationRangeError))
                 {
                     errorText = durationRangeError;
@@ -891,118 +751,50 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         }
     }
 
+    /// <summary>
+    /// Only the local policy has to be known before it can be changed. Without administrator rights Windows often denies
+    /// the value that is in force, and that is no reason to lock the row.
+    /// </summary>
     private static bool IsEditable(SecurityPolicyEntryReadOutcome outcome, SecurityPolicyFamily family)
     {
-        if (outcome.Entry is not { } entry || entry.Definition.Constraint is SecurityPolicyUnknownValueConstraint)
+        if (outcome.Entry is not { } entry ||
+            outcome.Status == SecurityPolicyEntryReadStatus.Unsupported ||
+            family == SecurityPolicyFamily.PublicKey ||
+            entry.Configured.Status is not (SecurityPolicyConfiguredValueStatus.Configured or SecurityPolicyConfiguredValueStatus.NotConfigured))
         {
             return false;
         }
 
-        bool configuredReadable = entry.Configured.Status is SecurityPolicyConfiguredValueStatus.Configured or
-            SecurityPolicyConfiguredValueStatus.NotConfigured;
-        if (family is SecurityPolicyFamily.AdvancedAudit or SecurityPolicyFamily.GlobalObjectAccessAudit)
-        {
-            if (!configuredReadable)
-            {
-                return false;
-            }
-        }
-        else if (outcome.Status != SecurityPolicyEntryReadStatus.Read)
-        {
-            return false;
-        }
-
-        if (IsFirstDefinitionAccountValue(outcome, family))
-        {
-            return true;
-        }
-
+        // No value at all is fine, the user gives the first one. A value of another type is one that the app does not
+        // understand, so it must not be written over.
         SecurityPolicyValue? current = CurrentValue(entry);
-        if (current is null)
-        {
-            return ((family is SecurityPolicyFamily.BasicAudit or SecurityPolicyFamily.AdvancedAudit) &&
-                    entry.Configured.Status == SecurityPolicyConfiguredValueStatus.NotConfigured &&
-                    entry.Definition.ValueKind == SecurityPolicyValueKind.Enum &&
-                    entry.Definition.Constraint is SecurityPolicyEnumConstraint { AllowedValueIds.IsDefaultOrEmpty: false }) ||
-                family == SecurityPolicyFamily.GlobalObjectAccessAudit &&
-                    entry.Definition.ValueKind == SecurityPolicyValueKind.String &&
-                    entry.Definition.Constraint is SecurityPolicyStringConstraint;
-        }
-
-        bool typeMatches = current is not null && entry.Definition.ValueKind switch
-        {
-            SecurityPolicyValueKind.Boolean => current is SecurityPolicyBooleanValue,
-            SecurityPolicyValueKind.Integer => current is SecurityPolicyIntegerValue,
-            SecurityPolicyValueKind.Duration => current is SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue,
-            SecurityPolicyValueKind.Enum => current is SecurityPolicyEnumValue,
-            SecurityPolicyValueKind.String => current is SecurityPolicyStringValue,
-            _ => false,
-        };
-        if (!typeMatches)
-        {
-            return false;
-        }
-
+        SecurityPolicyValueConstraint constraint = entry.Definition.Constraint;
         return entry.Definition.ValueKind switch
         {
-            SecurityPolicyValueKind.Boolean => entry.Definition.Constraint is SecurityPolicyUnconstrainedValue,
-            SecurityPolicyValueKind.Integer => entry.Definition.Constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyIntegerConstraint,
-            SecurityPolicyValueKind.Duration => entry.Definition.Constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyDurationConstraint,
-            SecurityPolicyValueKind.Enum => entry.Definition.Constraint is SecurityPolicyEnumConstraint { AllowedValueIds.IsDefaultOrEmpty: false },
-            SecurityPolicyValueKind.String => entry.Definition.Constraint is SecurityPolicyStringConstraint,
+            SecurityPolicyValueKind.Boolean => current is null or SecurityPolicyBooleanValue &&
+                constraint is SecurityPolicyUnconstrainedValue,
+            SecurityPolicyValueKind.Integer => current is null or SecurityPolicyIntegerValue &&
+                constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyIntegerConstraint,
+            SecurityPolicyValueKind.Duration => current is null or SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue &&
+                constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyDurationConstraint,
+            SecurityPolicyValueKind.Enum => current is null or SecurityPolicyEnumValue &&
+                constraint is SecurityPolicyEnumConstraint { AllowedValueIds.IsDefaultOrEmpty: false },
+            SecurityPolicyValueKind.String => family == SecurityPolicyFamily.GlobalObjectAccessAudit &&
+                current is null or SecurityPolicyStringValue &&
+                constraint is SecurityPolicyStringConstraint,
             _ => false,
         };
     }
 
-    private static bool IsFirstDefinitionAccountValue(
-        SecurityPolicyEntryReadOutcome outcome,
-        SecurityPolicyFamily family)
-    {
-        SecurityPolicyEntrySnapshot? entry = outcome.Entry;
-        if (outcome.Status != SecurityPolicyEntryReadStatus.Read ||
-            entry is null ||
-            !string.Equals(entry.Definition.Id, outcome.EntryId, StringComparison.Ordinal) ||
-            entry.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured ||
-            entry.Configured.Value is not null)
-        {
-            return false;
-        }
-
-        string id = outcome.EntryId;
-        bool supportedKnownSamBoolean =
-            (family == SecurityPolicyFamily.AccountPassword &&
-                id is ("password.complexity" or "password.reversible-encryption") ||
-             family == SecurityPolicyFamily.AccountLockout &&
-                id == "lockout.allow-administrator-lockout") &&
-            entry.Effective.Availability == SecurityPolicyEffectiveValueAvailability.Available &&
-            entry.Effective.Value is SecurityPolicyBooleanValue;
-        bool unresolvedEffective = entry.Effective.Availability == SecurityPolicyEffectiveValueAvailability.Unknown &&
-            entry.Effective.Value is null;
-        if (!supportedKnownSamBoolean && !unresolvedEffective)
-        {
-            return false;
-        }
-
-        bool supportedBoolean = family switch
-        {
-            SecurityPolicyFamily.AccountPassword => id is
-                "password.complexity" or
-                "password.reversible-encryption" or
-                "password.relax-minimum-length-limits",
-            SecurityPolicyFamily.AccountLockout => id == "lockout.allow-administrator-lockout",
-            _ => false,
-        };
-        if (supportedBoolean)
-        {
-            return entry.Definition.ValueKind == SecurityPolicyValueKind.Boolean &&
-                entry.Definition.Constraint is SecurityPolicyUnconstrainedValue;
-        }
-
-        return family == SecurityPolicyFamily.AccountPassword &&
-            id == "password.minimum-length-audit" &&
-            entry.Definition.ValueKind == SecurityPolicyValueKind.Integer &&
-            entry.Definition.Constraint is SecurityPolicyIntegerConstraint { Minimum: 1, Maximum: 128 };
-    }
+    /// <summary>
+    /// A check box always says yes or no. A row that is not defined gets a list without a selection when the user has to
+    /// decide first: always for an account policy, and for the others when the value in force is not known.
+    /// </summary>
+    private static bool NeedsBooleanChoice(SecurityPolicyEntryReadOutcome outcome, SecurityPolicyFamily family) =>
+        outcome.Entry is { } entry &&
+        entry.Definition.ValueKind == SecurityPolicyValueKind.Boolean &&
+        entry.Configured.Status == SecurityPolicyConfiguredValueStatus.NotConfigured &&
+        (family is SecurityPolicyFamily.AccountPassword or SecurityPolicyFamily.AccountLockout || CurrentValue(entry) is null);
 
     private static SecurityPolicyValue? CurrentValue(SecurityPolicyEntrySnapshot? entry)
     {
@@ -1024,55 +816,15 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private void UpdateEditorEnabledState()
     {
         bool enabled = _editable && !_readbackLocked && _removeOverride?.IsChecked != true;
-        bool firstDefinitionBoolean = IsFirstDefinitionAccountValue(_outcome, _snapshot.Family);
-        if (_integerValue is not null)
-        {
-            _integerValue.IsEnabled = enabled;
-        }
-
-        if (_booleanValue is not null)
-        {
-            _booleanValue.IsEnabled = enabled && !firstDefinitionBoolean;
-            _booleanValue.IsTabStop = enabled && !firstDefinitionBoolean;
-        }
-
-        if (_removeOverride is not null)
-        {
-            bool canRemove = !_readbackLocked && _allowRemoveOverride && CanRemoveOverride(_outcome);
-            _removeOverride.IsEnabled = canRemove;
-            _removeOverride.IsTabStop = canRemove;
-        }
-
-        if (_durationSeconds is not null)
-        {
-            _durationSeconds.IsEnabled = enabled && _forever?.IsChecked != true;
-        }
-
-        if (_forever is not null)
-        {
-            _forever.IsEnabled = enabled && _outcome.Entry is { } entry && AllowsIndefinite(_snapshot.Family, entry.Definition);
-        }
-
-        if (_enumValue is not null)
-        {
-            _enumValue.IsEnabled = enabled;
-        }
-
-        if (_booleanChoice is not null)
-        {
-            _booleanChoice.IsEnabled = enabled && firstDefinitionBoolean;
-            _booleanChoice.IsTabStop = enabled && firstDefinitionBoolean;
-        }
-
-        if (_editSacl is not null)
-        {
-            _editSacl.IsEnabled = enabled;
-        }
-
-        if (_undoSacl is not null)
-        {
-            _undoSacl.IsEnabled = enabled && !string.Equals(_stagedSacl, _initialSacl, StringComparison.Ordinal);
-        }
+        Enable(_integerValue, enabled);
+        Enable(_booleanValue, enabled);
+        Enable(_booleanChoice, enabled);
+        Enable(_durationSeconds, enabled && _forever?.IsChecked != true);
+        Enable(_forever, enabled && _outcome.Entry is { } entry && AllowsIndefinite(_snapshot.Family, entry.Definition));
+        Enable(_enumValue, enabled);
+        Enable(_editSacl, enabled);
+        Enable(_undoSacl, enabled && SaclChanged);
+        Enable(_removeOverride, !_readbackLocked && CanRemoveOverride(_outcome));
     }
 
     private static bool CanRemoveOverride(SecurityPolicyEntryReadOutcome outcome) =>
@@ -1081,6 +833,9 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
     private static bool AllowsIndefinite(SecurityPolicyFamily family, SecurityPolicyEntryDefinition definition) =>
         definition.Constraint is SecurityPolicyUnconstrainedValue or SecurityPolicyDurationConstraint { Maximum: null } ||
         AccountPolicyProvider.AllowsIndefiniteDuration(family, definition.Id);
+
+    private static SecurityPolicyDurationUnit? DurationUnit(SecurityPolicyEntryDefinition definition) =>
+        (definition.Constraint as SecurityPolicyDurationConstraint)?.Unit;
 
     private static bool WithinIntegerConstraint(long value, SecurityPolicyValueConstraint constraint, out string errorText)
     {
@@ -1121,11 +876,17 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             return true;
         }
 
-        string minText = range.Minimum?.ToString("g", CultureInfo.CurrentCulture) ?? SecpolStrings.Get("DurationConstraintMinimum");
-        string maxText = range.Maximum?.ToString("g", CultureInfo.CurrentCulture) ?? SecpolStrings.Get("DurationConstraintMaximum");
-        errorText = SecpolStrings.Format("DurationRangeErrorFormat", minText, maxText);
+        errorText = SecpolStrings.Format("DurationRangeErrorFormat", MinimumText(range), MaximumText(range));
         return false;
     }
+
+    private static string MinimumText(SecurityPolicyDurationConstraint range) => range.Minimum is { } minimum
+        ? SecpolValueFormatter.Duration(minimum, range.Unit)
+        : SecpolStrings.Get("DurationConstraintMinimum");
+
+    private static string MaximumText(SecurityPolicyDurationConstraint range) => range.Maximum is { } maximum
+        ? SecpolValueFormatter.Duration(maximum, range.Unit)
+        : SecpolStrings.Get("DurationConstraintMaximum");
 
     private static string ConstraintText(SecurityPolicyEntryDefinition definition, SecurityPolicyFamily family) => definition.Constraint switch
     {
@@ -1136,20 +897,14 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             range.Minimum?.ToString(CultureInfo.CurrentCulture) ?? SecpolStrings.Get("IntegerConstraintMinimum"),
             range.Maximum?.ToString(CultureInfo.CurrentCulture) ?? SecpolStrings.Get("IntegerConstraintMaximum")),
         SecurityPolicyDurationConstraint range => SecpolStrings.Format(
-            "DurationConstraintFormat",
-            range.Minimum?.ToString("g", CultureInfo.CurrentCulture) ?? SecpolStrings.Get("DurationConstraintMinimum"),
-            range.Maximum?.ToString("g", CultureInfo.CurrentCulture) ?? SecpolStrings.Get("DurationConstraintMaximum")),
+            "DurationConstraintFormat", MinimumText(range), MaximumText(range)),
         SecurityPolicyEnumConstraint choices => SecpolStrings.Format(
             "EnumConstraintFormat",
-            string.Join(", ", choices.AllowedValueIds.Select(valueId => EnumDisplayValue(family, valueId)))),
+            string.Join(", ", choices.AllowedValueIds.Select(valueId => SecpolValueFormatter.EnumValue(valueId, family)))),
         SecurityPolicyStringConstraint range => $"{range.MinimumLength} - {range.MaximumLength}",
         SecurityPolicyPrincipalListConstraint range => $"{range.MinimumCount} - {range.MaximumCount}",
         _ => SecpolStrings.Get("NoKnownConstraints"),
     };
-
-    private static SecurityPolicyEntryReadOutcome FindOutcome(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
-        snapshot.Entries.FirstOrDefault(item => string.Equals(item.EntryId, entryId, StringComparison.Ordinal))
-        ?? new SecurityPolicyEntryReadOutcome(entryId, SecurityPolicyEntryReadStatus.Unknown);
 
     private static bool TryVerifyConfiguredTarget(
         SecurityPolicyFamilySnapshot snapshot,
@@ -1179,33 +934,6 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
         return true;
     }
 
-    private string ApplyResultText(SecurityPolicyApplyResult result)
-    {
-        string text = result.Status switch
-        {
-            SecurityPolicyApplyStatus.ValidationRefused => SecpolStrings.Get("ApplyValidationRefused"),
-            SecurityPolicyApplyStatus.AccessDenied => SecpolStrings.Get("ApplyAccessDenied"),
-            SecurityPolicyApplyStatus.Cancelled => SecpolStrings.Get("ApplyCancelled"),
-            SecurityPolicyApplyStatus.PartialFailure => SecpolStrings.Get(result.Wrote
-                ? "ApplyPartialFailure"
-                : "ApplyPartialFailureWithoutWrite"),
-            _ => SecpolStrings.Get("ApplyUnknownFailure"),
-        };
-
-        SecurityPolicyValidationError? validation = result.Validation?.Errors.FirstOrDefault();
-        if (validation is not null)
-        {
-            text = SecpolStrings.Format("ValidationErrorFormat", text, validation.Code.ToString());
-        }
-
-        return ApplyErrorText(text, result.Error?.NativeErrorCode?.Code);
-    }
-
-    private static string ApplyErrorText(string message, string? code) =>
-        string.IsNullOrWhiteSpace(code)
-            ? message
-            : SecpolStrings.Format("ApplyErrorCodeFormat", message, code);
-
     private void SetStatus(string message) => SetStaticText(_status, message);
 
     private static string DisplayName(SecurityPolicyFamily family, SecurityPolicyEntryReadOutcome outcome)
@@ -1215,7 +943,7 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             return family switch
             {
                 SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity =>
-                    FirewallPolicyProvider.GetDisplayName(outcome.EntryId),
+                    FirewallTexts.ProfileValueName(outcome.EntryId),
                 SecurityPolicyFamily.BasicAudit =>
                     SecpolStrings.Get(BasicAuditPolicyProvider.GetDisplayNameResourceKey(outcome.EntryId)),
                 SecurityPolicyFamily.AdvancedAudit when AdvancedAuditPolicyProvider.IsPolicyEntry(outcome.EntryId) =>
@@ -1238,86 +966,4 @@ internal sealed class SecurityPolicyPropertiesSheet : ClassicPropertySheet
             return SecpolStrings.Get("PolicyEntryNameUnavailable");
         }
     }
-
-    private static string EnumDisplayValue(SecurityPolicyFamily family, string valueId)
-    {
-        if (family == SecurityPolicyFamily.AppLocker)
-        {
-            return valueId switch
-            {
-                "not-configured" => AppLockerStrings.Get("EnforcementNotConfigured"),
-                "enforced" => AppLockerStrings.Get("EnforcementEnforced"),
-                "audit-only" => AppLockerStrings.Get("EnforcementAuditOnly"),
-                _ => valueId,
-            };
-        }
-
-        return valueId.ToLowerInvariant() switch
-        {
-            "allow" => SecpolStrings.Get("Allow"),
-            "block" => SecpolStrings.Get("Block"),
-            "inbound" => SecpolStrings.Get("Inbound"),
-            "outbound" => SecpolStrings.Get("Outbound"),
-            "none" => SecpolStrings.Get("AuditNone"),
-            "unchanged" => SecpolStrings.Get("AuditUnchanged"),
-            "success" => SecpolStrings.Get("AuditSuccess"),
-            "failure" => SecpolStrings.Get("AuditFailure"),
-            "both" => SecpolStrings.Get("AuditBoth"),
-            "success-and-failure" => SecpolStrings.Get("AuditSuccessAndFailure"),
-            "request" => SecpolStrings.Get("Request"),
-            "require" => SecpolStrings.Get("Require"),
-            _ => valueId,
-        };
-    }
-
-    private static ClassicControlDefinition Button(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        bool isDefault = false,
-        bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14)
-        {
-            IsDefault = isDefault,
-            Disabled = disabled,
-            TabStop = true,
-        };
-
-    private static ClassicControlDefinition Label(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        int height,
-        bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height)
-        {
-            WrapText = wrap,
-        };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string accessibleName,
-        string _,
-        int x,
-        int y,
-        int width,
-        int height,
-        bool readOnly = false,
-        bool disabled = false,
-        bool multiline = false,
-        bool tabStop = false) =>
-        new(ClassicControlKind.Edit, id, automationId, accessibleName, x, y, width, height)
-        {
-            ReadOnly = readOnly,
-            Disabled = disabled,
-            Multiline = multiline,
-            TabStop = tabStop,
-        };
 }

@@ -1,4 +1,3 @@
-using System.Globalization;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -283,6 +282,47 @@ public sealed class SecpolEditorTests
     [TestMethod]
     [TestCategory("Secpol")]
     [TestCategory("E2EOnly")]
+    [DataRow("Minimum password length", "password.minimum-length", "SecpolPropertyIntegerValue")]
+    [DataRow("Minimum password age", "password.minimum-age", "SecpolPropertyDurationSeconds")]
+    public void SecpolProperties_RemovedOverrideStaysRemovedOnOk(string row, string entryId, string editor)
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-removed-override-" + entryId.Replace('.', '-'));
+        string fixturePath = SecpolPolicyFixture.Create(dataRoot);
+
+        // Without the override the sheet shows the effective value. It must differ from the configured one, else the text
+        // of the box does not change and WinUI raises no event.
+        SecpolPolicyFixture.MakeConfiguredDifferFromEffective(fixturePath, entryId);
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot))
+        {
+            bool removed = run.OpenPasswordPolicy()
+                && run.SelectPolicyRow(row)
+                && run.ClickProperties()
+                && run.WaitForDialog(editor, DialogTimeout)
+                && run.SetDialogToggle("SecpolPropertyRemoveOverride", isChecked: true)
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", DialogTimeout)
+                && SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, entryId) == "NotConfigured:";
+
+            // The event of the new text comes after the apply, so give it time to arrive.
+            Thread.Sleep(TimeSpan.FromSeconds(1));
+            bool clean = removed && run.DialogControlDisabled("SecpolPropertiesApply");
+            bool closed = removed && run.ClickDialogButton("SecpolPropertiesOk") && run.WaitForDialogGone("SecpolPropertyStatus", DialogTimeout);
+            string after = SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, entryId);
+            E2EResults.Record(
+                $"secpol.properties.removed-override-stays-removed.{entryId}",
+                removed && clean && closed && after == "NotConfigured:",
+                $"Removed={removed}; page clean after Apply={clean}; OK closed={closed}; configured after OK='{after}'.");
+        }
+
+        AssertNoFailuresSince(checkStart, "OK wrote an override back that Apply had removed.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
     public void SecpolProperties_DurationRejectsMalformedAndRemappedSeconds()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -345,7 +385,7 @@ public sealed class SecpolEditorTests
                     $"The editor reopened after Cancel for the next invalid attempt: {editorReady}.");
             }
 
-            string expectedFiniteText = TimeSpan.FromSeconds(43201).ToString("g", CultureInfo.CurrentCulture);
+            const string expectedFiniteText = "43201 seconds";
             bool finiteApplied = editorReady
                 && run.SetDialogValue("SecpolPropertyDurationSeconds", "43201")
                 && run.ClickDialogButton("SecpolPropertiesApply")
@@ -415,7 +455,7 @@ public sealed class SecpolEditorTests
             bool removeDisabled = removePresent && run.DialogControlDisabled("SecpolPropertyRemoveOverride");
             bool applyPresent = run.DialogControlVisible("SecpolPropertiesApply");
             bool applyDisabled = applyPresent && run.DialogControlDisabled("SecpolPropertiesApply");
-            bool nativeCodePreserved = status.Contains("FixtureReadbackFailed", StringComparison.Ordinal);
+            bool sentenceOnly = !status.Contains("Fixture", StringComparison.Ordinal);
             long revision = SecpolPolicyFixture.Revision(fixturePath);
             bool durable = revision == 2
                 && SecpolPolicyFixture.Integer(fixturePath, "password.minimum-length", "configured", "integer") == 12
@@ -425,8 +465,8 @@ public sealed class SecpolEditorTests
             E2EResults.Record(
                 "secpol.properties.readback-lockout",
                 editorOpened && staged && readbackFailed && settled && unknownValues && editorDisabled
-                    && removeDisabled && applyDisabled && nativeCodePreserved && durable,
-                $"Opened={editorOpened}; staged={staged}; status='{status}'; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}', effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; editor present/disabled={editorPresent}/{editorDisabled}; remove present/disabled={removePresent}/{removeDisabled}; Apply present/disabled={applyPresent}/{applyDisabled}; Cancel enabled={run.DialogButtonEnabled("SecpolPropertiesCancel")}; native code present={nativeCodePreserved}; revision={revision}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
+                    && removeDisabled && applyDisabled && sentenceOnly && durable,
+                $"Opened={editorOpened}; staged={staged}; status='{status}'; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}', effective='{run.DialogValue("SecpolPropertyEffectiveValue")}'; editor present/disabled={editorPresent}/{editorDisabled}; remove present/disabled={removePresent}/{removeDisabled}; Apply present/disabled={applyPresent}/{applyDisabled}; Cancel enabled={run.DialogButtonEnabled("SecpolPropertiesCancel")}; sentence only={sentenceOnly}; revision={revision}, operations={SecpolPolicyFixture.OperationCount(fixturePath)}.");
             hashAfterApply = SecpolPolicyFixture.Hash(fixturePath);
             bool cancelled = run.DialogButtonEnabled("SecpolPropertiesCancel")
                 && run.ClickDialogButton("SecpolPropertiesCancel")
@@ -503,7 +543,7 @@ public sealed class SecpolEditorTests
                 DialogTimeout);
             string status = run.DialogStatus;
             bool unverified = !status.Contains("Applied and verified", StringComparison.OrdinalIgnoreCase)
-                && status.Contains("readback failed", StringComparison.OrdinalIgnoreCase);
+                && status.Contains("new value could not be read", StringComparison.OrdinalIgnoreCase);
             bool unknownValues = string.Equals(run.DialogValue("SecpolPropertyConfiguredValue"), "Unknown", StringComparison.Ordinal)
                 && string.Equals(run.DialogValue("SecpolPropertyEffectiveValue"), "Unknown", StringComparison.Ordinal);
             bool editorDisabled = run.DialogControlVisible("SecpolPropertyIntegerValue")

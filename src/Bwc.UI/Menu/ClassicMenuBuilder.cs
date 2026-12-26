@@ -131,6 +131,7 @@ public static class ClassicMenuBuilder
             }
 
             ApplyStyle(subItem, MenuFlyoutSubItemStyleKey);
+            ClassicMenuMetrics.ApplyTextScale(subItem);
             return subItem;
         }
 
@@ -166,6 +167,7 @@ public static class ClassicMenuBuilder
         }
 
         ApplyStyle(item, item is CheckMenuFlyoutItem ? ToggleMenuFlyoutItemStyleKey : MenuFlyoutItemStyleKey);
+        ClassicMenuMetrics.ApplyTextScale(item);
         return item;
     }
 
@@ -174,6 +176,7 @@ public static class ClassicMenuBuilder
     {
         ArgumentNullException.ThrowIfNull(item);
         ApplyStyle(item, MenuFlyoutItemStyleKey);
+        ClassicMenuMetrics.ApplyTextScale(item);
     }
 
     /// <summary>Finds one top-level menu by command id. Returns null for an unknown id.</summary>
@@ -227,23 +230,6 @@ public static class ClassicMenuBuilder
                 if (entry.Tag is int entryId && entryId == commandId)
                 {
                     entry.Visibility = visibility;
-                }
-            });
-        }
-    }
-
-    /// <summary>Sets the check mark of every check item with this command id.</summary>
-    public static void SetChecked(MenuBar menuBar, int commandId, bool isChecked)
-    {
-        ArgumentNullException.ThrowIfNull(menuBar);
-
-        foreach (var item in menuBar.Items.OfType<MenuBarItem>())
-        {
-            WalkFlyout(item.Items, entry =>
-            {
-                if (entry is CheckMenuFlyoutItem toggle && toggle.Tag is int id && id == commandId)
-                {
-                    toggle.IsChecked = isChecked;
                 }
             });
         }

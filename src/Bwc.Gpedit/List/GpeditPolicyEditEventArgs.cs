@@ -5,7 +5,7 @@ namespace Bwc.Gpedit.List;
 
 /// <summary>
 /// A request to edit a policy: the Edit policy setting link of the description pane, Enter or a double click on a policy
-/// row. Piece G3a opens the setting dialog for it. Nothing handles it in G1, so raising it does nothing.
+/// row. The view opens the setting dialog for it.
 /// </summary>
 public sealed class GpeditPolicyEditEventArgs : EventArgs
 {

@@ -1,5 +1,4 @@
 using Bwc.UI.Menu;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
@@ -69,7 +68,8 @@ public sealed partial class HexEditor
     /// <summary>Shift+F10 and the Apps key open the menu at the row of the caret.</summary>
     private void ShowEditMenuAtCaret()
     {
-        double y = _caret < 0 ? 0 : (_caret / BytesPerRow) * RowHeight;
-        ShowEditMenu(new Point(16, Math.Max(0, y - _scroll.VerticalOffset) + RowHeight));
+        double rowHeight = ArrangedRow();
+        double y = CaretRow * rowHeight;
+        ShowEditMenu(new Point(16, Math.Max(0, y - _scroll.VerticalOffset) + rowHeight));
     }
 }

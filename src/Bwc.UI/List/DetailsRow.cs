@@ -43,4 +43,12 @@ public sealed class DetailsRow
 
     /// <summary>True when F2 may start a rename for this row.</summary>
     public bool Renameable { get; }
+
+    /// <summary>The text the row shows in a column: the name, the type or the data.</summary>
+    internal string CellText(int column) => column switch
+    {
+        0 => Name,
+        1 => Type,
+        _ => Data,
+    };
 }

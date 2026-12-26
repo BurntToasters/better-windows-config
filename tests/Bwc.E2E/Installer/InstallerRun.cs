@@ -128,6 +128,9 @@ internal sealed class InstallerRun : IDisposable
 
     public string SecpolExe => Path.Combine(InstallDir, SecpolExeName);
 
+    /// <summary>The installed exe of the Hub and of every tool.</summary>
+    public IEnumerable<string> ToolExes => ProductShortcuts.Select(shortcut => Path.Combine(InstallDir, shortcut.ExeName));
+
     public string UpdaterExe => Path.Combine(InstallDir, UpdaterExeName);
 
     /// <summary>
@@ -186,14 +189,16 @@ internal sealed class InstallerRun : IDisposable
     /// Runs the E2E setup silently into this run's folders. Returns the exit code, or -1 after a timeout. The machine mode
     /// passes /MACHINE and no folder: the setup picks the Program Files folder itself. <paramref name="rawDir"/> is a folder
     /// passed as /D= (last, unquoted) the way the updater does; the setup ignores it and never changes that folder.
+    /// <paramref name="switches"/> are more setup switches, for example /RELAUNCH.
     /// </summary>
     public int RunSetup(
         string setupPath,
         TimeSpan timeout,
         string? rawDir = null,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? switches = null)
     {
-        using Process process = Start(setupPath, SetupArguments(rawDir), environment);
+        using Process process = Start(setupPath, (switches is null ? string.Empty : switches + " ") + SetupArguments(rawDir), environment);
         if (!process.WaitForExit(timeout))
         {
             process.Kill(entireProcessTree: true);
@@ -241,7 +246,7 @@ internal sealed class InstallerRun : IDisposable
     /// writes neither into the string). The uninstaller runs in place, so the process is waited for. Returns the exit code
     /// (-1 after a timeout). <paramref name="commandLine"/> is what was started.
     /// </summary>
-    public int UninstallMachine(TimeSpan timeout, out string commandLine)
+    public int UninstallMachine(TimeSpan timeout, out string commandLine, IReadOnlyDictionary<string, string>? environment = null)
     {
         string text = ReadUninstallValue("QuietUninstallString") ?? throw new InvalidOperationException("The run has no QuietUninstallString.");
         int close = text.IndexOf('"', 1);
@@ -259,7 +264,7 @@ internal sealed class InstallerRun : IDisposable
             throw new InvalidOperationException("The uninstaller is not in this run's folder: " + exe);
         }
 
-        using Process process = Start(exe, arguments, environment: null);
+        using Process process = Start(exe, arguments, environment);
         if (!process.WaitForExit(timeout))
         {
             process.Kill(entireProcessTree: true);

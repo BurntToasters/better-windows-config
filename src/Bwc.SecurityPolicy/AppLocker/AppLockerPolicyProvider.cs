@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Security;
 using System.Security.Principal;
 using System.Security.Cryptography;
@@ -12,10 +12,10 @@ using Bwc.Gpo.Store;
 
 namespace Bwc.SecurityPolicy.AppLocker;
 
+#if BWC_E2E
 /// <summary>
 /// Reads source-specific XML for E2E so effective policy remains independent from sandboxed local XML.
 /// </summary>
-#if BWC_E2E
 public interface IAppLockerEffectivePolicyReaderForE2E
 {
     string Read(CancellationToken cancellationToken);
@@ -36,6 +36,9 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
 
     private static readonly ImmutableDictionary<string, AppLockerCollectionKind> CollectionByToken =
         Collections.ToImmutableDictionary(GetCollectionToken, collection => collection, StringComparer.OrdinalIgnoreCase);
+
+    private const string UnsupportedPrefix = "applocker.unsupported.";
+    private const string CollectionSettingsToken = "settings";
 
     private static readonly Regex HashData = new("^0x[0-9A-Fa-f]+$", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     private readonly AppLockerPolicyStore _store;
@@ -69,13 +72,6 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
     /// <inheritdoc />
     public SecurityPolicyFamily Family => SecurityPolicyFamily.AppLocker;
 
-    /// <summary>Stable IDs of the five native RuleCollection enforcement entries.</summary>
-    public static ImmutableArray<string> EnforcementEntryIds => Collections.Select(GetEnforcementEntryId).ToImmutableArray();
-
-    /// <summary>Tests whether an ID maps to a captured AppLocker collection or rule entry.</summary>
-    public static bool IsPolicyEntry(string entryId) =>
-        TryGetEntry(entryId, out _, out _) || TryGetUnsupportedCollection(entryId, out _);
-
     /// <summary>Returns the collection represented by a supported or unsupported collection row.</summary>
     public static bool TryGetCollection(string entryId, out AppLockerCollectionKind collection)
     {
@@ -87,8 +83,12 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         return TryGetUnsupportedCollection(entryId, out collection);
     }
 
-    /// <summary>Returns whether an entry identifies a supported rule row.</summary>
-    public static bool IsRuleEntry(string entryId) => TryGetEntry(entryId, out _, out string? ruleId) && ruleId is not null;
+    /// <summary>
+    /// Returns whether an entry is the row for the additional settings of a collection. The row is read-only and is not a
+    /// rule.
+    /// </summary>
+    public static bool IsCollectionSettingsEntry(string entryId) =>
+        TryGetUnsupportedCollection(entryId, out _) && entryId.EndsWith("." + CollectionSettingsToken, StringComparison.Ordinal);
 
     /// <summary>Tests whether an ID represents a collection enforcement entry.</summary>
     public static bool IsEnforcementEntry(string entryId) =>
@@ -109,11 +109,41 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         return $"applocker.rule.{GetCollectionToken(collection)}.{ruleId:D}".ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Says whether a new rule is the first one of its collection and starts to block everything that no rule allows.
+    /// That is so when the local policy has no rule there and the collection is enforced or not configured. Returns null
+    /// when the local policy could not be read.
+    /// </summary>
+    public static bool? WouldBeFirstRule(SecurityPolicyFamilySnapshot snapshot, AppLockerCollectionKind collection)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        string enforcementId = GetEnforcementEntryId(collection);
+        SecurityPolicyConfiguredValue? mode = snapshot.Entries
+            .FirstOrDefault(outcome => string.Equals(outcome.EntryId, enforcementId, StringComparison.Ordinal))?.Entry?.Configured;
+        if (mode?.Status is not (SecurityPolicyConfiguredValueStatus.Configured or SecurityPolicyConfiguredValueStatus.NotConfigured))
+        {
+            return null;
+        }
+
+        return mode.Value is not SecurityPolicyEnumValue { ValueId: "audit-only" } &&
+            !snapshot.Entries.Any(outcome => IsLocalRule(outcome, collection));
+    }
+
+    /// <summary>The rules that "Create Default Rules" makes in the classic console, ready to be saved.</summary>
+    public static ImmutableArray<AppLockerRulePolicyValue> GetDefaultRules(AppLockerCollectionKind collection) =>
+        AppLockerDefaultRules.For(collection);
+
+    // A row of the effective policy alone is "not configured", and a local rule that cannot be shown has no entry.
+    private static bool IsLocalRule(SecurityPolicyEntryReadOutcome outcome, AppLockerCollectionKind collection) =>
+        TryGetCollection(outcome.EntryId, out AppLockerCollectionKind owner) && owner == collection &&
+        !IsEnforcementEntry(outcome.EntryId) && !IsCollectionSettingsEntry(outcome.EntryId) &&
+        outcome.Entry?.Configured.Status != SecurityPolicyConfiguredValueStatus.NotConfigured;
+
     /// <summary>Gets the English fallback row caption for a stable ID.</summary>
     public static string GetDisplayName(string entryId) => TryGetEntry(entryId, out _, out string? rule)
         ? rule is null ? "Enforcement mode" : $"AppLocker rule {rule[..Math.Min(8, rule.Length)]}"
         : TryGetUnsupportedCollection(entryId, out _)
-            ? "Unsupported AppLocker rule"
+            ? IsCollectionSettingsEntry(entryId) ? "Additional collection settings" : "Unsupported AppLocker rule"
             : throw new KeyNotFoundException($"No AppLocker row maps entry ID '{entryId}'.");
 
     /// <inheritdoc />
@@ -183,11 +213,7 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                 error: Translate(localReadError, "ReadLocal", changes.Changes.FirstOrDefault()?.EntryId));
         }
 
-        // The write target is the local GPO store, so only the local part of the revision decides staleness.
-        // A refresh that changes the effective policy alone must not refuse the next local edit.
-        string? expectedLocalPart = LocalRevisionPart(changes.ExpectedRevision);
-        if (expectedLocalPart is null ||
-            !string.Equals(expectedLocalPart, LocalRevisionPart(current.Revision), StringComparison.Ordinal))
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, current.Revision))
         {
             return Result(changes.Target, SecurityPolicyApplyStatus.StaleRevision, wrote: false,
                 error: PolicyError("Apply", null, "StaleRevision", "The AppLocker local policy changed after the view was read."));
@@ -238,7 +264,12 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                     validation: SecurityPolicyValidationResult.Invalid(ImmutableArray.Create(ruleError)));
             }
 
-            XElement nativeRule = SerializeRule(rule);
+            if (sources.LocalPolicy?.UnsupportedRules.Any(unsupported => unsupported.EntryId == GetRuleEntryId(collection, ruleId)) == true)
+            {
+                return Refused(changes, SecurityPolicyValidationErrorCode.UnsupportedValue, change.EntryId);
+            }
+
+            XElement nativeRule = SerializeRule(rule, sources.LocalPolicy?.Rules.GetValueOrDefault((collection, ruleId)));
             nativeChanges.Add(new AppLockerSetRuleChange(collection.ToStoreCollection(), ruleId, nativeRule.ToString(SaveOptions.DisableFormatting)));
         }
 
@@ -335,7 +366,10 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
             validationResult,
             operations,
             refreshed,
-            error);
+            error)
+        {
+            RolledBack = applied.Status == AppLockerPolicyApplyStatus.RolledBack,
+        };
     }
 
     private PolicySources ReadSources(CancellationToken cancellationToken)
@@ -393,8 +427,8 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
     {
         string revision = ComputeCombinedRevision(sources);
         var outcomes = ImmutableArray.CreateBuilder<SecurityPolicyEntryReadOutcome>();
-        AddSourceOutcome(outcomes, "applocker.source.local", "Local AppLocker policy", sources.LocalError);
-        AddSourceOutcome(outcomes, "applocker.source.effective", "Effective AppLocker policy", sources.EffectiveError);
+        AddSourceOutcome(outcomes, "applocker.source.local", sources.LocalError);
+        AddSourceOutcome(outcomes, "applocker.source.effective", sources.EffectiveError);
 
         var localRules = sources.LocalPolicy?.Rules ?? ImmutableDictionary<(AppLockerCollectionKind, Guid), AppLockerRulePolicyValue>.Empty;
         var effectiveRules = sources.EffectivePolicy?.Rules ?? ImmutableDictionary<(AppLockerCollectionKind, Guid), AppLockerRulePolicyValue>.Empty;
@@ -512,7 +546,9 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
             outcomes.Add(new SecurityPolicyEntryReadOutcome(
                 unsupported.EntryId,
                 SecurityPolicyEntryReadStatus.Unsupported,
-                Error: PolicyError("ParseRule", unsupported.EntryId, unsupported.Code, "This AppLocker rule contains an unsupported XML shape and remains read-only.")));
+                Error: PolicyError("ParseRule", unsupported.EntryId, unsupported.Code, IsCollectionSettingsEntry(unsupported.EntryId)
+                    ? "This collection has additional settings that cannot be changed here. They are kept."
+                    : "This AppLocker rule contains an unsupported XML shape and remains read-only.")));
         }
 
         return new SecurityPolicyFamilySnapshot(
@@ -574,6 +610,17 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                 collections.Add(collection, new AppLockerCollectionObservation(enforcementId));
                 foreach (XElement ruleNode in collectionNode.Elements())
                 {
+                    if (ruleNode.Name.LocalName == "RuleCollectionExtensions")
+                    {
+                        string settingsId = $"{UnsupportedPrefix}{GetCollectionToken(collection)}.{CollectionSettingsToken}";
+                        if (!unsupportedRules.Any(item => item.EntryId == settingsId))
+                        {
+                            unsupportedRules.Add(new UnsupportedRule(settingsId, "UnsupportedCollectionExtensions"));
+                        }
+
+                        continue;
+                    }
+
                     if (!TryParseRule(ruleNode, collection, out AppLockerRulePolicyValue? rule, out string? failure))
                     {
                         string stableId = TryGetRuleId(ruleNode, out Guid unsupportedId)
@@ -783,40 +830,69 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                 condition = new AppLockerPublisherCondition(publisher, product, binary, low, high);
                 return true;
             case "FileHashCondition":
-                if (collection == AppLockerCollectionKind.PackagedApp || node.HasAttributes || node.Elements().Count() != 1 ||
-                    node.Elements().Single().Name.LocalName != "FileHash")
+                if (collection == AppLockerCollectionKind.PackagedApp || node.HasAttributes || !node.HasElements)
                 {
                     return false;
                 }
 
-                XElement hash = node.Elements().Single();
-                if (hash.Name.Namespace != XNamespace.None || !AttributesAreKnown(hash, ["Type", "Data", "SourceFileName", "SourceFileLength"]) || hash.Elements().Any() ||
-                    !long.TryParse((string?)hash.Attribute("SourceFileLength"), System.Globalization.NumberStyles.None,
-                        System.Globalization.CultureInfo.InvariantCulture, out long length) || length < 0)
+                var hashes = ImmutableArray.CreateBuilder<AppLockerFileHash>();
+                foreach (XElement hashNode in node.Elements())
                 {
-                    return false;
+                    if (!TryParseHash(hashNode, out AppLockerFileHash? hash))
+                    {
+                        return false;
+                    }
+
+                    hashes.Add(hash!);
                 }
 
-                string algorithm = (string?)hash.Attribute("Type") ?? string.Empty;
-                string data = (string?)hash.Attribute("Data") ?? string.Empty;
-                string sourceFile = (string?)hash.Attribute("SourceFileName") ?? string.Empty;
-                int expectedHashLength = algorithm == "SHA1" ? 42 : algorithm == "SHA256" ? 66 : 0;
-                if (expectedHashLength == 0 || data.Length != expectedHashLength || !HashData.IsMatch(data) ||
-                    sourceFile.Length is 0 or > 1024 || !IsValidXmlText(sourceFile))
+                AppLockerFileHash first = hashes[0];
+                hashes.RemoveAt(0);
+                condition = new AppLockerHashCondition(first.Algorithm, first.Data, first.SourceFileName, first.SourceFileLength)
                 {
-                    return false;
-                }
-
-                condition = new AppLockerHashCondition(algorithm, data, sourceFile, length);
+                    AdditionalHashes = hashes.ToImmutable(),
+                };
                 return true;
             default:
                 return false;
         }
     }
 
-    private static XElement SerializeRule(AppLockerRulePolicyValue rule)
+    private static bool TryParseHash(XElement node, out AppLockerFileHash? hash)
     {
-        AppLockerRuleCondition condition = rule.Conditions.Single();
+        hash = null;
+        if (node.Name != XName.Get("FileHash") || !AttributesAreKnown(node, ["Type", "Data", "SourceFileName", "SourceFileLength"]) || node.Elements().Any() ||
+            !long.TryParse((string?)node.Attribute("SourceFileLength"), NumberStyles.None, CultureInfo.InvariantCulture, out long length))
+        {
+            return false;
+        }
+
+        hash = new AppLockerFileHash(
+            (string?)node.Attribute("Type") ?? string.Empty,
+            (string?)node.Attribute("Data") ?? string.Empty,
+            (string?)node.Attribute("SourceFileName") ?? string.Empty,
+            length);
+        return IsValidHash(hash);
+    }
+
+    private static ImmutableArray<AppLockerFileHash> AllHashes(AppLockerHashCondition condition)
+    {
+        var first = new AppLockerFileHash(condition.Algorithm, condition.Data, condition.SourceFileName, condition.SourceFileLength);
+        return condition.AdditionalHashes.IsDefault ? [first] : [first, .. condition.AdditionalHashes];
+    }
+
+    /// <summary>Adds the stored files to a condition that says nothing about more than one file.</summary>
+    private static AppLockerRuleCondition WithStoredHashes(AppLockerRuleCondition condition, AppLockerRuleCondition? stored) =>
+        condition is AppLockerHashCondition { AdditionalHashes.IsDefault: true } hash && stored is AppLockerHashCondition storedHash
+            ? hash with { AdditionalHashes = [.. storedHash.AdditionalHashes.Where(other => !IsFirstHash(hash, other.Algorithm, other.Data))] }
+            : condition;
+
+    private static bool IsFirstHash(AppLockerHashCondition condition, string algorithm, string data) =>
+        condition.Algorithm == algorithm && string.Equals(condition.Data, data, StringComparison.OrdinalIgnoreCase);
+
+    private static XElement SerializeRule(AppLockerRulePolicyValue rule, AppLockerRulePolicyValue? stored)
+    {
+        AppLockerRuleCondition condition = WithStoredHashes(rule.Conditions.Single(), stored?.Conditions.Single());
         string nodeName = condition switch
         {
             AppLockerPathCondition => "FilePathRule",
@@ -833,11 +909,18 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         node.Add(new XElement("Conditions", SerializeCondition(condition)));
         if (!rule.Exceptions.IsDefaultOrEmpty)
         {
-            node.Add(new XElement("Exceptions", rule.Exceptions.Select(SerializeCondition)));
+            node.Add(new XElement("Exceptions", rule.Exceptions
+                .Select(exception => WithStoredHashes(exception, FindStoredException(exception, stored)))
+                .Select(SerializeCondition)));
         }
 
         return node;
     }
+
+    private static AppLockerRuleCondition? FindStoredException(AppLockerRuleCondition exception, AppLockerRulePolicyValue? stored) =>
+        exception is AppLockerHashCondition hash
+            ? stored?.Exceptions.FirstOrDefault(item => item is AppLockerHashCondition other && IsFirstHash(hash, other.Algorithm, other.Data))
+            : null;
 
     private static XElement SerializeCondition(AppLockerRuleCondition condition) => condition switch
     {
@@ -851,12 +934,12 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                     new XAttribute("LowSection", publisher.LowVersion),
                     new XAttribute("HighSection", publisher.HighVersion))
                 : null),
-        AppLockerHashCondition hash => new XElement("FileHashCondition",
+        AppLockerHashCondition files => new XElement("FileHashCondition", AllHashes(files).Select(hash =>
             new XElement("FileHash",
                 new XAttribute("Type", hash.Algorithm),
                 new XAttribute("Data", hash.Data),
                 new XAttribute("SourceFileName", hash.SourceFileName),
-                new XAttribute("SourceFileLength", hash.SourceFileLength.ToString(System.Globalization.CultureInfo.InvariantCulture)))),
+                new XAttribute("SourceFileLength", hash.SourceFileLength.ToString(CultureInfo.InvariantCulture))))),
         _ => throw new InvalidOperationException("Unsupported AppLocker condition.")
     };
 
@@ -951,12 +1034,14 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
             ((publisher.LowVersion is null && publisher.HighVersion is null) ||
              (publisher.LowVersion is { Length: <= 64 } low && publisher.HighVersion is { Length: <= 64 } high &&
               IsValidXmlText(low) && IsValidXmlText(high) && IsVersionBound(low) && IsVersionBound(high))),
-        AppLockerHashCondition hash => collection != AppLockerCollectionKind.PackagedApp &&
-            hash.Algorithm is "SHA1" or "SHA256" && HashData.IsMatch(hash.Data) &&
-            hash.Data.Length == (hash.Algorithm == "SHA1" ? 42 : 66) &&
-            hash.SourceFileName.Length is > 0 and <= 1024 && IsValidXmlText(hash.SourceFileName) && hash.SourceFileLength >= 0,
+        AppLockerHashCondition hash => collection != AppLockerCollectionKind.PackagedApp && AllHashes(hash).All(IsValidHash),
         _ => false,
     };
+
+    private static bool IsValidHash(AppLockerFileHash hash) =>
+        hash.Algorithm is "SHA1" or "SHA256" && HashData.IsMatch(hash.Data) &&
+        hash.Data.Length == (hash.Algorithm == "SHA1" ? 42 : 66) &&
+        hash.SourceFileName.Length is > 0 and <= 1024 && IsValidXmlText(hash.SourceFileName) && hash.SourceFileLength >= 0;
 
     private static bool IsValidXmlText(string value)
     {
@@ -976,7 +1061,6 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
     private static void AddSourceOutcome(
         ImmutableArray<SecurityPolicyEntryReadOutcome>.Builder outcomes,
         string entryId,
-        string display,
         AppLockerPolicyStoreException? error)
     {
         if (error is null)
@@ -1060,7 +1144,7 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
     {
         byte[] bytes = Encoding.UTF8.GetBytes(node.ToString(SaveOptions.DisableFormatting));
         string hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..16];
-        return $"applocker.unsupported.{GetCollectionToken(collection)}.{hash}";
+        return $"{UnsupportedPrefix}{GetCollectionToken(collection)}.{hash}";
     }
 
     private static string GetCollectionToken(AppLockerCollectionKind collection) => collection switch
@@ -1079,24 +1163,12 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         _ => "path-or-publisher-or-hash",
     };
 
-    private const string RevisionSeparator = ".";
-
-    // The revision is "<local hash>.<effective hash>", both uppercase hex, so '.' cannot appear inside a part.
-    // It changes when either source changes, but only the local part decides whether a local edit is stale.
     private static string ComputeCombinedRevision(PolicySources sources)
     {
         string local = sources.Local?.Revision ?? "local:" + sources.LocalError?.Code;
         string effective = sources.EffectiveXml is null ? "effective:" + sources.EffectiveError?.Code : sources.EffectiveXml;
-        return HashText(local) + RevisionSeparator + HashText(effective);
+        return SecurityPolicyRevision.Combine(local, effective);
     }
-
-    private static string? LocalRevisionPart(string revision)
-    {
-        int separator = revision.IndexOf(RevisionSeparator, StringComparison.Ordinal);
-        return separator <= 0 ? null : revision[..separator];
-    }
-
-    private static string HashText(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
     private static bool TryGetEntry(string entryId, out AppLockerCollectionKind collection, out string? ruleId)
     {
@@ -1141,13 +1213,12 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
     private static bool TryGetUnsupportedCollection(string entryId, out AppLockerCollectionKind collection)
     {
         collection = default;
-        const string prefix = "applocker.unsupported.";
-        if (string.IsNullOrWhiteSpace(entryId) || !entryId.StartsWith(prefix, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(entryId) || !entryId.StartsWith(UnsupportedPrefix, StringComparison.Ordinal))
         {
             return false;
         }
 
-        string rest = entryId[prefix.Length..];
+        string rest = entryId[UnsupportedPrefix.Length..];
         int separator = rest.IndexOf('.');
         if (separator <= 0 || !CollectionByToken.TryGetValue(rest[..separator], out collection))
         {
@@ -1155,6 +1226,11 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
         }
 
         string digest = rest[(separator + 1)..];
+        if (string.Equals(digest, CollectionSettingsToken, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
         if (digest.Length != 16 || digest.Any(character => !Uri.IsHexDigit(character)) ||
             !string.Equals(digest, digest.ToLowerInvariant(), StringComparison.Ordinal))
         {
@@ -1207,7 +1283,7 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
             error);
 
     private static SecurityPolicyException Translate(AppLockerPolicyStoreException error, string operation, string? entryId) =>
-        PolicyError(operation, entryId, error.NativeErrorCode?.ToString() ?? error.Code, error.Message, error);
+        PolicyError(operation, entryId, error.NativeErrorCode?.ToString(CultureInfo.InvariantCulture) ?? error.Code, error.Message, error);
 
     private static SecurityPolicyException PolicyError(string operation, string? entryId, string code, string message, Exception? inner = null) =>
         new(
@@ -1218,10 +1294,6 @@ public sealed class AppLockerPolicyProvider : ISecurityPolicyProvider
                 new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Provider, code),
             message,
             inner);
-
-    private SecurityPolicyApplyResult Refused(SecurityPolicyChangeSet changes, SecurityPolicyValidationErrorCode code) =>
-        Result(changes.Target, SecurityPolicyApplyStatus.ValidationRefused, wrote: false,
-            validation: SecurityPolicyValidationResult.Invalid(ImmutableArray.Create(new SecurityPolicyValidationError(code))));
 
     private sealed record AppLockerCollectionObservation(string EnforcementId);
 

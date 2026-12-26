@@ -22,9 +22,10 @@ public sealed class ServiceManager : IServiceManager
         ComputerName = computerName;
         IScmClock clock = new Operations.SystemScmClock();
         Fake.FakeScmSeedLoadResult loadedSeed = Fake.FakeScmSeed.LoadFromEnvironment();
-        _backend = new Fake.FakeScmBackend(loadedSeed.Seed, computerName, loadedSeed.Journal, clock);
-        _writePolicy = loadedSeed.IsValid
-            ? writePolicy ?? new DenyAllScmWritePolicy()
+        var backend = new Fake.FakeScmBackend(loadedSeed.Seed, computerName, loadedSeed.Journal, clock);
+        _backend = backend;
+        _writePolicy = loadedSeed.IsValid && writePolicy is not null
+            ? new Fake.FakeScmWritePolicy(writePolicy, backend)
             : new DenyAllScmWritePolicy();
         _operationRunner = new Operations.ServiceOperationRunner(clock);
     }
@@ -45,7 +46,7 @@ public sealed class ServiceManager : IServiceManager
         new(null, new DenyAllScmWritePolicy(), new NativeScmBackend(null));
 
     /// <summary>
-    /// Internal injection point for the native backend added by the elevated SCM piece.
+    /// Takes the back end and the clock, so that tests can run the time limits without waiting for them.
     /// </summary>
     internal ServiceManager(
         string? computerName,
@@ -98,6 +99,13 @@ public sealed class ServiceManager : IServiceManager
         return _backend.GetDependents(serviceName, cancellationToken);
     }
 
+    public bool CanChangeConfiguration(string serviceName, CancellationToken cancellationToken = default)
+    {
+        ValidateServiceName(serviceName);
+        cancellationToken.ThrowIfCancellationRequested();
+        return _backend.CanChangeConfiguration(serviceName, cancellationToken);
+    }
+
     public void Start(
         string serviceName,
         IReadOnlyList<string>? startParameters = null,
@@ -123,6 +131,20 @@ public sealed class ServiceManager : IServiceManager
         DemandWrite(serviceName, ScmWriteOperation.ControlService);
         ValidateServiceName(serviceName);
         _operationRunner.Control(_backend, _writeTicket, serviceName, control, cancellationToken);
+    }
+
+    public ServiceStatusRecord WaitForStableStatus(string serviceName, CancellationToken cancellationToken = default)
+    {
+        ValidateServiceName(serviceName);
+        return _operationRunner.WaitForStableStatus(_backend, serviceName, cancellationToken);
+    }
+
+    public void EnsureStopped(string serviceName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        DemandWrite(serviceName, ScmWriteOperation.ControlService);
+        ValidateServiceName(serviceName);
+        _operationRunner.EnsureStopped(_backend, _writeTicket, serviceName, cancellationToken);
     }
 
     public void ChangeConfiguration(

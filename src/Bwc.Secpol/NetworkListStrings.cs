@@ -1,6 +1,4 @@
-using System.Collections.Immutable;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.NetworkList;
@@ -41,37 +39,32 @@ internal static class NetworkListStrings
             return Get("LocalPolicyInventoryUnavailable");
         }
 
-        string snapshot = inventory.SnapshotIdentity.Length >= 12
-            ? inventory.SnapshotIdentity[..12]
-            : inventory.SnapshotIdentity;
-        if (inventory.Status == NetworkListLocalPolicySourceStatus.Unavailable)
+        string error = inventory.ErrorCode ?? Get("Unknown");
+        if (inventory.Status != NetworkListLocalPolicySourceStatus.Available)
         {
-            return Format("LocalPolicyUnavailable", inventory.ErrorCode ?? Get("Unknown"), snapshot);
+            return inventory.Status switch
+            {
+                NetworkListLocalPolicySourceStatus.Unavailable => Format("LocalPolicyUnavailable", error),
+                NetworkListLocalPolicySourceStatus.Missing => Format("LocalPolicyMissing", inventory.Source),
+                NetworkListLocalPolicySourceStatus.Denied => Format("LocalPolicyDenied", inventory.Source, error),
+                NetworkListLocalPolicySourceStatus.Malformed => Format("LocalPolicyMalformed", inventory.Source, error),
+                _ => Format("LocalPolicyFailed", inventory.Source, error),
+            };
         }
 
-        return inventory.Status switch
+        string status = Format("LocalPolicyAvailable", inventory.ParsedUniqueEntryCount, inventory.Source);
+        if (inventory.RecordsTruncated)
         {
-            NetworkListLocalPolicySourceStatus.Available => Format(
-                "LocalPolicyAvailable",
-                inventory.ParsedUniqueEntryCount,
-                inventory.Source,
-                snapshot,
-                inventory.RecordsTruncated ? Get("LocalPolicyRecordsTruncated") : string.Empty,
-                inventory.StoredDataTruncated ? Get("LocalPolicyDataTruncated") : string.Empty),
-            NetworkListLocalPolicySourceStatus.Missing => Format("LocalPolicyMissing", inventory.Source, snapshot),
-            NetworkListLocalPolicySourceStatus.Denied => Format("LocalPolicyDenied", inventory.Source, inventory.ErrorCode ?? Get("Unknown"), snapshot),
-            NetworkListLocalPolicySourceStatus.Malformed => Format("LocalPolicyMalformed", inventory.Source, inventory.ErrorCode ?? Get("Unknown"), snapshot),
-            _ => Format("LocalPolicyFailed", inventory.Source, inventory.ErrorCode ?? Get("Unknown"), snapshot),
-        };
+            status += " " + Get("LocalPolicyRecordsTruncated");
+        }
+
+        return inventory.StoredDataTruncated ? status + " " + Get("LocalPolicyDataTruncated") : status;
     }
 
     public static string FormatDescription(NetworkListRuntimeValue value)
     {
         var parts = new List<string>
         {
-            string.IsNullOrWhiteSpace(value.Description)
-                ? Get("RuntimeDescriptionUnavailable")
-                : Format("RuntimeDescription", value.Description),
             Format("RuntimeCategory", Category(value.Category)),
             value.IsConnected switch
             {
@@ -87,23 +80,44 @@ internal static class NetworkListStrings
             },
             Format("RuntimeDomainType", DomainType(value.DomainType)),
             Format("RuntimeNetworkClass", NetworkClass(value)),
+            Format("RuntimeSetByPolicy", FlaggedParts(value, "SetByPolicy")),
+            Format("RuntimeReadOnly", FlaggedParts(value, "ReadOnly")),
         };
-
-        foreach (NetworkListPropertyObservation property in value.Properties.IsDefault
-                     ? ImmutableArray<NetworkListPropertyObservation>.Empty
-                     : value.Properties)
+        if (!string.IsNullOrWhiteSpace(value.Description))
         {
-            parts.Add(property.Name + "=" + PropertyValue(property));
+            parts.Insert(0, value.Description);
         }
 
-        foreach (SecurityPolicyException error in value.Errors.IsDefault
-                     ? ImmutableArray<SecurityPolicyException>.Empty
-                     : value.Errors)
-        {
-            parts.Add(Format("RuntimeReadError", error.Operation, error.NativeErrorCode?.Code ?? Get("Unknown")));
-        }
-
+        parts.AddRange((value.Errors.IsDefault ? [] : value.Errors)
+            .Select(error => Format("RuntimeReadError", error.NativeErrorCode?.Code ?? Get("Unknown"))));
         return string.Join("; ", parts);
+    }
+
+    /// <summary>Names the parts of a network that have a flag. A part whose flag was not read is named as unknown.</summary>
+    private static string FlaggedParts(NetworkListRuntimeValue value, string flag)
+    {
+        var names = new List<string>();
+        foreach ((string part, string labelKey) in new[]
+                 {
+                     ("Name", "RuntimePartName"),
+                     ("Icon", "RuntimePartIcon"),
+                     ("Description", "RuntimePartDescription"),
+                     ("Category", "RuntimePartCategory"),
+                 })
+        {
+            object? read = (value.Properties.IsDefault ? [] : value.Properties).FirstOrDefault(property =>
+                property.Name == "NA_" + part + flag && property.Status == NetworkListPropertyReadStatus.Read)?.Value;
+            if (read is not bool set)
+            {
+                names.Add(Format("RuntimePartUnknownFormat", Get(labelKey)));
+            }
+            else if (set)
+            {
+                names.Add(Get(labelKey));
+            }
+        }
+
+        return names.Count == 0 ? Get("RuntimePartNone") : string.Join(", ", names);
     }
 
     private static string Category(uint? category) => category switch
@@ -139,19 +153,4 @@ internal static class NetworkListStrings
             }
             : Get("Unknown");
     }
-
-    private static string PropertyValue(NetworkListPropertyObservation property) => property.Status switch
-    {
-        NetworkListPropertyReadStatus.Read when property.Value is bool boolean => boolean.ToString(CultureInfo.InvariantCulture),
-        NetworkListPropertyReadStatus.Read when property.Value is uint unsigned => unsigned.ToString(CultureInfo.InvariantCulture),
-        NetworkListPropertyReadStatus.Read => Format("UnsupportedVariant", VariantName(property.VariantType)),
-        NetworkListPropertyReadStatus.Failed when property.HResult is { } hresult => Format("HResultUnavailable", NetworkListPolicyProvider.FormatHResult(hresult)),
-        NetworkListPropertyReadStatus.Failed => Get("Unavailable"),
-        NetworkListPropertyReadStatus.Unsupported => Format("UnsupportedVariant", VariantName(property.VariantType)),
-        _ => Get("Unknown"),
-    };
-
-    private static string VariantName(ushort? variantType) => variantType is { } raw
-        ? Enum.IsDefined(typeof(VarEnum), (VarEnum)raw) ? ((VarEnum)raw).ToString() : $"VT_{raw}"
-        : Get("Unknown");
 }

@@ -79,6 +79,121 @@ public sealed class TemplateImportTests
         Assert.AreEqual("de-DE", box.Sources().Load("de-DE").Set.Files.Single().Culture);
     }
 
+    /// <summary>A source folder with a German and an English file for one template.</summary>
+    private static string TwoLanguages(TemplateStoreSandbox box)
+    {
+        var folder = box.Folder("src");
+        box.AddTemplate(folder, "Imp", "T.Imp", culture: "de-DE");
+        return box.AddTemplate(folder, "Imp", "T.Imp", culture: "en-US");
+    }
+
+    private static string AdmlOf(string folder, string culture) => Path.Combine(folder, culture, "Imp.adml");
+
+    [TestMethod]
+    public void L1_L6_Import_BringsTheEnUsTextToo_AndRemoveTakesBoth()
+    {
+        using var box = new TemplateStoreSandbox();
+        var source = TwoLanguages(box);
+        var sourceFolder = Path.GetDirectoryName(source)!;
+        File.WriteAllText(AdmlOf(sourceFolder, "de-DE"), TemplateStoreSandbox.AdmlText("""<string id="P1">Deutsch</string>"""));
+
+        var result = box.Importer().Import(source, "de-DE");
+
+        Assert.IsTrue(result.Imported, string.Join(", ", result.Problems.Select(p => p.Code + " " + p.Detail)));
+        Assert.AreEqual(AdmlOf(box.StoreFolder, "de-DE"), result.AdmlPath);
+        foreach (var culture in new[] { "de-DE", "en-US" })
+        {
+            CollectionAssert.AreEqual(File.ReadAllBytes(AdmlOf(sourceFolder, culture)), File.ReadAllBytes(AdmlOf(box.StoreFolder, culture)), culture);
+        }
+
+        foreach (var (culture, text) in new[] { ("de-DE", "Deutsch"), ("en-US", "P1"), ("fr-FR", "P1"), ("de-AT", "P1") })
+        {
+            var set = box.Sources().Load(culture).Set;
+            Assert.AreEqual(0, set.Failures.Count, culture + ": " + FailureAssert.Describe(set));
+            Assert.AreEqual(text, set.FindPolicy("T.Imp", "P1")?.DisplayName, culture);
+        }
+
+        var removed = box.Importer().Remove("T.Imp", "fr-FR");
+        Assert.IsTrue(removed.Removed);
+        Assert.AreEqual(3, removed.RemovedPaths.Count);
+        Assert.AreEqual(0, TemplateStoreSandbox.FilesBelow(box.StoreFolder).Count);
+    }
+
+    [TestMethod]
+    public void L3_Import_ABadEnUsFileDoesNotStopTheImport_AndIsNotCopied()
+    {
+        foreach (var bad in new[] { "not xml", TemplateStoreSandbox.AdmlText(), string.Empty })
+        {
+            using var box = new TemplateStoreSandbox();
+            var source = TwoLanguages(box);
+            File.WriteAllText(AdmlOf(Path.GetDirectoryName(source)!, "en-US"), bad);
+
+            var result = box.Importer().Import(source, "de-DE");
+
+            Assert.IsTrue(result.Imported, string.Join(", ", result.Problems.Select(p => p.Code + " " + p.Detail)));
+            Assert.IsTrue(File.Exists(AdmlOf(box.StoreFolder, "de-DE")));
+            Assert.IsFalse(File.Exists(AdmlOf(box.StoreFolder, "en-US")));
+        }
+    }
+
+    [TestMethod]
+    public void L4_Import_AnEnUsFileThatChangesDuringTheCheckIsRefused()
+    {
+        using var box = new TemplateStoreSandbox();
+        var source = TwoLanguages(box);
+        var english = AdmlOf(Path.GetDirectoryName(source)!, "en-US");
+        var importer = new TemplateImport(box.Sources(), stage =>
+        {
+            if (stage == TemplateImportStage.Loaded)
+            {
+                File.WriteAllText(english, TemplateStoreSandbox.AdmlText("""<string id="P1">Changed</string>"""));
+            }
+        });
+
+        var result = importer.Import(source, "de-DE");
+
+        AssertRefused(result, TemplateImportProblemCode.SourceChanged);
+        Assert.AreEqual(english, result.Problems.Single().Path);
+        Assert.IsFalse(Directory.Exists(box.StoreFolder));
+    }
+
+    [TestMethod]
+    public void L5_Import_AFailureOrACancelTakesBothLanguagesBack()
+    {
+        // A folder where the ADMX goes: both language files are written first, then the ADMX fails.
+        using (var box = new TemplateStoreSandbox())
+        {
+            var source = TwoLanguages(box);
+            box.Writer().EnsureStore();
+            Directory.CreateDirectory(Path.Combine(box.StoreFolder, "Imp.admx"));
+
+            var result = box.Importer().Import(source, "de-DE");
+
+            AssertRefused(result, TemplateImportProblemCode.WriteFailed);
+            Assert.AreEqual(0, TemplateStoreSandbox.FilesBelow(box.StoreFolder).Count);
+        }
+
+        // A cancel while the pair is verified. The en-US file of an earlier import gets its bytes back.
+        using (var box = new TemplateStoreSandbox())
+        {
+            var source = TwoLanguages(box);
+            var old = System.Text.Encoding.UTF8.GetBytes("an orphan of an earlier import");
+            box.Writer().WriteTemplate("Imp.admx", [1], "en-US", old);
+            File.Delete(Path.Combine(box.StoreFolder, "Imp.admx"));
+            using var cancel = new CancellationTokenSource();
+            var importer = new TemplateImport(box.Sources(), null, () =>
+            {
+                CollectionAssert.AreNotEqual(old, File.ReadAllBytes(AdmlOf(box.StoreFolder, "en-US")), "the premise: the file was replaced");
+                cancel.Cancel();
+            });
+
+            Assert.ThrowsExactly<OperationCanceledException>(() => importer.Import(source, "de-DE", cancel.Token));
+
+            CollectionAssert.AreEqual(new[] { @"en-US\Imp.adml" }, TemplateStoreSandbox.FilesBelow(box.StoreFolder).ToArray());
+            CollectionAssert.AreEqual(old, File.ReadAllBytes(AdmlOf(box.StoreFolder, "en-US")));
+        }
+    }
+
     [TestMethod]
     public void Import_AStaleNearerCultureAdmlThatTheLoaderPicksIsRefused()
     {

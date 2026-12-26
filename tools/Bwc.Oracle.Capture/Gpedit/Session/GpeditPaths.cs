@@ -11,7 +11,9 @@ internal sealed class GpeditPaths
 {
     internal const string PolicyKey = @"Software\Policies\BWC-Oracle";
     internal const string GpeditKey = @"Software\BWC-Oracle-Gpedit";
-    internal const string SelftestKey = @"Software\BWC-Oracle-Gpedit-Selftest";
+
+    // Below the root of the E2E tests, because the self test may write nowhere else. Its name is not a run id, so their sweep leaves it alone.
+    internal const string SelftestKey = @"Software\BWC-E2E\oracle-gpedit-selftest";
 
     private GpeditPaths()
     {

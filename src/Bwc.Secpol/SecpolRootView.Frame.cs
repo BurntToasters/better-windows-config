@@ -18,8 +18,8 @@ public sealed partial class SecpolRootView
             return;
         }
 
-        ConsoleList list = ActiveExportList();
-        if (!DispatcherQueue.TryEnqueue(() => _ = ExportSecpolListAsync(owner, list)))
+        ConsoleList list = ActiveList();
+        if (!DispatcherQueue.TryEnqueue(() => ExportSecpolListAsync(owner, list).Forget("Security Policy Export List")))
         {
             _ = _modalSlot.Release();
             UpdateFrameDialogCommands();
@@ -53,13 +53,7 @@ public sealed partial class SecpolRootView
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"Security Policy Export List failed ({error.GetType().Name}).");
-            if (!_closed)
-            {
-                ErrorDialog dialog = ErrorDialog.ForMessage(
-                    SecpolStrings.Get("ExportListErrorCaption"),
-                    SecpolStrings.Get("ExportListUnexpectedError"));
-                _ = await dialog.ShowAsync(owner);
-            }
+            await ShowErrorAsync(owner, SecpolStrings.Get("ExportListErrorCaption"), SecpolStrings.Get("ExportListUnexpectedError"));
         }
         finally
         {
@@ -68,7 +62,8 @@ public sealed partial class SecpolRootView
         }
     }
 
-    private ConsoleList ActiveExportList() =>
+    /// <summary>The visible list that had the focus last. Export List and Add/Remove Columns work on it.</summary>
+    private ConsoleList ActiveList() =>
         _profileOverview.Visibility == Microsoft.UI.Xaml.Visibility.Visible &&
         ReferenceEquals(_lastFocusedExportList, _profileOverview)
             ? _profileOverview
@@ -76,6 +71,24 @@ public sealed partial class SecpolRootView
                 ReferenceEquals(_lastFocusedExportList, _networkListPolicyList)
                 ? _networkListPolicyList
                 : _list;
+
+    /// <summary>Shows an error box. It has its own guard, because it is also called from a catch block.</summary>
+    private async Task ShowErrorAsync(nint owner, string caption, string text)
+    {
+        if (_closed)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = await ErrorDialog.ForMessage(caption, text).ShowAsync(owner);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Log.Warn($"A Security Policy error box could not be shown ({error.GetType().Name}).");
+        }
+    }
 
     private void UpdateFrameDialogCommands()
     {

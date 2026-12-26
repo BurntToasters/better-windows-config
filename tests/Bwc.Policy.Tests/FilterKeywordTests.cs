@@ -42,7 +42,6 @@ public sealed class FilterKeywordTests
     {
         Assert.IsTrue(Hit(Words("fIREWALL")));
         Assert.IsTrue(Hit(Words("ALPHA FIREWALL", KeywordMatchMode.Exact)));
-        Assert.IsTrue(FilterRules.KeywordIgnoresCase);
     }
 
     [TestMethod]

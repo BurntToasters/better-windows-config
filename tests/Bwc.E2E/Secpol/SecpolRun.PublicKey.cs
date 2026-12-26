@@ -207,6 +207,27 @@ internal sealed partial class SecpolRun
         viewport.Width > 0 && header.Width > 0 &&
         header.Left >= viewport.Left - tolerance && header.Right <= viewport.Right + tolerance;
 
+    /// <summary>Presses Enter in the dialog that holds the element, and not when another window has the focus.</summary>
+    internal bool PressEnterInDialog(string elementInDialog)
+    {
+        IntPtr dialog = InspectDialogWindowContaining(elementInDialog).Hwnd;
+        if (!ForegroundGuard.Ensure(dialog, "secpol.enter-key.foreground"))
+        {
+            return false;
+        }
+
+        Keyboard.Type(VirtualKeyShort.ENTER);
+        return true;
+    }
+
+    internal bool FocusFirstListItem(string listId)
+    {
+        AutomationElement? item = FindDialog(listId, TimeSpan.FromSeconds(2))?
+            .FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem));
+        item?.Focus();
+        return item is not null && ControlTestSupport.WaitUntil(() => item.Properties.HasKeyboardFocus.ValueOrDefault, TimeSpan.FromSeconds(2));
+    }
+
     internal bool WaitForPublicKeyDialogStatus(string expectedText, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(
             () => PublicKeyDialogStatus.Contains(expectedText, StringComparison.OrdinalIgnoreCase),

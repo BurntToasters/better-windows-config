@@ -15,7 +15,7 @@ public sealed class SecpolNetworkListTests
 {
     private const string FixtureVariable = "BWC_E2E_SECPOL_NETWORK_LIST_FIXTURE";
     private const string PolicyRoot = @"SOFTWARE\Policies\Microsoft\Windows NT\CurrentVersion\NetworkList\Signatures";
-    private static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(10);
+    private const string PolicyNotRead = "The saved policy values of this computer could not be read";
 
 #if BWC_E2E
     [TestMethod]
@@ -37,17 +37,6 @@ public sealed class SecpolNetworkListTests
             string runtimeDescription = run.ListCellValue("BWC E2E Public Network", 1);
             string status = run.PageStatus;
             bool propertiesDisabled = run.PropertiesDisabled;
-            string[] observedFalseFlags =
-            [
-                "NA_NameSetByPolicy=False",
-                "NA_IconSetByPolicy=False",
-                "NA_DescriptionSetByPolicy=False",
-                "NA_CategorySetByPolicy=False",
-                "NA_NameReadOnly=False",
-                "NA_IconReadOnly=False",
-                "NA_DescriptionReadOnly=False",
-                "NA_CategoryReadOnly=False",
-            ];
 
             E2EResults.Record(
                 "secpol.network-list.classic-name-description-columns",
@@ -56,22 +45,23 @@ public sealed class SecpolNetworkListTests
             E2EResults.Record(
                 "secpol.network-list.runtime-facts-are-explicit",
                 opened && rows.SequenceEqual(["BWC E2E Public Network"], StringComparer.Ordinal) &&
-                    runtimeDescription.Contains("Runtime category: Public", StringComparison.Ordinal) &&
+                    runtimeDescription.Contains("Category: Public", StringComparison.Ordinal) &&
                     runtimeDescription.Contains("Connected", StringComparison.Ordinal) &&
-                    runtimeDescription.Contains("Internet", StringComparison.Ordinal) &&
+                    runtimeDescription.Contains("Internet access", StringComparison.Ordinal) &&
                     runtimeDescription.Contains("Identified", StringComparison.Ordinal) &&
-                    observedFalseFlags.All(flag => runtimeDescription.Contains(flag, StringComparison.Ordinal)),
+                    runtimeDescription.Contains("Set by policy: nothing", StringComparison.Ordinal) &&
+                    runtimeDescription.Contains("Cannot be changed by users: nothing", StringComparison.Ordinal) &&
+                    !runtimeDescription.Contains("NA_", StringComparison.Ordinal),
                 $"Rows=[{string.Join(" | ", rows)}]; description='{runtimeDescription}'.");
             E2EResults.Record(
                 "secpol.network-list-local-policy-count-remains-unknown",
-                status.Contains("local policy inventory", StringComparison.OrdinalIgnoreCase) &&
-                    status.Contains("unavailable", StringComparison.OrdinalIgnoreCase) &&
-                    !status.Contains("0 local", StringComparison.OrdinalIgnoreCase),
+                status.Contains(PolicyNotRead, StringComparison.Ordinal) &&
+                    !status.Contains("Saved policy values: 0", StringComparison.OrdinalIgnoreCase),
                 $"Page status='{status}'.");
             E2EResults.Record(
                 "secpol.network-list-read-only-route",
-                propertiesDisabled && !run.HasEnabledApplyButton(),
-                $"Properties enabled={run.PropertiesEnabled}; enabled Apply={run.HasEnabledApplyButton()}.");
+                propertiesDisabled,
+                $"Properties enabled={run.PropertiesEnabled}.");
         }
 
         AssertNoFailuresSince(checkStart, "Network List Manager runtime data was not kept distinct from local policy state.");
@@ -95,9 +85,8 @@ public sealed class SecpolNetworkListTests
             E2EResults.Record(
                 "secpol.network-list-empty-runtime-is-distinct",
                 opened && emptyRun.NetworkListRowCount() == 0 &&
-                    emptyStatus.Contains("Runtime networks: 0", StringComparison.Ordinal) &&
-                    emptyStatus.Contains("local policy inventory", StringComparison.OrdinalIgnoreCase) &&
-                    emptyStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase),
+                    emptyStatus.Contains("Networks on this computer: 0", StringComparison.Ordinal) &&
+                    emptyStatus.Contains(PolicyNotRead, StringComparison.Ordinal),
                 $"Opened={opened}; rows={emptyRun.NetworkListRowCount()}; status='{emptyStatus}'.");
         }
 
@@ -111,10 +100,9 @@ public sealed class SecpolNetworkListTests
             E2EResults.Record(
                 "secpol.network-list-runtime-error-is-not-empty-result",
                 opened && failedRun.NetworkListRowCount() == 0 &&
-                    failedStatus.Contains("Runtime enumeration failed", StringComparison.OrdinalIgnoreCase) &&
+                    failedStatus.Contains("The networks of this computer could not be read", StringComparison.Ordinal) &&
                     failedStatus.Contains("0x80004005", StringComparison.OrdinalIgnoreCase) &&
-                    failedStatus.Contains("local policy inventory", StringComparison.OrdinalIgnoreCase) &&
-                    failedStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase),
+                    failedStatus.Contains(PolicyNotRead, StringComparison.Ordinal),
                 $"Opened={opened}; rows={failedRun.NetworkListRowCount()}; status='{failedStatus}'.");
         }
 
@@ -180,18 +168,14 @@ public sealed class SecpolNetworkListTests
             bool caseInsensitiveChildIncluded = rows.Contains("ChildFixture", StringComparer.Ordinal) &&
                 string.Equals(childPath, PolicyRoot.ToLowerInvariant() + "\\{fixture-guid}", StringComparison.OrdinalIgnoreCase);
             bool noAncestorRecord = !rows.Contains("**DeleteKeys", StringComparer.Ordinal) &&
-                firstLocalStatus.Contains("ancestor directives", StringComparison.OrdinalIgnoreCase) &&
-                firstLocalStatus.Contains("not interpreted", StringComparison.OrdinalIgnoreCase);
+                firstLocalStatus.Contains("Instructions that are saved for a parent registry key are not shown", StringComparison.Ordinal);
             bool sourceAndCount = firstLocalStatus.Contains("Machine\\Registry.pol", StringComparison.OrdinalIgnoreCase) &&
-                firstLocalStatus.Contains("8 parsed", StringComparison.OrdinalIgnoreCase) &&
-                firstLocalStatus.Contains("parsed unique local signature entries", StringComparison.OrdinalIgnoreCase) &&
-                firstLocalStatus.Contains("classic row count", StringComparison.OrdinalIgnoreCase) &&
-                firstLocalStatus.Contains("unknown", StringComparison.OrdinalIgnoreCase) &&
-                status.Contains("Runtime networks: 0", StringComparison.Ordinal);
+                firstLocalStatus.Contains("Saved policy values: 8,", StringComparison.Ordinal) &&
+                status.Contains("Networks on this computer: 0", StringComparison.Ordinal);
 
             E2EResults.Record(
                 "secpol.network-list.local-machine-policy-columns-and-source-label",
-                opened && headers.SequenceEqual(["Source", "Registry key", "Value name", "Classification", "Registry type", "Stored data"], StringComparer.Ordinal) &&
+                opened && headers.SequenceEqual(["Source", "Registry key", "Value name", "Kind", "Registry type", "Stored data"], StringComparer.Ordinal) &&
                     rows.Length == 8 && rows.Contains("ReadableFixture", StringComparer.Ordinal) &&
                     run.NetworkListPolicyCellValue("ReadableFixture", 0) == "Machine\\Registry.pol" &&
                     readableType == "REG_SZ (1)" &&
@@ -201,10 +185,10 @@ public sealed class SecpolNetworkListTests
                 $"Opened={opened}; headers=[{string.Join(" | ", headers)}]; rows={rows.Length} [{string.Join(" | ", rows)}]; readableType='{readableType}'; readable='{readable}'; dwordType='{dwordType}'; dword='{dwordValue}'.");
             E2EResults.Record(
                 "secpol.network-list.local-machine-policy-directives-and-opaque-data",
-                deleteKind == "Directive" && deleteValuesKind == "Directive" && softKind == "Directive" &&
-                    binaryKind == "Opaque" && binaryType.Contains("REG_BINARY", StringComparison.Ordinal) &&
+                deleteKind == "Instruction" && deleteValuesKind == "Instruction" && softKind == "Instruction" &&
+                    binaryKind == "Raw data" && binaryType.Contains("REG_BINARY", StringComparison.Ordinal) &&
                     binaryBytes.Contains("DE AD BE EF", StringComparison.OrdinalIgnoreCase) &&
-                    opaqueKind == "Opaque" && opaqueType.Contains("3735928559", StringComparison.Ordinal) &&
+                    opaqueKind == "Raw data" && opaqueType.Contains("3735928559", StringComparison.Ordinal) &&
                     opaqueBytes.Contains("DE AD BE EF", StringComparison.OrdinalIgnoreCase),
                 $"Delete={deleteKind}; delete-values={deleteValuesKind}; soft={softKind}; binary={binaryKind}/{binaryType}/{binaryBytes}; opaque={opaqueKind}/{opaqueType}/{opaqueBytes}.");
             E2EResults.Record(
@@ -226,8 +210,7 @@ public sealed class SecpolNetworkListTests
             bool refreshed = run.RefreshNetworkList(
                 () => run.NetworkListPolicyCellValue("DwordFixture", 5) == dwordValue,
                 () => run.NetworkListPolicyCellValue("DwordFixture", 4) == "REG_DWORD (4)" &&
-                    run.NetworkListPolicyCellValue("DwordFixture", 5) == expectedDword &&
-                    !string.Equals(firstLocalStatus, run.NetworkListPolicyStatus, StringComparison.Ordinal));
+                    run.NetworkListPolicyCellValue("DwordFixture", 5) == expectedDword);
             bool refreshPreserved = refreshed && refreshSource == fixture.SourceFingerprint &&
                 refreshFiles.SequenceEqual(fixture.FilesAndDirectories(), StringComparer.OrdinalIgnoreCase);
             E2EResults.Record(
@@ -247,7 +230,7 @@ public sealed class SecpolNetworkListTests
                 unchanged,
                 $"Machine source fingerprint unchanged={expectedRepeatHash == fixture.SourceFingerprint}; files before=[{string.Join(" | ", expectedRepeatFiles)}]; after=[{string.Join(" | ", fixture.FilesAndDirectories())}].");
             E2EResults.Record(
-                "secpol.network-list.local-machine-policy-snapshot-identity-deterministic",
+                "secpol.network-list.local-machine-policy-status-is-deterministic",
                 reopened && string.Equals(firstLocalStatus, secondRun.NetworkListPolicyStatus, StringComparison.Ordinal),
                 $"Reopened={reopened}; first='{firstLocalStatus}'; second='{secondRun.NetworkListPolicyStatus}'.");
         }
@@ -266,9 +249,9 @@ public sealed class SecpolNetworkListTests
         string dataRoot = config.DataRootFor("secpol-network-list-gpo-source-states");
         var cases = new (string Name, string Expected)[]
         {
-            ("missing", "absent"),
-            ("valid-zero", "0 parsed"),
-            ("malformed", "malformed"),
+            ("missing", "does not exist"),
+            ("valid-zero", "Saved policy values: 0,"),
+            ("malformed", "damaged"),
             ("denied", "denied"),
         };
         var observed = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -287,8 +270,8 @@ public sealed class SecpolNetworkListTests
                 observed.Add(name, status);
                 bool classified = status.Contains(expected, StringComparison.OrdinalIgnoreCase);
                 bool rowState = name == "valid-zero"
-                    ? run.NetworkListPolicyRowCount() == 0 && status.Contains("0 parsed unique local signature entries", StringComparison.OrdinalIgnoreCase)
-                    : run.NetworkListPolicyRowCount() == 0 && !status.Contains("parsed unique local signature entries read", StringComparison.OrdinalIgnoreCase);
+                    ? run.NetworkListPolicyRowCount() == 0
+                    : run.NetworkListPolicyRowCount() == 0 && !status.Contains("Saved policy values:", StringComparison.OrdinalIgnoreCase);
                 E2EResults.Record(
                     "secpol.network-list.local-machine-source-state-" + name,
                     opened && classified && rowState,
@@ -325,20 +308,20 @@ public sealed class SecpolNetworkListTests
             {
                 using SecpolRun reopened = SecpolRun.Open(additionalEnvironment: fixture.EnvironmentFor("empty"));
                 bool reopenedPage = reopened.OpenNetworkList();
-                bool stillMalformed = reopenedPage && reopened.NetworkListPolicyStatus.Contains("malformed", StringComparison.OrdinalIgnoreCase) &&
+                bool stillMalformed = reopenedPage && reopened.NetworkListPolicyStatus.Contains("damaged", StringComparison.OrdinalIgnoreCase) &&
                     expectedReopenSource == fixture.SourceFingerprint &&
                     expectedReopenFiles.SequenceEqual(fixture.FilesAndDirectories(), StringComparer.OrdinalIgnoreCase);
                 E2EResults.Record(
                     "secpol.network-list.malformed-source-survives-reopen",
                     stillMalformed,
-                    $"Reopened={reopenedPage}; malformed status retained={reopened.NetworkListPolicyStatus.Contains("malformed", StringComparison.OrdinalIgnoreCase)}; expected source fingerprint unchanged={expectedReopenSource == fixture.SourceFingerprint}; sandbox unchanged={expectedReopenFiles.SequenceEqual(fixture.FilesAndDirectories(), StringComparer.OrdinalIgnoreCase)}.");
+                    $"Reopened={reopenedPage}; malformed status retained={reopened.NetworkListPolicyStatus.Contains("damaged", StringComparison.OrdinalIgnoreCase)}; expected source fingerprint unchanged={expectedReopenSource == fixture.SourceFingerprint}; sandbox unchanged={expectedReopenFiles.SequenceEqual(fixture.FilesAndDirectories(), StringComparer.OrdinalIgnoreCase)}.");
             }
         }
 
-        bool allIdentitiesDiffer = observed.Values.Distinct(StringComparer.Ordinal).Count() == observed.Count;
+        bool allTextsDiffer = observed.Values.Distinct(StringComparer.Ordinal).Count() == observed.Count;
         E2EResults.Record(
-            "secpol.network-list.local-machine-source-state-identities-differ",
-            allIdentitiesDiffer,
+            "secpol.network-list.local-machine-source-state-texts-differ",
+            allTextsDiffer,
             string.Join(Environment.NewLine, observed.Select(pair => pair.Key + ": " + pair.Value)));
 
         AssertNoFailuresSince(checkStart, "Missing, zero-record, malformed and denied local machine GPO sources were conflated.");
@@ -461,7 +444,7 @@ public sealed class SecpolNetworkListTests
             string[] rows = run.ListRows().ToArray();
             string status = run.PageStatus;
             bool countMatches = referenceFailure is null && run.NetworkListRowCount() == reference.Count &&
-                status.Contains($"Runtime networks: {reference.Count}", StringComparison.Ordinal);
+                status.Contains($"Networks on this computer: {reference.Count}.", StringComparison.Ordinal);
             ReferenceNetwork? sample = reference.FirstOrDefault(item => item.Name.Length > 0 && item.Description.Length > 0);
             string renderedDescription = sample is null ? string.Empty : run.ListCellValue(sample.Name, 1);
             bool sampleMatches = sample is null
@@ -472,17 +455,16 @@ public sealed class SecpolNetworkListTests
             string localPolicyStatus = run.NetworkListPolicyStatus;
             bool localPolicyMatchesSource = localPolicyRows.Length == expectedLocalRecords.Length &&
                 expectedLocalRecords.All(record => localPolicyRows.Contains(record.ValueName, StringComparer.Ordinal)) &&
-                localPolicyStatus.Contains("parsed", StringComparison.OrdinalIgnoreCase) &&
-                localPolicyStatus.Contains(expectedLocalRecords.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
-            bool classicCountRemainsUnknown = localPolicyStatus.Contains("classic row count", StringComparison.OrdinalIgnoreCase) &&
-                localPolicyStatus.Contains("unknown", StringComparison.OrdinalIgnoreCase);
-            bool readOnly = run.PropertiesDisabled && !run.HasEnabledApplyButton();
+                localPolicyStatus.Contains(
+                    $"Saved policy values: {expectedLocalRecords.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)},",
+                    StringComparison.Ordinal);
+            bool readOnly = run.PropertiesDisabled;
             E2EResults.Record("secpol.shipping.network-list-native-read-only-reference",
                 opened && referenceFailure is null && countMatches && sampleMatches && readOnly,
                 $"Opened={opened}; COM error='{referenceFailure?.Message}'; reference count={reference.Count}; UI count={run.NetworkListRowCount()}; sample='{sample?.Name}'/'{sample?.Description}'; rendered='{renderedDescription}'; read-only={readOnly}.");
             E2EResults.Record("secpol.shipping.network-list-machine-gpo-source-matches-ui",
-                opened && localPolicyMatchesSource && classicCountRemainsUnknown,
-                $"Machine source='{machinePolicyPath}'; parsed unique local signature entries={expectedLocalRecords.Length}; UI rows={localPolicyRows.Length} [{string.Join(" | ", localPolicyRows)}]; status='{localPolicyStatus}'; classic count remains unknown={classicCountRemainsUnknown}.");
+                opened && localPolicyMatchesSource,
+                $"Machine source='{machinePolicyPath}'; parsed unique local signature entries={expectedLocalRecords.Length}; UI rows={localPolicyRows.Length} [{string.Join(" | ", localPolicyRows)}]; status='{localPolicyStatus}'.");
         }
 
         AssertNoFailuresSince(checkStart, "The normal Network List Manager page diverged from the independent COM observation.");

@@ -81,6 +81,30 @@ public sealed class InstallerMachineTests
         AssertNoFailures(start);
     }
 
+    /// <summary>
+    /// installer.md M82, installer-e2e.md 152: the all-users folders do not come from variables that a user can set.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Installer-Machine")]
+    [TestCategory("Elevated")]
+    [TestCategory("E2EOnly")]
+    public void InstallerMachine_SystemFoldersDoNotFollowTheEnvironment()
+    {
+        (E2EConfig config, MachineInputs inputs) = RequireReady();
+        int start = MachineChecks.Count;
+        try
+        {
+            using InstallerRun run = InstallerRun.CreateMachine(config, "sysdir");
+            RunSystemFolders(run, inputs.B);
+        }
+        catch (Exception ex)
+        {
+            MachineChecks.Record("sysdir.exception", false, ex.GetType().Name + ": " + ex.Message);
+        }
+
+        AssertNoFailures(start);
+    }
+
     [TestMethod]
     [TestCategory("Installer-Machine")]
     [TestCategory("Elevated")]
@@ -286,9 +310,14 @@ public sealed class InstallerMachineTests
     /// Silent /MACHINE install of one setup. Records the exit code, the Hub exe, and the HKLM DisplayVersion. Returns true
     /// only when the setup ran and the key shows the expected version.
     /// </summary>
-    private static bool InstallMachine(InstallerRun run, MachineInputs.SetupFile setup, string prefix, string? rawDir = null)
+    private static bool InstallMachine(
+        InstallerRun run,
+        MachineInputs.SetupFile setup,
+        string prefix,
+        string? rawDir = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
-        int exitCode = run.RunSetup(setup.Path, SetupTimeout, rawDir);
+        int exitCode = run.RunSetup(setup.Path, SetupTimeout, rawDir, environment);
         bool hub = File.Exists(run.HubExe);
         bool ran = exitCode == 0 && hub;
         MachineChecks.Record(
@@ -304,14 +333,53 @@ public sealed class InstallerMachineTests
         return ran && same;
     }
 
+    private static void RunSystemFolders(InstallerRun run, MachineInputs.SetupFile setup)
+    {
+        string planted = Path.Combine(run.Root, "planted-programdata");
+        Directory.CreateDirectory(planted);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["ProgramData"] = planted,
+            ["ALLUSERSPROFILE"] = planted,
+            ["SystemDrive"] = "Q:",
+        };
+        string perUser = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Path.GetFileName(run.ShortcutDir));
+        try
+        {
+            if (!InstallMachine(run, setup, "sysdir", environment: environment))
+            {
+                return;
+            }
+
+            CheckShortcuts(run, "sysdir");
+            string[] entries = Directory.GetFileSystemEntries(planted);
+            MachineChecks.Record(
+                "sysdir.plantedEmpty",
+                entries.Length == 0,
+                entries.Length == 0 ? "The setup wrote nothing into the planted ProgramData." : "In the planted ProgramData: " + string.Join(", ", entries));
+
+            int exitCode = run.UninstallMachine(UninstallTimeout, out string commandLine, environment);
+            MachineChecks.AddEvidence("sysdir.unin.command", $"{commandLine} exited {exitCode}");
+            MachineChecks.Record(
+                "sysdir.unin.shortcuts",
+                !Directory.Exists(run.ShortcutDir),
+                Directory.Exists(run.ShortcutDir) ? $"{run.ShortcutDir} is still there after the uninstall." : "The uninstaller removed the all-users shortcuts.");
+        }
+        finally
+        {
+            // Only a setup that follows the planted variables makes this folder. The name has this run's id.
+            if (Directory.Exists(perUser))
+            {
+                Directory.Delete(perUser, recursive: true);
+            }
+        }
+    }
+
     private static void CheckInstalledFiles(InstallerRun run, string version, string prefix)
     {
         string[] required =
         [
-            run.HubExe,
-            run.RegeditExe,
-            run.GpeditExe,
-            run.ServicesExe,
+            .. run.ToolExes,
             run.UpdaterExe,
             run.UninstallerExe,
             Path.Combine(run.InstallDir, "installed-files.txt"),
@@ -322,11 +390,14 @@ public sealed class InstallerMachineTests
         MachineChecks.Record(
             prefix + ".files",
             missing.Length == 0,
-            missing.Length == 0 ? "The Hub, Registry Editor, Local Group Policy Editor, Services, updater, uninstaller, manifest, LICENSE, and notices are in " + run.InstallDir + "." : "Missing: " + string.Join(", ", missing));
+            missing.Length == 0 ? "The Hub, every tool, the updater, uninstaller, manifest, LICENSE, and notices are in " + run.InstallDir + "." : "Missing: " + string.Join(", ", missing));
         string? hubVersion = InstallerRun.VersionOf(run.HubExe);
         MachineChecks.Record(prefix + ".files.version", hubVersion == version, $"The installed Hub exe reports {hubVersion}, expected {version}.");
-        string? servicesVersion = InstallerRun.VersionOf(run.ServicesExe);
-        MachineChecks.Record(prefix + ".files.servicesVersion", servicesVersion == version, $"The installed Services exe reports {servicesVersion}, expected {version}.");
+        string[] otherVersions = [.. run.ToolExes.Where(exe => InstallerRun.VersionOf(exe) != version).Select(exe => Path.GetFileName(exe)!)];
+        MachineChecks.Record(
+            prefix + ".files.toolVersions",
+            otherVersions.Length == 0,
+            otherVersions.Length == 0 ? $"The Hub and every tool report {version}." : "Not " + version + ": " + string.Join(", ", otherVersions));
         MachineChecks.Record(
             prefix + ".files.noStaging",
             !Directory.Exists(run.InstallDir + ".new") && !Directory.Exists(run.InstallDir + ".old") && !Directory.Exists(run.ProtectedDir),
@@ -744,12 +815,20 @@ public sealed class InstallerMachineTests
 
         HelperResult waited = helperRun.Finish(HelperTimeout);
         MachineChecks.AddEvidence("close.debugPrivilege.helper", $"exit {waited.ExitCode}\n{waited.Stdout}\n{waited.Stderr}");
-        MachineChecks.Record(
-            "close.debugPrivilege.enabled",
-            !testHolds || enabled,
-            testHolds
-                ? $"The helper's token showed {MachineNative.DebugPrivilege} enabled during the scan (held={held}, samples={samples})."
-                : $"This token does not hold {MachineNative.DebugPrivilege}, so the helper cannot enable it (a group policy); not claimed.");
+        if (testHolds)
+        {
+            MachineChecks.Record(
+                "close.debugPrivilege.enabled",
+                enabled,
+                $"The helper's token showed {MachineNative.DebugPrivilege} enabled={enabled} during the scan (held={held}, samples={samples}).");
+        }
+        else
+        {
+            MachineChecks.AddEvidence(
+                "close.debugPrivilege.enabled.notRun",
+                $"This token does not hold {MachineNative.DebugPrivilege} (a group policy can remove it), so the helper cannot enable it.");
+        }
+
         MachineChecks.Record(
             "close.debugPrivilege.scan",
             waited.ExitCode == 3 && waited.Stdout.Contains("BwcRegedit pid=" + keep.Id.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal),
@@ -806,7 +885,7 @@ public sealed class InstallerMachineTests
             "unin.shortcuts",
             !Directory.Exists(run.ShortcutDir),
             Directory.Exists(run.ShortcutDir) ? $"{run.ShortcutDir} is still there." : "The all-users shortcuts and their folder are gone.");
-        string[] payload = [run.HubExe, run.RegeditExe, run.GpeditExe, run.ServicesExe, run.UpdaterExe, Path.Combine(run.InstallDir, "installed-files.txt"), Path.Combine(run.InstallDir, "LICENSE")];
+        string[] payload = [.. run.ToolExes, run.UpdaterExe, Path.Combine(run.InstallDir, "installed-files.txt"), Path.Combine(run.InstallDir, "LICENSE")];
         string[] left = payload.Where(File.Exists).ToArray();
         MachineChecks.Record("unin.payload", left.Length == 0, left.Length == 0 ? "The payload files are gone." : "Still there: " + string.Join(", ", left));
         MachineChecks.Record("unin.upd", !Directory.Exists(run.ProtectedDir), "The protected folder <install dir>.upd is gone, with the tmp child.");
@@ -882,7 +961,7 @@ public sealed class InstallerMachineTests
     /// install of the
     /// same folder is refused before anything changes (a new Uninstall.exe would be deleted at the restart). When the
     /// uninstaller
-    /// removed itself, the queue has no such entry and the check records that it did not apply.
+    /// removed itself, the queue has no such entry, and the artifact gets a note instead of a check.
     /// </summary>
     private static void CheckReinstallWhilePending(InstallerRun run, MachineInputs.SetupFile setup)
     {
@@ -891,7 +970,7 @@ public sealed class InstallerMachineTests
             .Any(entry => string.Equals(entry, queuedName, StringComparison.OrdinalIgnoreCase));
         if (!queued)
         {
-            MachineChecks.Record("unin.reinstallPending", true, "Did not apply: the restart queue does not name " + run.UninstallerExe + " (the uninstaller removed itself).");
+            MachineChecks.AddEvidence("unin.reinstallPending.notRun", "The restart queue does not name " + run.UninstallerExe + ": the uninstaller removed itself.");
             return;
         }
 

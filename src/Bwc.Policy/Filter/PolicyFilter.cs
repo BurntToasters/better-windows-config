@@ -9,19 +9,14 @@ namespace Bwc.Policy.Filter;
 /// <param name="Comment">The comment of the policy in that hive, or null when it has none or could not be read.</param>
 public readonly record struct FilterSubject(PolicyDefinition Policy, PolicyStateSnapshot? State, string? Comment);
 
-/// <summary>How many subjects a filter shows out of how many it was given (Oracle admtmpl.dll.mui:3124 to 3126).</summary>
-/// <param name="Shown">The subjects that match.</param>
-/// <param name="Total">All subjects.</param>
-public readonly record struct FilterCount(int Shown, int Total);
-
 /// <summary>The subjects that match and the number given.</summary>
 /// <param name="Shown">The matching subjects in the order given.</param>
-/// <param name="Total">The number of subjects given.</param>
+/// <param name="Total">The number of subjects given, for the status line (Oracle admtmpl.dll.mui:3124 to 3126).</param>
 public sealed record FilterResult(IReadOnlyList<FilterSubject> Shown, int Total);
 
 /// <summary>
-/// The predicate of the Filter Options dialog. Pure: it reads the subject and the options it was built from. The rules
-/// the resources do not settle are in <see cref="FilterRules"/>.
+/// The predicate of the Filter Options dialog. Pure: it reads the subject and the options it was built from. The rules are
+/// in docs/failure-modes/policy-filter.md.
 /// </summary>
 public sealed class PolicyFilter
 {
@@ -85,13 +80,6 @@ public sealed class PolicyFilter
         return new FilterResult(shown, total);
     }
 
-    /// <summary>Counts the subjects that match, for a status line.</summary>
-    public FilterCount Count(IEnumerable<FilterSubject> subjects, CancellationToken cancellationToken = default)
-    {
-        var result = Apply(subjects, cancellationToken);
-        return new FilterCount(result.Shown.Count, result.Total);
-    }
-
     private static RequirementsFilter Copy(RequirementsFilter requirements) =>
         requirements with { PlatformKeys = (requirements.PlatformKeys ?? []).ToArray() };
 
@@ -105,12 +93,8 @@ public sealed class PolicyFilter
             return true;
         }
 
-        if (state is null)
-        {
-            return !FilterRules.UnknownStateMatchesOnlyAny;
-        }
-
-        return (state.State != PolicyState.NotConfigured) == (options.Configured == FilterTriState.Yes);
+        // A state that could not be read is neither Yes nor No.
+        return state is not null && (state.State != PolicyState.NotConfigured) == (options.Configured == FilterTriState.Yes);
     }
 
     private bool MatchesCommented(string? comment) =>
@@ -138,47 +122,18 @@ public sealed class PolicyFilter
             case KeywordMatchMode.Exact:
                 return texts.Any(ExactContains);
             case KeywordMatchMode.All:
-                return FilterRules.KeywordAllMayUseDifferentTexts
-                    ? words.All(w => texts.Any(t => Contains(t, w)))
-                    : texts.Any(t => words.All(w => Contains(t, w)));
+                // Every word in one text. F/Filter_Options operation 54 (words "policy sort" in the title and the help text)
+                // hides every policy.
+                return texts.Any(t => words.All(w => Contains(t, w)));
             default:
                 return words.Any(w => texts.Any(t => Contains(t, w)));
         }
     }
 
-    private bool ExactContains(string text) =>
-        FilterRules.KeywordExactCollapsesWhiteSpace
-            ? FilterRules.CollapseWhiteSpace(text).Contains(phrase, FilterRules.Comparison)
-            : text.Contains(options.Keyword.Text.Trim(), FilterRules.Comparison);
+    private bool ExactContains(string text) => Contains(FilterRules.CollapseWhiteSpace(text), phrase);
 
-    private static bool Contains(string text, string word)
-    {
-        if (FilterRules.KeywordMatchesSubstring)
-        {
-            return text.Contains(word, FilterRules.Comparison);
-        }
-
-        var from = 0;
-        while (from <= text.Length - word.Length)
-        {
-            var at = text.IndexOf(word, from, FilterRules.Comparison);
-            if (at < 0)
-            {
-                return false;
-            }
-
-            var before = at == 0 || !char.IsLetterOrDigit(text[at - 1]);
-            var after = at + word.Length >= text.Length || !char.IsLetterOrDigit(text[at + word.Length]);
-            if (before && after)
-            {
-                return true;
-            }
-
-            from = at + 1;
-        }
-
-        return false;
-    }
+    // Case does not count (F/Filter_Options operation 34) and a word may stand inside a longer one.
+    private static bool Contains(string text, string word) => text.Contains(word, StringComparison.OrdinalIgnoreCase);
 
     private static void AddText(List<string> texts, bool within, string? text)
     {
@@ -197,12 +152,13 @@ public sealed class PolicyFilter
 
         if (policy.SupportedOn is null)
         {
-            return !FilterRules.NoSupportedOnFailsRequirements;
+            return false;
         }
 
+        // A policy has one platform, so All passes only when that one is the whole selection.
         var key = PlatformList.KeyOf(policy.SupportedOn);
         return options.Requirements.Mode == PlatformMatchMode.Any
             ? platforms.Contains(key)
-            : !FilterRules.RequirementsAllNeedsEverySelected ? platforms.Contains(key) : platforms.All(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
+            : platforms.All(p => string.Equals(p, key, StringComparison.OrdinalIgnoreCase));
     }
 }

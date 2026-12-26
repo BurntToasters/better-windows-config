@@ -311,14 +311,11 @@ internal sealed class GpeditTemplatesDialog : ClassicDialog
             {
                 Width = double.IsNaN(width) ? new GridLength(1, GridUnitType.Star) : new GridLength(width),
             });
-            var cell = new TextBlock
-            {
-                Text = text,
-                Foreground = BwcPaint.WindowText,
-                TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            TextBlock cell = ClassicListRow.Cell(list, text);
+            cell.Foreground = BwcPaint.WindowText;
+            cell.TextWrapping = TextWrapping.NoWrap;
+            cell.TextTrimming = TextTrimming.CharacterEllipsis;
+            cell.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(cell, column++);
             grid.Children.Add(cell);
         }

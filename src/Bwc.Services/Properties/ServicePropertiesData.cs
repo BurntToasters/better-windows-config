@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Bwc.Core;
 using Bwc.Scm;
 
 namespace Bwc.Services.Properties;
@@ -18,24 +19,14 @@ internal sealed record ServicePropertiesData(
     ScmException? ConfigurationError,
     ScmException? StatusError,
     ServiceRecoveryConfiguration? RecoveryConfiguration,
-    ScmException? RecoveryError)
+    ScmException? RecoveryError,
+    bool CanChange)
 {
-    internal static Task<ServicePropertiesData> ReadAsync(
-        ServicePropertiesTarget target,
-        CancellationToken cancellationToken = default)
+    internal static Task<ServicePropertiesData> ReadAsync(ServicePropertiesTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
-        return ReadAsync(target.Manager, target.Service, cancellationToken);
-    }
-
-    internal static Task<ServicePropertiesData> ReadAsync(
-        IServiceManager manager,
-        ServiceRecord service,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(manager);
-        ArgumentNullException.ThrowIfNull(service);
-
+        IServiceManager manager = target.Manager;
+        ServiceRecord service = target.Service;
         return Task.Run(() =>
         {
             ServiceConfigurationRecord? configuration = null;
@@ -46,7 +37,7 @@ internal sealed record ServicePropertiesData(
             ScmException? recoveryError = null;
             try
             {
-                configuration = manager.GetConfiguration(service.ServiceName, cancellationToken);
+                configuration = manager.GetConfiguration(service.ServiceName);
             }
             catch (ScmException exception)
             {
@@ -55,7 +46,7 @@ internal sealed record ServicePropertiesData(
 
             try
             {
-                status = manager.GetStatus(service.ServiceName, cancellationToken);
+                status = manager.GetStatus(service.ServiceName);
             }
             catch (ScmException exception)
             {
@@ -64,11 +55,26 @@ internal sealed record ServicePropertiesData(
 
             try
             {
-                recoveryConfiguration = manager.GetRecoveryConfiguration(service.ServiceName, cancellationToken);
+                recoveryConfiguration = manager.GetRecoveryConfiguration(service.ServiceName);
             }
             catch (ScmException exception)
             {
                 recoveryError = exception;
+            }
+
+            bool canChange = false;
+            if (!target.IsRemoteReadOnly)
+            {
+                try
+                {
+                    canChange = manager.CanChangeConfiguration(service.ServiceName);
+                }
+                catch (ScmException exception)
+                {
+                    // The question itself failed, so nothing is known. Windows then decides about each write.
+                    Log.Warn($"The right to change a service could not be read (Win32 error {exception.NativeErrorCode}).");
+                    canChange = true;
+                }
             }
 
             return new ServicePropertiesData(
@@ -78,8 +84,9 @@ internal sealed record ServicePropertiesData(
                 configurationError,
                 statusError,
                 recoveryConfiguration,
-                recoveryError);
-        }, cancellationToken);
+                recoveryError,
+                canChange);
+        });
     }
 
     internal static string ErrorText(ScmException exception) =>

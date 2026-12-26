@@ -11,7 +11,6 @@ internal static class BinaryCapture
     private const int BinaryDataA = 2020;
     private const int BinaryDataB = 2021;
     private const int EditBinaryValue = 103;
-    private const int DisplayBinaryCommand = 679;
     private const int ModifyBinaryCommand = 917;
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(10);
 

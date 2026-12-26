@@ -32,16 +32,17 @@ public sealed partial class ToolWindowPlacement : IDisposable
 
     /// <summary>
     /// Moves and sizes the window to the saved rectangle, fitted into the work area of the display it overlaps (or the
-    /// nearest one), then maximizes it when the saved state was maximized. Returns false when no usable rectangle was
-    /// saved, and then nothing is changed.
+    /// nearest one), then maximizes it when the saved state was maximized. A size below the minimum is raised to it first.
+    /// Returns false when no usable rectangle was saved, and then nothing is changed.
     /// </summary>
-    public bool ApplySaved(WindowBounds saved, bool maximized)
+    public bool ApplySaved(WindowBounds saved, bool maximized, int minimumWidth = 0, int minimumHeight = 0)
     {
         if (!WindowPlacement.IsUsable(saved))
         {
             return false;
         }
 
+        saved = saved with { Width = Math.Max(saved.Width, minimumWidth), Height = Math.Max(saved.Height, minimumHeight) };
         var savedRect = new RectInt32(saved.X, saved.Y, saved.Width, saved.Height);
         DisplayArea display = DisplayArea.GetFromRect(savedRect, DisplayAreaFallback.Nearest);
         RectInt32 work = display.WorkArea;
@@ -182,9 +183,12 @@ public sealed partial class ToolWindowPlacement : IDisposable
             return null;
         }
 
+        // Windows gives this rectangle relative to the work area, and AppWindow uses screen coordinates. They differ when
+        // the taskbar is at the top or the left.
+        DisplayArea display = DisplayArea.GetFromWindowId(_appWindow.Id, DisplayAreaFallback.Nearest);
         var bounds = new WindowBounds(
-            placement.NormalLeft,
-            placement.NormalTop,
+            placement.NormalLeft + display.WorkArea.X - display.OuterBounds.X,
+            placement.NormalTop + display.WorkArea.Y - display.OuterBounds.Y,
             placement.NormalRight - placement.NormalLeft,
             placement.NormalBottom - placement.NormalTop);
         return WindowPlacement.IsUsable(bounds) ? bounds : null;

@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.Win32.SafeHandles;
 
 namespace Bwc.Core.Tests;
 
@@ -207,6 +209,118 @@ public sealed class ElevatedDataTests
         string all = string.Concat(files.Select(File.ReadAllText));
         Assert.IsTrue(all.Contains("entry number 5", StringComparison.Ordinal), "the last entry must be written.");
     }
+
+    [TestMethod]
+    public void LaterElevatedStartContinuesTheNewestPartOfTheDay()
+    {
+        using var temp = new TempDirectory();
+        string root = Path.Combine(temp.Path, "root");
+        string logs = Path.Combine(root, Tool, "logs");
+        var options = new LogOptions { Directory = logs, MaxFileBytes = 2000, MaxFilesPerDay = 10 };
+
+        LogStarts.AssertStartsShareParts(logs, () => Log.InitializeAs(Tool, options, elevated: true, root));
+    }
+
+    [TestMethod]
+    public void TwoElevatedWritersOfOneFileLoseNoEntry()
+    {
+        using var temp = new TempDirectory();
+        string logs = Path.Combine(temp.Path, "root", Tool, "logs");
+        SeparateLog[] writers = [new("one"), new("two")];
+        SeparateLog.AssertNoEntryIsLost(logs, writers, writer => writer.Initialize(logs, Path.Combine(temp.Path, "root")));
+    }
+
+    [TestMethod]
+    public void MemoryOnlySaveReturnsFalse()
+    {
+        using var temp = new TempDirectory();
+        string root = Path.Combine(temp.Path, "root");
+        string target = Path.Combine(temp.Path, "target");
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(target);
+        string toolDir = Path.Combine(root, Tool);
+        string junction = LinkTools.CreateJunction(toolDir, target);
+        try
+        {
+            var store = NewStore(Path.Combine(toolDir, "settings.json"), root);
+            Assert.IsFalse(store.Save(new TestSettings { Name = "kept" }), "values that live in memory only are not saved.");
+            Assert.IsFalse(store.Save(new TestSettings { Name = "kept" }), "a later save in memory is not saved either.");
+            Assert.AreEqual("kept", store.Load().Name, "the values must stay usable in this process.");
+        }
+        finally
+        {
+            LinkTools.RemoveJunction(junction);
+        }
+    }
+
+    [TestMethod]
+    public void ElevatedSaveAfterAFailedLoadIsRefused()
+    {
+        using var temp = new TempDirectory();
+        string root = Path.Combine(temp.Path, "root");
+        string settings = Path.Combine(root, Tool, "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        File.WriteAllText(settings, "{\"Name\":\"user\",\"Count\":1}");
+        var store = NewStore(settings, root);
+        using (new FileStream(settings, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsExactly<IOException>(() => { _ = store.Load(); });
+        }
+
+        Assert.IsFalse(store.Save(new TestSettings { Name = "choice" }), "a refused save must not report success.");
+        Assert.AreEqual("user", store.Load().Name, "the user's file must be unchanged.");
+        Assert.IsTrue(store.Save(new TestSettings { Name = "choice" }), "a save that wrote the file must report success.");
+        Assert.AreEqual("choice", store.Load().Name);
+    }
+
+    [TestMethod]
+    public void HeldFolderTurnedIntoAMountPointWritesNothingInTheTarget()
+    {
+        using var temp = new TempDirectory();
+        string root = Path.Combine(temp.Path, "root");
+        string toolDir = Path.Combine(root, Tool);
+        string target = Path.Combine(temp.Path, "target");
+        Directory.CreateDirectory(Path.Combine(target, "logs"));
+        string planted = Path.Combine(target, "settings.json");
+        File.WriteAllText(planted, "target settings");
+        string[] before = Entries(target);
+
+        // Hold the empty tool folder, then set a mount point on it in place, as a non-elevated process of the user can.
+        SafeDataFolder? folder = SafeDataFolder.Acquire(root, toolDir, create: true, out _);
+        Assert.IsNotNull(folder);
+        Assert.IsTrue(LinkTools.TrySetMountPoint(toolDir, target, out int error), "the mount point was not set, error " + error);
+        try
+        {
+            _ = folder.EnsureFile("ensured.txt");
+            _ = folder.Append("log-20200101.txt", System.Text.Encoding.UTF8.GetBytes("appended"));
+            _ = folder.Delete("settings.json");
+            SafeDataFolder? child = SafeDataFolder.Acquire(root, Path.Combine(toolDir, "made"), create: true, out _);
+            _ = child?.Append("log-20200101.txt", System.Text.Encoding.UTF8.GetBytes("appended"));
+
+            var store = NewStore(Path.Combine(toolDir, "settings.json"), root);
+            try
+            {
+                _ = store.Save(new TestSettings { Name = "choice" });
+            }
+            catch (IOException)
+            {
+                // A save that the changed folder refuses is a failed save. It must only not reach the target.
+            }
+
+            CollectionAssert.AreEqual(before, Entries(target), "nothing may be created or deleted in the target of the mount point.");
+            Assert.AreEqual("target settings", File.ReadAllText(planted), "a file in the target must not change.");
+        }
+        finally
+        {
+            SafeDataFolder.ReleaseAll();
+            Assert.IsTrue(LinkTools.RemoveMountPoint(toolDir), "the test mount point must be removed before the sandbox is deleted.");
+        }
+    }
+
+    private static string[] Entries(string folder) =>
+        [.. Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(folder, path))
+            .Order(StringComparer.Ordinal)];
 
     [TestMethod]
     public void ProfileRelocatedByJunctionAboveTheRootStillWorks()
@@ -717,6 +831,76 @@ internal static class LinkTools
             Directory.Delete(link, recursive: false);
         }
     }
+
+    /// <summary>
+    /// Sets a mount point on an existing empty folder, without removing the folder. The handle asks only for
+    /// FILE_WRITE_ATTRIBUTES, so another process that holds the folder does not stop it.
+    /// </summary>
+    public static bool TrySetMountPoint(string folder, string target, out int error)
+    {
+        byte[] substitute = System.Text.Encoding.Unicode.GetBytes(@"\??\" + target);
+        byte[] print = System.Text.Encoding.Unicode.GetBytes(target);
+        using var data = new MemoryStream();
+        using (var writer = new BinaryWriter(data, System.Text.Encoding.Unicode, leaveOpen: true))
+        {
+            // REPARSE_DATA_BUFFER with a MountPointReparseBuffer: tag, data length, reserved, then both names.
+            writer.Write(ReparseTagMountPoint);
+            writer.Write((ushort)(8 + substitute.Length + 2 + print.Length + 2));
+            writer.Write((ushort)0);
+            writer.Write((ushort)0);
+            writer.Write((ushort)substitute.Length);
+            writer.Write((ushort)(substitute.Length + 2));
+            writer.Write((ushort)print.Length);
+            writer.Write(substitute);
+            writer.Write((ushort)0);
+            writer.Write(print);
+            writer.Write((ushort)0);
+        }
+
+        return ReparseControl(folder, SetReparsePoint, data.ToArray(), out error);
+    }
+
+    /// <summary>Removes the mount point from a folder and keeps the folder. Never enters the target.</summary>
+    public static bool RemoveMountPoint(string folder)
+    {
+        byte[] header = new byte[8];
+        BitConverter.GetBytes(ReparseTagMountPoint).CopyTo(header, 0);
+        return ReparseControl(folder, DeleteReparsePoint, header, out _);
+    }
+
+    private const uint ReparseTagMountPoint = 0xA0000003;
+    private const uint SetReparsePoint = 0x000900A4;
+    private const uint DeleteReparsePoint = 0x000900AC;
+
+    private static bool ReparseControl(string folder, uint code, byte[] data, out int error)
+    {
+        const uint writeAttributes = 0x100;
+        const uint shareAll = 7;
+        const uint openExisting = 3;
+        const uint backupSemanticsAndOpenReparsePoint = 0x02200000;
+        using SafeFileHandle handle = CreateFileW(
+            folder, writeAttributes, shareAll, IntPtr.Zero, openExisting, backupSemanticsAndOpenReparsePoint, IntPtr.Zero);
+        error = Marshal.GetLastWin32Error();
+        if (handle.IsInvalid)
+        {
+            return false;
+        }
+
+        bool ok = DeviceIoControl(handle, code, data, data.Length, IntPtr.Zero, 0, out _, IntPtr.Zero);
+        error = ok ? 0 : Marshal.GetLastWin32Error();
+        return ok;
+    }
+
+#pragma warning disable SYSLIB1054 // DllImport keeps these two test signatures plain.
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
+    private static extern SafeFileHandle CreateFileW(
+        string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle device, uint code, byte[] input, int inputLength, IntPtr output, int outputLength, out int returned, IntPtr overlapped);
+#pragma warning restore SYSLIB1054
 
     public static void CreateHardLink(string link, string existing)
     {

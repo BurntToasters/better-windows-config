@@ -122,6 +122,12 @@
   <data name="GpeditPolicyFileIssueNotice" xml:space="preserve">
     <value>Policy state is unknown for {0} because {1} could not be read.</value>
   </data>
+  <data name="GpeditCommentFileIssueNotice" xml:space="preserve">
+    <value>Comments are unknown for {0} because {1} could not be read. They cannot be changed.</value>
+  </data>
+  <data name="GpeditVersionFileIssueNotice" xml:space="preserve">
+    <value>Settings cannot be saved because {0} could not be read.</value>
+  </data>
   <!-- Oracle admtmpl.dll.mui:2001 -->
   <data name="GpeditCommentYes" xml:space="preserve">
     <value>Yes</value>

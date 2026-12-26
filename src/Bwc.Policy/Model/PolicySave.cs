@@ -39,11 +39,7 @@ public enum PolicySaveConflictField
 /// read from the fresh models under the GPO lock and is left as it is. A baseline-aware save detects divergent edits to a
 /// selected field while still allowing an unchanged value or an already-applied value.
 /// </summary>
-public readonly record struct PolicySaveIntent(bool State, bool Comment)
-{
-    /// <summary>The editor selected both the policy state and comment fields.</summary>
-    public static PolicySaveIntent AllFields => new(true, true);
-}
+public readonly record struct PolicySaveIntent(bool State, bool Comment);
 
 /// <summary>
 /// The one save every store uses for a policy edit (docs/failure-modes/policy-save.md). The contract:
@@ -225,10 +221,26 @@ public static class PolicySave
 
         // Classic rewrites the namespace list on a save that changes something (captures A/Machine_Enabled and
         // A/User_Enabled: one using line, no comment); a save that changes nothing writes nothing
-        // (A/Machine_NotConfigured).
-        if (dirty)
+        // (A/Machine_NotConfigured). A comment file that is damaged has no list to keep, so a save that leaves the comment alone
+        // goes on without it and leaves the file as it is.
+        if (dirty && (intent.Comment || !HasDamagedComments(session)))
         {
             session.Comments.RestrictNamespacesTo(policy.Namespace);
+        }
+    }
+
+    // Only a damaged file counts. A file that another program holds can be read on the next try, and the save then keeps its
+    // refusal and its reason.
+    private static bool HasDamagedComments(GpoEditSession session)
+    {
+        try
+        {
+            _ = session.Comments;
+            return false;
+        }
+        catch (GpoStoreException e) when (e.Reason == GpoStoreFailure.Malformed)
+        {
+            return true;
         }
     }
 

@@ -33,11 +33,14 @@ internal sealed record StagedUpdate(string FolderPath, string Version);
 /// <summary>Installer bytes written so far, out of the size the manifest states.</summary>
 internal readonly record struct DownloadProgressReport(long Received, long Total);
 
+/// <summary>Names of the tools that run from the install folder: in this session, and only in another one.</summary>
+internal sealed record RunningTools(IReadOnlyList<string> Here, IReadOnlyList<string> OnlyElsewhere);
+
 /// <summary>
 /// Runs the update helper (BwcUpdate.exe). The check (manifest only) and the download (installer, with
 /// progress) are separate steps, each with its own limit. The helper does all network and signature
-/// work; the Hub starts it, reads its JSON lines, and maps the result to display text. Runs off the UI
-/// thread and honors cancellation by killing the helper, after which incomplete staging is discarded.
+/// work; the Hub starts it, reads its JSON lines, and maps the result to display text. The window thread only
+/// awaits the helper and is never blocked by it. A cancel kills the helper.
 /// </summary>
 internal sealed class UpdateService
 {
@@ -119,12 +122,53 @@ internal sealed class UpdateService
 
     /// <summary>
     /// Downloads and verifies the installer for the offered version, with progress. The helper reuses a
-    /// verified staged installer when one exists. Returns the staged folder on success.
+    /// verified staged installer when one exists. Returns the staged folder on success. Every other end leaves
+    /// no file of this download behind.
     /// </summary>
     public async Task<(UpdateCheckResult Result, StagedUpdate? Staged)> DownloadAsync(
         string manifestUrl,
         string channel,
         string currentVersion,
+        IProgress<DownloadProgressReport> progress,
+        CancellationToken ct)
+    {
+        string stagingId = Guid.NewGuid().ToString("N");
+        bool staged = false;
+        try
+        {
+            var outcome = await RunDownloadAsync(manifestUrl, channel, currentVersion, stagingId, progress, ct);
+            staged = outcome.Staged is not null;
+#if BWC_E2E
+            await HoldResultAsync();
+#endif
+            return outcome;
+        }
+        finally
+        {
+            // A helper that ends by itself removes its folder. One that was stopped or that crashed cannot.
+            if (!staged)
+            {
+                DiscardOperationStaging(stagingId);
+            }
+        }
+    }
+
+#if BWC_E2E
+    /// <summary>
+    /// E2E only. BWC_E2E_UPDATE_HOLD_RESULT_MS keeps the result of a download back, so a test can press Cancel between
+    /// the end of the helper and the moment the Hub sees its result.
+    /// </summary>
+    private static Task HoldResultAsync() =>
+        int.TryParse(Environment.GetEnvironmentVariable("BWC_E2E_UPDATE_HOLD_RESULT_MS"), NumberStyles.None, CultureInfo.InvariantCulture, out int milliseconds)
+            ? Task.Delay(milliseconds)
+            : Task.CompletedTask;
+#endif
+
+    private static async Task<(UpdateCheckResult Result, StagedUpdate? Staged)> RunDownloadAsync(
+        string manifestUrl,
+        string channel,
+        string currentVersion,
+        string stagingId,
         IProgress<DownloadProgressReport> progress,
         CancellationToken ct)
     {
@@ -134,7 +178,6 @@ internal sealed class UpdateService
             return (Failed(HubStrings.Format("UpdateHelperMissing", helper)), null);
         }
 
-        string stagingId = Guid.NewGuid().ToString("N");
         HelperRun run;
         try
         {
@@ -146,7 +189,6 @@ internal sealed class UpdateService
         }
         catch (OperationCanceledException)
         {
-            DiscardOperationStaging(stagingId);
             return (new UpdateCheckResult(UpdateOutcomeKind.Canceled, string.Empty), null);
         }
         catch (Win32Exception ex)
@@ -158,7 +200,6 @@ internal sealed class UpdateService
         if (run.TimedOut)
         {
             Log.Warn("Update download timed out and the helper was stopped.");
-            DiscardOperationStaging(stagingId);
             return (Failed(HubStrings.Get("UpdateDownloadTimedOut"), "Timeout"), null);
         }
 
@@ -208,32 +249,61 @@ internal sealed class UpdateService
         Log.Info("Update install started. Helper pid " + process.Id.ToString(CultureInfo.InvariantCulture) + ".");
     }
 
-    /// <summary>Names of the tools that run from the install folder. The install is refused while any runs.</summary>
-    public static IReadOnlyList<string> ToolsRunningFrom(string installDir)
+    /// <summary>
+    /// The tools that run from the install folder. The install is refused while any runs. This user can close only the
+    /// ones of this Windows session, so the others are kept apart.
+    /// </summary>
+    public static RunningTools ToolsRunningFrom(string installDir)
     {
-        var names = new List<string>();
+        using Process self = Process.GetCurrentProcess();
+        int ownSession = self.SessionId;
+        var here = new List<string>();
+        var elsewhere = new List<string>();
         foreach (ToolCatalog.Tool tool in ToolCatalog.Tools)
         {
-            string processName = Path.GetFileNameWithoutExtension(tool.ExeName);
-            foreach (Process process in Process.GetProcessesByName(processName))
+            bool runsHere = false;
+            bool runsElsewhere = false;
+            foreach (Process process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(tool.ExeName)))
             {
                 using (process)
                 {
-                    if (Bwc.Update.RunningImageRule.IsRunningFrom(process.Id, installDir))
+                    if (!Bwc.Update.RunningImageRule.IsRunningFrom(process.Id, installDir))
                     {
-                        names.Add(tool.DisplayName);
-                        break;
+                        continue;
                     }
+
+                    bool own = SessionOf(process) is not { } session || session == ownSession;
+                    runsHere |= own;
+                    runsElsewhere |= !own;
                 }
+            }
+
+            if (runsHere)
+            {
+                here.Add(tool.DisplayName);
+            }
+            else if (runsElsewhere)
+            {
+                elsewhere.Add(tool.DisplayName);
             }
         }
 
-        return names;
+        return new RunningTools(here, elsewhere);
     }
 
-    /// <summary>
-    /// Removes only the staging folder owned by the helper that was canceled or timed out.
-    /// </summary>
+    private static int? SessionOf(Process process)
+    {
+        try
+        {
+            return process.SessionId;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Removes the staging folder of one download. No other folder is touched.</summary>
     private static void DiscardOperationStaging(string stagingId)
     {
         try
@@ -354,19 +424,14 @@ internal sealed class UpdateService
         "ManifestTooLarge" or "InstallerTooLarge" => "UpdateFailTooLarge",
         "ManifestDatedInFuture" => "UpdateFailClock",
         "NoInstallerForArchitecture" => "UpdateFailNoInstaller",
-        "InstallerDownload" or "InstallerDownloadInterrupted" or "DownloadFailed" or "ManifestSignatureDownload" or "Timeout"
-            => "UpdateFailDownload",
+        "ManifestDownload" or "ManifestSignatureDownload" or "InstallerDownload" or "InstallerDownloadInterrupted"
+            or "DownloadFailed" or "Timeout" => "UpdateFailDownload",
+        "Io" => "UpdateFailIo",
         "Unexpected" => "UpdateFailUnexpected",
 
         // The helper refuses --check and --download with an elevated token. An elevated Hub cannot update: it says so
         // plainly. (--apply with an elevated token relaunches the Hub with RunningElevated, which has its own text.)
         "RunningElevated" => "UpdateFailElevated",
-
-        // The per-machine (0.1.2) apply path: Windows asks for permission, and the helper checks the other sessions.
-        "ElevationDeclined" => "UpdateFailElevationDeclined",
-        "NotElevated" => "UpdateFailNotElevated",
-        "RunningInOtherSession" => "UpdateFailOtherSession",
-        "DeElevationFailed" => "UpdateFailDeElevation",
         _ => "UpdateFailGeneric",
     };
 

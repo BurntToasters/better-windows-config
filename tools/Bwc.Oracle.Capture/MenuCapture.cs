@@ -169,8 +169,7 @@ internal static class MenuCapture
             bool hasSub = Win32.GetSubMenu(hmenu, i) != IntPtr.Zero;
             bool grayed = (flags & Wm.MF_GRAYED) != 0;
             bool checkedItem = (flags & Wm.MF_CHECKED) != 0;
-            NativeRect r = new();
-            Win32.GetMenuItemRect(w.Main, hmenu, (uint)i, out r);
+            Win32.GetMenuItemRect(w.Main, hmenu, (uint)i, out NativeRect r);
             rows.Add(new Row(i, RegeditWindow.LabelAt(hmenu, i), separator, hasSub, grayed, checkedItem,
                 r.Left - pr.Left, r.Top - pr.Top, r.Width, r.Height));
         }

@@ -160,9 +160,10 @@ public sealed class GpoStore
             polChanged = true;
         }
 
-        bool gptChanged = polChanged || (cmtxChanged && GptIniRules.CommentOnlyChangeBumpsVersion) || recovery.GptPending;
+        // A comment alone bumps the version too: captures A/Machine_CommentOnly and A/User_CommentOnly (D3).
+        bool gptChanged = polChanged || cmtxChanged || recovery.GptPending;
         bool shouldRefresh = polChanged || recovery.RefreshPending;
-        if (!polChanged && !cmtxChanged && !gptChanged && !shouldRefresh)
+        if (!gptChanged && !shouldRefresh)
         {
             return (GpoSaveResult.NoChange, false);
         }
@@ -298,7 +299,7 @@ public sealed class GpoStore
             {
                 gpt.Document.EnsureExtensionPair(side);
             }
-            else if (sideHasSettings == false && GptIniRules.EmptiedSideBlanksPairLine)
+            else if (sideHasSettings == false)
             {
                 gpt.Document.BlankExtensionPair(side);
             }

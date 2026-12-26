@@ -1,0 +1,16 @@
+# Tests of this project that the quality gate may skip. One <class>.<method> per line, # starts a comment.
+# A skipped test that is not listed here fails the gate step. A listed test that runs is judged as usual.
+# Add a line only with the reason for the skip (docs/failure-modes/quality-gate.md, TR-4).
+
+# Need the Remote Registry service, which is disabled on a default Windows client. The tests never change the service,
+# because that is a machine change that needs an administrator. Enable the service by hand to run them.
+RemoteRegistryWriteTests.RemoteWritesRoundTripOnRealLoopback
+RemoteRegistryWriteTests.RemoteWritesRoundTripOverTheIPv6Loopback
+RemoteRegistryWriteTests.RemoteRenameKeyLeavesOneKeyAtTheNewName
+RemoteRegistryWriteTests.RemoteGuardRefusesSymbolicLinksOnRealLoopback
+RemoteRegistryWriteTests.RemoteSecurityDescriptorRoundTripsOnRealLoopback
+RemoteRegistryWriteTests.RemoteCopyTreeAndRecursiveDeleteOnRealLoopback
+
+# Needs a class key that the user and the computer both have, with a subkey that only the computer has. A new Windows account
+# may have none. The test reads the real classes and makes no key there. StoredPathFollowsTheHives runs everywhere.
+RegistryClassesRootSecurityTests.SecurityWritesStayInOneHive

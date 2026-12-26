@@ -79,7 +79,7 @@ public sealed partial class InstallerUpdateTests
     [TestMethod]
     [TestCategory("Installer")]
     [TestCategory("E2EOnly")]
-    public void Installer_Update_ClosesOpenRegeditAndInstalls()
+    public void Installer_Update_IsRefusedWhileToolsAreOpen()
     {
         InstallerInputs? inputs = InstallerInputs.TryRead();
         if (inputs is null)
@@ -230,10 +230,15 @@ public sealed partial class InstallerUpdateTests
             return;
         }
 
-        // With BwcRegedit open the Hub refuses before the helper starts, so the installer's close step never runs.
+        // With BwcRegedit open the Hub refuses before the helper starts, so nothing is downloaded and no installer runs.
         if (holdRegedit)
         {
             CheckRegeditRefusal(automation, hubPid, caseId);
+            string? unchanged = run.ReadUninstallValue("DisplayVersion");
+            InstallerChecks.Record(
+                caseId + ".hub.installsNothing",
+                server.Downloads == 0 && unchanged == inputs.VersionA,
+                $"After the refusal the feed served {server.Downloads} installer download(s), and DisplayVersion is '{unchanged}', expected {inputs.VersionA}.");
             return;
         }
 
@@ -626,7 +631,7 @@ public sealed partial class InstallerUpdateTests
         return all;
     }
 
-    /// <summary>Starts BwcRegedit from the install folder, unelevated, and keeps it open for the installer to close.</summary>
+    /// <summary>Starts BwcRegedit from the install folder, unelevated, and keeps it open for the Hub to find.</summary>
     private static Process StartRegedit(E2EConfig config, InstallerRun run, string caseId)
     {
         Process regedit = run.StartTracked(run.RegeditExe, config.DataRootEnvironment("installer-" + caseId));

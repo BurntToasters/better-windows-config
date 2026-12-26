@@ -162,9 +162,9 @@ public sealed class PolicyFilterGoldenTests
         var hidden = golden.Ops.Single(o => o.Index == 72).Data!;
         Assert.IsTrue(hidden["nodeHidden"]!.GetValue<bool>() && hidden["filterOn"]!.GetValue<bool>(), "Classic hid the Basics node under Configured Yes.");
         Assert.IsTrue(PolicyFilter.TryCreate(OptionsOf(golden.Ops.Single(o => o.Index == LastFilterOp)), out var filter, out _));
-        var count = filter!.Count(Subjects.Value.Basics);
-        Assert.IsTrue(count.Total > 0, "The Basics category lists no policy.");
-        Assert.AreEqual(0, count.Shown, $"Classic hid the node; the engine shows {count.Shown} of {count.Total}.");
+        var result = filter!.Apply(Subjects.Value.Basics);
+        Assert.IsTrue(result.Total > 0, "The Basics category lists no policy.");
+        Assert.AreEqual(0, result.Shown.Count, $"Classic hid the node; the engine shows {result.Shown.Count} of {result.Total}.");
     }
 
     [TestMethod]

@@ -432,6 +432,8 @@ public sealed class ElevationHardeningTests
             ["SystemRoot"] = @"C:\Users\x\evil",
             ["windir"] = @"C:\Users\x\evil",
             ["SystemDrive"] = "Z:",
+            ["programdata"] = @"C:\Users\x\data",
+            ["ALLUSERSPROFILE"] = @"C:\Users\x\data",
             ["PATH"] = @"C:\Users\x\bin",
             ["PATHEXT"] = ".EVIL",
             ["ComSpec"] = @"C:\Users\x\cmd.exe",
@@ -442,16 +444,67 @@ public sealed class ElevationHardeningTests
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         CollectionAssert.AreEquivalent(
-            new[] { "TEMP", "TMP", "SystemRoot", "windir", "SystemDrive", "PATH", "PATHEXT", "ComSpec" },
+            new[] { "TEMP", "TMP", "SystemRoot", "windir", "SystemDrive", "ProgramData", "ALLUSERSPROFILE", "PATH", "PATHEXT", "ComSpec" },
             environment.Keys.ToArray());
         Assert.AreEqual(windows, environment["SystemRoot"]);
         Assert.AreEqual(windows, environment["windir"]);
         Assert.AreEqual(Path.GetPathRoot(windows)!.TrimEnd('\\'), environment["SystemDrive"]);
+        Assert.AreEqual(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), environment["ProgramData"]);
+        Assert.AreEqual(environment["ProgramData"], environment["ALLUSERSPROFILE"]);
         Assert.AreEqual(Path.Combine(system, "cmd.exe"), environment["ComSpec"]);
         Assert.AreEqual($@"{system};{windows};{system}\Wbem;{system}\WindowsPowerShell\v1.0", environment["PATH"]);
         Assert.AreEqual(".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC", environment["PATHEXT"]);
         Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TEMP"]);
         Assert.AreEqual(@"C:\Program Files\App.upd\abc\tmp", environment["TMP"]);
+    }
+
+    // HE7: a user can set these variables in HKCU\Environment, and an elevated process then starts with them.
+    [TestMethod]
+    public void ProgramData_Comes_From_Windows_And_Not_From_The_Environment()
+    {
+        string[] names = ["ProgramData", "ALLUSERSPROFILE", "SystemDrive"];
+        var before = names.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        var real = SystemFolders.ProgramData;
+        Assert.AreEqual(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), real);
+        try
+        {
+            Environment.SetEnvironmentVariable("ProgramData", @"C:\Users\x\data");
+            Environment.SetEnvironmentVariable("ALLUSERSPROFILE", @"C:\Users\x\data");
+            Environment.SetEnvironmentVariable("SystemDrive", "Z:");
+
+            Assert.AreEqual(real, SystemFolders.ProgramData);
+            var values = ChildEnvironment.SystemValues();
+            Assert.AreEqual(real, values["ProgramData"]);
+            Assert.AreEqual(real, values["ALLUSERSPROFILE"]);
+        }
+        finally
+        {
+            foreach (var pair in before)
+            {
+                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
+            }
+        }
+    }
+
+    [TestMethod]
+    [DataRow(@"%SystemDrive%\ProgramData", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"%systemdrive%\ProgramData", @"E:\Windows", @"E:\ProgramData")]
+    [DataRow(@"%SystemRoot%\Data", @"E:\Windows", @"E:\Windows\Data")]
+    [DataRow(@"D:\Shared Data", @"C:\Windows", @"D:\Shared Data")]
+    [DataRow(@"D:\Shared Data\", @"C:\Windows", @"D:\Shared Data")]
+    [DataRow(null, @"C:\Windows", @"C:\ProgramData")]
+    [DataRow("", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"%USERPROFILE%\Data", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"ProgramData", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"\ProgramData", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"C:ProgramData", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"C:\ProgramData\..\Users", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"\\server\share\data", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"\\?\C:\ProgramData", @"C:\Windows", @"C:\ProgramData")]
+    [DataRow(@"D:\", @"C:\Windows", @"C:\ProgramData")]
+    public void ProgramData_Registry_Text_Is_Checked(string? text, string windows, string expected)
+    {
+        Assert.AreEqual(expected, SystemFolders.ProgramDataFrom(text, windows));
     }
 
     [TestMethod]
@@ -598,21 +651,27 @@ public sealed class ElevationHardeningTests
     [TestMethod]
     public void Privilege_Scope_Restores_State()
     {
-        // A standard token holds this one, disabled. It stands in for SeDebugPrivilege, which a medium token does not hold.
-        const string Name = "SeIncreaseWorkingSetPrivilege";
-        if (!PrivilegeScope.IsHeld(Name) || PrivilegeScope.IsEnabled(Name))
+        // It stands in for SeDebugPrivilege, which a medium token does not hold. Every token holds this one, also the
+        // restricted one that an elevated gate gives its tests, but enabled (quality-gate.md TR-15).
+        const string Name = "SeChangeNotifyPrivilege";
+        TokenPrivilege.Set(Name, enabled: false);
+        try
         {
-            Assert.Inconclusive("this token does not hold " + Name + " in the disabled state");
-        }
+            Assert.IsTrue(PrivilegeScope.IsHeld(Name), "held");
+            Assert.IsFalse(PrivilegeScope.IsEnabled(Name), "disabled at the start");
+            using (var scope = PrivilegeScope.TryEnable(Name))
+            {
+                Assert.IsNotNull(scope);
+                Assert.IsTrue(PrivilegeScope.IsEnabled(Name), "enabled inside the scope");
+            }
 
-        using (var scope = PrivilegeScope.TryEnable(Name))
+            Assert.IsFalse(PrivilegeScope.IsEnabled(Name), "back to disabled");
+            Assert.IsTrue(PrivilegeScope.IsHeld(Name), "still held");
+        }
+        finally
         {
-            Assert.IsNotNull(scope);
-            Assert.IsTrue(PrivilegeScope.IsEnabled(Name), "enabled inside the scope");
+            TokenPrivilege.Set(Name, enabled: true);
         }
-
-        Assert.IsFalse(PrivilegeScope.IsEnabled(Name), "back to disabled");
-        Assert.IsTrue(PrivilegeScope.IsHeld(Name), "still held");
     }
 
     [TestMethod]
@@ -698,9 +757,7 @@ public sealed class ElevationHardeningTests
             Assert.Inconclusive("mklink /J is not available here");
         }
 
-        var removed = StagingCleanup.DiscardIncomplete(root);
-
-        Assert.AreEqual(0, removed);
+        Assert.IsFalse(StagingCleanup.DiscardOperation(root, StageName));
         Assert.IsTrue(Directory.Exists(victim), "nothing is removed through a linked root");
     }
 
@@ -734,7 +791,7 @@ public sealed class ElevationHardeningTests
         StagingCleanup.Prune(missing, Path.Combine(missing, KeepStage));
         StagingCleanup.Prune("\0bad", "\0bad");
 
-        Assert.AreEqual(0, StagingCleanup.DiscardIncomplete(missing));
-        Assert.AreEqual(0, StagingCleanup.DiscardIncomplete("\0bad"));
+        Assert.IsFalse(StagingCleanup.DiscardOperation(missing, StageName));
+        Assert.IsFalse(StagingCleanup.DiscardOperation("\0bad", StageName));
     }
 }

@@ -14,7 +14,6 @@ public sealed class ServicesConnectPropertiesTests
 {
     private const int ActionMenuId = 59002;
     private const int ConnectCommandId = 62008;
-    private const int PropertiesCommandId = 62009;
     private const string RemoteComputer = "bwc-e2e-properties-host";
     private const string RemoteDependencyDisplayName = "Remote-Only Dependency Fixture";
     private static readonly string[] ObsoleteLogOnControlIds =
@@ -73,11 +72,10 @@ public sealed class ServicesConnectPropertiesTests
         {
             bool actionConnect = HasActionConnectCommand(driver);
             bool rootContextConnect = HasRootContextConnectCommand(run, driver);
-            bool commandIdsDistinct = ConnectCommandId != PropertiesCommandId;
             E2EResults.Record(
-                "services.connect-properties.command-routes-distinct",
-                actionConnect && rootContextConnect && commandIdsDistinct,
-                $"Action and root-context Connect use {ConnectCommandId}; selected-service context Properties uses distinct id {PropertiesCommandId}.");
+                "services.connect-properties.connect-routes",
+                actionConnect && rootContextConnect,
+                $"The Action menu and the context menu of the root both have Connect as {ConnectCommandId}; Action={actionConnect}, root={rootContextConnect}.");
 
             bool localOpened = ServicesPropertiesTests.OpenPropertiesFromContextMenu(run, driver, localDisplayName);
             bool localData = localOpened
@@ -443,7 +441,8 @@ public sealed class ServicesConnectPropertiesTests
     }
 
     private static bool IsReadOperation(string operation) =>
-        operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus" or "QueryServiceFailureActions" or "EnumDependentServices";
+        operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus" or "QueryServiceFailureActions"
+            or "QueryServiceAccess" or "EnumDependentServices";
 
     private static bool IsWriteOperation(ServicesJournalCall call) => !IsReadOperation(call.Operation);
 }

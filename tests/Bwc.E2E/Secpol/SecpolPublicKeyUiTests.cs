@@ -284,7 +284,7 @@ public sealed class SecpolPublicKeyUiTests
                 : SecpolDialogWindowObservation.NotFound;
             E2EResults.Record(
                 "secpol.public-key.ui-open-wizard-owner-foreground",
-                !firstWizard || wizardOwner.IsVerifiedWizard,
+                wizardOwner.IsVerifiedWizard,
                 $"Wizard HWND=0x{wizardOwner.Hwnd.ToInt64():X}, title='{wizardOwner.Title}', class='{wizardOwner.ClassName}', PID={wizardOwner.ProcessId}, foreground={wizardOwner.Foreground}, owner chain=[{string.Join(" -> ", wizardOwner.OwnerChain.Select(handle => $"0x{handle:X}"))}], diagnostic='{wizardOwner.Diagnostic}'.");
             bool openStarted = firstWizard && run.StartDialogButtonInvoke("SecpolPublicKeyWizardBrowseFolders");
             OpenDialogAttempt openAttempt = openStarted
@@ -328,6 +328,57 @@ public sealed class SecpolPublicKeyUiTests
         }
 
         AssertNoFailuresSince(checkStart, "Canceling the native .cer picker or wizard changed the outer draft or sandbox policy.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void PublicKeyUi_EnterPressesTheDefaultButtonOfEachWizardPage()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-public-key-wizard-enter");
+        SecpolPublicKeyFixture.Paths fixture = SecpolPublicKeyFixture.Create(dataRoot);
+        using (SecpolRun run = SecpolRun.Open(
+            fixturePath: fixture.RegistryPolPath,
+            fixtureDataRoot: dataRoot,
+            additionalEnvironment: fixture.Environment()))
+        using (var dialogs = new SystemFileDialogDriver(run.Session))
+        {
+            bool welcome = run.OpenPublicKeyPolicies() && run.WaitForRows(RootRows, WaitTimeout) &&
+                run.SelectPolicyRow("Encrypting File System") && run.ClickProperties() &&
+                run.WaitForDialog("SecpolPublicKeyRecoveryStatus", WaitTimeout) &&
+                run.StartDialogButtonInvoke("SecpolPublicKeyAddRecoveryAgent") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPublicKeyWizardWelcome", WaitTimeout);
+            bool selectPage = welcome && run.PressEnterInDialog("SecpolPublicKeyWizardWelcome") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPublicKeyWizardBrowseFolders", WaitTimeout);
+            string notes = "not started";
+            bool selected = selectPage && SelectCertificateFile(run, dialogs, fixture.RecoveryCertificatePath, "enter-valid", out notes);
+            bool completionPage = selected && run.FocusFirstListItem("SecpolPublicKeyWizardAgents") &&
+                run.PressEnterInDialog("SecpolPublicKeyWizardAgents") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPublicKeyWizardFinish", WaitTimeout);
+            E2EResults.Record(
+                "secpol.public-key.ui-enter-presses-next",
+                selectPage && completionPage,
+                $"Welcome={welcome}; select page={selectPage}; certificate={selected} ({notes}); last page={completionPage}.");
+
+            bool finished = completionPage && run.PressEnterInDialog("SecpolPublicKeyWizardFinish") &&
+                run.WaitForDialogGone("SecpolPublicKeyWizardFinish", WaitTimeout) &&
+                run.WaitForPublicKeyDialogStatus("Certificate selected", WaitTimeout) &&
+                run.DialogListItems("SecpolPublicKeyRecoveryAgents").Count == 1;
+            E2EResults.Record(
+                "secpol.public-key.ui-enter-presses-finish-on-the-last-page",
+                finished,
+                $"Finished={finished}; status='{run.PublicKeyDialogStatus}'; agents={run.DialogListItems("SecpolPublicKeyRecoveryAgents").Count}.");
+            if (!finished)
+            {
+                _ = run.ClickDialogButton("SecpolPublicKeyWizardCancel");
+            }
+
+            _ = run.ClickDialogButton("SecpolPublicKeyCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "Enter did not press the default button of a page of the Add Recovery Agent wizard.");
     }
 
     private static bool SelectCertificateFile(SecpolRun run, SystemFileDialogDriver dialogs, string path, string scenario, out string notes)

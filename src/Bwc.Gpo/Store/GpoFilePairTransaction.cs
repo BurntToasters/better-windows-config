@@ -52,7 +52,6 @@ internal sealed class GpoFilePairTransaction
         byte[] firstDesired,
         GpoFileImage secondOriginal,
         byte[] secondDesired,
-        TimeSpan lockTimeout,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(firstOriginal);

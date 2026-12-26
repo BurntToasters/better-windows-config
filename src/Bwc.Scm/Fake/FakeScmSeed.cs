@@ -10,19 +10,20 @@ internal sealed record FakeScmSeedLoadResult(
 
 internal sealed class FakeScmSeed
 {
+    private readonly FakeScmComputerDefinition _local;
+    private readonly IReadOnlyDictionary<string, FakeScmComputerDefinition> _remotes;
+
     private FakeScmSeed(
-        IReadOnlyList<FakeScmServiceDefinition> localServices,
-        IReadOnlyDictionary<string, IReadOnlyList<FakeScmServiceDefinition>> remoteServices)
+        FakeScmComputerDefinition local,
+        IReadOnlyDictionary<string, FakeScmComputerDefinition> remotes)
     {
-        LocalServices = localServices;
-        RemoteServices = remoteServices;
+        _local = local;
+        _remotes = remotes;
     }
 
-    public IReadOnlyList<FakeScmServiceDefinition> LocalServices { get; }
-
-    public IReadOnlyDictionary<string, IReadOnlyList<FakeScmServiceDefinition>> RemoteServices { get; }
-
-    public static FakeScmSeed Empty { get; } = new([], new Dictionary<string, IReadOnlyList<FakeScmServiceDefinition>>(StringComparer.OrdinalIgnoreCase));
+    public static FakeScmSeed Empty { get; } = new(
+        FakeScmComputerDefinition.Empty,
+        new Dictionary<string, FakeScmComputerDefinition>(StringComparer.OrdinalIgnoreCase));
 
     public static FakeScmSeedLoadResult LoadFromEnvironment()
     {
@@ -58,26 +59,19 @@ internal sealed class FakeScmSeed
         return new FakeScmSeedLoadResult(false, Empty, journal);
     }
 
-    public bool TryGetServices(string? computerName, out IReadOnlyList<FakeScmServiceDefinition> services)
+    /// <summary>Null when the seed does not hold the computer, so it does not answer.</summary>
+    public FakeScmComputerDefinition? FindComputer(string? computerName)
     {
         if (IsLocalComputer(computerName))
         {
-            services = LocalServices;
-            return true;
+            return _local;
         }
 
         string target = computerName!.StartsWith("\\\\", StringComparison.Ordinal) ? computerName[2..] : computerName;
-        if (RemoteServices.TryGetValue(target, out IReadOnlyList<FakeScmServiceDefinition>? remote))
-        {
-            services = remote;
-            return true;
-        }
-
-        services = [];
-        return false;
+        return _remotes.TryGetValue(target, out FakeScmComputerDefinition? remote) ? remote : null;
     }
 
-    private static FakeScmSeed Parse(string text)
+    internal static FakeScmSeed Parse(string text)
     {
         using JsonDocument document = JsonDocument.Parse(text, new JsonDocumentOptions
         {
@@ -91,8 +85,8 @@ internal sealed class FakeScmSeed
             throw new InvalidDataException("The SCM seed root must be an object.");
         }
 
-        IReadOnlyList<FakeScmServiceDefinition> local = ParseServices(RequiredProperty(root, "services"));
-        var remotes = new Dictionary<string, IReadOnlyList<FakeScmServiceDefinition>>(StringComparer.OrdinalIgnoreCase);
+        var local = new FakeScmComputerDefinition(ParseServices(RequiredProperty(root, "services")), EnumerateMs: 0);
+        var remotes = new Dictionary<string, FakeScmComputerDefinition>(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("remoteComputers", out JsonElement remoteComputers))
         {
             if (remoteComputers.ValueKind != JsonValueKind.Object)
@@ -108,7 +102,10 @@ internal sealed class FakeScmSeed
                     throw new InvalidDataException("A remote computer seed must be an object.");
                 }
 
-                if (!remotes.TryAdd(remote.Name, ParseServices(RequiredProperty(remote.Value, "services"))))
+                var computer = new FakeScmComputerDefinition(
+                    ParseServices(RequiredProperty(remote.Value, "services")),
+                    ReadNonNegative(remote.Value, "enumerateMs", 0));
+                if (!remotes.TryAdd(remote.Name, computer))
                 {
                     throw new InvalidDataException("The SCM seed contains duplicate remote computers.");
                 }
@@ -227,12 +224,7 @@ internal sealed class FakeScmSeed
             foreach (JsonElement action in actionsElement.EnumerateArray())
             {
                 ServiceRecoveryActionKind kind = ReadEnum<ServiceRecoveryActionKind>(RequiredProperty(action, "kind"), "kind");
-                int delay = ReadInt32(OptionalProperty(action, "delayMs"), "delayMs", 0);
-                if (delay < 0)
-                {
-                    throw new InvalidDataException("Recovery delays cannot be negative.");
-                }
-                actions.Add(new ServiceRecoveryAction(kind, TimeSpan.FromMilliseconds(delay)));
+                actions.Add(new ServiceRecoveryAction(kind, TimeSpan.FromMilliseconds(ReadNonNegative(action, "delayMs", 0))));
             }
         }
         else if (actionsElement.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null))
@@ -240,15 +232,9 @@ internal sealed class FakeScmSeed
             throw new InvalidDataException("Recovery actions must be an array.");
         }
 
-        int resetPeriodMs = ReadInt32(OptionalProperty(element, "resetPeriodMs"), "resetPeriodMs", 0);
-        if (resetPeriodMs < 0)
-        {
-            throw new InvalidDataException("The recovery reset period cannot be negative.");
-        }
-
         return new ServiceRecoveryConfiguration(
             actions,
-            TimeSpan.FromMilliseconds(resetPeriodMs),
+            TimeSpan.FromMilliseconds(ReadNonNegative(element, "resetPeriodMs", 0)),
             ReadNullableString(OptionalProperty(element, "command")),
             ReadNullableString(OptionalProperty(element, "rebootMessage")),
             ReadBoolean(OptionalProperty(element, "runActionsOnNonCrashFailures"), defaultValue: false));
@@ -265,38 +251,54 @@ internal sealed class FakeScmSeed
             throw new InvalidDataException("Service behavior must be an object.");
         }
 
-        int startMs = ReadInt32(OptionalProperty(element, "startMs"), "startMs", 0);
-        int stopMs = ReadInt32(OptionalProperty(element, "stopMs"), "stopMs", 0);
-        int pauseMs = ReadInt32(OptionalProperty(element, "pauseMs"), "pauseMs", 0);
-        int waitHintMs = ReadInt32(OptionalProperty(element, "waitHintMs"), "waitHintMs", 1000);
-        int startError = ReadInt32(OptionalProperty(element, "startError"), "startError", 0);
-        int startExitCode = ReadInt32(OptionalProperty(element, "startExitCode"), "startExitCode", 0);
-        int queryConfigError = ReadInt32(OptionalProperty(element, "queryConfigError"), "queryConfigError", 0);
-        int queryStatusError = ReadInt32(OptionalProperty(element, "queryStatusError"), "queryStatusError", 0);
-        int configurationChangeMs = ReadInt32(OptionalProperty(element, "configurationChangeMs"), "configurationChangeMs", 0);
-        if (startMs < 0 || stopMs < 0 || pauseMs < 0 || waitHintMs < 0 || startError < 0 || startExitCode < 0 || queryConfigError < 0 || queryStatusError < 0 || configurationChangeMs < 0)
-        {
-            throw new InvalidDataException("Service behavior values cannot be negative.");
-        }
-
         string[] hangOn = ReadStringArray(OptionalProperty(element, "hangOn"), "hangOn");
-        if (hangOn.Any(value => value is not ("Start" or "Stop" or "Pause" or "Continue")))
+        string[] refuses = ReadStringArray(OptionalProperty(element, "refuses"), "refuses");
+        if (hangOn.Any(value => value is not ("Start" or "Stop" or "Pause" or "Continue"))
+            || refuses.Any(value => value is not ("Stop" or "Pause" or "Continue")))
         {
             throw new InvalidDataException("The service behavior contains an unknown pending operation.");
         }
 
-        return new FakeScmBehavior(
-            startMs,
-            stopMs,
-            pauseMs,
-            waitHintMs,
-            startError,
-            startExitCode,
-            hangOn,
-            queryConfigError,
-            queryStatusError,
-            ReadBoolean(OptionalProperty(element, "denied"), defaultValue: false),
-            configurationChangeMs);
+        FakeScmBehavior defaults = FakeScmBehavior.Default;
+        return new FakeScmBehavior
+        {
+            StartMs = ReadNonNegative(element, "startMs", defaults.StartMs),
+            StopMs = ReadNonNegative(element, "stopMs", defaults.StopMs),
+            PauseMs = ReadNonNegative(element, "pauseMs", 0),
+            WaitHintMs = ReadNonNegative(element, "waitHintMs", defaults.WaitHintMs),
+            FixedCheckpoint = ReadBoolean(OptionalProperty(element, "fixedCheckpoint"), defaultValue: false),
+            ReportDelayMs = ReadNonNegative(element, "reportDelayMs", 0),
+            StartError = ReadNonNegative(element, "startError", 0),
+            StartExitCode = ReadNonNegative(element, "startExitCode", 0),
+            EndsOnStart = ReadBoolean(OptionalProperty(element, "endsOnStart"), defaultValue: false),
+            HangOn = hangOn,
+            Refuses = refuses,
+            ChangesItself = ParseOwnChange(OptionalProperty(element, "changesItself")),
+            QueryConfigError = ReadNonNegative(element, "queryConfigError", 0),
+            QueryStatusError = ReadNonNegative(element, "queryStatusError", 0),
+            Denied = ReadBoolean(OptionalProperty(element, "denied"), defaultValue: false),
+            ChangeDenied = ReadBoolean(OptionalProperty(element, "changeDenied"), defaultValue: false),
+            ConfigurationChangeMs = ReadNonNegative(element, "configurationChangeMs", 0),
+            PartialUpdateError = ReadNonNegative(element, "partialUpdateError", 0),
+            UnknownAccounts = ReadStringArray(OptionalProperty(element, "unknownAccounts"), "unknownAccounts"),
+            GrantLogonRight = ReadBoolean(OptionalProperty(element, "grantLogonRight"), defaultValue: false),
+        };
+    }
+
+    private static FakeScmOwnChange? ParseOwnChange(JsonElement element)
+    {
+        if (element.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("changesItself must be an object.");
+        }
+
+        return new FakeScmOwnChange(
+            ReadEnum<ServiceState>(RequiredProperty(element, "to"), "to"),
+            TimeSpan.FromMilliseconds(ReadNonNegative(element, "afterMs", 0)));
     }
 
     private static ServiceAcceptedControls ReadAcceptedControls(JsonElement element)
@@ -403,6 +405,12 @@ internal sealed class FakeScmSeed
         return value;
     }
 
+    private static int ReadNonNegative(JsonElement owner, string name, int defaultValue)
+    {
+        int value = ReadInt32(OptionalProperty(owner, name), name, defaultValue);
+        return value >= 0 ? value : throw new InvalidDataException($"{name} cannot be negative.");
+    }
+
     private static uint ReadUInt32(JsonElement element, string name)
     {
         if (element.ValueKind != JsonValueKind.Number || !element.TryGetUInt32(out uint value))
@@ -447,19 +455,66 @@ internal sealed record FakeScmServiceDefinition(
     ServiceRecoveryConfiguration Recovery,
     FakeScmBehavior Behavior);
 
-internal sealed record FakeScmBehavior(
-    int StartMs,
-    int StopMs,
-    int PauseMs,
-    int WaitHintMs,
-    int StartError,
-    int StartExitCode,
-    IReadOnlyList<string> HangOn,
-    int QueryConfigError,
-    int QueryStatusError,
-    bool Denied,
-    int ConfigurationChangeMs)
+/// <summary>One computer of the seed and the time its service list takes.</summary>
+internal sealed record FakeScmComputerDefinition(IReadOnlyList<FakeScmServiceDefinition> Services, int EnumerateMs)
 {
-    public static FakeScmBehavior Default { get; } = new(0, 0, 1000, 1000, 0, 0, [], 0, 0, false, 0);
+    public static FakeScmComputerDefinition Empty { get; } = new([], 0);
+}
+
+/// <summary>A state change without a control. The time counts from the first dependent query with the service.</summary>
+internal sealed record FakeScmOwnChange(ServiceState To, TimeSpan After);
+
+/// <summary>How a seeded service differs from a quick, well-behaved one. See section I of scm-engine.md.</summary>
+internal sealed record FakeScmBehavior
+{
+    public static FakeScmBehavior Default { get; } = new();
+
+    public int StartMs { get; init; }
+
+    public int StopMs { get; init; }
+
+    public int PauseMs { get; init; } = 1000;
+
+    /// <summary>0 means that the service gives no hint.</summary>
+    public int WaitHintMs { get; init; } = 1000;
+
+    /// <summary>Reports checkpoint 0 during a whole transition, as .NET services do.</summary>
+    public bool FixedCheckpoint { get; init; }
+
+    /// <summary>How long the state from before a Stop, Pause or Continue is still reported.</summary>
+    public int ReportDelayMs { get; init; }
+
+    public int StartError { get; init; }
+
+    public int StartExitCode { get; init; }
+
+    /// <summary>The service ends with exit code 0 when its start is complete.</summary>
+    public bool EndsOnStart { get; init; }
+
+    public IReadOnlyList<string> HangOn { get; init; } = [];
+
+    /// <summary>The controls after which the service reports the pending state and then its old state again.</summary>
+    public IReadOnlyList<string> Refuses { get; init; } = [];
+
+    public FakeScmOwnChange? ChangesItself { get; init; }
+
+    public int QueryConfigError { get; init; }
+
+    public int QueryStatusError { get; init; }
+
+    public bool Denied { get; init; }
+
+    /// <summary>Start and stop are allowed, configuration and recovery changes are not.</summary>
+    public bool ChangeDenied { get; init; }
+
+    public int ConfigurationChangeMs { get; init; }
+
+    /// <summary>The first native call of a configuration or recovery change works, the second fails with this code.</summary>
+    public int PartialUpdateError { get; init; }
+
+    /// <summary>Account names that Windows does not know.</summary>
+    public IReadOnlyList<string> UnknownAccounts { get; init; } = [];
+
+    public bool GrantLogonRight { get; init; }
 }
 #endif

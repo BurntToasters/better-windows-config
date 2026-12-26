@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
 using System.Text;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -619,6 +620,30 @@ public sealed class CommandLineTests
                     && LeftoversBeside(tempDir, target).Length == 0,
                 $"exit={missingNew.ExitCode}, target created={File.Exists(missingTarget)}, other files={string.Join(",", LeftoversBeside(tempDir, target))}.");
 
+            // A subkey that refuses the read: the file has the rest, the exit code stays 0, and the log tells it.
+            RegistrySecurity original = sandbox.DenyCurrentUser("Child", RegistryRights.QueryValues);
+            CommandResult partial;
+            try
+            {
+                partial = Run(config, sandbox, "/e", target, sandbox.RunRootDisplayPath);
+            }
+            finally
+            {
+                sandbox.RestoreSecurity("Child", original);
+            }
+
+            string partialText = Encoding.Unicode.GetString(File.ReadAllBytes(target));
+            string log = ReadLog(config.DataRootFor("command-line"));
+            Record(
+                "commandline.named.skippedKey",
+                partial.Exited && partial.ExitCode == 0
+                    && partialText.Contains("\"Text\"=\"hello\"", StringComparison.Ordinal)
+                    && !partialText.Contains(@"\Child]", StringComparison.Ordinal)
+                    && log.Contains("1 key(s) could not be read", StringComparison.Ordinal),
+                $"exit={partial.ExitCode}, has the readable value={partialText.Contains("\"Text\"=", StringComparison.Ordinal)}, " +
+                $"has the denied key={partialText.Contains(@"\Child]", StringComparison.Ordinal)}, " +
+                $"log names the skipped key count={log.Contains("1 key(s) could not be read", StringComparison.Ordinal)}.");
+
             // A locked target: the run fails, the old content stays, and nothing else is left.
             File.WriteAllText(target, OldWholeContent, Encoding.ASCII);
             CommandResult locked;
@@ -662,6 +687,9 @@ public sealed class CommandLineTests
     private readonly record struct WholeExport(bool Exited, int ExitCode, string StandardError);
 
     private static void Record(string id, bool pass, string notes) => _ = E2EResults.Record(id, pass, notes);
+
+    private static string ReadLog(string dataRoot) => string.Concat(
+        Directory.GetFiles(dataRoot, "log-*.txt", SearchOption.AllDirectories).Select(File.ReadAllText));
 
     /// <summary>Files in the folder other than the target. A stray temp file is reported here.</summary>
     private static string[] LeftoversBeside(string folder, string target) =>

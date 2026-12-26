@@ -24,12 +24,14 @@ public sealed partial class GpeditRootView : UserControl
 {
     // Menu ids of the view's own entries, outside the frame's ids (ConsoleCommandIds). The editor commands are in
     // GpeditRootView.Commands.cs.
+#if BWC_E2E
     private const int ExtraFileCommand = 1100;
     private const int ViewListCommand = ConsoleViewStateBinder.ListCommandId;
     private const int SaveStateCommand = 1200;
     private const int RestoreStateCommand = 1201;
     private const int WrapperGcCommand = 1202;
     private const int FileSmallIconsCommand = 1210;
+#endif
     private const uint WmClose = 0x0010;
 
     private readonly ConsoleNavigationHistory<TreeNode> _history = new();
@@ -381,7 +383,7 @@ public sealed partial class GpeditRootView : UserControl
         else if (e.Pane == ConsolePane.Result && !e.FromKeyboard && _placeholderShown)
         {
             // A placeholder page has no list to hit, so the shell's right click on the result pane is the empty area (CTX-004).
-            OnEditorListContext(this, new ConsoleListContextEventArgs(ConsoleListContextArea.Background, null, null, null, fromKeyboard: false));
+            OnEditorListContext(this, new ConsoleListContextEventArgs(ConsoleListContextArea.Background, null, null, fromKeyboard: false));
         }
     }
 

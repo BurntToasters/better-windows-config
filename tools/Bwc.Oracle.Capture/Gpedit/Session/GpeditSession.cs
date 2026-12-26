@@ -1,5 +1,4 @@
 using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
 
 namespace Bwc.Oracle.Capture.Gpedit.Session;
 
@@ -8,16 +7,6 @@ namespace Bwc.Oracle.Capture.Gpedit.Session;
 // copy the capture templates; run the body; always restore from the manifest, then verify, then delete the manifest.
 internal static class GpeditSession
 {
-    private const uint CtrlC = 0;
-    private const uint CtrlBreak = 1;
-
-    private delegate bool CtrlHandler(uint ctrlType);
-
-    private static CtrlHandler? rootedHandler;
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool SetConsoleCtrlHandler(CtrlHandler? handler, bool add);
-
     internal static void Run(string name, Action<GpeditContext> body) => Run(name, TemplateSet.Empty, body);
 
     internal static void Run(string name, TemplateSet templates, Action<GpeditContext> body) =>
@@ -103,10 +92,10 @@ internal static class GpeditSession
         RequireTemplatesFree(paths, templates);
 
         using var cts = new CancellationTokenSource();
-        rootedHandler = type =>
+        using var stop = new ConsoleStop(canGoOn =>
         {
             cts.Cancel();
-            if (type is CtrlC or CtrlBreak)
+            if (canGoOn)
             {
                 Console.WriteLine($"{name}: Ctrl+C received, finishing the current step and restoring");
                 return true;
@@ -123,58 +112,49 @@ internal static class GpeditSession
             }
 
             return true;
-        };
-        SetConsoleCtrlHandler(rootedHandler, add: true);
+        });
 
+        Manifest manifest = Backup(paths, name, templates);
+        Console.WriteLine($"{name}: backup verified, manifest written to {paths.ManifestPath}");
+
+        Exception? failure = null;
+        RestoreResult? restored = null;
         try
         {
-            Manifest manifest = Backup(paths, name, templates);
-            Console.WriteLine($"{name}: backup verified, manifest written to {paths.ManifestPath}");
-
-            Exception? failure = null;
-            RestoreResult? restored = null;
-            try
-            {
-                InstallTemplates(paths, manifest, templates);
-                var context = new GpeditContext(paths, name, manifest, cts.Token);
-                body(context);
-                cts.Token.ThrowIfCancellationRequested();
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-            }
-            finally
-            {
-                if (simulateCrash)
-                {
-                    Console.WriteLine($"{name}: self test: restore skipped on purpose");
-                }
-                else
-                {
-                    restored = GpeditRestorer.Restore(paths, Console.WriteLine);
-                }
-            }
-
-            if (restored is { Ok: false })
-            {
-                if (failure is not null)
-                {
-                    Console.Error.WriteLine($"{name}: the capture also failed: {failure.Message}");
-                }
-
-                throw new GpeditRestoreException(restored.Errors);
-            }
-
-            if (failure is not null)
-            {
-                ExceptionDispatchInfo.Capture(failure).Throw();
-            }
+            InstallTemplates(paths, manifest, templates, cts.Token);
+            var context = new GpeditContext(paths, name, manifest, cts.Token);
+            body(context);
+            cts.Token.ThrowIfCancellationRequested();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
         }
         finally
         {
-            SetConsoleCtrlHandler(rootedHandler, add: false);
-            rootedHandler = null;
+            if (simulateCrash)
+            {
+                Console.WriteLine($"{name}: self test: restore skipped on purpose");
+            }
+            else
+            {
+                restored = GpeditRestorer.Restore(paths, Console.WriteLine);
+            }
+        }
+
+        if (restored is { Ok: false })
+        {
+            if (failure is not null)
+            {
+                Console.Error.WriteLine($"{name}: the capture also failed: {failure.Message}");
+            }
+
+            throw new GpeditRestoreException(restored.Errors);
+        }
+
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
         }
     }
 
@@ -244,18 +224,22 @@ internal static class GpeditSession
         }
     }
 
-    private static void InstallTemplates(GpeditPaths paths, Manifest manifest, TemplateSet templates)
+    private static void InstallTemplates(GpeditPaths paths, Manifest manifest, TemplateSet templates, CancellationToken token)
     {
         for (int i = 0; i < manifest.Templates.Count; i++)
         {
             TemplateEntry entry = manifest.Templates[i];
             string dst = Path.Combine(paths.PolicyDefinitionsDir, entry.RelativePath);
-            FileOps.CopyNew(templates.Items[i].SourcePath, dst);
-            if (!string.Equals(FileOps.Sha256(dst), entry.Sha256, StringComparison.Ordinal))
+            string source = templates.Items[i].SourcePath;
+            GpeditRestorer.ChangeLive(paths, token, () =>
             {
-                FileOps.DeleteFile(dst);
-                throw new IOException($"template copy {dst} does not match its source hash, it was removed.");
-            }
+                FileOps.CopyNew(source, dst);
+                if (!string.Equals(FileOps.Sha256(dst), entry.Sha256, StringComparison.Ordinal))
+                {
+                    FileOps.DeleteFile(dst);
+                    throw new IOException($"template copy {dst} does not match its source hash, it was removed.");
+                }
+            });
 
             Console.WriteLine($"{manifest.Command}: installed template {dst}");
         }

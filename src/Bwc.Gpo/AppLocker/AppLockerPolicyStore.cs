@@ -378,10 +378,7 @@ public sealed class AppLockerPolicyStore
                     beforeRollback,
                     operations,
                     backupFolder: backupFolder,
-                    error: nativeError ?? new AppLockerPolicyStoreException(
-                        "Rollback",
-                        "RollbackRefused",
-                        "The local AppLocker policy changed before rollback; no overwrite was attempted."));
+                    error: nativeError);
             }
 
             try
@@ -510,7 +507,7 @@ public sealed class AppLockerPolicyStore
     private void VerifySandboxReadPath(string path)
     {
         string root = Path.GetFullPath(_policy.GpoRoot);
-        if (!IsUnder(root, path) || GpoPathChecks.HasReparsePoint(root, path, includePath: true, includeBoundary: true))
+        if (!GpoPathChecks.IsUnder(root, path) || GpoPathChecks.HasReparsePoint(root, path, includePath: true, includeBoundary: true))
         {
             throw new AppLockerPolicyStoreException("ReadLocal", "SandboxPathRefused", "The AppLocker sandbox path is outside its GPO root or crosses a reparse point.");
         }
@@ -689,6 +686,9 @@ public sealed class AppLockerPolicyStore
 
     private static void MergeRuleNode(XElement existing, XElement replacement)
     {
+        // The name of a rule element says the kind of its condition, and an edit can change that kind.
+        existing.Name = existing.Name.Namespace + replacement.Name.LocalName;
+
         string[] knownAttributes = ["Id", "Name", "Description", "UserOrGroupSid", "Action"];
         foreach (string name in knownAttributes)
         {
@@ -944,12 +944,6 @@ public sealed class AppLockerPolicyStore
         _ => new AppLockerPolicyStoreException(operation, error.GetType().Name, error.Message, innerException: error),
     };
 
-    private static bool IsUnder(string root, string path)
-    {
-        string prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
-        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
-    }
-
     private static AppLockerPolicyApplyResult Result(
         AppLockerPolicyApplyStatus status,
         bool wrote,
@@ -973,9 +967,10 @@ public sealed class AppLockerPolicyStore
     private static AppLockerPolicyApplyResult Failure(AppLockerPolicyApplyStatus status, AppLockerPolicyStoreException error) =>
         Result(status, false, false, error: error);
 
-    private AppLockerPolicyApplyResult Refused(string message) =>
+#if BWC_E2E
+    private static AppLockerPolicyApplyResult Refused(string message) =>
         Result(AppLockerPolicyApplyStatus.ValidationRefused, false, false,
             error: new AppLockerPolicyStoreException("Validate", "PolicyBoundaryRefused", message),
             validationErrors: [message]);
-
+#endif
 }

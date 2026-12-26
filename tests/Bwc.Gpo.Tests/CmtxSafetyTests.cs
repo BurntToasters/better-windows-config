@@ -41,6 +41,22 @@ public sealed class CmtxSafetyTests
 
     private static CmtxDocument Parse(string text) => CmtxDocument.Parse(Encoding.UTF8.GetBytes(text));
 
+    // D3: another tool wrote a prefix number that no integer holds, or the largest one.
+    [TestMethod]
+    [DataRow("ns99999999999999999999", "ns0", DisplayName = "does not fit")]
+    [DataRow("ns2147483647", "ns2147483648", DisplayName = "the largest that fits")]
+    [DataRow("ns\u0663", "ns0", DisplayName = "digits of another script")]
+    public void SetComment_WithAnUnusualPrefixNumber_TakesAFreePrefix(string prefix, string expected)
+    {
+        var document = Parse(Doc("<using prefix=\"" + prefix + "\" namespace=\"" + OtherUri + "\"></using>", string.Empty, string.Empty));
+
+        document.SetComment(Uri, "Alpha", "text");
+
+        Assert.AreEqual(expected, document.Namespaces.Single(n => n.Namespace == Uri).Prefix);
+        Assert.AreEqual(prefix, document.Namespaces.Single(n => n.Namespace == OtherUri).Prefix);
+        Assert.AreEqual("text", document.GetComment(Uri, "Alpha"));
+    }
+
     private static string Nested(int levels)
     {
         var text = new StringBuilder(Declaration);
@@ -201,11 +217,22 @@ public sealed class CmtxSafetyTests
         {
             var document = Parse(Doc(TwoNamespaces, string.Empty, string.Empty));
 
+            Assert.IsFalse(CmtxDocument.CanStoreText(text));
             Assert.ThrowsExactly<ArgumentException>(() => document.SetComment(Uri, "P", text));
 
             Assert.IsFalse(document.HasChanges);
             Assert.IsNull(document.GetComment(Uri, "P"));
         }
+    }
+
+    // D5: the editor asks this before a save, so it can name the comment.
+    [TestMethod]
+    public void CanStoreText_KnowsWhatTheFileCanHold()
+    {
+        Assert.IsFalse(CmtxDocument.CanStoreText("a\u0001b"));
+        Assert.IsFalse(CmtxDocument.CanStoreText("\u0000"));
+        Assert.IsTrue(CmtxDocument.CanStoreText(string.Empty));
+        Assert.IsTrue(CmtxDocument.CanStoreText("two\r\nlines, a\ttab and \uD83D\uDE00"));
     }
 
     [TestMethod]

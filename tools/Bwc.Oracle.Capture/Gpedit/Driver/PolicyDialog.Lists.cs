@@ -81,10 +81,6 @@ internal sealed partial class PolicyDialog
         return new GridLive(GridRead.Classify(infos), children, cells, infos);
     }
 
-    // The rows of the list (the new row is not one), each as the text of its data cells, "(null)" shown as empty.
-    private static List<List<string>> GridCells(AutomationElement grid) =>
-        ReadLive(grid).Shape.Rows.Select(r => r.Texts.Select(GridRead.Shown).ToList()).ToList();
-
     private static int FilledRows(GridShape shape) => shape.Rows.Count(r => !r.IsEmpty);
 
     // How the grid was classified, for the result file (a diagnostic, never part of a golden).

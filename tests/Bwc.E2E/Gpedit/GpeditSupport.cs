@@ -337,6 +337,20 @@ internal sealed class GpeditSandbox
         File.WriteAllBytes(path, [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09]);
     }
 
+    /// <summary>The bytes of the comment file of a side.</summary>
+    internal byte[] ReadCommentFile(GpoSide side) => File.ReadAllBytes(GpoFileNames.CmtxPath(GpoRoot, side));
+
+    /// <summary>Replaces the comment file of a side by the given bytes, valid or not, as another program could.</summary>
+    internal void WriteCommentFile(GpoSide side, byte[] bytes)
+    {
+        string path = GpoFileNames.CmtxPath(GpoRoot, side);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, bytes);
+    }
+
+    /// <summary>Replaces the version file by a text, valid or not, as another program could.</summary>
+    internal void WriteVersionFile(string text) => File.WriteAllText(GpoFileNames.GptIniPath(GpoRoot), text, System.Text.Encoding.ASCII);
+
     /// <summary>
     /// Writes the signature and version of a policy file followed by the given parts in order, as raw bytes of the file. The
     /// parts are records from <see cref="PolRecordBytes"/> or stray bytes, so a test can place damage between or after records.
@@ -425,6 +439,55 @@ internal sealed class GpeditSandbox
 
         TemplateRoot = target;
     }
+
+    /// <summary>
+    /// Adds a computer policy to a private copy of the fixture templates: a template shape that the fixture lacks. The
+    /// elements go into the ADMX and the controls into the ADML, each without a namespace.
+    /// </summary>
+    /// <param name="name">The policy name, also the id of its presentation.</param>
+    /// <param name="title">The display name.</param>
+    /// <param name="category">The category of the fixture, for example Numbers.</param>
+    /// <param name="key">The policy key.</param>
+    /// <param name="valueName">The value name of the policy itself, or null when it has none.</param>
+    /// <param name="elements">The elements of the policy.</param>
+    /// <param name="controls">The presentation controls, one for each element.</param>
+    internal void AddPolicy(string name, string title, string category, string key, string? valueName, XElement[] elements, XElement[] controls)
+    {
+        if (TemplateRoot == FixtureRoot)
+        {
+            UseTemplatesWithBadCases();
+        }
+
+        string admxPath = Path.Combine(TemplateRoot, "BwcOracle.admx");
+        XDocument admx = XDocument.Load(admxPath);
+        XNamespace ns = admx.Root!.Name.Namespace;
+        admx.Root.Element(ns + "policies")!.Add(
+            new XElement(
+                ns + "policy",
+                new XAttribute("name", name),
+                new XAttribute("class", "Machine"),
+                new XAttribute("displayName", $"$(string.{name})"),
+                new XAttribute("explainText", $"$(string.{name})"),
+                new XAttribute("presentation", $"$(presentation.{name})"),
+                new XAttribute("key", key),
+                valueName is null ? null : new XAttribute("valueName", valueName),
+                new XElement(ns + "parentCategory", new XAttribute("ref", category)),
+                new XElement(ns + "supportedOn", new XAttribute("ref", "bwcbase:SUPPORTED_BwcAny")),
+                new XElement(ns + "elements", elements.Select(e => InNamespace(e, ns)))));
+        admx.Save(admxPath);
+
+        string admlPath = Path.Combine(TemplateRoot, "en-US", "BwcOracle.adml");
+        XDocument adml = XDocument.Load(admlPath);
+        ns = adml.Root!.Name.Namespace;
+        XElement resources = adml.Root.Element(ns + "resources")!;
+        resources.Element(ns + "stringTable")!.Add(new XElement(ns + "string", new XAttribute("id", name), title));
+        resources.Element(ns + "presentationTable")!.Add(
+            new XElement(ns + "presentation", new XAttribute("id", name), controls.Select(c => InNamespace(c, ns))));
+        adml.Save(admlPath);
+    }
+
+    private static XElement InNamespace(XElement element, XNamespace ns) =>
+        new(ns + element.Name.LocalName, element.Attributes(), element.Nodes().Select(n => n is XElement child ? InNamespace(child, ns) : n));
 
     /// <summary>
     /// Copies the standard fixture for context-menu tests and removes policies other than the Machine, User and Both

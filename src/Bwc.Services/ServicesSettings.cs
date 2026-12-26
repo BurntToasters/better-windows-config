@@ -1,10 +1,11 @@
 using System.Text.Json.Serialization;
 using Bwc.UI.Console.Host;
+using Bwc.UI.Shell;
 
 namespace Bwc.Services;
 
 /// <summary>Window placement and shared console view state saved by the Services window.</summary>
-public sealed class ServicesSettings : IConsoleViewSettings
+public sealed class ServicesSettings : IConsoleViewSettings, IWindowPlacementSettings
 {
     public int? WindowX { get; set; }
 

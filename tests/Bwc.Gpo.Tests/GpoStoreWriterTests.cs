@@ -246,6 +246,22 @@ public sealed class GpoStoreWriterTests
         Assert.AreEqual(13, remaining.Length);
     }
 
+    // B6
+    [TestMethod]
+    public void PruneBackups_IgnoresAFolderWhoseSuffixDoesNotFitANumber()
+    {
+        using var fx = new SandboxGpoFixture();
+        const string foreign = "20240101-000000-000-99999999999999999999";
+        foreach (var name in new[] { foreign, "20240101-000000-001", "20240101-000000-002" })
+        {
+            fx.PutRawFile(Path.Combine(fx.BackupRoot, name, "f"), [1]);
+        }
+
+        Assert.IsNull(fx.Seeder.PruneBackups(1));
+
+        CollectionAssert.AreEqual(new[] { foreign, "20240101-000000-002" }, fx.BackupFolders());
+    }
+
     [TestMethod]
     public void PruneBackups_NeverRemovesTheBackupJustMade()
     {

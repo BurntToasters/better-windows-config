@@ -1,4 +1,6 @@
+#if BWC_E2E
 using System.Globalization;
+#endif
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Windows.UI.ViewManagement;

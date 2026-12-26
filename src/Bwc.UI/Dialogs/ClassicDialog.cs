@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-using Bwc.UI;
 using Bwc.UI.Theme;
 using Microsoft.UI;
 using Microsoft.UI.Input;
@@ -25,8 +23,8 @@ namespace Bwc.UI.Dialogs;
 /// <remarks>
 /// Owner handling is the one in <see cref="ModalDialogWindow"/>: the owner is disabled while the
 /// dialog is open and restored on close, including when the dialog fails before it is shown.
-/// Enter invokes the default button (BS_DEFPUSHBUTTON), Escape invokes the button with id 2
-/// (IDCANCEL), Tab and Shift+Tab follow the template order, and Alt+letter follows the mnemonics.
+/// Enter presses the focused button or the default button (BS_DEFPUSHBUTTON), Escape presses the button
+/// with id 2 (IDCANCEL), Tab and Shift+Tab follow the template order, and Alt+letter follows the mnemonics.
 /// </remarks>
 public class ClassicDialog : ModalDialogWindow
 {
@@ -46,6 +44,7 @@ public class ClassicDialog : ModalDialogWindow
     private bool _metricsReady;
     private ClassicDialogMetrics? _minimumMetrics;
     private FrameworkElement? _initialFocus;
+    private ClassicHostedControl? _chosenDefault;
     private bool _windowActive;
     private bool _cueVisible;
 
@@ -68,14 +67,16 @@ public class ClassicDialog : ModalDialogWindow
     }
 
     private ClassicDialog(string caption, ClassicFontSpec font, ClassicDialogDefinition? template)
-        : base(fluentLayout: false)
     {
         try
         {
             ArgumentException.ThrowIfNullOrEmpty(caption);
 
             Title = caption;
-            _font = font;
+
+            // XAML does not read FontSubstitutes. With the template name it draws in its own fallback font, which is taller
+            // than the font that the dialog units are measured with.
+            _font = font with { Face = ClassicDialogMetrics.ResolveFaceName(font.Face) };
             _template = template;
             _styles = new ResourceDictionary { Source = new Uri(StylesSource) };
             _surface = new ClassicDialogSurface(_styles, _font, OnCommand);
@@ -85,8 +86,8 @@ public class ClassicDialog : ModalDialogWindow
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Stretch,
                 IsTabStop = false,
-                FontFamily = new FontFamily(font.Face),
-                FontSize = font.DipSize,
+                FontFamily = new FontFamily(_font.Face),
+                FontSize = _font.DipSize,
             };
             // The Fluent parts of the controls read theme keys. Those keys map to the palette here, so the dialog paints from
             // the palette under high contrast too (see BwcDialogResources).
@@ -95,7 +96,8 @@ public class ClassicDialog : ModalDialogWindow
             _root.Style = StyleFor("BwcClassicRootStyle") ?? _root.Style;
             ApplyPalette();
             BwcTheme.Changed += OnPaletteChanged;
-            // Handled events too: a focused Button marks Enter handled, and the dialog still needs Enter and Escape.
+            _root.PreviewKeyDown += OnRootPreviewKeyDown;
+            // Handled events too: a dialog key such as Ctrl+Page Down works also when the focused control took it.
             _root.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnRootKeyDown), handledEventsToo: true);
             _root.KeyUp += OnRootKeyUp;
             _root.Loaded += OnRootLoaded;
@@ -190,9 +192,6 @@ public class ClassicDialog : ModalDialogWindow
 
     /// <summary>The DIP size of one DLU vertically at the window DPI.</summary>
     protected double DluY(int dlu) => Metrics.ToDipY(dlu);
-
-    /// <summary>The template this dialog was built from, or null in flow mode.</summary>
-    protected ClassicDialogDefinition? Template => _template;
 
     /// <summary>The active property-sheet page index, or -1 before a page has been added.</summary>
     protected int ActivePageIndex
@@ -462,9 +461,39 @@ public class ClassicDialog : ModalDialogWindow
         where T : class =>
         FindControl<T>(automationId) ?? throw new InvalidOperationException($"The dialog has no '{automationId}' control.");
 
-    /// <summary>Updates static text and its matching UI Automation name.</summary>
-    protected void SetStaticText(FrameworkElement element, string text) =>
-        ClassicControlFactory.SetStaticText(element, text);
+    /// <summary>
+    /// Updates static text and its matching UI Automation name. The text is shown as it is given: an ampersand is part of
+    /// it. Use this and not the Text property of a label with an access key, because the label is drawn again on Alt.
+    /// </summary>
+    protected void SetStaticText(FrameworkElement element, string text)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(text);
+        ClassicHostedControl label = AllHostedControls().FirstOrDefault(hosted => ReferenceEquals(hosted.Element, element))
+            ?? throw new InvalidOperationException("The control is not a static text of this dialog.");
+        label.SetStaticText(text);
+    }
+
+    /// <summary>
+    /// Makes another button the default one, as DM_SETDEFID does: Enter presses it, and it gets the frame of the default
+    /// button. A wizard uses it when it hides Next on its last page.
+    /// </summary>
+    protected void SetDefaultButton(string automationId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(automationId);
+        ClassicHostedControl chosen = AllHostedControls().FirstOrDefault(hosted =>
+            hosted.Definition.Kind == ClassicControlKind.Button &&
+            string.Equals(hosted.Definition.AutomationId, automationId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"The dialog has no '{automationId}' button.");
+        ClassicHostedControl? previous = _chosenDefault ?? AllHostedControls().FirstOrDefault(hosted => hosted.Definition.IsDefault);
+        if (previous is not null)
+        {
+            previous.Element.Style = StyleFor("BwcClassicButtonStyle");
+        }
+
+        _chosenDefault = chosen;
+        chosen.Element.Style = StyleFor("BwcClassicDefaultButtonStyle");
+    }
 
     /// <summary>
     /// Runs a button command. Ids follow Win32: 1 is IDOK and 2 is IDCANCEL. Subclasses map their
@@ -482,8 +511,8 @@ public class ClassicDialog : ModalDialogWindow
         }
     }
 
-    /// <summary>Moves focus to the first tab stop. Called when the dialog has loaded.</summary>
-    protected override void OnDialogLoaded()
+    /// <summary>Runs once when the content has loaded. Focuses the first tab stop; a dialog can focus its input.</summary>
+    protected virtual void OnDialogLoaded()
     {
         FocusFirstTabStop();
     }
@@ -529,25 +558,106 @@ public class ClassicDialog : ModalDialogWindow
         }
         else
         {
-            PrepareFlowLayout(new ClassicFlowContext(_metrics, scale, workArea));
+            SizeInt32 limit = LargestClientSize(hwnd, workArea);
+            PrepareFlowLayout(new ClassicFlowContext(_metrics, scale, workArea, limit));
             _root.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             Windows.Foundation.Size desired = _root.DesiredSize;
-            clientWidth = (int)Math.Ceiling(desired.Width * scale);
-            clientHeight = (int)Math.Ceiling(desired.Height * scale);
-            clientWidth = Math.Clamp(clientWidth, 1, Math.Max(1, workArea.Width));
-            clientHeight = Math.Clamp(clientHeight, 1, Math.Max(1, workArea.Height));
+            clientWidth = Math.Clamp((int)Math.Ceiling(desired.Width * scale), 1, limit.Width);
+            clientHeight = Math.Clamp((int)Math.Ceiling(desired.Height * scale), 1, limit.Height);
         }
 
         AppWindow.ResizeClient(new SizeInt32(Math.Max(1, clientWidth), Math.Max(1, clientHeight)));
         PlaceOnOwner(ownerHwnd, workArea);
     }
 
+    /// <summary>The largest client area whose window, with its caption and frame, still fits in the work area.</summary>
+    private static SizeInt32 LargestClientSize(nint hwnd, RectInt32 workArea)
+    {
+        int frameWidth = 0;
+        int frameHeight = 0;
+        if (Win32Dialog.TryGetWindowRect(hwnd, out Win32Dialog.WindowRect window) &&
+            Win32Dialog.TryGetClientRect(hwnd, out Win32Dialog.WindowRect client))
+        {
+            frameWidth = Math.Max(0, window.Width - client.Width);
+            frameHeight = Math.Max(0, window.Height - client.Height);
+        }
+
+        return new SizeInt32(Math.Max(1, workArea.Width - frameWidth), Math.Max(1, workArea.Height - frameHeight));
+    }
+
     /// <summary>Hook for dialog-specific keys before the shared Enter, Escape, Tab, and mnemonic handling.</summary>
     protected virtual bool OnDialogKey(VirtualKey key, bool control, bool shift) => false;
+
+    /// <summary>
+    /// Enter on a focused button. The dialog presses the button here, on key down, before the button sees the key. A
+    /// button that sees it waits for the key up and then raises Click, which would be a second press. Enter on a grid cell
+    /// that is not being edited, or in a list box, is for the default button, and it is answered here too: a cell with line
+    /// breaks and a list box would take it.
+    /// An arrow key on a radio button is also answered here, because WinUI moves only the focus and not the selection.
+    /// </summary>
+    private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Up or VirtualKey.Left or VirtualKey.Down or VirtualKey.Right)
+        {
+            e.Handled |= !IsControlDown() && !IsAltDown() && SelectNextRadio(backward: e.Key is VirtualKey.Up or VirtualKey.Left);
+            return;
+        }
+
+        if (e.Key != VirtualKey.Enter || FocusedHosted() is not { } focused)
+        {
+            return;
+        }
+
+        bool isButton = focused.Definition.Kind == ClassicControlKind.Button;
+        bool isCellAtRest = focused.Definition.Kind == ClassicControlKind.EditableGrid &&
+            FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox { IsReadOnly: true };
+        if (!isButton && !isCellAtRest && focused.Definition.Kind != ClassicControlKind.ListBox)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        // The repeat of a held key, for example of the Enter that opened this dialog, presses nothing.
+        if (OnDialogKey(e.Key, IsControlDown(), IsShiftDown()) || e.KeyStatus.WasKeyDown)
+        {
+            return;
+        }
+
+        if (isButton)
+        {
+            PressButton(focused);
+        }
+        else
+        {
+            PressDefaultButton();
+        }
+    }
+
+    /// <summary>Selects the next radio button of the focused group. False when no such group has the focus.</summary>
+    private bool SelectNextRadio(bool backward)
+    {
+        if (FocusedHosted() is not { Definition.Kind: ClassicControlKind.RadioButton } focused ||
+            (ActivePageSurface?.NextRadio(focused, backward) ?? _surface.NextRadio(focused, backward)) is not { Element: RadioButton next })
+        {
+            return false;
+        }
+
+        _ = next.Focus(FocusState.Keyboard);
+        next.IsChecked = true;
+        return true;
+    }
 
     /// <summary>Enter, Escape, Tab, and Alt+letter. Other keys reach the focused control.</summary>
     private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Enter was answered by a focused button or by the focused control. It must not reach the dialog a second time,
+        // because the first answer can have moved the focus.
+        if (e.Handled && e.Key == VirtualKey.Enter)
+        {
+            return;
+        }
+
         if (OnDialogKey(e.Key, IsControlDown(), IsShiftDown()))
         {
             e.Handled = true;
@@ -560,9 +670,8 @@ public class ClassicDialog : ModalDialogWindow
             return;
         }
 
-        // A control that handled the key owns it, except Enter on a focused button: a button marks Enter handled
-        // without raising Click, so the dialog still answers it (the case below).
-        if (e.Handled && e.Key != VirtualKey.Enter)
+        // A control that handled the key owns it.
+        if (e.Handled)
         {
             return;
         }
@@ -584,13 +693,8 @@ public class ClassicDialog : ModalDialogWindow
                     return;
                 }
 
-                if (e.Handled && FocusedHosted()?.Definition.Kind != ClassicControlKind.Button)
-                {
-                    return;
-                }
-
                 e.Handled = true;
-                InvokeEnterButton();
+                PressDefaultButton();
                 return;
 
             case VirtualKey.Escape:
@@ -610,7 +714,13 @@ public class ClassicDialog : ModalDialogWindow
     /// A caption close (the title-bar box, Alt+F4, or the system menu) follows Escape. A Yes/No box with no Cancel refuses
     /// it, as the Win32 message box does. Any other dialog closes as before.
     /// </summary>
-    protected override bool IsCloseAllowed() => !EscapeIsRefused();
+    protected override bool IsCloseAllowed() => !EscapeIsRefused;
+
+    /// <summary>
+    /// True for a dialog that ignores Escape and the close box, because the user must choose one of its buttons. Only a
+    /// message box with Yes and No and without Cancel is one (<see cref="ClassicMessageBox"/>).
+    /// </summary>
+    protected virtual bool EscapeIsRefused => false;
 
     private void OnRootKeyUp(object sender, KeyRoutedEventArgs e)
     {
@@ -795,7 +905,7 @@ public class ClassicDialog : ModalDialogWindow
         ClassicDialogPage stripPlacement = _pages[0];
         double tabHeightDip = metrics.ToDipY(TabStripHeightDlu);
         double stripWidthDip = metrics.ToDipX(_pages.Max(page => page.Template.WidthDlu));
-        _tabStrip.SetGeometry(stripWidthDip, tabHeightDip, _font);
+        _tabStrip.SetGeometry(stripWidthDip, tabHeightDip, _font, metrics.Scale);
         Canvas.SetLeft(_tabStrip, metrics.ToDipX(stripPlacement.XDlu));
         Canvas.SetTop(_tabStrip, metrics.ToDipY(stripPlacement.YDlu - TabStripHeightDlu));
 
@@ -919,25 +1029,23 @@ public class ClassicDialog : ModalDialogWindow
         }
 
         char letter = (char)('A' + ((int)key - (int)VirtualKey.A));
-        ClassicHostedControl? hosted = null;
-        ClassicDialogSurface? scope = ActivePageSurface;
-        if (scope is null || !scope.TryGetMnemonic(letter, out hosted))
+        ClassicDialogSurface scope = _surface;
+        if (ActivePageSurface is { } page && page.TryGetMnemonic(letter, out ClassicHostedControl? hosted))
         {
-            scope = _surface;
-            if (!scope.TryGetMnemonic(letter, out hosted))
-            {
-                return false;
-            }
+            scope = page;
+        }
+        else if (!_surface.TryGetMnemonic(letter, out hosted))
+        {
+            return false;
         }
 
         // A collapsed or disabled control takes no access key. The key is consumed with no action, as for a disabled
         // button, so it does not fall through to the owner's menu.
-        if (!scope.TakesPart(hosted!))
+        if (scope.TakesPart(hosted!))
         {
-            return true;
+            ActivateMnemonic(hosted!);
         }
 
-        ActivateMnemonic(hosted!);
         return true;
     }
 
@@ -961,7 +1069,7 @@ public class ClassicDialog : ModalDialogWindow
                 }
 
                 _ = hosted.Element.Focus(FocusState.Keyboard);
-                OnCommand(hosted.Definition.Id, hosted.Definition.AutomationId);
+                PressButton(hosted);
                 return;
 
             case ClassicControlKind.CheckBox when hosted.Element is CheckBox check:
@@ -987,46 +1095,68 @@ public class ClassicDialog : ModalDialogWindow
         }
     }
 
-    private void InvokeEnterButton()
+    /// <summary>
+    /// Presses a button for the keyboard the way a click does. The automation peer raises Click, and Click runs
+    /// <see cref="OnCommand"/>, so a button whose work is in a Click handler answers the keyboard too. A disabled button
+    /// is not pressed.
+    /// </summary>
+    private static void PressButton(ClassicHostedControl hosted)
     {
-        // Enter on a focused push button presses that button. Anywhere else it presses the default button.
-        ClassicHostedControl? focused = FocusedHosted();
-        if (focused?.Definition.Kind == ClassicControlKind.Button)
+        if (hosted.Element is Button { IsEnabled: true } button &&
+            FrameworkElementAutomationPeer.CreatePeerForElement(button) is ButtonAutomationPeer peer)
         {
-            OnCommand(focused.Definition.Id, focused.Definition.AutomationId);
+            peer.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// The button that Enter presses when no button has the focus: the one the dialog chose, or the default of the
+    /// template, the active page first. A hidden button is never the default, so a page cannot run a command it does not show.
+    /// </summary>
+    private ClassicHostedControl? DefaultButton =>
+        _chosenDefault is { } chosen && IsShown(chosen)
+            ? chosen
+            : ActivePageSurface?.Controls.FirstOrDefault(IsShownDefault) ?? _surface.Controls.FirstOrDefault(IsShownDefault);
+
+    private static bool IsShownDefault(ClassicHostedControl hosted) => hosted.Definition.IsDefault && IsShown(hosted);
+
+    private static bool IsShown(ClassicHostedControl hosted) => hosted.Element.Visibility == Visibility.Visible;
+
+    private void PressDefaultButton()
+    {
+        if (DefaultButton is not { } button)
+        {
             return;
         }
 
-        ClassicHostedControl? fallback = ActivePageSurface?.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault)
-            ?? _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
-        if (fallback is not null)
+        if (button.Element is Control { IsEnabled: false })
         {
-            OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
+            // The command decides what a disabled default means. Find tells the user that the search text is empty.
+            OnCommand(button.Definition.Id, button.Definition.AutomationId);
+            return;
         }
+
+        PressButton(button);
     }
 
     private void InvokeEscapeButton()
     {
-        ClassicHostedControl? cancel = FindButton(2);
-        if (cancel is not null)
+        if (FindButton(2) is { } cancel)
         {
-            OnCommand(cancel.Definition.Id, cancel.Definition.AutomationId);
+            PressButton(cancel);
             return;
         }
 
-        // A Yes/No or Abort/Retry/Ignore box has no cancel, and Escape does nothing there, as in the Win32 message box.
-        // It must not fall through to the default button, which is Yes.
-        if (EscapeIsRefused())
+        // It must not fall through to the default button, which is Yes in a box that refuses Escape.
+        if (EscapeIsRefused)
         {
             return;
         }
 
         // A dialog without a cancel button, such as an OK-only message, treats Escape as OK.
-        ClassicHostedControl? fallback = ActivePageSurface?.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault)
-            ?? _surface.Controls.FirstOrDefault(hosted => hosted.Definition.IsDefault);
-        if (fallback is not null)
+        if (DefaultButton is not null)
         {
-            OnCommand(fallback.Definition.Id, fallback.Definition.AutomationId);
+            PressDefaultButton();
             return;
         }
 
@@ -1044,25 +1174,18 @@ public class ClassicDialog : ModalDialogWindow
         ActivePageSurface?.Controls.FirstOrDefault(hosted => IsButtonWithId(hosted, id))
         ?? _surface.Controls.FirstOrDefault(hosted => IsButtonWithId(hosted, id));
 
-    /// <summary>
-    /// True when Escape does nothing: the dialog has no cancel button, and it has a Yes, No, Abort, Retry, or Ignore button.
-    /// The caption close box refuses to close in the same case.
-    /// </summary>
-    private bool EscapeIsRefused() =>
-        FindButton(2) is null &&
-        (ActivePageSurface?.Controls.Any(IsDecisionButton) == true || _surface.Controls.Any(IsDecisionButton));
-
     private static bool IsButtonWithId(ClassicHostedControl hosted, int id) =>
         hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id == id;
-
-    /// <summary>Abort (3), Retry (4), Ignore (5), Yes (6), and No (7): the answers a box without Cancel leaves open.</summary>
-    private static bool IsDecisionButton(ClassicHostedControl hosted) =>
-        hosted.Definition.Kind == ClassicControlKind.Button && hosted.Definition.Id is >= 3 and <= 7;
 
     private bool FocusedIsMultilineEdit() =>
         FocusManager.GetFocusedElement(_root.XamlRoot) is TextBox { AcceptsReturn: true };
 
-    private ClassicHostedControl? FocusedHosted()
+    /// <summary>Gives a control the focus. False when it is hidden or disabled, or its page is not shown.</summary>
+    private protected bool TryFocus(ClassicHostedControl hosted) =>
+        _pages.Select(page => page.Surface).Append(_surface).Any(surface => surface.Controls.Contains(hosted) && surface.TakesPart(hosted)) &&
+        hosted.FocusTarget.Focus(FocusState.Programmatic);
+
+    private protected ClassicHostedControl? FocusedHosted()
     {
         object? focused = FocusManager.GetFocusedElement(_root.XamlRoot);
         return ActivePageSurface?.FindFocused(focused) ?? _surface.FindFocused(focused);
@@ -1157,7 +1280,12 @@ public class ClassicDialog : ModalDialogWindow
 /// <param name="Metrics">Base units at the window DPI.</param>
 /// <param name="Scale">Window DPI divided by 96.</param>
 /// <param name="WorkArea">The work area of the owner's display, in pixels.</param>
-public readonly record struct ClassicFlowContext(ClassicDialogMetrics Metrics, double Scale, RectInt32 WorkArea);
+/// <param name="LargestClient">The largest client area whose window fits in the work area, in pixels.</param>
+public readonly record struct ClassicFlowContext(
+    ClassicDialogMetrics Metrics,
+    double Scale,
+    RectInt32 WorkArea,
+    SizeInt32 LargestClient);
 
 /// <summary>A font for a classic dialog: a face name and a size in points.</summary>
 /// <param name="Face">The face name. "MS Shell Dlg" is resolved through FontSubstitutes.</param>

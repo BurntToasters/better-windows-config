@@ -44,9 +44,7 @@
                 x:Name="TreePaneBorder"
                 AutomationProperties.AutomationId="TreePane"
                 Background="{StaticResource BwcWindowBrush}">
-                <Grid x:Name="TreeBody" AutomationProperties.AutomationId="TreeBody">
-                    <tree:DenseTree x:Name="TreeControl" />
-                </Grid>
+                <tree:DenseTree x:Name="TreeControl" />
             </Border>
 
             <primitives:Thumb

@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
-using WinRT.Interop;
 
 namespace Bwc.UI.Dialogs;
 
@@ -48,11 +47,6 @@ public sealed class FindDialogLabels
     public required string FindNext { get; init; }
 
     public required string Cancel { get; init; }
-
-    /// <summary>The progress dialog line, "Searching the registry...".</summary>
-    public required string Searching { get; init; }
-
-    public required string Finished { get; init; }
 
     public required string EmptyText { get; init; }
 
@@ -109,7 +103,6 @@ public sealed class FindDialog : ClassicDialog
         UpdateFindNextEnabled();
         _findText.TextChanged += (_, _) => UpdateFindNextEnabled();
 
-        Activated += OnFindDialogActivated;
         ((FrameworkElement)Content).AddHandler(
             UIElement.KeyDownEvent,
             new KeyEventHandler(OnFindKeyDown),
@@ -175,14 +168,6 @@ public sealed class FindDialog : ClassicDialog
         }
     }
 
-    private void OnFindDialogActivated(object sender, WindowActivatedEventArgs args)
-    {
-        if (args.WindowActivationState != WindowActivationState.Deactivated)
-        {
-            _ = _findText.Focus(FocusState.Programmatic);
-        }
-    }
-
     /// <summary>Shows a validation message owned by this dialog. The dialog stays disabled until the message closes.</summary>
     private void ShowMessage(string text, ClassicMessageIcon icon, FrameworkElement? refocus = null)
     {
@@ -192,7 +177,7 @@ public sealed class FindDialog : ClassicDialog
     private async Task ShowMessageAsync(string text, ClassicMessageIcon icon, FrameworkElement? refocus)
     {
         var box = new ClassicMessageBox(_labels.Title, text, icon, ClassicMessageButtons.Ok);
-        _ = await box.ShowAsync(WindowNative.GetWindowHandle(this));
+        _ = await box.ShowAsync(DialogWindowHandle);
         if (refocus is not null)
         {
             _ = refocus.Focus(FocusState.Programmatic);

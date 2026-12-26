@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+using Bwc.UI.List;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -9,7 +9,8 @@ namespace Bwc.UI.Console.List;
 /// <summary>
 /// UIA peer of the console list. The probed classic list is a List with the Scroll, Grid and Table patterns; this one
 /// adds Selection (multiple). RowCount is the number of rows and ColumnCount the number of visible columns. Items are
-/// realized only near the viewport, so GetItem returns the list itself for a distant row.
+/// realized only near the viewport, so GetItem returns null for a distant row, as the grid contract wants. A selected row
+/// that is scrolled away is still in the selection.
 /// </summary>
 internal sealed class ConsoleListAutomationPeer :
     FrameworkElementAutomationPeer,
@@ -51,25 +52,23 @@ internal sealed class ConsoleListAutomationPeer :
 
     public IRawElementProviderSimple GetItem(int row, int column)
     {
-        ConsoleListItemElement? element = _list.RealizedItem(row);
-        if (element?.Row is null || column < 0 || column >= ColumnCount)
+        if (_list.RealizedItem(row)?.Row is not { } shown || column < 0 || column >= ColumnCount)
         {
-            return ProviderFromPeer(this);
+            return null!;
         }
 
-        string text = element.Row.CellText(_list.VisibleColumns[column].Index);
-        return ProviderFromPeer(new ConsoleListCellAutomationPeer(this, row, column, text));
+        string text = shown.CellText(_list.VisibleColumns[column].Index);
+        return ProviderFromPeer(new ListCellAutomationPeer(this, "ConsoleListCell", row, column, text));
     }
-
-    internal IRawElementProviderSimple GridProvider() => ProviderFromPeer(this);
 
     public IRawElementProviderSimple[] GetColumnHeaders()
     {
         var headers = new IRawElementProviderSimple[ColumnCount];
         for (int column = 0; column < headers.Length; column++)
         {
-            ConsoleListHeaderItem? title = _list.HeaderPanel.ItemAt(column);
-            headers[column] = title is null ? ProviderFromPeer(this) : ProviderFor(title);
+            // The header is built with the columns. The list stands in for a title that has no peer.
+            headers[column] = ProviderFromPeer(
+                _list.HeaderPanel.ItemAt(column) is { } title && RowPeers.For(title) is { } peer ? peer : this);
         }
 
         return headers;
@@ -77,19 +76,11 @@ internal sealed class ConsoleListAutomationPeer :
 
     public IRawElementProviderSimple[] GetRowHeaders() => [];
 
-    public IRawElementProviderSimple[] GetSelection()
-    {
-        var selected = new List<IRawElementProviderSimple>();
-        foreach (ConsoleListItemElement item in _list.RealizedItems)
-        {
-            if (_list.IsRowSelected(item.Index))
-            {
-                selected.Add(ProviderFor(item));
-            }
-        }
-
-        return [.. selected];
-    }
+    public IRawElementProviderSimple[] GetSelection() =>
+        [.. _list.SelectedRows.Take(RowPeers.MaxSelection).Select(row => ProviderFromPeer(
+            _list.RealizedItem(row.Index) is { } item && RowPeers.For(item) is { } peer
+                ? peer
+                : new OffscreenRowAutomationPeer(this, new OffscreenItem(_list, row))))];
 
     public void Scroll(ScrollAmount horizontalAmount, ScrollAmount verticalAmount)
     {
@@ -137,59 +128,25 @@ internal sealed class ConsoleListAutomationPeer :
         _ => 0,
     };
 
-    private IRawElementProviderSimple ProviderFor(FrameworkElement element)
+    /// <summary>A selected row while its item is scrolled away.</summary>
+    private sealed class OffscreenItem(ConsoleList list, ConsoleListRow row) : IOffscreenRow
     {
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(element)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(element);
-        return peer is null ? ProviderFromPeer(this) : ProviderFromPeer(peer);
+        public string ClassName => ConsoleListItemAutomationPeer.ItemClassName;
+
+        public AutomationControlType ControlType => AutomationControlType.ListItem;
+
+        public string Name => list.ItemAutomationName(row);
+
+        public string AutomationId => ConsoleListItemAutomationPeer.IdFor(row.Index);
+
+        public bool IsSelected => list.IsRowSelected(row.Index);
+
+        public void Select() => list.SelectIndex(row.Index, focus: true);
+
+        public void AddToSelection() => list.AddIndexToSelection(row.Index);
+
+        public void RemoveFromSelection() => list.RemoveIndexFromSelection(row.Index);
+
+        public void Reveal() => list.RevealIndex(row.Index);
     }
-}
-
-/// <summary>
-/// UIA peer of one cell of an item: a DataItem with the Value and GridItem patterns whose name and value are the cell
-/// text. It is not in the visual tree and is read only.
-/// </summary>
-internal sealed class ConsoleListCellAutomationPeer : AutomationPeer, IValueProvider, IGridItemProvider
-{
-    private readonly ConsoleListAutomationPeer _grid;
-    private readonly string _text;
-
-    public ConsoleListCellAutomationPeer(ConsoleListAutomationPeer grid, int row, int column, string text)
-    {
-        _grid = grid;
-        _text = text;
-        Row = row;
-        Column = column;
-    }
-
-    public string Value => _text;
-
-    public bool IsReadOnly => true;
-
-    public int Row { get; }
-
-    public int Column { get; }
-
-    public int RowSpan => 1;
-
-    public int ColumnSpan => 1;
-
-    public IRawElementProviderSimple ContainingGrid => _grid.GridProvider();
-
-    public void SetValue(string value)
-    {
-    }
-
-    protected override string GetClassNameCore() => "ConsoleListCell";
-
-    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataItem;
-
-    protected override string GetNameCore() => _text;
-
-    protected override object? GetPatternCore(PatternInterface patternInterface) => patternInterface switch
-    {
-        PatternInterface.Value => this,
-        PatternInterface.GridItem => this,
-        _ => null,
-    };
 }

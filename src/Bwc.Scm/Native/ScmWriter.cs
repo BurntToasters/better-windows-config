@@ -1,13 +1,12 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Bwc.Scm.Native;
 
 internal sealed partial class NativeScmBackend
 {
-    internal ScmSafeHandle OpenWriteManager(string operation, CancellationToken cancellationToken) =>
-        OpenManager(ScManagerConnect, operation, cancellationToken);
+    internal ScmSafeHandle OpenWriteManager(CancellationToken cancellationToken) =>
+        OpenManager(ScManagerConnect, cancellationToken);
 
     internal ScmSafeHandle OpenWriteService(
         ScmSafeHandle manager,
@@ -17,15 +16,18 @@ internal sealed partial class NativeScmBackend
         CancellationToken cancellationToken) =>
         OpenService(manager, serviceName, desiredAccess, operation, cancellationToken);
 
-    internal (NativeServiceConfiguration Configuration, bool DelayedStart) ReadCurrentStartConfiguration(
+    bool IScmBackend.CanChangeConfiguration(string serviceName, CancellationToken cancellationToken) =>
+        ScmWriter.CanChangeConfiguration(this, serviceName, cancellationToken);
+
+    internal (uint ServiceType, ServiceStartMode StartMode, bool DelayedStart) ReadCurrentStartConfiguration(
         string serviceName,
         CancellationToken cancellationToken)
     {
-        using ScmSafeHandle manager = OpenManager(ScManagerConnect, "QueryServiceConfig", cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect, cancellationToken);
         using ScmSafeHandle service = OpenService(manager, serviceName, ServiceQueryConfig, "QueryServiceConfig", cancellationToken);
         NativeServiceConfiguration configuration = ReadBaseConfiguration(service, cancellationToken);
         bool delayedStart = ReadDelayedAutoStart(service, cancellationToken);
-        return (configuration, delayedStart);
+        return (configuration.ServiceType, ProjectStartMode(configuration.StartType), delayedStart);
     }
 
     void IScmBackend.Start(
@@ -77,15 +79,37 @@ internal static class ScmWriter
     private const uint ServiceConfigFailureActionsFlag = 4;
     private const uint LsaPolicyLookupNames = 0x00000800;
     private const uint LsaPolicyCreateAccount = 0x00000010;
+    private const int ErrorAccessDenied = 5;
     private const uint ErrorInvalidData = 13;
     private const uint ErrorOperationAborted = 995;
-    private const int ErrorInsufficientBuffer = 122;
     private const int MaximumNativeBufferBytes = 64 * 1024 * 1024;
     private const int MaximumServiceParameters = 1024;
     private const int MaximumRecoveryActions = 1024;
     private const int MaximumNativeStringCharacters = 32_767;
     private const uint ServiceInteractiveProcess = 0x00000100;
     private const string ServiceLogonRight = "SeServiceLogonRight";
+
+    public static bool CanChangeConfiguration(
+        NativeScmBackend backend,
+        string serviceName,
+        CancellationToken cancellationToken)
+    {
+        using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
+        try
+        {
+            using ScmSafeHandle service = backend.OpenWriteService(
+                manager,
+                serviceName,
+                ServiceChangeConfig,
+                "QueryServiceAccess",
+                cancellationToken);
+            return true;
+        }
+        catch (ScmException error) when (error.NativeErrorCode == ErrorAccessDenied)
+        {
+            return false;
+        }
+    }
 
     public static void Start(
         NativeScmBackend backend,
@@ -99,7 +123,7 @@ internal static class ScmWriter
         string[] arguments = ValidateStartParameters(startParameters);
         cancellationToken.ThrowIfCancellationRequested();
 
-        using ScmSafeHandle manager = backend.OpenWriteManager("StartService", cancellationToken);
+        using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
         using ScmSafeHandle service = backend.OpenWriteService(manager, serviceName, ServiceStart, "StartService", cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         bool succeeded = ScmNativeMethods.StartServiceW(
@@ -137,7 +161,7 @@ internal static class ScmWriter
         };
         cancellationToken.ThrowIfCancellationRequested();
 
-        using ScmSafeHandle manager = backend.OpenWriteManager("ControlService", cancellationToken);
+        using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
         using ScmSafeHandle service = backend.OpenWriteService(manager, serviceName, desiredAccess, "ControlService", cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (!ScmNativeMethods.ControlService(service, nativeControl, out _))
@@ -160,54 +184,32 @@ internal static class ScmWriter
         ValidateConfigurationChange(change);
         cancellationToken.ThrowIfCancellationRequested();
 
-        bool needsStartConfiguration = change.StartMode.HasValue || change.DelayedStart.HasValue;
-        bool needsCurrentServiceType = change.Account?.InteractWithDesktop is not null;
-        (NativeScmBackend.NativeServiceConfiguration Configuration, bool DelayedStart) current = default;
-        if (needsStartConfiguration || change.Account is not null)
-        {
-            current = backend.ReadCurrentStartConfiguration(serviceName, cancellationToken);
-        }
-
-        uint targetStartType = change.StartMode.HasValue
-            ? ProjectStartType(change.StartMode.Value)
-            : current.Configuration.StartType;
-        bool targetDelayedStart = change.DelayedStart
-            ?? (targetStartType == 2 ? current.DelayedStart : false);
-        if (targetDelayedStart && targetStartType != 2)
-        {
-            throw new ArgumentException("Delayed auto-start requires the Automatic start mode.", nameof(change));
-        }
-
-        bool changeDelayedStart = change.DelayedStart.HasValue
-            || (change.StartMode.HasValue
-                && targetStartType != current.Configuration.StartType
-                && current.DelayedStart != targetDelayedStart);
-        uint targetServiceType = ServiceNoChange;
-        if (needsCurrentServiceType)
-        {
-            targetServiceType = change.Account!.InteractWithDesktop == true
-                ? current.Configuration.ServiceType | ServiceInteractiveProcess
-                : current.Configuration.ServiceType & ~ServiceInteractiveProcess;
-        }
-
-        bool changeBaseConfiguration = change.StartMode.HasValue
-            || change.Account is not null
-            || needsCurrentServiceType;
-        if (!changeBaseConfiguration && !changeDelayedStart)
+        bool changeBaseConfiguration = change.StartMode.HasValue || change.Account is not null;
+        if (!changeBaseConfiguration && !change.DelayedStart.HasValue)
         {
             return;
         }
 
+        (uint ServiceType, ServiceStartMode StartMode, bool DelayedStart) current =
+            backend.ReadCurrentStartConfiguration(serviceName, cancellationToken);
+        ServiceStartPlan plan = ServiceStartPlan.For(change, current.StartMode, current.DelayedStart);
+        uint targetServiceType = change.Account?.InteractWithDesktop switch
+        {
+            true => current.ServiceType | ServiceInteractiveProcess,
+            false => current.ServiceType & ~ServiceInteractiveProcess,
+            null => ServiceNoChange,
+        };
+
         using var accountName = change.Account is null ? null : new NativeUtf16Buffer(change.Account.AccountName, "ChangeServiceConfig");
         using var password = change.Account is null ? null : CreatePasswordBuffer(change.Account);
-        using var delayedInfo = changeDelayedStart ? new NativeStructBuffer<ServiceDelayedAutoStartInfoNative>(
-            new ServiceDelayedAutoStartInfoNative { DelayedAutoStart = targetDelayedStart },
+        using var delayedInfo = plan.WritesDelayedStart ? new NativeStructBuffer<ServiceDelayedAutoStartInfoNative>(
+            new ServiceDelayedAutoStartInfoNative { DelayedAutoStart = plan.DelayedStart },
             "ChangeServiceConfig2DelayedAutoStart") : null;
 
         var applied = new List<string>(capacity: 2);
         try
         {
-            using ScmSafeHandle manager = backend.OpenWriteManager("ChangeServiceConfig", cancellationToken);
+            using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
             using ScmSafeHandle service = backend.OpenWriteService(
                 manager,
                 serviceName,
@@ -239,7 +241,7 @@ internal static class ScmWriter
                 applied.Add("ChangeServiceConfig");
             }
 
-            if (changeDelayedStart)
+            if (plan.WritesDelayedStart)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!ScmNativeMethods.ChangeServiceConfig2W(service, ServiceConfigDelayedAutoStartInfo, delayedInfo!.Handle))
@@ -269,9 +271,8 @@ internal static class ScmWriter
         }
 
         if ((change.StartMode.HasValue && actual.StartMode != change.StartMode.Value)
-            || ((change.StartMode.HasValue || change.DelayedStart.HasValue) && actual.DelayedStart != targetDelayedStart)
-            || (change.Account is not null
-                && !actual.Account.Equals(change.Account.AccountName, StringComparison.OrdinalIgnoreCase))
+            || ((change.StartMode.HasValue || change.DelayedStart.HasValue) && actual.DelayedStart != plan.DelayedStart)
+            || (change.Account is not null && !IsSameAccount(backend, change.Account.AccountName, actual.Account))
             || (change.Account?.InteractWithDesktop is { } expectedDesktop
                 && actual.InteractWithDesktop != expectedDesktop))
         {
@@ -305,8 +306,8 @@ internal static class ScmWriter
         var nativeFailureActions = new ServiceFailureActionsNative
         {
             ResetPeriod = native.ResetPeriod,
-            RebootMessage = rebootMessage?.Handle ?? IntPtr.Zero,
-            Command = command?.Handle ?? IntPtr.Zero,
+            RebootMessage = rebootMessage.Handle,
+            Command = command.Handle,
             ActionCount = checked((uint)native.Actions.Length),
             Actions = actions.Handle,
         };
@@ -318,7 +319,7 @@ internal static class ScmWriter
         var applied = new List<string>(capacity: 2);
         try
         {
-            using ScmSafeHandle manager = backend.OpenWriteManager("ChangeServiceFailureActions", cancellationToken);
+            using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
             uint serviceAccess = ServiceChangeConfig;
             if (native.Actions.Any(action => action.Type == 1))
             {
@@ -392,7 +393,7 @@ internal static class ScmWriter
             throw new ScmException("GrantLogonRight", 50);
         }
 
-        using ScmSafeHandle manager = backend.OpenWriteManager("GrantLogonRight", cancellationToken);
+        using ScmSafeHandle manager = backend.OpenWriteManager(cancellationToken);
         using ScmSafeHandle service = backend.OpenWriteService(
             manager,
             serviceName,
@@ -402,7 +403,9 @@ internal static class ScmWriter
         _ = service;
 
         cancellationToken.ThrowIfCancellationRequested();
-        using NativeSidBuffer sid = ResolveAccountSid(accountName);
+        byte[] sid = ScmAccountNames.LookUpSid(
+            ScmAccountNames.ResolveLookupName(accountName, Environment.MachineName),
+            systemName: null);
         cancellationToken.ThrowIfCancellationRequested();
         using SafeLsaPolicyHandle policy = OpenLocalLsaPolicy("GrantLogonRight");
         using var rightName = new NativeUtf16Buffer(ServiceLogonRight, "GrantLogonRight");
@@ -414,7 +417,7 @@ internal static class ScmWriter
         };
 
         cancellationToken.ThrowIfCancellationRequested();
-        uint status = ScmNativeMethods.LsaAddAccountRights(policy, sid.Handle, ref right, 1);
+        uint status = ScmNativeMethods.LsaAddAccountRights(policy, sid, ref right, 1);
         if (status != 0)
         {
             int error = checked((int)ScmNativeMethods.LsaNtStatusToWinError(status));
@@ -632,52 +635,14 @@ internal static class ScmWriter
         _ => (fallbackOperation, (int)ErrorInvalidData),
     };
 
-    private static NativeSidBuffer ResolveAccountSid(string accountName)
+    private static bool IsSameAccount(NativeScmBackend backend, string requested, string stored)
     {
-        string lookupName = ScmAccountNames.ResolveLookupName(accountName, Environment.MachineName);
-        uint sidBytes = 0;
-        uint domainCharacters = 0;
-        bool succeeded = ScmNativeMethods.LookupAccountNameW(
-            null,
-            lookupName,
-            IntPtr.Zero,
-            ref sidBytes,
-            null,
-            ref domainCharacters,
-            out _);
-        int error = succeeded ? 0 : Marshal.GetLastWin32Error();
-        if (succeeded || error != ErrorInsufficientBuffer || sidBytes == 0
-            || sidBytes > MaximumNativeBufferBytes / 2 || domainCharacters > MaximumNativeBufferBytes / sizeof(char))
-        {
-            throw new ScmException("LookupAccountName", error == 0 ? 13 : error);
-        }
-
-        var sid = new NativeSidBuffer(checked((int)sidBytes));
-        try
-        {
-            uint domainCapacity = Math.Max(domainCharacters, 1);
-            var domain = new StringBuilder(checked((int)domainCapacity));
-            bool resolved = ScmNativeMethods.LookupAccountNameW(
-                null,
-                lookupName,
-                sid.Handle,
-                ref sidBytes,
-                domain,
-                ref domainCapacity,
-                out _);
-            if (!resolved)
-            {
-                int resolveError = Marshal.GetLastWin32Error();
-                throw new ScmException("LookupAccountName", resolveError);
-            }
-
-            return sid;
-        }
-        catch
-        {
-            sid.Dispose();
-            throw;
-        }
+        bool isLocal = IsLocalComputer(backend.ComputerName);
+        return ScmAccountNames.IsSameAccount(
+            requested,
+            stored,
+            isLocal ? Environment.MachineName : null,
+            name => ScmAccountNames.FindSid(name, isLocal ? null : backend.ComputerName));
     }
 
     private static SafeLsaPolicyHandle OpenLocalLsaPolicy(string operation)
@@ -887,33 +852,6 @@ internal static class ScmWriter
         }
     }
 
-    private sealed class NativeSidBuffer : IDisposable
-    {
-        public NativeSidBuffer(int length)
-        {
-            if (length <= 0 || length > MaximumNativeBufferBytes)
-            {
-                throw new ScmException("LookupAccountName", 8);
-            }
-            Handle = Marshal.AllocHGlobal(length);
-            if (Handle == IntPtr.Zero)
-            {
-                throw new ScmException("LookupAccountName", 8);
-            }
-        }
-
-        public IntPtr Handle { get; private set; }
-
-        public void Dispose()
-        {
-            if (Handle != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(Handle);
-                Handle = IntPtr.Zero;
-            }
-        }
-    }
-
     internal sealed class SafeLsaPolicyHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         private SafeLsaPolicyHandle()
@@ -928,12 +866,7 @@ internal static class ScmWriter
         string failedOperation,
         IReadOnlyList<string> appliedOperations,
         Exception cause)
-        : Exception($"Native SCM update stopped during {failedOperation} after {string.Join(", ", appliedOperations)} was applied.", cause)
-    {
-        public string FailedOperation { get; } = failedOperation;
-
-        public IReadOnlyList<string> AppliedOperations { get; } = appliedOperations.ToArray();
-    }
+        : Exception($"Native SCM update stopped during {failedOperation} after {string.Join(", ", appliedOperations)} was applied.", cause);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct LsaObjectAttributes
@@ -998,9 +931,9 @@ internal static partial class ScmNativeMethods
     internal static extern bool LookupAccountNameW(
         string? systemName,
         string accountName,
-        IntPtr sid,
+        [Out] byte[]? sid,
         ref uint sidSize,
-        StringBuilder? referencedDomainName,
+        [Out] char[]? referencedDomainName,
         ref uint domainNameSize,
         out uint sidNameUse);
 
@@ -1016,7 +949,7 @@ internal static partial class ScmNativeMethods
     [DllImport("advapi32.dll", EntryPoint = "LsaAddAccountRights", ExactSpelling = true)]
     internal static extern uint LsaAddAccountRights(
         ScmWriter.SafeLsaPolicyHandle policyHandle,
-        IntPtr accountSid,
+        byte[] accountSid,
         ref ScmWriter.LsaUnicodeString userRights,
         uint rightsCount);
 

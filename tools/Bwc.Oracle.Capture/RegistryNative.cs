@@ -78,7 +78,7 @@ internal static class RegistryNative
     internal static RawValue? QueryRaw(SafeRegistryHandle key, string valueName)
     {
         uint size = 0;
-        int rc = RegQueryValueExW(key, valueName, IntPtr.Zero, out uint type, null, ref size);
+        int rc = RegQueryValueExW(key, valueName, IntPtr.Zero, out _, null, ref size);
         if (rc == ErrorFileNotFound)
         {
             return null;
@@ -91,7 +91,7 @@ internal static class RegistryNative
 
         byte[] data = new byte[size];
         uint cb = size;
-        rc = RegQueryValueExW(key, valueName, IntPtr.Zero, out type, data, ref cb);
+        rc = RegQueryValueExW(key, valueName, IntPtr.Zero, out uint type, data, ref cb);
         if (rc != ErrorSuccess)
         {
             throw new System.ComponentModel.Win32Exception(rc, $"RegQueryValueExW failed for '{valueName}'.");

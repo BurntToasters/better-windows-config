@@ -68,9 +68,12 @@ public static class ProtectedDataRoot
     /// <summary>The name of the data root folder under the common application data folder.</summary>
     public const string FolderName = "BetterWindowsConfig";
 
-    /// <summary>The data root of this machine: the common application data folder plus <see cref="FolderName"/>.</summary>
-    public static string DefaultPath { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), FolderName);
+    /// <summary>
+    /// The data root of this machine: the common application data folder plus <see cref="FolderName"/>. The folder does not
+    /// come from <see cref="Environment.SpecialFolder.CommonApplicationData"/>, because that one follows the environment and a
+    /// user variable reaches an elevated process (gpo-store.md, K10).
+    /// </summary>
+    public static string DefaultPath { get; } = Path.Combine(SystemFolders.ProgramData, FolderName);
 
     /// <summary>
     /// A read-only look at one folder: reparse point first (so a dangling link is never read as missing), then file,

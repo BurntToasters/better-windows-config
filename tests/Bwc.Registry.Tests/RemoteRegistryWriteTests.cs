@@ -283,7 +283,7 @@ public sealed class RemoteRegistryWriteTests
             AssertNotSupported(() => store.LoadHive(hiveMount, missingFile), "LoadHive");
             AssertNotSupported(() => store.UnloadHive(hiveMount), "UnloadHive");
             AssertNotSupported(() => store.SaveKey(runRoot, saveFile), "SaveKey");
-            AssertNotSupported(() => store.ReplaceKey(runRoot, missingFile, saveFile), "ReplaceKey");
+            AssertNotSupported(() => store.Writer.ReplaceKey(runRoot, missingFile, saveFile), "ReplaceKey");
             AssertNotSupported(() => store.RestoreKey(runRoot, missingFile), "RestoreKey");
 
             Assert.IsFalse(File.Exists(saveFile), "SaveKey must not create its file on a remote store.");
@@ -684,7 +684,7 @@ public sealed class RemoteRegistryWriteTests
             BuildSourceTree(store, runRoot.Append("Source"));
             store.CreateKey(runRoot.Append("Copy"));
 
-            store.CopyTree(runRoot.Append("Source"), runRoot.Append("Copy"));
+            store.Writer.CopyTree(runRoot.Append("Source"), runRoot.Append("Copy"));
             Assert.AreEqual("nested", RegistryValueCodec.DecodeString(RequireValue(store, runRoot.Append("Copy").Append("Sub"), "Text").Data));
 
             store.DeleteKey(runRoot.Append("Source"), recursive: true);
@@ -718,7 +718,7 @@ public sealed class RemoteRegistryWriteTests
             RegistryLinkFixture.CreateKeyWithCountedName(RelativeOf(localSource), BadName);
             store.CreateKey(runRoot.Append("Copy"));
 
-            var error = Assert.ThrowsExactly<RegistryOperationException>(() => store.CopyTree(source, runRoot.Append("Copy")));
+            var error = Assert.ThrowsExactly<RegistryOperationException>(() => store.Writer.CopyTree(source, runRoot.Append("Copy")));
             Assert.AreEqual(ErrorInvalidName, error.Win32Error);
             Assert.AreEqual("nested", RegistryValueCodec.DecodeString(RequireValue(store, runRoot.Append("Copy").Append("Sub"), "Text").Data));
 

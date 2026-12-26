@@ -60,22 +60,18 @@ public sealed class PolicyReadStateTests
     [TestMethod]
     public void ValueName_ThatMatchesNeitherLiteralFollowsTheUnmatchedRule()
     {
-        var expected = PolicyRules.UnmatchedValueState;
-
         // Changed for the plain flag: captures D/Mismatch_FlagValue2 and D/WrongType_FlagAsString show classic reading 2 and a
         // REG_SZ "1" at a flag as Enabled, so only the policies that declare a value follow the unmatched rule.
         Assert.AreEqual(PolicyState.Enabled, Read("Pol_Shared_Alpha", Parse(RecDw(Shared, "Alpha", 2))).State);
         Assert.AreEqual(PolicyState.Enabled, Read("Pol_Shared_Alpha", Parse(RecSz(Shared, "Alpha", "1"))).State);
-        Assert.AreEqual(expected, Read("Pol_Value_EnabledOnly", Parse(RecDw(Basics, "EnabledOnly", 1))).State);
-        Assert.AreEqual(expected, Read("Pol_Value_Decimal", Parse(Rec(Basics, "ModeNumber", 11, Qw(5)))).State);
+        Assert.AreEqual(PolicyState.NotConfigured, Read("Pol_Value_EnabledOnly", Parse(RecDw(Basics, "EnabledOnly", 1))).State);
+        Assert.AreEqual(PolicyState.NotConfigured, Read("Pol_Value_Decimal", Parse(Rec(Basics, "ModeNumber", 11, Qw(5)))).State);
     }
 
     [TestMethod]
     public void DeleteInstructionOnly_FollowsTheDeleteRule()
     {
-        var expected = PolicyRules.DeleteInstructionOnlyIsDisabled ? PolicyState.Disabled : PolicyState.NotConfigured;
-
-        Assert.AreEqual(expected, Read("Pol_Shared_Alpha", Parse(Del(Shared, "Alpha"))).State);
+        Assert.AreEqual(PolicyState.Disabled, Read("Pol_Shared_Alpha", Parse(Del(Shared, "Alpha"))).State);
 
         // D7: a policy that declares an enabledValue reads a lone delete instruction as Not Configured (B/Pol_Value_EnabledOnly,
         // the dialog of step 3 shows Not Configured over a file that holds only the instruction).
@@ -273,7 +269,7 @@ public sealed class PolicyReadStateTests
 
         var state = Read("Pol_List_Plain", document).State;
 
-        Assert.AreEqual(PolicyRules.ListDelvalsOnlyIsDisabled ? PolicyState.Disabled : PolicyState.NotConfigured, state);
+        Assert.AreEqual(PolicyState.Disabled, state);
     }
 
     [TestMethod]

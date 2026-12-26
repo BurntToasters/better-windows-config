@@ -1,5 +1,4 @@
 using Bwc.Core;
-using Bwc.Policy.Admx;
 using Bwc.Policy.Filter;
 using Bwc.UI;
 using Bwc.UI.Dialogs;

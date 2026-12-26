@@ -155,13 +155,12 @@ public static class RegeditCommandLine
             {
                 // No key means the whole registry, as classic regedit does: every root under Computer.
                 RegistryExportService wholeService = CreateExportService(store);
-                WriteAtomically(file, stream => wholeService.WriteRegFile(
+                RegistryExportSummary whole = ExportFile.Write(file, stream => wholeService.WriteRegFile(
                     startKey: null,
                     stream,
                     format,
-                    RegistryExportScope.WholeRegistry,
-                    CancellationToken.None));
-                Log.Info($"Registry Editor export succeeded: {file}, the whole registry, {format} format.");
+                    RegistryExportScope.WholeRegistry));
+                LogExport(file, "the whole registry", format, whole);
                 return 0;
             }
 
@@ -175,16 +174,8 @@ public static class RegeditCommandLine
             // The named key is read through the live reader in both builds. Only the whole-registry export maps
             // HKEY_CURRENT_USER to the E2E sandbox.
             var keyService = new RegistryExportService(store.Reader);
-            var counter = new KeyCounter();
-            WriteAtomically(file, stream => keyService.WriteRegFile(
-                startKey,
-                stream,
-                format,
-                RegistryExportScope.Selection,
-                CancellationToken.None,
-                counter));
-            Log.Info(
-                $"Registry Editor export succeeded: {file}, {counter.KeysExported} key(s), {format} format.");
+            RegistryExportSummary branch = ExportFile.Write(file, stream => keyService.WriteRegFile(startKey, stream, format));
+            LogExport(file, startKey.ToDisplayString(), format, branch);
             return 0;
         }
         catch (Exception ex)
@@ -198,54 +189,15 @@ public static class RegeditCommandLine
     }
 
     /// <summary>
-    /// Streams an export to a temp file beside the target, flushes it, then moves it over the target. A failure
-    /// leaves the old target untouched and the temp file is removed.
+    /// Logs a finished export. Keys that could not be read are named in the log only: classic writes nothing and exits 0,
+    /// and a script that exports as an ordinary user would fail otherwise.
     /// </summary>
-    private static void WriteAtomically(string file, Action<Stream> write)
+    private static void LogExport(string file, string what, RegFileFormat format, RegistryExportSummary summary)
     {
-        string fullPath = Path.GetFullPath(file);
-        string directory = Path.GetDirectoryName(fullPath)
-            ?? throw new IOException("The export target has no folder: " + fullPath);
-        string temp = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-
-        try
+        Log.Info($"Registry Editor export succeeded: {file}, {what}, {summary.KeysExported} key(s), {format} format.");
+        if (summary.KeysSkipped > 0)
         {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                write(stream);
-                stream.Flush(flushToDisk: true);
-            }
-
-            File.Move(temp, fullPath, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(temp);
-            }
-            catch (IOException ex)
-            {
-                Log.Warn("Registry Editor could not remove the export temp file " + temp + ": " + ex.Message);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                Log.Warn("Registry Editor could not remove the export temp file " + temp + ": " + ex.Message);
-            }
-        }
-    }
-
-    /// <summary>Keeps the key count of the final Completed report. Progress&lt;T&gt; posts later, so it is not used.</summary>
-    private sealed class KeyCounter : IProgress<ExportProgress>
-    {
-        public int KeysExported { get; private set; }
-
-        public void Report(ExportProgress value)
-        {
-            if (value.Phase == ExportPhase.Completed)
-            {
-                KeysExported = value.KeysExported;
-            }
+            Log.Warn($"Registry Editor export of '{file}' is not complete: {summary.KeysSkipped} key(s) could not be read.");
         }
     }
 
@@ -282,7 +234,7 @@ public static class RegeditCommandLine
 
         string text = string.Format(
             CultureInfo.CurrentCulture,
-            RegeditStrings.Get(RegFileImportReport.MessageKey(result)),
+            RegeditStrings.Get(RegFileImportReport.MessageKey(result, file)),
             file);
         WriteStandardError("BwcRegedit: " + text);
         return 1;

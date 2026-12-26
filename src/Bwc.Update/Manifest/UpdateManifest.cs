@@ -29,9 +29,6 @@ public static partial class UpdateManifestParser
     [GeneratedRegex("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{3})?Z\\z", RegexOptions.CultureInvariant)]
     private static partial Regex PubDatePattern();
 
-    [GeneratedRegex("^[0-9a-f]{64}\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex Sha256Pattern();
-
     public static Outcome<UpdateManifest> Parse(byte[] bytes, UpdateOptions options)
     {
         ArgumentNullException.ThrowIfNull(bytes);
@@ -155,7 +152,7 @@ public static partial class UpdateManifestParser
             return Outcome<InstallerEntry>.Fail(UpdateFailure.ManifestInvalid, "size is outside 1 to the installer limit");
         }
 
-        if (!TryString(entry, "sha256", out var sha) || !Sha256Pattern().IsMatch(sha!))
+        if (!TryString(entry, "sha256", out var sha) || !Sha256Text.IsValid(sha!))
         {
             return Outcome<InstallerEntry>.Fail(UpdateFailure.ManifestInvalid, "sha256 must be 64 lowercase hex characters");
         }

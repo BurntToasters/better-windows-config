@@ -1,9 +1,9 @@
 using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
-using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 
 namespace Bwc.UI.Dialogs;
@@ -34,7 +34,7 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
             IsTabStop = true,
             Background = BwcBrushes.Window,
             Foreground = BwcBrushes.WindowText,
-            FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(font.Face),
+            FontFamily = new FontFamily(font.Face),
             FontSize = font.DipSize,
             Padding = new Thickness(0),
             BorderThickness = new Thickness(1),
@@ -46,9 +46,6 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
         Grid.SetRow(_list, 1);
         Children.Add(_list);
     }
-
-    /// <summary>The list control, for tests that select rows through UI Automation.</summary>
-    public ListView List => _list;
 
     /// <summary>The list takes keyboard focus for the column list, so Tab and the access keys of the dialog reach it.</summary>
     FrameworkElement IClassicFocusHost.FocusTarget => _list;
@@ -62,14 +59,11 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
     /// <summary>Sets the UI Automation Name of the list, the name a screen reader gives the column list.</summary>
     internal void SetListName(string name) => AutomationProperties.SetName(_list, name);
 
-    /// <summary>Raised when the selected row changes, by keyboard, mouse, or <see cref="SelectRow"/>.</summary>
+    /// <summary>Raised when the selected row changes.</summary>
     public event EventHandler? SelectionChanged;
 
     /// <summary>Raised on double-click or Enter for the selected row.</summary>
     public event EventHandler? RowActivated;
-
-    /// <summary>Number of rows.</summary>
-    public int RowCount => _list.Items.Count;
 
     /// <summary>The selected row, or -1.</summary>
     public int SelectedIndex => _list.SelectedIndex;
@@ -111,26 +105,13 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
                 line.Children.Add(cell);
             }
 
+            // The style of the item sets a font, so the font of the list does not reach the cells.
             // The item name carries the cells, so UI Automation reads a row without its child text.
-            var item = new ListViewItem { Content = line };
+            var item = new ListViewItem { Content = line, FontFamily = _list.FontFamily, FontSize = _list.FontSize };
             AutomationProperties.SetName(item, string.Join("|", row));
             _list.Items.Add(item);
         }
     }
-
-    /// <summary>Returns the cell texts of one row, for tests and for the values of the row.</summary>
-    public IReadOnlyList<string> CellsOf(int row)
-    {
-        if (row < 0 || row >= _list.Items.Count || _list.Items[row] is not ListViewItem { Content: Grid line })
-        {
-            return [];
-        }
-
-        return line.Children.OfType<TextBlock>().OrderBy(Grid.GetColumn).Select(t => t.Text).ToArray();
-    }
-
-    /// <summary>Selects one row (or none when index is -1).</summary>
-    public void SelectRow(int index) => _list.SelectedIndex = index;
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {

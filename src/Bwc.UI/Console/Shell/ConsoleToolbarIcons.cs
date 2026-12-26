@@ -43,7 +43,8 @@ internal static unsafe class ConsoleToolbarIcons
     private static byte[]? _strip;
     private static int _stripWidth;
 
-    /// <summary>The module and resource the images came from, or "fallback" when they could not be read.</summary>
+#if BWC_E2E
+    /// <summary>E2E only: the module and resource the images came from, or "fallback" when they could not be read.</summary>
     internal static string Source
     {
         get
@@ -52,6 +53,7 @@ internal static unsafe class ConsoleToolbarIcons
             return _strip is null ? "fallback" : $"{ModuleName}#{StripBitmapId}";
         }
     }
+#endif
 
     /// <summary>
     /// The image of a standard button at a pixel size, or false when the strip is unavailable or the button has no

@@ -39,7 +39,6 @@ public sealed class KeyboardParityTests
     private const string SandboxSubKeyName = "Inner";
     private const string HkcuPath = @"Computer\HKEY_CURRENT_USER";
     private const string SoftwarePath = @"Computer\HKEY_CURRENT_USER\Software";
-    private const int CopyKeyNameCommand = 675;
     private const int ExportCommand = 659;
     private const int DeleteCommand = 913;
     private const int RenameCommand = 914;

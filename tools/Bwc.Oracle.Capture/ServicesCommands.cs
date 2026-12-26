@@ -34,16 +34,6 @@ internal static class ServicesCommands
                 _ => UsageError(),
             };
         }
-        catch (ServicesRefusal refusal)
-        {
-            Console.Error.WriteLine(refusal.Message);
-            return 2;
-        }
-        catch (ServicesRestoreException failure)
-        {
-            Console.Error.WriteLine(failure.Message);
-            return 1;
-        }
         catch (Exception error)
         {
             Console.Error.WriteLine($"FAILED (services {sub}): {error.GetType().Name}");
@@ -59,8 +49,7 @@ internal static class ServicesCommands
 
     private static int Status(RepoPaths repo, bool sandboxSelfTest)
     {
-        ServicesPaths paths = CompatibilityPaths(repo, sandboxSelfTest);
-        bool manifestPresent = File.Exists(paths.ManifestPath);
+        bool manifestPresent = File.Exists(ManifestPath(repo, sandboxSelfTest));
         Console.WriteLine("services oracle mode: read-only observation");
         Console.WriteLine("fixture lifecycle: disabled; this standalone tool does not create, start, stop, delete, or restore services");
         Console.WriteLine("MMC control: disabled; observe only one already-open local Services console");
@@ -71,8 +60,7 @@ internal static class ServicesCommands
 
     private static int Restore(RepoPaths repo, bool sandboxSelfTest)
     {
-        ServicesPaths paths = CompatibilityPaths(repo, sandboxSelfTest);
-        if (!File.Exists(paths.ManifestPath))
+        if (!File.Exists(ManifestPath(repo, sandboxSelfTest)))
         {
             Console.WriteLine("restore: no legacy manifest at the fixed path; no operation performed");
             return 0;
@@ -83,8 +71,8 @@ internal static class ServicesCommands
         return 2;
     }
 
-    private static ServicesPaths CompatibilityPaths(RepoPaths repo, bool sandboxSelfTest) =>
-        sandboxSelfTest ? ServicesPaths.ForSandbox(repo, "compatibility") : ServicesPaths.Real(repo);
+    private static string ManifestPath(RepoPaths repo, bool sandboxSelfTest) =>
+        sandboxSelfTest ? ServicesPaths.SelftestManifest(repo) : ServicesPaths.LegacyManifest(repo);
 
     private static int Capture(RepoPaths repo, string[] args, bool sandboxSelfTest)
     {

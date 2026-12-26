@@ -381,7 +381,7 @@ public sealed class PolicyListInstructionTests
 
         AssertBytes(document, Delvals(Plain));
         var read = Read("Pol_List_Plain", document);
-        Assert.AreEqual(PolicyRules.DisabledListWritesDelvals ? PolicyState.Disabled : PolicyState.NotConfigured, read.State);
+        Assert.AreEqual(PolicyState.Disabled, read.State);
         Assert.AreEqual(0, read.Elements.Count);
         var again = Reload(document);
         Assert.IsFalse(Apply("Pol_List_Plain", again, PolicyEdit.Disabled).Changed);

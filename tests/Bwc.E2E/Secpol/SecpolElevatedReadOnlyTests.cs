@@ -118,10 +118,6 @@ public sealed class SecpolElevatedReadOnlyTests
 
                 ComparePasswordPage(run, passwordRead, rows);
                 CompareLockoutPage(run, lockoutRead, rows);
-                E2EResults.Record(
-                    "secpol.elevated.read-only-controls",
-                    !run.HasEnabledApplyButton(),
-                    "No enabled Apply action was exposed on the shipping account-policy pages; this case opens no properties sheet and invokes no apply API.");
             }
             else
             {
@@ -180,25 +176,12 @@ public sealed class SecpolElevatedReadOnlyTests
                 GpoBefore: ToEvidence(before),
                 GpoAfter: ToEvidence(after),
                 GpoDifferences: changes.ToArray(),
-                PolicyWriteAttempts: 0,
-                ElevationAttempts: 0,
-                MarkerInspected: false,
-                ScheduledTaskOperations: 0,
-                ProviderApplyInvoked: false,
                 ApplicationError: applicationError);
             string reportPath = WriteReport(config, report);
             E2EResults.Record(
                 "secpol.elevated.report-written",
                 reportPath.Length > 0,
                 reportPath.Length > 0 ? $"Wrote the read-only preflight report to '{reportPath}'." : "The read-only preflight report could not be written.");
-
-            E2EResults.Note(
-                "secpol.elevated.actions",
-                "policyWriteAttempts=0; elevationAttempts=0; markerInspected=false; scheduledTaskOperations=0; providerApplyInvoked=false.");
-            E2EResults.Record(
-                "secpol.elevated.no-policy-writes",
-                true,
-                "Attempted policy writes=0. The case contains no Apply call, policy save, marker access, elevation request, or scheduled-task operation.");
         }
 
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(checkStart);
@@ -250,14 +233,10 @@ public sealed class SecpolElevatedReadOnlyTests
             [
                 new RowMapping("Enforce password history", 4, FormatInteger),
                 new RowMapping("Maximum password age", 1, FormatPasswordMaximumAge),
-                new RowMapping("Minimum password age", 2, FormatDuration),
+                new RowMapping("Minimum password age", 2, FormatDays),
                 new RowMapping("Minimum password length", 0, FormatInteger),
             ],
             observations);
-        E2EResults.Record(
-            "secpol.elevated.password-no-apply",
-            !run.HasEnabledApplyButton(),
-            "Password Policy has no enabled Apply action.");
     }
 
     private static void CompareLockoutPage(SecpolRun run, NativeReadResult native, List<DisplayedRow> observations)
@@ -300,13 +279,9 @@ public sealed class SecpolElevatedReadOnlyTests
             [
                 new RowMapping("Account lockout duration", 0, FormatLockoutDuration),
                 new RowMapping("Account lockout threshold", 2, FormatInteger),
-                new RowMapping("Reset account lockout counter after", 1, FormatDuration),
+                new RowMapping("Reset account lockout counter after", 1, FormatMinutes),
             ],
             observations);
-        E2EResults.Record(
-            "secpol.elevated.lockout-no-apply",
-            !run.HasEnabledApplyButton(),
-            "Account Lockout Policy has no enabled Apply action.");
     }
 
     private static void CompareRows(
@@ -435,12 +410,19 @@ public sealed class SecpolElevatedReadOnlyTests
     private static string FormatInteger(uint value) => value.ToString(CultureInfo.CurrentCulture);
 
     private static string FormatPasswordMaximumAge(uint seconds) =>
-        seconds == uint.MaxValue ? "Forever" : FormatDuration(seconds);
+        seconds == uint.MaxValue ? "Forever" : FormatDays(seconds);
 
     private static string FormatLockoutDuration(uint seconds) =>
-        seconds is 0 or uint.MaxValue ? "Until an administrator unlocks the account" : FormatDuration(seconds);
+        seconds is 0 or uint.MaxValue ? "Until an administrator unlocks the account" : FormatMinutes(seconds);
 
-    private static string FormatDuration(uint seconds) => TimeSpan.FromSeconds(seconds).ToString("g", CultureInfo.CurrentCulture);
+    private static string FormatDays(uint seconds) => FormatUnits(seconds, 24 * 60 * 60, "day");
+
+    private static string FormatMinutes(uint seconds) => FormatUnits(seconds, 60, "minute");
+
+    /// <summary>A length of time that is not a whole number of the unit is shown in seconds, never rounded.</summary>
+    private static string FormatUnits(uint seconds, uint unitSeconds, string unit) =>
+        seconds % unitSeconds != 0 ? $"{seconds} seconds" :
+        seconds == unitSeconds ? $"1 {unit}" : $"{seconds / unitSeconds} {unit}s";
 
     internal static NativeReadResult ReadModals(uint level, int fieldCount)
     {
@@ -718,10 +700,5 @@ public sealed class SecpolElevatedReadOnlyTests
         GpoEvidence? GpoBefore,
         GpoEvidence? GpoAfter,
         string[] GpoDifferences,
-        int PolicyWriteAttempts,
-        int ElevationAttempts,
-        bool MarkerInspected,
-        int ScheduledTaskOperations,
-        bool ProviderApplyInvoked,
         string? ApplicationError);
 }

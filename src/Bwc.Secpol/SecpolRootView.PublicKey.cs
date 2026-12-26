@@ -1,7 +1,6 @@
 using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.PublicKey;
-using Bwc.UI.Dialogs;
 using Bwc.UI.Tree;
 
 namespace Bwc.Secpol;
@@ -18,12 +17,12 @@ public sealed partial class SecpolRootView
         if (_closed || provider is null || snapshot is null || pageNode is null ||
             snapshot.Family != SecurityPolicyFamily.PublicKey || outcome is null ||
             !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, provider)))
         {
             return;
         }
 
-        UpdatePropertiesCommandState();
+        UpdateFrameDialogCommands();
         bool reloadPage = false;
         try
         {
@@ -38,12 +37,7 @@ public sealed partial class SecpolRootView
                     provider,
                     snapshot,
                     outcome,
-                    updated =>
-                    {
-                        if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider)) return;
-                        _currentSnapshot = updated;
-                        RenderSnapshotForNode(pageNode, updated);
-                    },
+                    updated => ShowUpdatedSnapshot(pageNode, provider, updated),
                     allowEditing: PublicKeyPolicyProvider.IsEditableEntry(entryId));
                 _ = await sheet.ShowAsync(owner);
             }
@@ -53,12 +47,7 @@ public sealed partial class SecpolRootView
                     provider,
                     snapshot,
                     outcome,
-                    updated =>
-                    {
-                        if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider)) return;
-                        _currentSnapshot = updated;
-                        RenderSnapshotForNode(pageNode, updated);
-                    },
+                    updated => ShowUpdatedSnapshot(pageNode, provider, updated),
                     allowRemoveOverride: false);
                 _ = await sheet.ShowAsync(owner);
                 reloadPage = sheet.ReadbackLocked;
@@ -72,10 +61,10 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdatePropertiesCommandState();
+            UpdateFrameDialogCommands();
         }
 
-        if (reloadPage && !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider))
+        if (reloadPage && IsPageOpen(pageNode, provider))
         {
             await DisplayNodeAsync(pageNode);
         }

@@ -32,12 +32,12 @@ public sealed class RegistryStore
 
     public void CreateKey(RegistryPath path) => _writer.CreateKey(path);
 
+    /// <inheritdoc cref="RegistryWriter.TryCreateKey"/>
+    public bool TryCreateKey(RegistryPath path) => _writer.TryCreateKey(path);
+
     public void DeleteKey(RegistryPath path, bool recursive) => _writer.DeleteKey(path, recursive);
 
     public void RenameKey(RegistryPath path, string newName) => _writer.RenameKey(path, newName);
-
-    public void CopyTree(RegistryPath source, RegistryPath destination) =>
-        _writer.CopyTree(source, destination);
 
     /// <summary>Loads a hive file at a direct child of HKLM or HKU.</summary>
     public void LoadHive(RegistryPath path, string filePath) => _writer.LoadHive(path, filePath);
@@ -47,10 +47,6 @@ public sealed class RegistryStore
 
     /// <summary>Saves a key tree to a new hive file.</summary>
     public void SaveKey(RegistryPath path, string filePath) => _writer.SaveKey(path, filePath);
-
-    /// <summary>Replaces a key tree from a hive file and writes the previous contents to a backup file.</summary>
-    public void ReplaceKey(RegistryPath path, string newFileName, string backupFileName) =>
-        _writer.ReplaceKey(path, newFileName, backupFileName);
 
     /// <summary>Restores a key tree from a hive file without creating a backup.</summary>
     public void RestoreKey(RegistryPath path, string filePath) => _writer.RestoreKey(path, filePath);
@@ -133,7 +129,7 @@ public sealed class RegistryStore
             return;
         }
 
-        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+        if (RegistryNameComparer.Instance.Equals(oldName, newName))
         {
             // Both names denote the same registry value, so the target is the source and is not
             // "already exists". Writing first would keep the stored spelling. The value is deleted

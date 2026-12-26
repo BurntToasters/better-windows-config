@@ -28,11 +28,33 @@ public sealed record AppLockerPublisherCondition(
 
 public sealed record AppLockerPathCondition(string Path) : AppLockerRuleCondition;
 
+/// <summary>The hash of one file.</summary>
+public sealed record AppLockerFileHash(string Algorithm, string Data, string SourceFileName, long SourceFileLength);
+
+/// <summary>A condition on the hashes of one or more files. The main members are the first file.</summary>
 public sealed record AppLockerHashCondition(
     string Algorithm,
     string Data,
     string SourceFileName,
-    long SourceFileLength) : AppLockerRuleCondition;
+    long SourceFileLength) : AppLockerRuleCondition
+{
+    /// <summary>
+    /// The other files of the condition. The default value says nothing about them, and a save then keeps the ones that
+    /// are stored. A given list, also an empty one, replaces them.
+    /// </summary>
+    public ImmutableArray<AppLockerFileHash> AdditionalHashes { get; init; }
+
+    /// <summary>The number of files, with the first one.</summary>
+    public int HashCount => 1 + Others.Length;
+
+    private ReadOnlySpan<AppLockerFileHash> Others => AdditionalHashes.IsDefault ? [] : AdditionalHashes.AsSpan();
+
+    public bool Equals(AppLockerHashCondition? other) =>
+        other is not null && Algorithm == other.Algorithm && Data == other.Data && SourceFileName == other.SourceFileName &&
+        SourceFileLength == other.SourceFileLength && Others.SequenceEqual(other.Others);
+
+    public override int GetHashCode() => HashCode.Combine(Algorithm, Data, SourceFileName, SourceFileLength, HashCount);
+}
 
 /// <summary>A fully typed AppLocker rule. Exceptions remain attached to the rule's native condition.</summary>
 public sealed record AppLockerRulePolicyValue : SecurityPolicyValue

@@ -111,11 +111,7 @@ public static class PolicyEditValidator
 
     private static void ValidateNumber(DecimalElement element, ulong number, List<PolicyEditProblem> problems)
     {
-        if (element.Soft && !PolicyRules.SoftIgnoredByValidation)
-        {
-            return;
-        }
-
+        // The soft attribute does not change the range: E/Decimal_Soft_OutOfRange holds a soft number inside its limits too.
         var min = element.MinValue ?? 0UL;
         var ceiling = element.Kind == PolicyElementKind.Decimal ? uint.MaxValue : ulong.MaxValue;
         var max = Math.Min(element.MaxValue ?? ceiling, ceiling);

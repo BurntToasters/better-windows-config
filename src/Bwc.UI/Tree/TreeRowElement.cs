@@ -1,3 +1,4 @@
+using Bwc.UI.List;
 using Bwc.UI.Theme;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -146,6 +147,8 @@ public sealed class TreeRowElement : Panel
             _ = DispatcherQueue.TryEnqueue(ApplyMetrics);
         }
 
+        // The element had another node before. Its state is where changes of this node start, not a change to report.
+        _expandState = StateOf(node);
         ApplyChevron();
         ApplyIcon();
         ApplyTheme();
@@ -193,6 +196,10 @@ public sealed class TreeRowElement : Panel
         _selectionBorder.Stroke = _selected ? DenseTheme.TreeSelectionBorder : DenseTheme.Transparent;
     }
 
+    /// <summary>
+    /// Draws the selection state. This also runs when the element is filled for another node, so the tree raises the
+    /// events for screen readers and not the row.
+    /// </summary>
     internal void SetSelected(bool selected)
     {
         if (_selected == selected)
@@ -202,14 +209,6 @@ public sealed class TreeRowElement : Panel
 
         _selected = selected;
         ApplyTheme();
-        NotifyPeer(peer =>
-        {
-            peer.RaiseSelectionChanged(!selected, selected);
-            if (selected)
-            {
-                peer.RaiseElementSelected();
-            }
-        });
     }
 
     /// <summary>
@@ -472,6 +471,8 @@ internal sealed class TreeRowAutomationPeer :
     ISelectionItemProvider,
     IScrollItemProvider
 {
+    internal const string RowClassName = "DenseTreeRow";
+
     private readonly TreeRowElement _row;
 
     public TreeRowAutomationPeer(TreeRowElement row)
@@ -486,30 +487,33 @@ internal sealed class TreeRowAutomationPeer :
     internal void RaiseExpandStateChanged(ExpandCollapseState before, ExpandCollapseState after) =>
         RaisePropertyChangedEvent(ExpandCollapsePatternIdentifiers.ExpandCollapseStateProperty, before, after);
 
-    /// <summary>Raised by the row when its selection changes.</summary>
-    internal void RaiseSelectionChanged(bool before, bool after) =>
-        RaisePropertyChangedEvent(SelectionItemPatternIdentifiers.IsSelectedProperty, before, after);
-
-    /// <summary>Raised by the row when it becomes the selected item of its tree.</summary>
-    internal void RaiseElementSelected() =>
-        RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementSelected);
-
     public bool IsSelected =>
         _row.Owner?.SelectedNode is { } selected && ReferenceEquals(selected, _row.Node);
 
-    public IRawElementProviderSimple SelectionContainer => null!;
+    public IRawElementProviderSimple SelectionContainer =>
+        _row.Owner is { } tree && RowPeers.For(tree) is { } peer ? ProviderFromPeer(peer) : null!;
 
     protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.TreeItem;
 
-    protected override string GetClassNameCore() => "DenseTreeRow";
+    protected override string GetClassNameCore() => RowClassName;
+
+    /// <summary>The level of the key, counted from 1 for the root.</summary>
+    protected override int GetLevelCore() => _row.Node is { } node ? node.Depth + 1 : base.GetLevelCore();
+
+    /// <summary>
+    /// The place among the children of the parent, counted from 1. The rows on screen are only a part of them.
+    /// </summary>
+    protected override int GetPositionInSetCore() => _row.Node is { } node ? node.SiblingIndex + 1 : base.GetPositionInSetCore();
+
+    protected override int GetSizeOfSetCore() =>
+        _row.Node is { } node ? node.Parent?.Children.Count ?? _row.Owner?.Roots.Count ?? 1 : base.GetSizeOfSetCore();
 
     protected override string GetNameCore() => _row.Node?.Name ?? string.Empty;
 
-    protected override string GetAutomationIdCore()
-    {
-        var index = _row.Owner?.IndexOfVisibleNode(_row.Node) ?? -1;
-        return index >= 0 ? $"TreeRow_{index}" : "TreeRow";
-    }
+    protected override string GetAutomationIdCore() => IdFor(_row.Owner?.IndexOfVisibleNode(_row.Node) ?? -1);
+
+    /// <summary>The automation id of a visible row.</summary>
+    internal static string IdFor(int index) => index >= 0 ? $"TreeRow_{index}" : "TreeRow";
 
     protected override bool IsControlElementCore() => true;
 

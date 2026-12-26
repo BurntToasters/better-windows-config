@@ -6,85 +6,6 @@ using Bwc.Registry;
 
 namespace Bwc.Regedit.Printing;
 
-/// <summary>The outcome of one print request.</summary>
-public enum PrintStatus
-{
-    Printed,
-    Cancelled,
-    Failed,
-}
-
-/// <summary>
-/// A print request result. Cancellation is not an error, so its code is zero and its message is
-/// empty. A failure always carries the Win32 or common dialog code and a readable message.
-/// </summary>
-public readonly record struct PrintResult(PrintStatus Status, int ErrorCode, string Message)
-{
-    public static PrintResult Printed() => new(PrintStatus.Printed, 0, string.Empty);
-
-    public static PrintResult Cancelled() => new(PrintStatus.Cancelled, 0, string.Empty);
-
-    public static PrintResult Failed(int errorCode, string message) =>
-        new(PrintStatus.Failed, errorCode, message);
-}
-
-/// <summary>
-/// Owns one device context and the DEVMODE and DEVNAMES blocks allocated by PrintDlg. The context
-/// may be printed through on a worker thread, but Dispose must run exactly once after the job.
-/// </summary>
-public sealed class PrintDevice : IDisposable
-{
-    private bool _disposed;
-
-    internal PrintDevice(nint deviceContext, nint devMode, nint devNames, string deviceName)
-    {
-        DeviceContext = deviceContext;
-        DevMode = devMode;
-        DevNames = devNames;
-        DeviceName = deviceName;
-    }
-
-    internal nint DeviceContext { get; }
-
-    private nint DevMode { get; }
-
-    private nint DevNames { get; }
-
-    /// <summary>The printer name from the dialog or the CreateDC call. Empty when it is not known.</summary>
-    public string DeviceName { get; }
-
-    public void Dispose()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
-
-        if (DeviceContext != 0 && !PrintNativeMethods.DeleteDC(DeviceContext))
-        {
-            Log.Warn("Registry Editor could not delete the print device context.");
-        }
-
-        FreeGlobal(DevMode, "DEVMODE");
-        FreeGlobal(DevNames, "DEVNAMES");
-    }
-
-    private static void FreeGlobal(nint handle, string name)
-    {
-        if (handle == 0)
-        {
-            return;
-        }
-
-        if (PrintNativeMethods.GlobalFree(handle) != 0)
-        {
-            Log.Warn($"Registry Editor could not free the print dialog {name} block.");
-        }
-    }
-}
-
 /// <summary>
 /// Sends the registry report to the device returned by PrintDlgEx. The report is the text export format
 /// (<see cref="RegistryExportService.ExportTextFile(RegistryPath?, TextWriter, RegistryExportScope,
@@ -122,29 +43,12 @@ public static class RegistryPrinter
     private const int DefaultDpi = 96;
 
     /// <summary>
-    /// Shows the Windows print dialog and then prints the selected key synchronously on this
-    /// thread. The UI uses <see cref="TryShowPrintDialog"/> plus <see cref="PrintToDevice"/> so the
-    /// GDI work does not run on the dispatcher.
-    /// </summary>
-    public static PrintResult Print(nint ownerHwnd, RegistryReader reader, RegistryPath startKey)
-    {
-        if (!TryShowPrintDialog(ownerHwnd, out PrintDevice? device, out PrintResult dialogResult))
-        {
-            return dialogResult;
-        }
-
-        using (device)
-        {
-            return PrintToDevice(device!, reader, startKey);
-        }
-    }
-
-    /// <summary>
     /// Writes the report as the text export writes it. A null start key is the whole registry, for the
     /// Computer node. Streams key by key, with no size cap and no per-value cut. Nothing is written to the
-    /// registry, and a start key that cannot be read throws <see cref="RegistryOperationException"/>.
+    /// registry, and a start key that cannot be read throws <see cref="RegistryOperationException"/>. The result
+    /// counts the subkeys that could not be read.
     /// </summary>
-    public static void WriteReport(
+    public static RegistryExportSummary WriteReport(
         RegistryReader reader,
         RegistryPath? startKey,
         TextWriter writer,
@@ -158,7 +62,7 @@ public static class RegistryPrinter
         RegistryExportScope scope = startKey is null
             ? RegistryExportScope.WholeRegistry
             : RegistryExportScope.Selection;
-        new RegistryExportService(reader).ExportTextFile(startKey, writer, scope, cancellationToken, progress, keyDisplay);
+        return new RegistryExportService(reader).ExportTextFile(startKey, writer, scope, cancellationToken, progress, keyDisplay);
     }
 
 #if BWC_E2E
@@ -263,7 +167,7 @@ public static class RegistryPrinter
             dialog.hDevMode,
             dialog.hDevNames,
             ReadDeviceName(dialog.hDevNames));
-        result = PrintResult.Printed();
+        result = PrintResult.Printed(keysSkipped: 0);
         return true;
     }
 
@@ -408,9 +312,8 @@ public static class RegistryPrinter
                 "The printer did not report a usable page size.");
         }
 
-        int characterWidth = MeasureCharacterWidth(deviceContext);
         int lineHeight = MeasureLineHeight(deviceContext);
-        if (characterWidth <= 0 || lineHeight <= 0)
+        if (lineHeight <= 0)
         {
             return PrintResult.Failed(
                 0,
@@ -430,8 +333,6 @@ public static class RegistryPrinter
                 "The printer page is too small for the configured margins.");
         }
 
-        int columns = Math.Max(1, (right - left) / characterWidth);
-
         // A start key that cannot be read ends here, before any job exists. Null is the whole registry.
         if (startKey is not null)
         {
@@ -441,7 +342,7 @@ public static class RegistryPrinter
             }
             catch (RegistryOperationException ex)
             {
-                return PrintResult.Failed(ex.Win32Error, ex.Message);
+                return PrintResult.Failed(ex);
             }
         }
 
@@ -460,7 +361,7 @@ public static class RegistryPrinter
                 deviceContext,
                 reader,
                 startKey,
-                new PageGeometry(left, top, bottom, lineHeight, columns),
+                new PageGeometry(left, top, right, bottom, lineHeight),
                 cancellationToken,
                 outputPointer,
                 abortProc,
@@ -475,7 +376,7 @@ public static class RegistryPrinter
         }
     }
 
-    private readonly record struct PageGeometry(int Left, int Top, int Bottom, int LineHeight, int Columns);
+    private readonly record struct PageGeometry(int Left, int Top, int Right, int Bottom, int LineHeight);
 
     private static PrintResult PrintDocument(
         nint deviceContext,
@@ -516,14 +417,8 @@ public static class RegistryPrinter
                 return Failure("StartPage", Marshal.GetLastWin32Error());
             }
 
-            var page = new ReportPageWriter(
-                deviceContext,
-                geometry.Left,
-                geometry.Top,
-                geometry.Bottom,
-                geometry.LineHeight,
-                geometry.Columns);
-            WriteReport(reader, startKey, page, cancellationToken, null, keyDisplay);
+            var page = new ReportPageWriter(deviceContext, geometry);
+            RegistryExportSummary summary = WriteReport(reader, startKey, page, cancellationToken, null, keyDisplay);
             page.Finish();
 
             if (PrintNativeMethods.EndPage(deviceContext) <= 0)
@@ -537,7 +432,7 @@ public static class RegistryPrinter
             }
 
             documentStarted = false;
-            return PrintResult.Printed();
+            return PrintResult.Printed(summary.KeysSkipped);
         }
         catch (OperationCanceledException)
         {
@@ -547,7 +442,7 @@ public static class RegistryPrinter
         {
             return cancellationToken.IsCancellationRequested
                 ? PrintResult.Cancelled()
-                : PrintResult.Failed(ex.Win32Error, ex.Message);
+                : PrintResult.Failed(ex);
         }
         catch (PrintStepException ex)
         {
@@ -570,24 +465,19 @@ public static class RegistryPrinter
     // held in memory. A GDI failure throws PrintStepException, which stops the registry walk and aborts the job.
     private sealed class ReportPageWriter : TextWriter
     {
+        // More characters than fit on any paper line, so a value of a megabyte is not measured again for every line.
+        private const int LongestMeasure = 2048;
+
         private readonly nint _deviceContext;
-        private readonly int _left;
-        private readonly int _top;
-        private readonly int _bottom;
-        private readonly int _lineHeight;
-        private readonly int _columns;
+        private readonly PageGeometry _page;
         private readonly StringBuilder _line = new();
         private int _y;
 
-        public ReportPageWriter(nint deviceContext, int left, int top, int bottom, int lineHeight, int columns)
+        public ReportPageWriter(nint deviceContext, PageGeometry page)
         {
             _deviceContext = deviceContext;
-            _left = left;
-            _top = top;
-            _bottom = bottom;
-            _lineHeight = lineHeight;
-            _columns = columns;
-            _y = top;
+            _page = page;
+            _y = page.Top;
         }
 
         public override Encoding Encoding => Encoding.Unicode;
@@ -651,7 +541,7 @@ public static class RegistryPrinter
             if (line.Length == 0)
             {
                 EnsureRoom();
-                _y += _lineHeight;
+                _y += _page.LineHeight;
                 return;
             }
 
@@ -659,20 +549,40 @@ public static class RegistryPrinter
             while (offset < line.Length)
             {
                 EnsureRoom();
-                int chunkLength = Math.Min(_columns, line.Length - offset);
-                if (!PrintNativeMethods.TextOutW(_deviceContext, _left, _y, line.Substring(offset, chunkLength), chunkLength))
+                string rest = line.Substring(offset, Math.Min(LongestMeasure, line.Length - offset));
+                int chunkLength = FittingLength(rest);
+                if (!PrintNativeMethods.TextOutW(_deviceContext, _page.Left, _y, rest, chunkLength))
                 {
                     throw new PrintStepException(FailedAt("TextOut", Marshal.GetLastWin32Error()));
                 }
 
-                _y += _lineHeight;
+                _y += _page.LineHeight;
                 offset += chunkLength;
             }
         }
 
+        // The characters of the text that fit between the margins. Consolas has no Chinese, Japanese or Korean, and the
+        // font Windows uses for them has wider characters, so a fixed number of characters for each line is wrong.
+        private int FittingLength(string text)
+        {
+            if (!PrintNativeMethods.GetTextExtentExPointW(
+                    _deviceContext, text, text.Length, _page.Right - _page.Left, out int fit, 0, out _))
+            {
+                throw new PrintStepException(FailedAt("GetTextExtentExPoint", Marshal.GetLastWin32Error()));
+            }
+
+            if (fit > 0 && fit < text.Length && char.IsSurrogatePair(text[fit - 1], text[fit]))
+            {
+                fit -= 1;
+            }
+
+            // One character is always drawn, so a page that is too narrow does not stop the job.
+            return fit > 0 ? fit : text.Length > 1 && char.IsSurrogatePair(text[0], text[1]) ? 2 : 1;
+        }
+
         private void EnsureRoom()
         {
-            if (_y + _lineHeight > _bottom)
+            if (_y + _page.LineHeight > _page.Bottom)
             {
                 StartNextPage();
             }
@@ -690,7 +600,7 @@ public static class RegistryPrinter
                 throw new PrintStepException(FailedAt("StartPage", Marshal.GetLastWin32Error()));
             }
 
-            _y = _top;
+            _y = _page.Top;
         }
     }
 
@@ -698,22 +608,6 @@ public static class RegistryPrinter
     private sealed class PrintStepException(PrintResult result) : Exception(result.Message)
     {
         public PrintResult Result { get; } = result;
-    }
-
-    private static int MeasureCharacterWidth(nint deviceContext)
-    {
-        const string sample = "0000000000";
-        if (!PrintNativeMethods.GetTextExtentPoint32W(
-                deviceContext,
-                sample,
-                sample.Length,
-                out SIZE size) ||
-            size.cx <= 0)
-        {
-            return 0;
-        }
-
-        return Math.Max(1, size.cx / sample.Length);
     }
 
     private static int MeasureLineHeight(nint deviceContext)
@@ -746,144 +640,3 @@ public static class RegistryPrinter
         }
     }
 }
-
-// commdlg.h PRINTDLGEXW, in header order. It has no template handle: only hInstance and lpPrintTemplateName.
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-internal struct PRINTDLGEXW
-{
-    public uint lStructSize;
-    public nint hwndOwner;
-    public nint hDevMode;
-    public nint hDevNames;
-    public nint hDC;
-    public uint Flags;
-    public uint Flags2;
-    public uint ExclusionFlags;
-    public uint nPageRanges;
-    public uint nMaxPageRanges;
-    public nint lpPageRanges;
-    public uint nMinPage;
-    public uint nMaxPage;
-    public uint nCopies;
-    public nint hInstance;
-    public nint lpPrintTemplateName;
-    public nint lpCallback;
-    public uint nPropertyPages;
-    public nint lphPropertyPages;
-    public uint nStartPage;
-    public uint dwResultAction;
-}
-
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-internal struct DOCINFOW
-{
-    public int structSize;
-
-    [MarshalAs(UnmanagedType.LPWStr)]
-    public string documentName;
-
-    public nint output;
-    public nint dataType;
-    public uint type;
-}
-
-[StructLayout(LayoutKind.Sequential)]
-internal struct SIZE
-{
-    public int cx;
-    public int cy;
-}
-
-/// <summary>The spooler's abort proc (wingdi.h AbortProc). Returns nonzero to continue and zero to abort the job.</summary>
-[UnmanagedFunctionPointer(CallingConvention.Winapi)]
-internal delegate int AbortProcDelegate(nint deviceContext, int code);
-
-#pragma warning disable SYSLIB1054 // The small, fixed print surface does not justify LibraryImport marshalling plumbing.
-internal static class PrintNativeMethods
-{
-    internal const nint HgdiError = -1;
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateDCW", ExactSpelling = true, SetLastError = true)]
-    internal static extern nint CreateDCW(string driver, string device, string? port, nint devMode);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern int SetAbortProc(nint deviceContext, AbortProcDelegate abortProc);
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern nint GlobalLock(nint memory);
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool GlobalUnlock(nint memory);
-
-    // Returns an HRESULT: S_OK, S_FALSE for cancel, or a failure code.
-    [DllImport("comdlg32.dll", CharSet = CharSet.Unicode, EntryPoint = "PrintDlgExW", ExactSpelling = true)]
-    internal static extern int PrintDlgExW(ref PRINTDLGEXW dialog);
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFontW", ExactSpelling = true, SetLastError = true)]
-    internal static extern nint CreateFontW(
-        int height,
-        int width,
-        int escapement,
-        int orientation,
-        int weight,
-        uint italic,
-        uint underline,
-        uint strikeOut,
-        uint charSet,
-        uint outPrecision,
-        uint clipPrecision,
-        uint quality,
-        uint pitchAndFamily,
-        string faceName);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern nint SelectObject(nint deviceContext, nint gdiObject);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool DeleteObject(nint gdiObject);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool DeleteDC(nint deviceContext);
-
-    [DllImport("gdi32.dll", ExactSpelling = true)]
-    internal static extern int GetDeviceCaps(nint deviceContext, int index);
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetTextExtentPoint32W", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool GetTextExtentPoint32W(
-        nint deviceContext,
-        string text,
-        int length,
-        out SIZE size);
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "StartDocW", ExactSpelling = true, SetLastError = true)]
-    internal static extern int StartDocW(nint deviceContext, ref DOCINFOW document);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern int StartPage(nint deviceContext);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern int EndPage(nint deviceContext);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern int EndDoc(nint deviceContext);
-
-    [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern int AbortDoc(nint deviceContext);
-
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "TextOutW", ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool TextOutW(
-        nint deviceContext,
-        int x,
-        int y,
-        string text,
-        int length);
-
-    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
-    internal static extern nint GlobalFree(nint memory);
-}
-#pragma warning restore SYSLIB1054

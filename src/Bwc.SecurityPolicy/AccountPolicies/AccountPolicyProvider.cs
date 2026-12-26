@@ -2,8 +2,6 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security;
-using System.Security.Cryptography;
-using System.Text;
 using Bwc.Gpo.SecurityTemplates;
 using Bwc.Gpo.Store;
 using Microsoft.Win32;
@@ -422,7 +420,15 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
 
         if (templateEntry.ReadStatus == SecurityTemplateReadStatus.Unsupported)
         {
-            return (SecurityPolicyConfiguredValue.Unknown, null, false);
+            return (
+                SecurityPolicyConfiguredValue.Unknown,
+                ProviderFailure(
+                    "SecurityTemplateStore.Read",
+                    "UnsupportedTemplateValue",
+                    setting.Id,
+                    "The template line of this setting cannot be used. " + templateEntry.Error?.Message,
+                    templateEntry.Error),
+                true);
         }
 
         if (templateEntry.ReadStatus == SecurityTemplateReadStatus.Failed)
@@ -622,10 +628,12 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
         {
             AccountSettingKind.DurationDays => new SecurityPolicyDurationConstraint(
                 TimeSpan.FromDays(minimum!.Value),
-                TimeSpan.FromDays(maximum!.Value)),
+                TimeSpan.FromDays(maximum!.Value))
+            { Unit = SecurityPolicyDurationUnit.Days },
             AccountSettingKind.DurationMinutes => new SecurityPolicyDurationConstraint(
                 TimeSpan.FromMinutes(minimum!.Value),
-                TimeSpan.FromMinutes(maximum!.Value)),
+                TimeSpan.FromMinutes(maximum!.Value))
+            { Unit = SecurityPolicyDurationUnit.Minutes },
             _ => SecurityPolicyUnknownValueConstraint.Instance,
         };
     }
@@ -712,7 +720,7 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             return ReadFailureRefused(changes, error, state.Snapshot);
         }
 
-        if (!string.Equals(changes.ExpectedRevision, state.Snapshot.Revision, StringComparison.Ordinal))
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, state.Snapshot.Revision))
         {
             return CreateApplyResult(
                 changes,
@@ -881,7 +889,10 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             refreshedSnapshot is null
                 ? ImmutableArray<SecurityPolicyFamilySnapshot>.Empty
                 : ImmutableArray.Create(refreshedSnapshot),
-            errorResult);
+            errorResult)
+        {
+            RolledBack = storeResult.Status == SecurityTemplateApplyStatus.RolledBack,
+        };
     }
 
     private static bool TryConvertChange(
@@ -977,15 +988,19 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             if (minimum is not SecurityPolicyDurationValue minimumAge ||
                 maximum is not (SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue))
             {
-                errors.Add(new SecurityPolicyValidationError(
+                errors.Add(CrossFieldError(
                     SecurityPolicyValidationErrorCode.MissingEntry,
-                    "password.minimum-age"));
+                    SecurityPolicyCrossFieldRule.MinimumPasswordAgeBelowMaximum,
+                    "password.minimum-age",
+                    "password.maximum-age"));
             }
             else if (maximum is SecurityPolicyDurationValue maximumAge && minimumAge.Value >= maximumAge.Value)
             {
-                errors.Add(new SecurityPolicyValidationError(
+                errors.Add(CrossFieldError(
                     SecurityPolicyValidationErrorCode.ConstraintViolation,
-                    "password.maximum-age"));
+                    SecurityPolicyCrossFieldRule.MinimumPasswordAgeBelowMaximum,
+                    "password.maximum-age",
+                    "password.minimum-age"));
             }
         }
 
@@ -996,17 +1011,21 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             {
                 if (minimumLength.Value > 14 && relaxed != true)
                 {
-                    errors.Add(new SecurityPolicyValidationError(
+                    errors.Add(CrossFieldError(
                         SecurityPolicyValidationErrorCode.ConstraintViolation,
-                        "password.minimum-length"));
+                        SecurityPolicyCrossFieldRule.LongPasswordNeedsRelaxedLimit,
+                        "password.minimum-length",
+                        "password.relax-minimum-length-limits"));
                 }
             }
             else if (requested.ContainsKey("password.relax-minimum-length-limits") &&
                 requested["password.relax-minimum-length-limits"].Value is SecurityPolicyBooleanValue { Value: false })
             {
-                errors.Add(new SecurityPolicyValidationError(
+                errors.Add(CrossFieldError(
                     SecurityPolicyValidationErrorCode.MissingEntry,
-                    "password.minimum-length"));
+                    SecurityPolicyCrossFieldRule.LongPasswordNeedsRelaxedLimit,
+                    "password.minimum-length",
+                    "password.relax-minimum-length-limits"));
             }
         }
 
@@ -1017,9 +1036,13 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             var threshold = GetDesiredValue("lockout.threshold", state, requested);
             if (threshold is not SecurityPolicyIntegerValue thresholdValue)
             {
-                errors.Add(new SecurityPolicyValidationError(
+                errors.Add(CrossFieldError(
                     SecurityPolicyValidationErrorCode.MissingEntry,
-                    "lockout.threshold"));
+                    SecurityPolicyCrossFieldRule.LockoutTimesNeedThreshold,
+                    "lockout.threshold",
+                    requested.ContainsKey("lockout.reset-counter-after") && !requested.ContainsKey("lockout.duration")
+                        ? "lockout.reset-counter-after"
+                        : "lockout.duration"));
             }
             else if (thresholdValue.Value > 0)
             {
@@ -1028,20 +1051,31 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
                 if (duration is not (SecurityPolicyDurationValue or SecurityPolicyIndefiniteDurationValue) ||
                     reset is not SecurityPolicyDurationValue resetDuration)
                 {
-                    errors.Add(new SecurityPolicyValidationError(
+                    errors.Add(CrossFieldError(
                         SecurityPolicyValidationErrorCode.MissingEntry,
-                        "lockout.duration"));
+                        SecurityPolicyCrossFieldRule.LockoutDurationNotBelowResetTime,
+                        "lockout.duration",
+                        "lockout.reset-counter-after"));
                 }
                 else if (duration is SecurityPolicyDurationValue finiteDuration &&
                     finiteDuration.Value < resetDuration.Value)
                 {
-                    errors.Add(new SecurityPolicyValidationError(
+                    errors.Add(CrossFieldError(
                         SecurityPolicyValidationErrorCode.ConstraintViolation,
-                        "lockout.duration"));
+                        SecurityPolicyCrossFieldRule.LockoutDurationNotBelowResetTime,
+                        "lockout.duration",
+                        "lockout.reset-counter-after"));
                 }
             }
         }
     }
+
+    private static SecurityPolicyValidationError CrossFieldError(
+        SecurityPolicyValidationErrorCode code,
+        SecurityPolicyCrossFieldRule rule,
+        string entryId,
+        string relatedEntryId) =>
+        new(code, entryId) { Rule = rule, RelatedEntryId = relatedEntryId };
 
     private static SecurityPolicyValue? GetDesiredValue(
         string entryId,
@@ -1529,12 +1563,8 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
 
     private string CreateRevision(ProviderState state)
     {
-        var fields = new List<string>
-        {
-            Family.GetStableId(),
-            state.Template?.Revision ?? "template-unavailable",
-            "NetUserModals",
-        };
+        string local = Family.GetStableId() + "|" + (state.Template?.Revision ?? "template-unavailable");
+        var fields = new List<string> { "NetUserModals" };
         if (state.NativeValues is { } nativeValues)
         {
             fields.AddRange(nativeValues.Select(value => value.ToString(CultureInfo.InvariantCulture)));
@@ -1568,7 +1598,7 @@ public sealed class AccountPolicyProvider : ISecurityPolicyProvider
             fields.Add(state.AdministratorLockoutCapability.Error?.NativeErrorCode?.Code ?? string.Empty);
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", fields))));
+        return SecurityPolicyRevision.Combine(local, string.Join('|', fields));
     }
 
     private static void AddPasswordPropertiesRevisionFields(List<string> fields, ProviderState state)

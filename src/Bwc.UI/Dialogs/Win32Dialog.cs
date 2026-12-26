@@ -17,12 +17,6 @@ internal static partial class Win32Dialog
     internal const uint SWP_NOACTIVATE = 0x0010;
     internal const uint SWP_FRAMECHANGED = 0x0020;
 
-    internal static double ScaleForWindow(nint hwnd)
-    {
-        uint dpi = GetDpiForWindow(hwnd);
-        return dpi == 0 ? 1.0 : dpi / 96.0;
-    }
-
     internal static bool TryGetWindowRect(nint hwnd, out WindowRect rect) =>
         GetWindowRect(hwnd, out rect) != 0;
 

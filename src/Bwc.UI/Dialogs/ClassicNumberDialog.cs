@@ -153,8 +153,8 @@ public abstract class ClassicNumberDialog : ClassicDialog
     private async Task ShowInputErrorAsync()
     {
         string message = _base == NumberBase.Hexadecimal
-            ? string.Format(BwcStrings.Get("NumberErrorHexadecimal"), MaxText(NumberBase.Hexadecimal))
-            : string.Format(BwcStrings.Get("NumberErrorDecimal"), MaxText(NumberBase.Decimal));
+            ? string.Format(CultureInfo.CurrentCulture, BwcStrings.Get("NumberErrorHexadecimal"), MaxText(NumberBase.Hexadecimal))
+            : string.Format(CultureInfo.CurrentCulture, BwcStrings.Get("NumberErrorDecimal"), MaxText(NumberBase.Decimal));
 
         // The error is owned by this dialog, so this dialog stays disabled until the error closes.
         ModalDialogWindow error = ErrorDialog.ForMessage(Title, message);

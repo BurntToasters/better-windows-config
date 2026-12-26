@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Bwc.UI.Console.Host;
+using Bwc.UI.Shell;
 
 namespace Bwc.Gpedit.Policy;
 
@@ -9,7 +10,7 @@ namespace Bwc.Gpedit.Policy;
 /// Extended or Standard tab. The last selected node is not persisted: classic opens on Local Computer Policy every time
 /// (docs/failure-modes/gpedit-tree-list.md, section 11).
 /// </summary>
-public sealed class GpeditSettings : IConsoleViewSettings
+public sealed class GpeditSettings : IConsoleViewSettings, IWindowPlacementSettings
 {
     /// <summary>Left edge of the normal (not maximized) window in physical pixels. Null until saved.</summary>
     public int? WindowX { get; set; }

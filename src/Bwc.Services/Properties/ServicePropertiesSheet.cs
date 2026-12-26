@@ -2,7 +2,6 @@ using System.Text;
 using Bwc.Core;
 using Bwc.Scm;
 using Bwc.UI.Dialogs;
-using Microsoft.UI.Xaml.Controls;
 using WinRT.Interop;
 
 namespace Bwc.Services.Properties;
@@ -11,8 +10,7 @@ internal delegate Task<ServiceStatusRecord?> ServicePropertiesActionRunner(
     ServicePropertiesAction action,
     ServiceRecord service,
     IReadOnlyList<string>? startParameters,
-    nint owner,
-    CancellationToken cancellationToken);
+    nint owner);
 
 /// <summary>The classic Services Properties sheet, starting with the General page.</summary>
 internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
@@ -46,9 +44,9 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
 
         _isRemoteReadOnly = _target.IsRemoteReadOnly;
-        _general = new ServicePropertiesGeneralPage(this, data, _isRemoteReadOnly);
-        _logOn = new ServicePropertiesLogOnPage(this, data, _isRemoteReadOnly);
-        _recovery = new ServicePropertiesRecoveryPage(this, data, _isRemoteReadOnly);
+        _general = new ServicePropertiesGeneralPage(this, data);
+        _logOn = new ServicePropertiesLogOnPage(this, data, isReadOnly: !data.CanChange);
+        _recovery = new ServicePropertiesRecoveryPage(this, data, isReadOnly: !data.CanChange);
         _dependencies = new ServicePropertiesDependenciesPage(this, _target.Manager, data);
     }
 
@@ -110,7 +108,7 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
         catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
         {
-            await ReloadAfterPartialUpdateAsync(exception);
+            await ReloadAfterPartialUpdateAsync(exception, _general.Reload);
             return false;
         }
         catch (ScmException exception)
@@ -120,22 +118,19 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services startup configuration failed ({exception.GetType().Name}).");
+            Log.Warn($"Services startup configuration failed ({exception.GetType().Name}).");
             await ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ConfigurationApplyFailed"), "ServicesPropertiesErrorText");
             return false;
         }
     }
 
     /// <summary>
-    /// Reads the service again and shows its saved values on every page, because a partly applied write
-    /// saved some of the requested changes. The message then says which changes were not saved.
+    /// Reads the service again and shows its saved values on the page of a partly applied write, because that write
+    /// saved some of the requested changes. Other pages keep their edits, which are not written yet.
     /// </summary>
-    internal async Task ReloadAfterPartialUpdateAsync(ScmException exception)
+    internal async Task ReloadAfterPartialUpdateAsync(ScmException exception, Action<ServicePropertiesData> reloadPage)
     {
-        ServicePropertiesData data = await ServicePropertiesData.ReadAsync(_target);
-        _general.Reload(data);
-        _logOn.Reload(data);
-        _recovery.Reload(data);
+        reloadPage(await ServicePropertiesData.ReadAsync(_target));
         await ShowPropertiesMessageAsync(
             ServicePropertiesStrings.Get("PartialUpdateReloaded") + " " + ServicePropertiesData.ErrorText(exception),
             "ServicesPropertiesErrorText");
@@ -154,16 +149,16 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
         switch (id)
         {
             case ServicePropertiesGeneralPage.StartButtonId:
-                _ = RunActionAsync(ServicePropertiesAction.Start);
+                RunActionAsync(ServicePropertiesAction.Start).Forget("Services start from Properties");
                 return;
             case ServicePropertiesGeneralPage.StopButtonId:
-                _ = RunActionAsync(ServicePropertiesAction.Stop);
+                RunActionAsync(ServicePropertiesAction.Stop).Forget("Services stop from Properties");
                 return;
             case ServicePropertiesGeneralPage.PauseButtonId:
-                _ = RunActionAsync(ServicePropertiesAction.Pause);
+                RunActionAsync(ServicePropertiesAction.Pause).Forget("Services pause from Properties");
                 return;
             case ServicePropertiesGeneralPage.ResumeButtonId:
-                _ = RunActionAsync(ServicePropertiesAction.Resume);
+                RunActionAsync(ServicePropertiesAction.Resume).Forget("Services resume from Properties");
                 return;
             default:
                 base.OnCommand(id, automationId);
@@ -223,12 +218,12 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
                 18),
             new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabLogOn"),
-                ServicePropertiesLogOnPage.Template(data, target.IsRemoteReadOnly),
+                ServicePropertiesLogOnPage.Template(data, isReadOnly: !data.CanChange),
                 6,
                 18),
             new ClassicPropertySheetPageDefinition(
                 ServicePropertiesStrings.Get("PropertiesTabRecovery"),
-                ServicePropertiesRecoveryPage.Template(data, target.IsRemoteReadOnly),
+                ServicePropertiesRecoveryPage.Template(data, isReadOnly: !data.CanChange),
                 6,
                 18),
             new ClassicPropertySheetPageDefinition(
@@ -247,7 +242,6 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
 
         _isActionRunning = true;
         _general.ApplyStatus(_general.Status);
-        using var cancellation = new CancellationTokenSource();
         try
         {
             IReadOnlyList<string>? parameters = action == ServicePropertiesAction.Start
@@ -257,14 +251,13 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
                 action,
                 _target.Service,
                 parameters,
-                WindowNative.GetWindowHandle(this),
-                cancellation.Token);
+                WindowHandle);
             _general.ApplyStatus(status);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services Properties action failed ({exception.GetType().Name}).");
-            await ShowScmErrorAsync(ServicePropertiesStrings.Get("ActionFailed"));
+            Log.Warn($"Services Properties action failed ({exception.GetType().Name}).");
+            await ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("ActionFailed"), "ServicesPropertiesErrorText");
         }
         finally
         {
@@ -272,9 +265,6 @@ internal sealed partial class ServicePropertiesSheet : ClassicPropertySheet
             _general.ApplyStatus(_general.Status);
         }
     }
-
-    private Task ShowScmErrorAsync(string message) =>
-        ShowPropertiesMessageAsync(message, "ServicesPropertiesErrorText");
 
     internal async Task ShowPropertiesMessageAsync(string message, string automationId, bool isError = true)
     {

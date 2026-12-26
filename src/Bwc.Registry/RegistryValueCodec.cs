@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Bwc.Registry;
@@ -45,11 +46,14 @@ public static class RegistryValueCodec
     {
         ArgumentNullException.ThrowIfNull(value);
 
-        byte[] text = Encoding.Unicode.GetBytes(value);
-        byte[] result = new byte[text.Length + 2];
-        text.CopyTo(result, 0);
+        byte[] result = new byte[(value.Length * 2) + 2];
+        CopyUnits(value, result);
         return result;
     }
+
+    // Copied, not encoded: an encoder replaces an unpaired surrogate, so an edit elsewhere in the text would change it.
+    private static void CopyUnits(ReadOnlySpan<char> text, Span<byte> destination) =>
+        MemoryMarshal.AsBytes(text).CopyTo(destination);
 
     public static bool IsValidDword(ReadOnlySpan<byte> data) => data.Length == 4;
 
@@ -163,7 +167,9 @@ public static class RegistryValueCodec
             builder.Append('\0');
         }
 
-        return Encoding.Unicode.GetBytes(builder.ToString());
+        byte[] result = new byte[builder.Length * 2];
+        CopyUnits(builder.ToString(), result);
+        return result;
     }
 
     /// <summary>

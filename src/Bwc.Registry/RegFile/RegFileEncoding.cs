@@ -23,6 +23,12 @@ internal static class RegFileEncoding
 
     internal static Encoding AnsiEncoding => Ansi;
 
+    /// <summary>
+    /// Whether the hex bytes of this type are ANSI text in a REGEDIT4 file. Classic converts these two types and
+    /// stores the bytes of <c>hex(1)</c> as they are.
+    /// </summary>
+    internal static bool HoldsAnsiHex(uint type) => type is 2 or 7;
+
     internal static byte[] ConvertAnsiToUnicodeBytes(byte[] data) =>
         Encoding.Unicode.GetBytes(Ansi.GetString(data));
 

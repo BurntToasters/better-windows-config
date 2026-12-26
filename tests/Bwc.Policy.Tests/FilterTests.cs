@@ -116,18 +116,23 @@ public sealed class FilterTests
     }
 
     [TestMethod]
-    public void Commented_BlankAndNullCommentsAreNoComment()
+    public void Commented_AnyTextIsAComment()
     {
         var yes = Create(Options(commented: FilterTriState.Yes));
         var no = Create(Options(commented: FilterTriState.No));
-        foreach (var blank in new[] { null, string.Empty, "  ", "\r\n\t" })
+        foreach (var none in new[] { null, string.Empty })
         {
-            Assert.IsFalse(yes.Matches(Subject("P1", comment: blank)), "blank: '" + blank + "'");
-            Assert.IsTrue(no.Matches(Subject("P1", comment: blank)));
+            Assert.IsFalse(yes.Matches(Subject("P1", comment: none)));
+            Assert.IsTrue(no.Matches(Subject("P1", comment: none)));
         }
 
-        Assert.IsTrue(yes.Matches(Subject("P1", comment: "why")));
-        Assert.IsFalse(no.Matches(Subject("P1", comment: "why")));
+        // Changed for white space, which counted as no comment: the Comment column says Yes for it and classic keeps it
+        // (policy-filter.md B6).
+        foreach (var text in new[] { "why", "   ", "\r\n\t" })
+        {
+            Assert.IsTrue(yes.Matches(Subject("P1", comment: text)), "comment: '" + text + "'");
+            Assert.IsFalse(no.Matches(Subject("P1", comment: text)), "comment: '" + text + "'");
+        }
     }
 
     [TestMethod]
@@ -151,12 +156,12 @@ public sealed class FilterTests
     }
 
     [TestMethod]
-    public void Count_ACategoryWithNoMatchGivesZeroOfTotal()
+    public void Apply_ACategoryWithNoMatchGivesZeroOfTotal()
     {
         var inCategory = Set.FindCategory("T.Filter", "Root")!.Policies.Select(p => new FilterSubject(p, State(PolicyState.NotConfigured), null)).ToArray();
-        var count = Create(Options(configured: FilterTriState.Yes)).Count(inCategory);
-        Assert.AreEqual(new FilterCount(0, inCategory.Length), count);
-        Assert.IsTrue(FilterRules.EmptyCategoryStaysVisible);
+        var result = Create(Options(configured: FilterTriState.Yes)).Apply(inCategory);
+        Assert.AreEqual(0, result.Shown.Count);
+        Assert.AreEqual(inCategory.Length, result.Total);
     }
 
     [TestMethod]

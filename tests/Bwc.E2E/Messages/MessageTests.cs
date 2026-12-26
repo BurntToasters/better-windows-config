@@ -19,8 +19,6 @@ namespace Bwc.E2E.Messages;
 public sealed class MessageTests
 {
     private const int MenuEdit = 513;
-    private const int MenuEditNew = 516;
-    private const int MenuEditNewKey = 663;
     private const int MenuEditDelete = 913;
     private const int MenuEditRename = 914;
 

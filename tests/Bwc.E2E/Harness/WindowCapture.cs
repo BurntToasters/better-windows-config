@@ -570,8 +570,6 @@ internal static class WindowCapture
         return new NotJudgedException($"The capture of {area} is covered by '{foreignName}', so no pixel check is judged.");
     }
 
-    // SWP_NOMOVE, SWP_NOZORDER and SWP_NOACTIVATE: only the size changes.
-
 #pragma warning disable SYSLIB1054 // A few user32 and dwmapi calls; LibraryImport plumbing is not needed.
     [DllImport("dwmapi.dll")]
     private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);

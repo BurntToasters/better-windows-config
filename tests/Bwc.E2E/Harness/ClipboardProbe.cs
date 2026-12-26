@@ -100,16 +100,14 @@ internal static class ClipboardProbe
 
     /// <summary>
     /// Records a copy result. Matching text is a pass. Text that differs, or no text at all, is a failed check.
-    /// Only a copy that was measured on the classic Registry Editor (<paramref name="measuredOnClassic"/>) may be
-    /// a known gap for UF7 with the observed clipboard, because the classic oracle is the reference. A clipboard
-    /// that cannot be read is a failed check, because that is an environment problem rather than a product difference.
+    /// A clipboard that cannot be read is a failed check too, with its own text, because that is a problem of the
+    /// machine and not of the product. <paramref name="oracleBehavior"/> is the rule for the copy; a failed check shows it.
     /// </summary>
     internal static void RecordCopy(
         string checkId,
         Reading reading,
         string expected,
-        string oracleBehavior,
-        bool measuredOnClassic = false)
+        string oracleBehavior)
     {
         if (reading.State == ClipboardState.Unavailable)
         {
@@ -121,13 +119,7 @@ internal static class ClipboardProbe
             ? "clipboard has no Unicode text after Ctrl+C"
             : $"clipboard length={reading.Text.Length}, prefix='{Prefix(reading.Text)}'";
         bool matches = reading.State == ClipboardState.Text && Normalize(reading.Text) == expected;
-        string detail = $"{observed}; expected length={expected.Length}, expected prefix='{Prefix(expected)}'.";
-        if (measuredOnClassic)
-        {
-            E2EResults.RecordOrKnownGap(checkId, matches, "UF7", oracleBehavior, detail);
-            return;
-        }
-
+        string detail = $"{observed}; expected length={expected.Length}, expected prefix='{Prefix(expected)}'. {oracleBehavior}";
         E2EResults.Record(checkId, matches, matches ? "Clipboard text matches the expected copy." : detail);
     }
 

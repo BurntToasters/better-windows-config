@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Bwc.E2E.Controls;
 using Bwc.E2E.Gpedit.Interop;
 using Bwc.E2E.Harness;
 using Bwc.E2E.Installer;
@@ -43,7 +44,10 @@ public sealed class SecpolLiveSaveTests
     private const string AccountCseGuid = "{827D319E-6EAC-11D2-A4EA-00C04F79F83A}";
     private const string AuditCseGuid = "{F3CCC681-B74C-4060-9F26-CD84525DCA2A}";
     private const uint MaxPasswordHistory = 24;
-    private const uint NoAuditingSetting = 4;
+
+    // Windows answers 0 or 4 for "no auditing". audit.csv has only 0 for it, and 4 there means not configured.
+    private const uint NativeNoAuditing = 4;
+    private const uint FileNoAuditing = 0;
 
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(10);
@@ -131,12 +135,12 @@ public sealed class SecpolLiveSaveTests
         return new EffectiveRead(raw, AuditDisplay(raw), $"AuditQuerySystemPolicy AuditingInformation={raw}. {query.Detail}");
     }
 
-    /// <summary>The saved setting for an audit read. A "no auditing" read (0) is saved as the None value (4).</summary>
-    private static uint AuditTargetSetting(uint effective) => effective is 0 or NoAuditingSetting ? NoAuditingSetting : effective;
+    /// <summary>The number that a save writes to audit.csv for an audit read.</summary>
+    private static uint AuditTargetSetting(uint effective) => effective == NativeNoAuditing ? FileNoAuditing : effective;
 
     private static string AuditDisplay(uint setting) => setting switch
     {
-        0 or NoAuditingSetting => "No auditing",
+        FileNoAuditing or NativeNoAuditing => "No auditing",
         1 => "Success",
         2 => "Failure",
         3 => "Success and failure",
@@ -148,12 +152,12 @@ public sealed class SecpolLiveSaveTests
         1 => "Success",
         2 => "Failure",
         3 => "Success and Failure",
-        NoAuditingSetting => "No Auditing",
+        FileNoAuditing => "No Auditing",
         _ => string.Empty,
     };
 
     private static bool IsSupported(LiveFamily family, uint value) =>
-        family == LiveFamily.Account ? value <= MaxPasswordHistory : value <= NoAuditingSetting;
+        family == LiveFamily.Account ? value <= MaxPasswordHistory : value <= NativeNoAuditing;
 
     private enum LiveFamily
     {
@@ -385,7 +389,11 @@ public sealed class SecpolLiveSaveTests
             bool sheet = opened && run.SelectPolicyRow(PasswordHistoryRow) && run.ClickProperties() &&
                 run.WaitForDialog(PasswordHistoryInput, DialogTimeout);
             Record("app.sheet-open", sheet, $"Password Policy opened={opened}; Enforce password history sheet opened={sheet}.");
-            bool staged = sheet && run.SetDialogValue(PasswordHistoryInput, target.ToString(CultureInfo.InvariantCulture));
+            bool staged = sheet && StageAfterAnotherValue(
+                run,
+                value => run.SetDialogValue(PasswordHistoryInput, value.ToString(CultureInfo.InvariantCulture)),
+                target == 0 ? 1 : target - 1,
+                target);
             ApplyAndClose(run, staged);
         }
 
@@ -394,9 +402,22 @@ public sealed class SecpolLiveSaveTests
             bool opened = run.OpenAdvancedAuditGroup(AuditGroup) && run.SelectPolicyRow(AuditCaption) &&
                 run.ClickProperties() && run.WaitForDialog(AuditChoice, DialogTimeout);
             Record("app.sheet-open", opened, $"Advanced Audit group '{AuditGroup}', row '{AuditCaption}' sheet opened={opened}.");
-            bool staged = opened && run.SetDialogEnum(AuditChoice, AuditDisplay(target));
+            bool staged = opened && StageAfterAnotherValue(
+                run,
+                value => run.SetDialogEnum(AuditChoice, AuditDisplay(value)),
+                target == 1 ? 2u : 1u,
+                target);
             ApplyAndClose(run, staged);
         }
+
+        /// <summary>
+        /// The sheet starts with the value under test, so staging it alone is no edit. Another allowed value goes first
+        /// and is never applied. The wait lets the sheet see it before the next one.
+        /// </summary>
+        private static bool StageAfterAnotherValue(SecpolRun run, Func<uint, bool> stage, uint other, uint target) =>
+            stage(other) &&
+            ControlTestSupport.WaitUntil(() => run.DialogButtonEnabled(ApplyButton), DialogTimeout) &&
+            stage(target);
 
         private void ApplyAndClose(SecpolRun run, bool staged)
         {

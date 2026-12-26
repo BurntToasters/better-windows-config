@@ -9,7 +9,16 @@
     <WindowsPackageType>None</WindowsPackageType>
     <EnableMsixTooling>true</EnableMsixTooling>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+
+  <!-- An editor that runs as administrator asks the desktop shell to open the web site, so the browser gets no administrator
+       rights. The code is the updater's, linked by source so it stays one source. The E2E flavor never starts a browser. -->
+  <ItemGroup Condition="'$(BwcFlavor)' != 'E2E'">
+    <Compile Include="..\Bwc.Update\Helper\ComInterop.cs" Link="Shell\ComInterop.cs" />
+    <Compile Include="..\Bwc.Update\Helper\ShellChain.cs" Link="Shell\ShellChain.cs" />
+    <Compile Include="..\Bwc.Update\Helper\ShellLaunch.cs" Link="Shell\ShellLaunch.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" />

@@ -221,27 +221,18 @@
   <data name="SecurityOptions.FlagsLabel" xml:space="preserve"><value>Options</value></data>
   <data name="SecurityOptions.UnknownBitsLabel" xml:space="preserve"><value>Unknown bits</value></data>
   <data name="SecurityOptions.SecurityDescriptorLabel" xml:space="preserve"><value>Security descriptor</value></data>
-  <data name="SecurityOptions.SecurityDescriptorVariant" xml:space="preserve"><value>DaclSecurityDescriptor</value></data>
   <data name="SecurityOptions.EditSecurity" xml:space="preserve"><value>Edit Security...</value></data>
   <data name="SecurityOptions.RemoveOverride" xml:space="preserve"><value>Remove local policy override</value></data>
   <data name="SecurityOptions.Undo" xml:space="preserve"><value>Undo changes</value></data>
-  <data name="SecurityOptions.StatusReadOnly" xml:space="preserve"><value>This policy entry is read-only.</value></data>
-  <data name="SecurityOptions.StatusApplied" xml:space="preserve"><value>Applied and verified</value></data>
-  <data name="SecurityOptions.StatusStale" xml:space="preserve"><value>The local policy changed since it was read. Review the latest value before applying again.</value></data>
-  <data name="SecurityOptions.StatusApplyFailed" xml:space="preserve"><value>The policy value could not be applied.</value></data>
-  <data name="SecurityOptions.StatusCancelled" xml:space="preserve"><value>The policy change was cancelled.</value></data>
   <data name="SecurityOptions.StatusReadbackFailed" xml:space="preserve"><value>The policy was written, but its updated value could not be read back.</value></data>
-  <data name="SecurityOptions.StatusPickerUnavailable" xml:space="preserve"><value>The account picker is unavailable or returned an invalid account.</value></data>
-  <data name="SecurityOptions.StatusPickerCancelled" xml:space="preserve"><value>No account was selected.</value></data>
-  <data name="SecurityOptions.StatusAdded" xml:space="preserve"><value>Added {0} account(s); skipped {1} duplicate(s).</value></data>
-  <data name="SecurityOptions.StatusRemoved" xml:space="preserve"><value>Selected values were removed.</value></data>
-  <data name="SecurityOptions.StatusInvalidValue" xml:space="preserve"><value>Enter a valid value for this policy.</value></data>
+  <data name="SecurityOptions.StatusRemoved" xml:space="preserve"><value>The selected account was removed from the list.</value></data>
   <data name="SecurityOptions.DefineSetting" xml:space="preserve"><value>Define this policy setting</value></data>
   <data name="SecurityOptions.StatusChooseValue" xml:space="preserve"><value>Choose a value for this policy before applying.</value></data>
-  <data name="SecurityOptions.StatusDaclUnavailable" xml:space="preserve"><value>The detached security editor is unavailable.</value></data>
-  <data name="SecurityOptions.StatusDaclCancelled" xml:space="preserve"><value>The security edit was cancelled.</value></data>
-  <data name="SecurityOptions.StatusDaclFailed" xml:space="preserve"><value>The security editor failed with code {0}.</value></data>
-  <data name="SecurityOptions.EditorTypeLabel" xml:space="preserve"><value>Editor type</value></data>
+  <data name="SecurityOptions.StatusNumberRangeFormat" xml:space="preserve"><value>Enter a whole number between {0} and {1}.</value></data>
+  <data name="SecurityOptions.StatusDaclUnavailable" xml:space="preserve"><value>The Windows dialog for permissions could not be opened.</value></data>
+  <data name="SecurityOptions.StatusDaclUnchanged" xml:space="preserve"><value>The permissions were not changed.</value></data>
+  <data name="SecurityOptions.StatusNoDescriptor" xml:space="preserve"><value>No value is known for this setting and Microsoft documents no default, so it cannot be defined here.</value></data>
+  <data name="SecurityOptions.StatusDaclFailed" xml:space="preserve"><value>The Windows dialog for permissions could not be opened (error {0}).</value></data>
   <data name="SecurityOptions.EmptyStringItem" xml:space="preserve"><value>(empty string)</value></data>
   <data name="SecurityOptions.NoFlagsSet" xml:space="preserve"><value>No options set</value></data>
 </root>

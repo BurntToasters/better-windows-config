@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Windows.System;
 
@@ -18,12 +19,12 @@ namespace Bwc.UI.Menu;
 ///   Esc (bar active)   -> restore the focus that was active before activation
 ///   Left/Right (bar active) -> previous/next top-level item through the XAML XYFocus ring
 ///   Down (bar active)  -> open that item's flyout (HandleKeyFromXaml)
-///   Esc (flyout open)  -> passed through so XAML closes the flyout; the bar stays active
-///   Esc (submenu open) -> passed through so XAML closes the submenu; the popup stays open
+///   Esc (flyout or submenu open) -> passed through so XAML closes it; the bar or the popup stays active
 ///   Tab or F6 (bar active) -> the bar goes idle and the key does its normal work
-///   Letter (flyout open) -> the innermost open popup is searched for that access key. An enabled
-///     leaf is invoked and the menu closes; a submenu is expanded. Separators and disabled items
-///     are skipped, and a letter with no match does nothing.
+///   A popup closes for another reason (a command ran, a click outside) -> the bar goes idle and the focus goes back
+///   A mouse button pressed while Alt is down -> the release of Alt does not activate the bar
+///   Letter (flyout open) -> the innermost open popup is searched for that access key. An enabled leaf is
+///     invoked and the menu closes; a submenu is expanded. A letter with no enabled match does nothing.
 ///
 /// Mnemonic underlines follow the input method: keyboard activation (Alt, F10, or a letter on the
 /// bar) sets ClassicMenuState.ShowMnemonics, and a pointer press or the end of menu mode clears it.
@@ -55,9 +56,13 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
     private readonly Action<string>? _onState;
     private readonly List<nint> _hooked = new();
     private readonly List<(MenuBarItem Item, RoutedEventHandler Handler)> _focusHandlers = new();
+    private readonly Dictionary<MenuBarItem, FlyoutBase> _popups = new();
+    private readonly PointerEventHandler _onRootPointerPressed;
     private readonly GCHandle _self;
+    private UIElement? _pointerRoot;
     private bool _altDown;
     private bool _altChord;
+    private bool _altButton;
     private bool _suppressSysChar;
     private Mode _mode;
     private int _index;
@@ -75,6 +80,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         _top = topHwnd;
         _items = items;
         _onState = onState;
+        _onRootPointerPressed = (_, _) => OnButtonPressed();
         _self = GCHandle.Alloc(this);
         for (var i = 0; i < items.Count; i++)
         {
@@ -83,7 +89,12 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
             RoutedEventHandler handler = (_, _) => OnItemGotFocus(index);
             items[i].GotFocus += handler;
             items[i].LostFocus += OnItemLostFocus;
+            items[i].GettingFocus += OnItemGettingFocus;
             _focusHandlers.Add((items[i], handler));
+
+            // The popup is part of the item template, which can be built after this router.
+            items[i].Loaded += OnItemLoaded;
+            WatchItem(items[i]);
         }
 
         HookTree(topHwnd);
@@ -133,9 +144,20 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
         {
             item.GotFocus -= handler;
             item.LostFocus -= OnItemLostFocus;
+            item.GettingFocus -= OnItemGettingFocus;
+            item.Loaded -= OnItemLoaded;
         }
 
         _focusHandlers.Clear();
+        foreach (FlyoutBase popup in _popups.Values)
+        {
+            popup.Opening -= OnPopupOpening;
+            popup.Closed -= OnPopupClosed;
+        }
+
+        _popups.Clear();
+        _pointerRoot?.RemoveHandler(UIElement.PointerPressedEvent, _onRootPointerPressed);
+        _pointerRoot = null;
         foreach (var hwnd in _hooked)
         {
             Win32.RemoveWindowSubclass(hwnd, &SubclassProc, HookId);
@@ -187,6 +209,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                     {
                         _altDown = true;
                         _altChord = false;
+                        _altButton = false;
                     }
 
                     return false;
@@ -256,7 +279,14 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                         if (vk == Win32.VK_ESCAPE)
                         {
                             MenuBarItem? open = OpenTopLevelItem();
-                            if (open is not null && FindExpandedSubItem(open.Items) is not null)
+                            if (open is null)
+                            {
+                                // The popup has just closed and the queued check has not run yet.
+                                EndMenuAfterPopup();
+                                return false;
+                            }
+
+                            if (FindExpandedSubItem(open.Items) is not null)
                             {
                                 return false;
                             }
@@ -281,12 +311,17 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
                 {
                     // An Alt key-up with no key-down in this window leaves _altDown false, so it is ignored.
                     var alone = _altDown && !_altChord;
+                    var withButton = _altDown && _altButton;
                     _altDown = false;
                     if (alone)
                     {
                         Toggle();
                         return true;
                     }
+
+                    // XAML does not count the button press. It would show its own access keys, and the next letter would
+                    // run one of them.
+                    return withButton;
                 }
 
                 return false;
@@ -302,15 +337,8 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
 
             case Win32.WM_LBUTTONDOWN:
             case Win32.WM_RBUTTONDOWN:
-                // Pointer input leaves keyboard menu mode and hides the mnemonic underlines.
-                ClassicMenuState.ShowMnemonics = false;
-                if (_mode != Mode.Idle)
-                {
-                    _mode = Mode.Idle;
-                    _savedFocus = null;
-                    Publish();
-                }
-
+            case Win32.WM_MBUTTONDOWN:
+                OnButtonPressed();
                 return false;
 
             case Win32.WM_ACTIVATE:
@@ -368,6 +396,7 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
     {
         _altDown = false;
         _altChord = false;
+        _altButton = false;
         _suppressSysChar = false;
     }
 
@@ -422,6 +451,19 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
     }
 
     /// <summary>
+    /// WinUI moves the focus onto the bar item when its popup opens, also for a press of the mouse. The element that had
+    /// the focus gets it back when the menu ends, as after the keyboard. Tab onto the bar opens nothing and saves nothing.
+    /// </summary>
+    private void OnItemGettingFocus(UIElement sender, GettingFocusEventArgs e)
+    {
+        if (_mode == Mode.Idle && _savedFocus is null && e.FocusState != FocusState.Keyboard &&
+            e.OldFocusedElement is Control old and not (MenuBarItem or MenuFlyoutItemBase or MenuFlyoutPresenter))
+        {
+            _savedFocus = old;
+        }
+    }
+
+    /// <summary>
     /// XAML handles Tab before the window message exists, so the hook does not see it. When the focus has left the
     /// top-level items in bar mode and no popup is open, the bar goes idle, or the next letter would open a menu.
     /// </summary>
@@ -441,6 +483,103 @@ public sealed unsafe class ClassicMenuKeyboard : IDisposable
             }
         });
     }
+
+    private void OnItemLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_disposed && sender is MenuBarItem item)
+        {
+            WatchItem(item);
+        }
+    }
+
+    /// <summary>Follows the popup of a top-level item, and the button presses in the window that shows it.</summary>
+    private void WatchItem(MenuBarItem item)
+    {
+        if (ClassicMenuMetrics.PopupOf(item) is { } popup)
+        {
+            if (_popups.Remove(item, out FlyoutBase? old))
+            {
+                old.Opening -= OnPopupOpening;
+                old.Closed -= OnPopupClosed;
+            }
+
+            popup.Opening += OnPopupOpening;
+            popup.Closed += OnPopupClosed;
+            _popups[item] = popup;
+        }
+
+        if (_pointerRoot is null && item.XamlRoot?.Content is { } root)
+        {
+            // XAML takes most button presses before a window message exists, and a control can mark them as handled.
+            root.AddHandler(UIElement.PointerPressedEvent, _onRootPointerPressed, handledEventsToo: true);
+            _pointerRoot = root;
+        }
+    }
+
+    /// <summary>
+    /// A button press leaves keyboard menu mode and hides the mnemonic underlines. During Alt it makes the key press a
+    /// chord, as in a Win32 window, so the release of Alt does not activate the bar.
+    /// </summary>
+    private void OnButtonPressed()
+    {
+        _altChord |= _altDown;
+        _altButton |= _altDown;
+        ClassicMenuState.ShowMnemonics = false;
+        if (_mode != Mode.Idle)
+        {
+            _mode = Mode.Idle;
+            Publish();
+            QueueEndMenuAfterPopup();
+        }
+    }
+
+    /// <summary>XAML can open the popup of the active bar without this router (Enter on an item, a pointer).</summary>
+    private void OnPopupOpening(object? sender, object e)
+    {
+        if (_mode == Mode.BarFocused)
+        {
+            _mode = Mode.FlyoutOpen;
+            Publish();
+        }
+    }
+
+    private void OnPopupClosed(object? sender, object e) => QueueEndMenuAfterPopup();
+
+    /// <summary>
+    /// Left, Right and a hover close one popup and open the next, and a command can set the focus itself. Low priority
+    /// runs after that work.
+    /// </summary>
+    private void QueueEndMenuAfterPopup()
+    {
+        if (_items.Count > 0)
+        {
+            _ = _items[0].DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, EndMenuAfterPopup);
+        }
+    }
+
+    /// <summary>
+    /// Ends menu mode when no popup is open any more. The focus goes back to the element that had it before the bar,
+    /// unless a command has already moved it off the bar. Escape sets bar mode before the popup closes, so the bar
+    /// stays active then.
+    /// </summary>
+    private void EndMenuAfterPopup()
+    {
+        if (_disposed || _mode == Mode.BarFocused || OpenTopLevelItem() is not null)
+        {
+            return;
+        }
+
+        object? saved = _savedFocus;
+        GoIdle();
+        if (saved is Control control && IsFocusOnBarOrNowhere())
+        {
+            _ = control.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private bool IsFocusOnBarOrNowhere() =>
+        _items[0].XamlRoot is { } root
+            && (FocusManager.GetFocusedElement(root) is null || _items.Any(IsFocused));
 
     /// <summary>Leaves menu mode without moving the focus. The key that asked for it keeps its normal work.</summary>
     private void GoIdle()

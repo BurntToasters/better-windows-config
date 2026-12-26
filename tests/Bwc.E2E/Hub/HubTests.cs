@@ -29,7 +29,7 @@ namespace Bwc.E2E.Hub;
 /// reaches the network. Captures are written to artifacts/e2e/visual/hub.
 /// </summary>
 [TestClass]
-public sealed class HubTests
+public sealed partial class HubTests
 {
     private const string HubTitle = "Better Windows Config";
     private const string RegeditTitle = "Registry Editor";
@@ -50,7 +50,7 @@ public sealed class HubTests
     private const string FailedTitle = "Update Check Failed";
     private const string DownloadFailedTitle = "Update Download Failed";
     private const string DownloadFailedStatus = "Update download failed.";
-    private const string DownloadNotVerifiedText = "did not match the signed release";
+    private const string DownloadNotVerifiedText = "The downloaded update did not match the signed release";
     private const string NotInstalledTitle = "Update Not Installed";
     private const string InstallScope = "hub-install";
     private const string ElevatedGateScope = "hub-elevated-gate";
@@ -2493,12 +2493,12 @@ public sealed class HubTests
             failed is not null,
             failed is null ? "No 'Update Download Failed' window showed for the refused download." : "The refused download is titled Update Download Failed.");
         string text = MessageText(failed);
-        bool plain = text.Contains(DownloadNotVerifiedText, StringComparison.Ordinal) &&
+        bool plain = text.StartsWith(DownloadNotVerifiedText, StringComparison.Ordinal) &&
             !text.Contains(HashMismatchName, StringComparison.Ordinal);
         E2EResults.Record(
             "hub.refuse.message",
             plain,
-            $"The Hub showed '{text}'. It must say the download did not match the signed release, and not show {HashMismatchName}.");
+            $"The Hub showed '{text}'. It must start with '{DownloadNotVerifiedText}', and not show {HashMismatchName}.");
         if (failed is not null)
         {
             CaptureDialog(failed, RefusedCapture, "hub.refuse.contrast", LightTheme);
@@ -2969,11 +2969,13 @@ public sealed class HubTests
         {
             if (!child.HasExited)
             {
-                child.CloseMainWindow();
-                if (!child.WaitForExit(TimeSpan.FromSeconds(10)) && !child.HasExited)
+                KilledAtClose? killed = AppClose.CloseOrKill(child, child.MainWindowHandle, TimeSpan.FromSeconds(10), () => "not taken");
+                if (killed is not null)
                 {
-                    child.Kill(entireProcessTree: true);
-                    child.WaitForExit(TimeSpan.FromSeconds(5));
+                    E2EResults.Record(
+                        SessionExit.CloseCheckId(tool.ProcessName + ".exe"),
+                        false,
+                        $"{tool.ProcessName} pid {processId} did not close within {killed.WaitedSeconds:0} s and was killed. {killed.Cause}");
                 }
             }
         }

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.4.1.0" name="BwcUpdate.app" />
+  <assemblyIdentity version="0.4.2.0" name="BwcUpdate.app" />
   <!--
-    asInvoker: the updater never asks for elevation. The installer decides whether it needs
-    elevation (per-user or per-machine is chosen in D1).
+    asInvoker: a check and a download run with the user's own rights. Only the install step asks for elevation: the
+    helper then starts a second copy of itself with the runas verb.
   -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>

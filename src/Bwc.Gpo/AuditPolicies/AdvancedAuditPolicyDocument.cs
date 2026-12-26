@@ -2,46 +2,53 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.AccessControl;
 using System.Text;
+using Bwc.Gpo.Store;
 
 namespace Bwc.Gpo.AuditPolicies;
 
 internal sealed class AdvancedAuditPolicyFormatException(string message) : Exception(message);
 
-/// <summary>Lossless row-oriented view of the fixed MS-GPAC UTF-8 CSV file.</summary>
-internal sealed class AdvancedAuditPolicyDocument
+/// <summary>
+/// Lossless row-oriented view of the MS-GPAC CSV file, as UTF-8 or as the UTF-16 that the classic editor writes for a
+/// conditional global SACL. The cases are in docs/failure-modes/secpol-advanced-audit-store.md.
+/// </summary>
+internal sealed class AdvancedAuditPolicyDocument : IGpoSettingDocument
 {
     internal const int MaxBytes = 4 * 1024 * 1024;
+
+    private const string Newline = "\r\n";
+    private const int ColumnCount = 7;
 
     private static readonly string[] Header =
     [
         "Machine Name", "Policy Target", "Subcategory", "Subcategory GUID", "Inclusion Setting", "Exclusion Setting", "Setting Value",
     ];
 
-    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly byte[] Utf8Bom = [0xEF, 0xBB, 0xBF];
+    // The preamble of each encoding is the byte order mark that is written back.
+    private static readonly Encoding Utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly Encoding Utf8WithMark = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+    private static readonly Encoding Utf16WithMark = new UnicodeEncoding(bigEndian: false, byteOrderMark: true, throwOnInvalidBytes: true);
+
     private readonly List<Line> _lines;
-    private readonly bool _hasBom;
+    private readonly Encoding _encoding;
     private readonly byte[] _baseline;
 
-    private AdvancedAuditPolicyDocument(List<Line> lines, bool hasBom, string newline)
+    private AdvancedAuditPolicyDocument(List<Line> lines, Encoding encoding)
     {
         _lines = lines;
-        _hasBom = hasBom;
-        Newline = newline;
+        _encoding = encoding;
         _baseline = ToBytes();
         Reindex();
     }
 
-    internal string Newline { get; }
-
-    internal bool HasChanges => !ToBytes().AsSpan().SequenceEqual(_baseline);
+    public bool HasChanges => !ToBytes().AsSpan().SequenceEqual(_baseline);
 
     internal ImmutableArray<string> RawRows => _lines.Skip(1).Select(line => line.Text).ToImmutableArray();
 
     internal static AdvancedAuditPolicyDocument CreateEmpty()
     {
-        var line = new Line(string.Join(',', Header), "\r\n");
-        return new AdvancedAuditPolicyDocument([line], false, "\r\n");
+        var line = new Line(string.Join(',', Header), Newline);
+        return new AdvancedAuditPolicyDocument([line], Utf8);
     }
 
     internal static AdvancedAuditPolicyDocument Parse(ReadOnlySpan<byte> bytes)
@@ -51,31 +58,25 @@ internal sealed class AdvancedAuditPolicyDocument
             throw new AdvancedAuditPolicyFormatException($"audit.csv is larger than {MaxBytes} bytes.");
         }
 
-        if (bytes.StartsWith<byte>([0xFF, 0xFE]) || bytes.StartsWith<byte>([0xFE, 0xFF]))
-        {
-            throw new AdvancedAuditPolicyFormatException("audit.csv is UTF-16; the MS-GPAC file is UTF-8.");
-        }
-
-        var hasBom = bytes.StartsWith<byte>(Utf8Bom);
+        var encoding = bytes.StartsWith(Utf16WithMark.Preamble) ? Utf16WithMark
+            : bytes.StartsWith(Utf8WithMark.Preamble) ? Utf8WithMark
+            : Utf8;
         string text;
         try
         {
-            text = StrictUtf8.GetString(hasBom ? bytes[Utf8Bom.Length..] : bytes);
+            text = encoding.GetString(bytes[encoding.Preamble.Length..]);
         }
         catch (DecoderFallbackException error)
         {
-            throw new AdvancedAuditPolicyFormatException($"audit.csv contains malformed UTF-8: {error.Message}");
+            throw new AdvancedAuditPolicyFormatException($"audit.csv contains malformed {encoding.WebName} text: {error.Message}");
         }
 
-        var lines = SplitLines(text, out var newline);
-        if (lines.Count == 0 || lines[0].Text != string.Join(',', Header) || lines[0].Terminator != "\r\n")
+        // The header is text for people, so any language is accepted. A GUID in it means that a setting stands there.
+        var lines = SplitLines(text);
+        if (lines.Count == 0 || lines[0].Terminator != Newline || ParseFields(lines[0].Text) is not { Length: ColumnCount } header ||
+            Guid.TryParse(header[3], out _))
         {
-            throw new AdvancedAuditPolicyFormatException("audit.csv must start with the exact MS-GPAC header and CRLF line ending.");
-        }
-
-        if (newline != "\r\n")
-        {
-            throw new AdvancedAuditPolicyFormatException("audit.csv records must use the MS-GPAC CRLF line ending.");
+            throw new AdvancedAuditPolicyFormatException("audit.csv must start with the seven-column MS-GPAC header and a CRLF line ending.");
         }
 
         for (var index = 1; index < lines.Count; index++)
@@ -86,8 +87,8 @@ internal sealed class AdvancedAuditPolicyDocument
                 continue;
             }
 
-            var fields = ParseFields(line.Text);
-            if (fields.Length != 7)
+            var fields = ReadRow(line.Text);
+            if (fields.Length != ColumnCount)
             {
                 throw new AdvancedAuditPolicyFormatException($"audit.csv row {index + 1} must contain exactly seven columns.");
             }
@@ -96,20 +97,14 @@ internal sealed class AdvancedAuditPolicyDocument
             line.Key = Identify(fields);
         }
 
-        return new AdvancedAuditPolicyDocument(lines, hasBom, newline);
+        return new AdvancedAuditPolicyDocument(lines, encoding);
     }
 
-    internal ImmutableArray<AdvancedAuditEntry> ReadEntries(Exception? fileError)
+    internal ImmutableArray<AdvancedAuditEntry> ReadEntries()
     {
         var entries = ImmutableArray.CreateBuilder<AdvancedAuditEntry>(AdvancedAuditSettingKey.All.Length);
         foreach (var key in AdvancedAuditSettingKey.All)
         {
-            if (fileError is not null)
-            {
-                entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Failed, false, null, fileError));
-                continue;
-            }
-
             if (!_byKey.TryGetValue(key.EntryId, out var rows) || rows.Count == 0)
             {
                 entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Read, false, null));
@@ -118,7 +113,7 @@ internal sealed class AdvancedAuditPolicyDocument
 
             if (rows.Count > 1)
             {
-                entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Ambiguous, false, null, null, rows.Count));
+                entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Ambiguous, false, null));
                 continue;
             }
 
@@ -128,18 +123,16 @@ internal sealed class AdvancedAuditPolicyDocument
             {
                 if (key.Kind == AdvancedAuditSettingKind.SystemSubcategory)
                 {
-                    if (!fields[1].Trim().Equals("System", StringComparison.OrdinalIgnoreCase) ||
-                        string.IsNullOrWhiteSpace(fields[2]) || !string.IsNullOrEmpty(fields[5]) ||
-                        !IsSystemInclusion(fields[4]))
+                    if (!string.IsNullOrEmpty(fields[5]))
                     {
-                        entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Failed, true, null, new AdvancedAuditPolicyFormatException($"System audit row '{key.DisplayName}' has invalid reserved or required columns.")));
+                        entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Failed, true, null, new AdvancedAuditPolicyFormatException($"System audit row '{key.DisplayName}' has a text in the exclusion column, which only a row of one user may have.")));
                         continue;
                     }
 
                     if (!int.TryParse(fields[6], NumberStyles.None, CultureInfo.InvariantCulture, out var numeric) ||
                         numeric is < 0 or > 4)
                     {
-                        entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Failed, true, null, new AdvancedAuditPolicyFormatException($"System audit setting '{key.DisplayName}' must be protocol value 0 through 4.")));
+                        entries.Add(new AdvancedAuditEntry(key, AdvancedAuditReadStatus.Failed, true, null, new AdvancedAuditPolicyFormatException($"System audit setting '{key.DisplayName}' must be a value from 0 through 4.")));
                         continue;
                     }
 
@@ -174,31 +167,23 @@ internal sealed class AdvancedAuditPolicyDocument
             throw new ArgumentException("A system subcategory key is required.", nameof(key));
         }
 
-        var numeric = (int)value.Setting;
-        if (numeric is < 0 or > 4)
-        {
-            throw new ArgumentOutOfRangeException(nameof(value), "The system audit value must be protocol value 0 through 4.");
-        }
-
         var inclusion = value.Setting switch
         {
-            AdvancedAuditSystemSetting.Unchanged => "Not Specified",
+            AdvancedAuditSystemSetting.None => "No Auditing",
             AdvancedAuditSystemSetting.Success => "Success",
             AdvancedAuditSystemSetting.Failure => "Failure",
             AdvancedAuditSystemSetting.SuccessAndFailure => "Success and Failure",
-            AdvancedAuditSystemSetting.None => "No Auditing",
-            _ => throw new ArgumentOutOfRangeException(nameof(value)),
+            AdvancedAuditSystemSetting.Unchanged => throw new ArgumentException(
+                "A setting that is not configured has no row in audit.csv. Remove the setting instead.", nameof(value)),
+            _ => throw new ArgumentOutOfRangeException(nameof(value), "The system audit value must be from 0 through 3."),
         };
-        SetRow(key, fields =>
-        [
-            fields[0],
-            "System",
-            key.DisplayName,
-            key.SubcategoryGuid!,
-            inclusion,
-            string.Empty,
-            numeric.ToString(CultureInfo.InvariantCulture),
-        ]);
+        var number = ((int)value.Setting).ToString(CultureInfo.InvariantCulture);
+
+        // An existing row keeps its own target, name and GUID text, which can be in another language.
+        SetRow(
+            key,
+            [Environment.MachineName, "System", key.DisplayName, key.SubcategoryGuid!, inclusion, string.Empty, number],
+            fields => [.. fields[..4], inclusion, string.Empty, number]);
     }
 
     internal void SetSddl(AdvancedAuditSettingKey key, AdvancedAuditSddlValue value)
@@ -209,7 +194,10 @@ internal sealed class AdvancedAuditPolicyDocument
         }
 
         ValidateSddl(value.Sddl);
-        SetRow(key, fields => [fields[0], string.Empty, key.DisplayName, string.Empty, string.Empty, string.Empty, value.Sddl]);
+        SetRow(
+            key,
+            [Environment.MachineName, string.Empty, key.DisplayName, string.Empty, string.Empty, string.Empty, value.Sddl],
+            fields => [.. fields[..6], value.Sddl]);
     }
 
     internal void Remove(AdvancedAuditSettingKey key)
@@ -228,24 +216,15 @@ internal sealed class AdvancedAuditPolicyDocument
         Reindex();
     }
 
-    internal byte[] ToBytes()
+    public byte[] ToBytes()
     {
         var text = string.Concat(_lines.Select(line => line.Text + line.Terminator));
-        var body = StrictUtf8.GetBytes(text);
-        if (!_hasBom)
-        {
-            return body;
-        }
-
-        var bytes = new byte[Utf8Bom.Length + body.Length];
-        Utf8Bom.CopyTo(bytes, 0);
-        body.CopyTo(bytes, Utf8Bom.Length);
-        return bytes;
+        return [.. _encoding.Preamble, .. _encoding.GetBytes(text)];
     }
 
     private readonly Dictionary<string, List<Line>> _byKey = new(StringComparer.OrdinalIgnoreCase);
 
-    private void SetRow(AdvancedAuditSettingKey key, Func<string[], string[]> fields)
+    private void SetRow(AdvancedAuditSettingKey key, string[] added, Func<string[], string[]> edited)
     {
         if (_byKey.TryGetValue(key.EntryId, out var rows) && rows.Count > 1)
         {
@@ -255,19 +234,17 @@ internal sealed class AdvancedAuditPolicyDocument
         if (rows is { Count: 1 })
         {
             var row = rows[0];
-            row.Fields = fields(row.Fields!);
-            row.Text = FormatFields(row.Fields);
+            row.Fields = edited(row.Fields!);
+            row.Text = FormatRow(row.Fields, key.Kind);
         }
         else
         {
-            var initial = new[] { Environment.MachineName, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty, string.Empty };
-            var newLine = new Line(FormatFields(fields(initial)), Newline) { Fields = fields(initial), Key = key };
-            if (_lines.Count > 0 && _lines[^1].Terminator.Length == 0)
+            if (_lines[^1].Terminator.Length == 0)
             {
                 _lines[^1].Terminator = Newline;
             }
 
-            _lines.Add(newLine);
+            _lines.Add(new Line(FormatRow(added, key.Kind), Newline) { Fields = added, Key = key });
         }
 
         Reindex();
@@ -295,27 +272,27 @@ internal sealed class AdvancedAuditPolicyDocument
 
     private static AdvancedAuditSettingKey? Identify(string[] fields)
     {
-        if (fields[1].Trim().Equals("System", StringComparison.OrdinalIgnoreCase) && Guid.TryParse(fields[3], out var parsed))
+        if (GlobalSaclKey(fields) is { } globalSacl)
         {
-            var canonical = parsed.ToString("B").ToUpperInvariant();
-            return AdvancedAuditSettingKey.SupportedSystemSettings.FirstOrDefault(key => string.Equals(key.SubcategoryGuid, canonical, StringComparison.OrdinalIgnoreCase));
+            return globalSacl;
         }
 
-        if (string.IsNullOrWhiteSpace(fields[1]))
+        // A text in the exclusion column makes a row one user's. With the target "System" it is a damaged system row.
+        if (!Guid.TryParse(fields[3], out var parsed) ||
+            !string.IsNullOrEmpty(fields[5]) && !fields[1].Trim().Equals("System", StringComparison.OrdinalIgnoreCase))
         {
-            if (fields[2].Equals("FileGlobalSacl", StringComparison.OrdinalIgnoreCase)) return AdvancedAuditSettingKey.FileGlobalSacl;
-            if (fields[2].Equals("RegistryGlobalSacl", StringComparison.OrdinalIgnoreCase)) return AdvancedAuditSettingKey.RegistryGlobalSacl;
+            return null;
         }
 
-        return null;
+        var canonical = parsed.ToString("B").ToUpperInvariant();
+        return AdvancedAuditSettingKey.SupportedSystemSettings.FirstOrDefault(key => string.Equals(key.SubcategoryGuid, canonical, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsSystemInclusion(string inclusion) =>
-        inclusion.Equals("Success", StringComparison.OrdinalIgnoreCase) ||
-        inclusion.Equals("Failure", StringComparison.OrdinalIgnoreCase) ||
-        inclusion.Equals("Success and Failure", StringComparison.OrdinalIgnoreCase) ||
-        inclusion.Equals("No Auditing", StringComparison.OrdinalIgnoreCase) ||
-        inclusion.Equals("Not Specified", StringComparison.OrdinalIgnoreCase);
+    private static AdvancedAuditSettingKey? GlobalSaclKey(string[] fields) =>
+        !string.IsNullOrWhiteSpace(fields[1]) ? null
+        : fields[2].Equals("FileGlobalSacl", StringComparison.OrdinalIgnoreCase) ? AdvancedAuditSettingKey.FileGlobalSacl
+        : fields[2].Equals("RegistryGlobalSacl", StringComparison.OrdinalIgnoreCase) ? AdvancedAuditSettingKey.RegistryGlobalSacl
+        : null;
 
     internal static void ValidateSddl(string sddl)
     {
@@ -355,9 +332,26 @@ internal sealed class AdvancedAuditPolicyDocument
         }
     }
 
+    /// <summary>
+    /// The columns of one row. A conditional global SACL holds commas and quotes that the classic editor does not escape, so
+    /// its value is the rest of the line. A value in CSV quotes comes from BWC 0.4.1 and older.
+    /// </summary>
+    private static string[] ReadRow(string line)
+    {
+        var parts = line.Split(',', ColumnCount);
+        return parts.Length == ColumnCount && GlobalSaclKey(parts) is not null && !parts[^1].StartsWith('"')
+            ? [.. ParseFields(line[..^(parts[^1].Length + 1)]), parts[^1]]
+            : ParseFields(line);
+    }
+
+    private static string FormatRow(string[] fields, AdvancedAuditSettingKind kind) =>
+        kind == AdvancedAuditSettingKind.GlobalSacl
+            ? FormatFields(fields[..^1]) + "," + fields[^1]
+            : FormatFields(fields);
+
     private static string[] ParseFields(string line)
     {
-        var fields = new List<string>(7);
+        var fields = new List<string>(ColumnCount);
         var value = new StringBuilder();
         var quoted = false;
         var closedQuote = false;
@@ -425,7 +419,7 @@ internal sealed class AdvancedAuditPolicyDocument
 
     private static string FormatField(string field)
     {
-        // The reader accepts every character of 0x20 or more (the file is UTF-8), so only control characters are refused.
+        // The reader accepts every character of 0x20 or more (the file is Unicode), so only control characters are refused.
         if (field.Any(character => char.IsControl(character)))
         {
             throw new ArgumentException("Generated audit.csv fields must not contain control characters or line breaks.", nameof(field));
@@ -437,9 +431,8 @@ internal sealed class AdvancedAuditPolicyDocument
         return quote ? "\"" + field.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : field;
     }
 
-    private static List<Line> SplitLines(string text, out string newline)
+    private static List<Line> SplitLines(string text)
     {
-        newline = "\r\n";
         var lines = new List<Line>();
         var start = 0;
         for (var index = 0; index < text.Length; index++)
@@ -451,7 +444,7 @@ internal sealed class AdvancedAuditPolicyDocument
                     throw new AdvancedAuditPolicyFormatException("audit.csv contains a lone CR line ending.");
                 }
 
-                lines.Add(new Line(text[start..index], "\r\n"));
+                lines.Add(new Line(text[start..index], Newline));
                 index++;
                 start = index + 1;
             }

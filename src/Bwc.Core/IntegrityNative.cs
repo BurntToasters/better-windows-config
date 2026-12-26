@@ -55,7 +55,6 @@ internal static partial class IntegrityNative
     private static IntegrityLevel ReadProcessLevel(IntPtr process, bool ownsHandle)
     {
         IntPtr token = IntPtr.Zero;
-        IntPtr buffer = IntPtr.Zero;
         try
         {
             if (!OpenProcessToken(process, TokenQueryAccess, out token))
@@ -63,33 +62,7 @@ internal static partial class IntegrityNative
                 return IntegrityLevel.Unknown;
             }
 
-            _ = GetTokenInformation(token, TokenIntegrityLevelClass, IntPtr.Zero, 0, out int length);
-            if (length <= 0)
-            {
-                return IntegrityLevel.Unknown;
-            }
-
-            buffer = Marshal.AllocHGlobal(length);
-            if (!GetTokenInformation(token, TokenIntegrityLevelClass, buffer, length, out _))
-            {
-                return IntegrityLevel.Unknown;
-            }
-
-            // TOKEN_MANDATORY_LABEL starts with SID_AND_ATTRIBUTES, whose first field is the SID.
-            IntPtr sid = Marshal.ReadIntPtr(buffer);
-            if (sid == IntPtr.Zero)
-            {
-                return IntegrityLevel.Unknown;
-            }
-
-            byte subAuthorityCount = Marshal.ReadByte(sid, 1);
-            if (subAuthorityCount == 0)
-            {
-                return IntegrityLevel.Unknown;
-            }
-
-            int offset = 8 + ((subAuthorityCount - 1) * 4);
-            return IntegrityPolicy.FromRid(unchecked((uint)Marshal.ReadInt32(sid, offset)));
+            return ReadRid(token) is { } rid ? IntegrityPolicy.FromRid(rid) : IntegrityLevel.Unknown;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -98,11 +71,6 @@ internal static partial class IntegrityNative
         }
         finally
         {
-            if (buffer != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(buffer);
-            }
-
             if (token != IntPtr.Zero)
             {
                 _ = CloseHandle(token);
@@ -112,6 +80,36 @@ internal static partial class IntegrityNative
             {
                 _ = CloseHandle(process);
             }
+        }
+    }
+
+    /// <summary>The last part of the integrity SID of a token opened for query. Null when it cannot be read.</summary>
+    public static uint? ReadRid(IntPtr token)
+    {
+        _ = GetTokenInformation(token, TokenIntegrityLevelClass, IntPtr.Zero, 0, out int length);
+        if (length <= 0)
+        {
+            return null;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal(length);
+        try
+        {
+            if (!GetTokenInformation(token, TokenIntegrityLevelClass, buffer, length, out _))
+            {
+                return null;
+            }
+
+            // TOKEN_MANDATORY_LABEL starts with SID_AND_ATTRIBUTES, whose first field is the SID.
+            IntPtr sid = Marshal.ReadIntPtr(buffer);
+            byte subAuthorityCount = sid == IntPtr.Zero ? (byte)0 : Marshal.ReadByte(sid, 1);
+            return subAuthorityCount == 0
+                ? null
+                : unchecked((uint)Marshal.ReadInt32(sid, 8 + ((subAuthorityCount - 1) * 4)));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
         }
     }
 

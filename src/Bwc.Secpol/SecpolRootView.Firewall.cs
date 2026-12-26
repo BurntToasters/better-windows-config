@@ -1,12 +1,10 @@
-using System.Collections.Immutable;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Bwc.Core;
-using Bwc.SecurityPolicy.AdvancedAudit;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.Firewall;
 using Bwc.UI.Console.List;
-using Bwc.UI.Console.Shell;
 using Bwc.UI.Dialogs;
 using Bwc.UI.Tree;
 using Microsoft.UI.Xaml;
@@ -21,18 +19,13 @@ public sealed partial class SecpolRootView
     private const int FirewallDeleteRuleCommandId = 143;
     private IReadOnlyList<ConsoleListRow> _profileRows = [];
     private bool _changingListSelection;
-    private bool _firewallCommandsRegistered;
-
-    private static bool IsFirewallOverview(TreeNode node, SecpolTreeNodeInfo info) =>
-        node.Children.Count > 0 && info.Family == SecurityPolicyFamily.Firewall &&
-        info.PathLabel == "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object";
 
     private void BeginFirewallOverview(TreeNode node)
     {
         _profileOverview.Visibility = Visibility.Visible;
         _profileOverviewRow.Height = new GridLength(2, GridUnitType.Star);
         _childListRow.Height = new GridLength(1, GridUnitType.Star);
-        _profileOverview.SetColumns(ProfileColumns());
+        SetListColumns(_profileOverview, ProfileColumns());
         _profileRows = [];
         _profileOverview.SetRows(_profileRows);
         SetFolderColumns();
@@ -52,7 +45,7 @@ public sealed partial class SecpolRootView
 
     private void SetFirewallOverviewReadFailure(TreeNode node, string status)
     {
-        _profileOverview.SetColumns(ProfileColumns());
+        SetListColumns(_profileOverview, ProfileColumns());
         _profileRows = [];
         _profileOverview.SetRows([]);
         SetFolderColumns();
@@ -63,13 +56,13 @@ public sealed partial class SecpolRootView
     private void RenderSnapshotForNode(TreeNode node, SecurityPolicyFamilySnapshot snapshot)
     {
         SecpolTreeNodeInfo info = (SecpolTreeNodeInfo)node.Tag!;
-        if (IsFirewallOverview(node, info))
+        if (info.Page == SecpolPage.FirewallProfiles)
         {
             RenderFirewallOverview(snapshot);
         }
         else if (info.Family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity)
         {
-            RenderFirewallRuleList(snapshot, info.Family.Value, RuleDirectionForPath(info.PathLabel));
+            RenderFirewallRuleList(snapshot, info.Family.Value, info.RuleDirection);
         }
         else if (info.Family is SecurityPolicyFamily.AdvancedAudit or SecurityPolicyFamily.GlobalObjectAccessAudit)
         {
@@ -88,7 +81,7 @@ public sealed partial class SecpolRootView
         _profileOverview.Visibility = Visibility.Visible;
         _profileOverviewRow.Height = new GridLength(2, GridUnitType.Star);
         _childListRow.Height = new GridLength(1, GridUnitType.Star);
-        _profileOverview.SetColumns(ProfileColumns());
+        SetListColumns(_profileOverview, ProfileColumns());
 
         ConsoleListRow[] rows = snapshot.Entries
             .Where(outcome => outcome.EntryId.StartsWith("firewall.profile.", StringComparison.Ordinal))
@@ -117,7 +110,6 @@ public sealed partial class SecpolRootView
         string? requestedDirection)
     {
         SetFirewallRuleColumns(family);
-        EnsureFirewallCommandsRegistered();
         var byId = snapshot.Entries
             .GroupBy(outcome => outcome.EntryId, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.Ordinal);
@@ -140,6 +132,12 @@ public sealed partial class SecpolRootView
             SecurityPolicyEntryReadOutcome? displayName = FindUnique(byId, baseId + ".display-name");
             SecurityPolicyEntryReadOutcome? direction = family == SecurityPolicyFamily.Firewall
                 ? FindUnique(byId, baseId + ".direction")
+                : null;
+            SecurityPolicyEntryReadOutcome? enabled = family == SecurityPolicyFamily.Firewall
+                ? FindUnique(byId, baseId + ".enabled")
+                : null;
+            SecurityPolicyEntryReadOutcome? action = family == SecurityPolicyFamily.Firewall
+                ? FindUnique(byId, baseId + ".action")
                 : null;
             SecurityPolicyEntryReadOutcome? inboundSecurity = family == SecurityPolicyFamily.ConnectionSecurity
                 ? FindUnique(byId, baseId + ".inbound-security")
@@ -165,7 +163,7 @@ public sealed partial class SecpolRootView
 
             string stableIdentity = RuleFingerprint(RuleIdentity(identity) ?? baseId);
             string name = RuleDisplayName(displayName, stableIdentity);
-            var fields = new[] { identity, displayName, direction, inboundSecurity, outboundSecurity }
+            var fields = new[] { identity, displayName, direction, enabled, action, inboundSecurity, outboundSecurity }
                 .Where(item => item is not null)
                 .Cast<SecurityPolicyEntryReadOutcome>()
                 .ToArray();
@@ -180,11 +178,12 @@ public sealed partial class SecpolRootView
                 ? new ConsoleListRow(
                     SecpolStrings.Format("FirewallRuleRowNameFormat", name, stableIdentity),
                     stableIdentity,
-                    knownDirection is null ? SecpolStrings.Get("Unknown") : DirectionLabel(knownDirection),
+                    RuleEnabledLabel(ConfiguredBoolean(enabled)),
+                    RuleActionLabel(ConfiguredEnumValue(action)),
                     effective,
                     rowStatus)
                 {
-                    Tag = new FirewallRuleRowTag(identity.EntryId, stableIdentity, name),
+                    Tag = new FirewallRuleRowTag(identity.EntryId, stableIdentity, name, ConfiguredBoolean(enabled)),
                 }
                 : new ConsoleListRow(
                     SecpolStrings.Format("FirewallRuleRowNameFormat", name, stableIdentity),
@@ -194,15 +193,15 @@ public sealed partial class SecpolRootView
                     effective,
                     rowStatus)
                 {
-                    Tag = new FirewallRuleRowTag(identity.EntryId, stableIdentity, name),
+                    Tag = new FirewallRuleRowTag(identity.EntryId, stableIdentity, name, Enabled: null),
                 };
             rows.Add(row);
         }
 
-        _list.SetRows(rows, keepSelectionByTag: family == SecurityPolicyFamily.ConnectionSecurity);
+        _list.SetRows(rows, keepSelectionByTag: family == SecurityPolicyFamily.ConnectionSecurity, keepScroll: true);
         UpdateFirewallCommandState();
         SecurityPolicyEntryReadOutcome? enumeration = FindUnique(byId, family == SecurityPolicyFamily.Firewall
-            ? "firewall.rules.enumeration"
+            ? FirewallRuleSaving.RuleCountEntryId
             : "connection-security.rules.enumeration");
         long? reportedCount = EnumerationCount(enumeration);
         bool enumerationReadable = enumeration?.Status == SecurityPolicyEntryReadStatus.Read && reportedCount.HasValue;
@@ -242,7 +241,7 @@ public sealed partial class SecpolRootView
             _pageStatus.Text = family == SecurityPolicyFamily.ConnectionSecurity
                 ? SecpolStrings.Format(
                     "ConnectionSecurityLocalRulesStatusFormat",
-                    EnumerationCountFromEffective(activeConnectionEnumeration)?.ToString() ?? SecpolStrings.Get("Unknown"),
+                    EnumerationCountFromEffective(activeConnectionEnumeration)?.ToString(CultureInfo.CurrentCulture) ?? SecpolStrings.Get("Unknown"),
                     ActiveConnectionSecurityStatus(activeConnectionEnumeration))
                 : SecpolStrings.Get("LocalConfiguredRulesStatus");
         }
@@ -265,12 +264,13 @@ public sealed partial class SecpolRootView
 
     private void SetFirewallRuleColumns(SecurityPolicyFamily family)
     {
-        IReadOnlyList<ConsoleListColumn> columns = family == SecurityPolicyFamily.Firewall
+        ConsoleListColumn[] columns = family == SecurityPolicyFamily.Firewall
             ? new[]
             {
                 new ConsoleListColumn("rule", SecpolStrings.Get("NameColumn"), 270),
                 new ConsoleListColumn("identity", SecpolStrings.Get("IdentityColumn"), 105),
-                new ConsoleListColumn("direction", SecpolStrings.Get("DirectionColumn"), 110),
+                new ConsoleListColumn("enabled", SecpolStrings.Get("FirewallRuleEnabledLabel"), 80),
+                new ConsoleListColumn("action", SecpolStrings.Get("FirewallRuleActionLabel"), 100),
                 new ConsoleListColumn("effective", SecpolStrings.Get("EffectiveColumn"), 120),
                 new ConsoleListColumn("status", SecpolStrings.Get("StatusColumn"), 120),
             }
@@ -283,23 +283,16 @@ public sealed partial class SecpolRootView
                 new ConsoleListColumn("effective", SecpolStrings.Get("EffectiveColumn"), 120),
                 new ConsoleListColumn("status", SecpolStrings.Get("StatusColumn"), 120),
             };
-        _list.SetColumns(columns);
+        SetListColumns(_list, columns);
     }
 
-    private static IReadOnlyList<ConsoleListColumn> ProfileColumns() =>
+    private static ConsoleListColumn[] ProfileColumns() =>
     [
         new ConsoleListColumn("policy", SecpolStrings.Get("PolicyColumn"), 300),
         new ConsoleListColumn("configured", SecpolStrings.Get("ConfiguredColumn"), 190),
         new ConsoleListColumn("effective", SecpolStrings.Get("EffectiveColumn"), 190),
         new ConsoleListColumn("status", SecpolStrings.Get("StatusColumn"), 130),
     ];
-
-    private static string? RuleDirectionForPath(string pathLabel) => pathLabel switch
-    {
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Inbound Rules" => "inbound",
-        "Security Settings > Windows Defender Firewall with Advanced Security > Windows Defender Firewall with Advanced Security - Local Group Policy Object > Outbound Rules" => "outbound",
-        _ => null,
-    };
 
     private static SecurityPolicyEntryReadOutcome? FindUnique(
         IReadOnlyDictionary<string, SecurityPolicyEntryReadOutcome[]> byId,
@@ -395,7 +388,7 @@ public sealed partial class SecpolRootView
     {
         try
         {
-            return FirewallPolicyProvider.GetDisplayName(entryId);
+            return FirewallTexts.ProfileValueName(entryId);
         }
         catch (KeyNotFoundException)
         {
@@ -407,6 +400,12 @@ public sealed partial class SecpolRootView
         outcome?.Status == SecurityPolicyEntryReadStatus.Read &&
         outcome.Entry?.Configured is { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: SecurityPolicyEnumValue value }
             ? value.ValueId
+            : null;
+
+    private static bool? ConfiguredBoolean(SecurityPolicyEntryReadOutcome? outcome) =>
+        outcome?.Status == SecurityPolicyEntryReadStatus.Read &&
+        outcome.Entry?.Configured is { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: SecurityPolicyBooleanValue value }
+            ? value.Value
             : null;
 
     private static string? RuleIdentity(SecurityPolicyEntryReadOutcome outcome) =>
@@ -470,6 +469,21 @@ public sealed partial class SecpolRootView
         _ => SecpolStrings.Get("Unknown"),
     };
 
+    private static string RuleEnabledLabel(bool? enabled) => SecpolStrings.Get(enabled switch
+    {
+        true => "FirewallRuleEnabledYes",
+        false => "FirewallRuleEnabledNo",
+        null => "Unknown",
+    });
+
+    private static string RuleActionLabel(string? action) => SecpolStrings.Get(action switch
+    {
+        "allow" => "FirewallActionAllow",
+        "block" => "FirewallActionBlock",
+        "allow-bypass" => "FirewallActionAllowBypass",
+        _ => "Unknown",
+    });
+
     private void OnProfileOverviewSelectionChanged(object? sender, EventArgs args) =>
         OnConsoleListSelectionChanged(_profileOverview);
 
@@ -482,11 +496,11 @@ public sealed partial class SecpolRootView
             {
                 if (source == _list && _list.SelectedRows.Count > 0 && _profileOverview.SelectedRows.Count > 0)
                 {
-                    _profileOverview.SetRows(_profileRows);
+                    _profileOverview.SetRows(_profileRows, keepScroll: true);
                 }
                 else if (source == _profileOverview && _profileOverview.SelectedRows.Count > 0 && _list.SelectedRows.Count > 0)
                 {
-                    _list.SetRows(_list.Rows);
+                    _list.SetRows(_list.Rows, keepScroll: true);
                 }
             }
             finally
@@ -499,117 +513,49 @@ public sealed partial class SecpolRootView
         UpdateFirewallCommandState();
     }
 
-    private void EnsureFirewallCommandsRegistered()
-    {
-        if (_firewallCommandsRegistered)
-        {
-            return;
-        }
-
-        Shell.Toolbar.AddExtensionButton(FirewallNewRuleCommandId, SecpolStrings.Get("FirewallNewRule"), "", toolTip: SecpolStrings.Get("FirewallNewRule"), idText: "SecpolFirewallNewRule", toggle: false);
-        Shell.Toolbar.AddExtensionButton(FirewallEnableRuleCommandId, SecpolStrings.Get("FirewallEnableRule"), "", toolTip: SecpolStrings.Get("FirewallEnableRule"), idText: "SecpolFirewallEnableRule", toggle: false);
-        Shell.Toolbar.AddExtensionButton(FirewallDisableRuleCommandId, SecpolStrings.Get("FirewallDisableRule"), "", toolTip: SecpolStrings.Get("FirewallDisableRule"), idText: "SecpolFirewallDisableRule", toggle: false);
-        Shell.Toolbar.AddExtensionButton(FirewallDeleteRuleCommandId, SecpolStrings.Get("FirewallDeleteRule"), "", toolTip: SecpolStrings.Get("FirewallDeleteRule"), idText: "SecpolFirewallDeleteRule", toggle: false);
-        Shell.Toolbar.SetButtonVisible(FirewallNewRuleCommandId, false);
-        Shell.Toolbar.SetButtonVisible(FirewallEnableRuleCommandId, false);
-        Shell.Toolbar.SetButtonVisible(FirewallDisableRuleCommandId, false);
-        Shell.Toolbar.SetButtonVisible(FirewallDeleteRuleCommandId, false);
-        Shell.ToolbarCommandInvoked += OnFirewallToolbarCommand;
-        _firewallCommandsRegistered = true;
-    }
+    private FirewallRuleRowTag? SelectedFirewallRule =>
+        (_currentNode?.Tag as SecpolTreeNodeInfo)?.RuleDirection is not null && _currentSnapshot?.Family == SecurityPolicyFamily.Firewall
+            ? _list.SelectedRows.FirstOrDefault()?.Tag as FirewallRuleRowTag
+            : null;
 
     private void UpdateFirewallCommandState()
     {
-        if (!_firewallCommandsRegistered && _currentSnapshot?.Family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity)
-        {
-            EnsureFirewallCommandsRegistered();
-        }
+        bool rulePage = (_currentNode?.Tag as SecpolTreeNodeInfo)?.RuleDirection is not null &&
+            _currentSnapshot?.Family == SecurityPolicyFamily.Firewall;
+        FirewallRuleRowTag? rule = SelectedFirewallRule;
+        bool free = !_modalSlot.IsReserved;
+        SetPageCommand(FirewallNewRuleCommandId, rulePage, free && RuleEnumerationReadable());
 
-        if (!_firewallCommandsRegistered)
-        {
-            return;
-        }
-
-        bool rulePage = _currentNode?.Tag is SecpolTreeNodeInfo info &&
-            info.Family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity &&
-            info.PathLabel.EndsWith(" > Inbound Rules", StringComparison.Ordinal) ||
-            _currentNode?.Tag is SecpolTreeNodeInfo outboundInfo &&
-            outboundInfo.Family == SecurityPolicyFamily.Firewall &&
-            outboundInfo.PathLabel.EndsWith(" > Outbound Rules", StringComparison.Ordinal) ||
-            _currentNode?.Tag is SecpolTreeNodeInfo connectionInfo &&
-            connectionInfo.Family == SecurityPolicyFamily.ConnectionSecurity &&
-            connectionInfo.PathLabel.EndsWith(" > Connection Security Rules", StringComparison.Ordinal);
-        bool firewallPage = rulePage && _currentSnapshot?.Family == SecurityPolicyFamily.Firewall;
-        bool selectedRule = _list.SelectedRows.FirstOrDefault()?.Tag is FirewallRuleRowTag;
-        Shell.Toolbar.SetButtonVisible(FirewallNewRuleCommandId, firewallPage);
-        Shell.Toolbar.SetButtonVisible(FirewallEnableRuleCommandId, selectedRule && firewallPage);
-        Shell.Toolbar.SetButtonVisible(FirewallDisableRuleCommandId, selectedRule && firewallPage);
-        Shell.Toolbar.SetButtonVisible(FirewallDeleteRuleCommandId, selectedRule && firewallPage);
-        Shell.Toolbar.SetButtonEnabled(FirewallNewRuleCommandId, firewallPage && RuleEnumerationReadable());
-        Shell.Toolbar.SetButtonEnabled(FirewallEnableRuleCommandId, selectedRule && firewallPage);
-        Shell.Toolbar.SetButtonEnabled(FirewallDisableRuleCommandId, selectedRule && firewallPage);
-        Shell.Toolbar.SetButtonEnabled(FirewallDeleteRuleCommandId, selectedRule && firewallPage);
+        // A rule whose state was not read can be switched both ways.
+        SetPageCommand(FirewallEnableRuleCommandId, rule is not null, free && rule?.Enabled != true);
+        SetPageCommand(FirewallDisableRuleCommandId, rule is not null, free && rule?.Enabled != false);
+        SetPageCommand(FirewallDeleteRuleCommandId, rule is not null, free);
     }
 
-    private void OnFirewallToolbarCommand(object? sender, ConsoleToolbarEventArgs args)
-    {
-        switch (args.Id)
-        {
-            case FirewallNewRuleCommandId:
-                _ = OpenFirewallRuleWizardAsync();
-                break;
-            case FirewallEnableRuleCommandId:
-                _ = SetSelectedFirewallRuleEnabledAsync(true);
-                break;
-            case FirewallDisableRuleCommandId:
-                _ = SetSelectedFirewallRuleEnabledAsync(false);
-                break;
-            case FirewallDeleteRuleCommandId:
-                _ = DeleteSelectedFirewallRuleAsync();
-                break;
-        }
-    }
-
-    private bool RuleEnumerationReadable()
-    {
-        string entryId = _currentSnapshot?.Family == SecurityPolicyFamily.Firewall
-            ? "firewall.rules.enumeration"
-            : "connection-security.rules.enumeration";
-        return _currentSnapshot?.Entries.FirstOrDefault(entry => entry.EntryId == entryId) is
+    private bool RuleEnumerationReadable() =>
+        _currentSnapshot?.Entries.FirstOrDefault(entry => entry.EntryId == FirewallRuleSaving.RuleCountEntryId) is
             { Status: SecurityPolicyEntryReadStatus.Read, Entry.Configured.Status: SecurityPolicyConfiguredValueStatus.Configured };
-    }
 
     private async Task OpenFirewallRuleWizardAsync()
     {
         ISecurityPolicyProvider? provider = _currentProvider;
         SecurityPolicyFamilySnapshot? snapshot = _currentSnapshot;
         TreeNode? pageNode = _currentNode;
-        string? direction = pageNode?.Tag is SecpolTreeNodeInfo info ? RuleDirectionForPath(info.PathLabel) : null;
+        string? direction = (pageNode?.Tag as SecpolTreeNodeInfo)?.RuleDirection;
         if (_closed || provider is null || snapshot?.Family != SecurityPolicyFamily.Firewall || pageNode is null ||
             direction is null || !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, provider)))
         {
             return;
         }
 
-        UpdateFirewallCommandState();
+        UpdateFrameDialogCommands();
+        bool reloadPage = false;
         try
         {
-            var wizard = new FirewallRuleWizard(
-                provider,
-                snapshot,
-                updated =>
-                {
-                    if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
-                    {
-                        return;
-                    }
-
-                    _currentSnapshot = updated;
-                    RenderSnapshotForNode(pageNode, updated);
-                },
-                direction);
+            var wizard = new FirewallRuleWizard(provider, snapshot, updated => ShowUpdatedSnapshot(pageNode, provider, updated), direction);
             _ = await wizard.ShowAsync(owner);
+            reloadPage = wizard.NeedsReload;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -622,104 +568,121 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdateFirewallCommandState();
+            UpdateFrameDialogCommands();
+        }
+
+        if (reloadPage && IsPageOpen(pageNode, provider))
+        {
+            await DisplayNodeAsync(pageNode);
         }
     }
 
-    private async Task SetSelectedFirewallRuleEnabledAsync(bool enabled)
+    private Task SetSelectedFirewallRuleEnabledAsync(bool enabled) => SelectedFirewallRule is { } rule
+        ? RunFirewallRuleCommandAsync(
+            new SecurityPolicySetValueChange(
+                rule.IdentityEntryId[..^".identity".Length] + ".enabled",
+                new SecurityPolicyBooleanValue(enabled)))
+        : Task.CompletedTask;
+
+    private Task DeleteSelectedFirewallRuleAsync() =>
+        SelectedFirewallRule is { } rule && TryGetOwnerHandle(this, out nint owner)
+            ? RunFirewallRuleCommandAsync(new SecurityPolicyRemoveValueChange(rule.IdentityEntryId), () => ConfirmRuleDeletionAsync(owner, rule))
+            : Task.CompletedTask;
+
+    private static async Task<bool> ConfirmRuleDeletionAsync(nint owner, FirewallRuleRowTag rule)
     {
-        if (_list.SelectedRows.FirstOrDefault()?.Tag is not FirewallRuleRowTag tag)
-        {
-            return;
-        }
-
-        string entryId = tag.IdentityEntryId[..^".identity".Length] + ".enabled";
-        await ApplyFirewallRuleChangesAsync([
-            new SecurityPolicySetValueChange(entryId, new SecurityPolicyBooleanValue(enabled))]);
-    }
-
-    private async Task DeleteSelectedFirewallRuleAsync()
-    {
-        if (_list.SelectedRows.FirstOrDefault()?.Tag is not FirewallRuleRowTag tag ||
-            !TryGetOwnerHandle(this, out nint owner))
-        {
-            return;
-        }
-
-        var confirm = new ConfirmDialog(
+        var question = new ClassicMessageBox(
             SecpolStrings.Get("FirewallDeleteConfirmationCaption"),
-            SecpolStrings.Format("FirewallDeleteConfirmationFormat", tag.DisplayName, tag.DisplayIdentity),
+            SecpolStrings.Format("FirewallDeleteConfirmationFormat", rule.DisplayName, rule.DisplayIdentity),
+            ClassicMessageIcon.Question,
+            ClassicMessageButtons.OkCancel,
             SecpolStrings.Get("PropertiesOk"),
             SecpolStrings.Get("PropertiesCancel"));
-        _ = await confirm.ShowAsync(owner);
-        if (confirm.Result != ClassicMessageResult.Yes)
-        {
-            return;
-        }
-
-        await ApplyFirewallRuleChangesAsync([new SecurityPolicyRemoveValueChange(tag.IdentityEntryId)]);
+        _ = await question.ShowAsync(owner);
+        return question.Result == ClassicMessageResult.Ok;
     }
 
-    private async Task ApplyFirewallRuleChangesAsync(ImmutableArray<SecurityPolicyEntryChange> changes)
+    /// <summary>
+    /// Saves one change of the selected rule and shows the policy after it. No dialog is open during the write, so the page
+    /// holds the modal slot and the window: neither a second command nor a close can come in between.
+    /// </summary>
+    private async Task RunFirewallRuleCommandAsync(SecurityPolicyEntryChange change, Func<Task<bool>>? confirm = null)
     {
         ISecurityPolicyProvider? provider = _currentProvider;
         SecurityPolicyFamilySnapshot? snapshot = _currentSnapshot;
         TreeNode? pageNode = _currentNode;
         if (_closed || provider is null || snapshot?.Family != SecurityPolicyFamily.Firewall || pageNode is null ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, provider)))
         {
             return;
         }
 
-        UpdateFirewallCommandState();
+        UpdateFrameDialogCommands();
         try
         {
-            var changeSet = new SecurityPolicyChangeSet(
-                SecurityPolicyFamily.Firewall,
-                SecurityPolicyTarget.LocalMachine,
-                snapshot.Revision,
-                changes);
-            SecurityPolicyApplyResult result = await provider.ApplyAsync(changeSet, CancellationToken.None);
-            if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
+            if (confirm is not null && (!await confirm() || !IsPageOpen(pageNode, provider)))
             {
                 return;
             }
 
-            if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
-            {
-                Shell.StatusText = SecpolStrings.Get("FirewallRuleStaleStatus");
-            }
-            else if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
-            {
-                FirewallApplyDiagnostics.LogFailure("rule command", result);
-                Shell.StatusText = SecpolStrings.Format(
-                    "FirewallRuleApplyFailedStatusFormat",
-                    result.Error?.NativeErrorCode?.Code ?? result.Status.ToString());
-            }
-
-            SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
-                ? await provider.ReadAsync(new SecurityPolicyReadRequest(SecurityPolicyFamily.Firewall), CancellationToken.None)
-                : result.RefreshedSnapshots[^1];
-            if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
+            SecurityPolicyApplyResult? result = await ApplyRuleChangeAsync(provider, snapshot, change);
+            SecurityPolicyFamilySnapshot? latest = await FirewallRuleSaving.ReadLatestAsync(provider, result);
+            if (!IsPageOpen(pageNode, provider))
             {
                 return;
             }
 
-            _currentSnapshot = refreshed;
-            RenderSnapshotForNode(pageNode, refreshed);
+            if (latest is not null)
+            {
+                ShowUpdatedSnapshot(pageNode, provider, latest);
+            }
+
+            bool complete = result?.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+            string status = !complete ? FirewallTexts.DescribeOutcome(result)
+                : SecpolStrings.Get(latest is null ? "FirewallRuleReadbackFailedStatus" : "FirewallRuleAppliedStatus");
+            Shell.StatusText = status;
+            if (!complete || latest is null)
+            {
+                _pageStatus.Text = status;
+            }
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"Firewall rule command failed with {error.GetType().Name}.");
-            if (!_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider))
+            if (IsPageOpen(pageNode, provider))
             {
-                Shell.StatusText = SecpolStrings.Get("FirewallRuleReadbackFailedStatus");
+                Shell.StatusText = FirewallTexts.DescribeOutcome(null);
             }
         }
         finally
         {
             _ = _modalSlot.Release();
-            UpdateFirewallCommandState();
+            UpdateFrameDialogCommands();
+        }
+    }
+
+    /// <summary>Asks for one change. Null when the save ended with an error of the program.</summary>
+    private async Task<SecurityPolicyApplyResult?> ApplyRuleChangeAsync(
+        ISecurityPolicyProvider provider,
+        SecurityPolicyFamilySnapshot snapshot,
+        SecurityPolicyEntryChange change)
+    {
+        try
+        {
+            SecurityPolicyApplyResult result = await HoldCloseAsync(() => provider.ApplyAsync(
+                new SecurityPolicyChangeSet(SecurityPolicyFamily.Firewall, SecurityPolicyTarget.LocalMachine, snapshot.Revision, [change]),
+                CancellationToken.None));
+            if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp or SecurityPolicyApplyStatus.StaleRevision))
+            {
+                FirewallApplyDiagnostics.LogFailure("rule command", result);
+            }
+
+            return result;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            FirewallApplyDiagnostics.LogFailure("rule command", error);
+            return null;
         }
     }
 
@@ -736,12 +699,12 @@ public sealed partial class SecpolRootView
             snapshot.Family is not (SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity) ||
             matches.Length != 1 || matches[0].Status != SecurityPolicyEntryReadStatus.Read ||
             !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, provider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, provider)))
         {
             return;
         }
 
-        UpdatePropertiesCommandState();
+        UpdateFrameDialogCommands();
         try
         {
             if (snapshot.Family == SecurityPolicyFamily.ConnectionSecurity)
@@ -750,16 +713,7 @@ public sealed partial class SecpolRootView
                     provider,
                     snapshot,
                     identityEntryId,
-                    updated =>
-                    {
-                        if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
-                        {
-                            return;
-                        }
-
-                        _currentSnapshot = updated;
-                        RenderSnapshotForNode(pageNode, updated);
-                    });
+                    updated => ShowUpdatedSnapshot(pageNode, provider, updated));
                 _ = await properties.ShowAsync(owner);
             }
             else
@@ -768,16 +722,7 @@ public sealed partial class SecpolRootView
                     provider,
                     snapshot,
                     identityEntryId,
-                    updated =>
-                    {
-                        if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider))
-                        {
-                            return;
-                        }
-
-                        _currentSnapshot = updated;
-                        RenderSnapshotForNode(pageNode, updated);
-                    },
+                    updated => ShowUpdatedSnapshot(pageNode, provider, updated),
                     allowEditing: true);
                 _ = await sheet.ShowAsync(owner);
             }
@@ -793,9 +738,10 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdatePropertiesCommandState();
+            UpdateFrameDialogCommands();
         }
     }
 
-    private sealed record FirewallRuleRowTag(string IdentityEntryId, string DisplayIdentity, string DisplayName);
+    /// <summary>The rule of a row. Enabled is null when the state was not read, and for a connection security rule.</summary>
+    private sealed record FirewallRuleRowTag(string IdentityEntryId, string DisplayIdentity, string DisplayName, bool? Enabled);
 }

@@ -89,7 +89,7 @@ public sealed class PolicyStateValidationTests
         // Changed from TooLong: capture E/Text_TooLong_SetText shows classic saving a set text longer than maxLength.
         Assert.AreEqual(0, Validate("Pol_Text_MaxLength", ("ShortText", ElementValue.FromText("1234567890123"))).Count);
         Assert.AreEqual(0, Validate("Pol_Text_MaxLength", ("ShortText", ElementValue.FromText("123456789012"))).Count);
-        Assert.AreEqual(0, Validate("Pol_Text_Plain", ("PlainText", ElementValue.FromText(new string('x', (int)PolicyRules.DefaultTextMaxLength + 1)))).Count);
+        Assert.AreEqual(0, Validate("Pol_Text_Plain", ("PlainText", ElementValue.FromText(new string('x', 1024)))).Count);
     }
 
     [TestMethod]
@@ -106,12 +106,16 @@ public sealed class PolicyStateValidationTests
             "LimitedLines",
             PolicyProblemKind.TooManyLines,
             3);
+
+        // Changed from the length of the whole text: the limit is for one line. Classic saved two lines of 15 under this limit
+        // of 20 without a message (policy-state.md 3.4), and E/MultiText_Limits step 2 refuses one line of 25.
         AssertSingle(
-            Validate("Pol_MultiText_Limits", ("LimitedLines", ElementValue.FromLines("1234567890", "1234567890"))),
+            Validate("Pol_MultiText_Limits", ("LimitedLines", ElementValue.FromLines("a", new string('b', 21)))),
             "LimitedLines",
             PolicyProblemKind.TooLong,
             20);
-        Assert.AreEqual(0, Validate("Pol_MultiText_Limits", ("LimitedLines", ElementValue.FromLines("123456789", "1234567890"))).Count);
+        Assert.AreEqual(0, Validate("Pol_MultiText_Limits", ("LimitedLines", ElementValue.FromLines(new string('a', 15), new string('b', 15)))).Count);
+        Assert.AreEqual(0, Validate("Pol_MultiText_Limits", ("LimitedLines", ElementValue.FromLines(new string('a', 20), new string('b', 20), new string('c', 20)))).Count);
     }
 
     [TestMethod]

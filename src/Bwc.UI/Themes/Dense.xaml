@@ -6,28 +6,20 @@
     <!--
         Classic regedit metrics in DIPs, from docs/parity/oracle/regedit-metrics.json.
         That capture ran at 200% scale (192 DPI), so each pixel value is halved.
-        Bwc.UI.Theme.DenseMetrics holds the same defaults; the shell applies the runtime
-        values in code so a font change recomputes the row heights.
+        Bwc.UI.Theme.DenseMetrics holds the same defaults and the row heights of the tree and the list; the shell
+        applies the runtime values in code so a font change recomputes the heights.
     -->
     <x:Double x:Key="BwcFontSize">12</x:Double>
-    <x:Double x:Key="BwcTreeRowHeight">17</x:Double>
-    <x:Double x:Key="BwcListRowHeight">18</x:Double>
-    <x:Double x:Key="BwcHeaderHeight">20</x:Double>
     <x:Double x:Key="BwcMenuBarHeight">19</x:Double>
-    <x:Double x:Key="BwcTreeIndent">16</x:Double>
-    <x:Double x:Key="BwcTreePaneWidth">216</x:Double>
 
     <!--
         Popup menu metrics in DIPs, from docs/parity/oracle/regedit-menu-metrics.json (measured at
         192 DPI, so 1 DIP is 2 device pixels). Item height 22, separator 6.5 with a 1 px line, a
         33 DIP text column after the check gutter, the accelerator 22.5 DIP from the right edge, and
-        the submenu chevron 13.5 DIP from the right edge.
+        the submenu chevron 13.5 DIP from the right edge. Bwc.UI.Menu.ClassicMenuMetrics has the item height too.
     -->
     <x:Double x:Key="BwcMenuItemHeight">22</x:Double>
     <x:Double x:Key="BwcMenuSeparatorHeight">6.5</x:Double>
-    <x:Double x:Key="BwcMenuGutterWidth">33</x:Double>
-    <x:Double x:Key="BwcMenuAcceleratorInset">22.5</x:Double>
-    <x:Double x:Key="BwcMenuArrowInset">13.5</x:Double>
 
     <!--
         Palette brushes. Each is a live SolidColorBrush: Bwc.UI.Theme.BwcBrushes looks these keys up
@@ -48,7 +40,6 @@
     <SolidColorBrush x:Key="BwcTreeFocusRectBrush" Color="#00000000" />
     <SolidColorBrush x:Key="BwcListSelectionBrush" Color="#FFF0F0F0" />
     <SolidColorBrush x:Key="BwcListSelectionTextBrush" Color="#FF000000" />
-    <SolidColorBrush x:Key="BwcListFocusRectBrush" Color="#00000000" />
 
     <!--
         Menu chrome brushes. They are not palette entries of their own: ClassicMenuBrushes derives
@@ -165,9 +156,9 @@
 
     <!--
         Popup presenter. The WinUI default presenter has a system backdrop and Fluent padding. This template keeps
-        the default ScrollViewer and ItemsPresenter, which the flyout needs to show its items, and replaces the
-        chrome: a 4 DIP corner radius (about 8 px at 192 DPI, measured on the classic popup), a 1 DIP border (2 px
-        at 192 DPI), and the theme shadow. Items sit 1.5 DIP from the edge.
+        the scroll viewer and the items presenter of the default template and replaces the chrome: a 4 DIP corner
+        radius (about 8 px at 192 DPI, measured on the classic popup), a 1 DIP border (2 px at 192 DPI), and the theme
+        shadow. Items sit 1.5 DIP from the edge. The items scroll only when the popup is taller than the screen.
     -->
     <Style TargetType="MenuFlyoutPresenter">
         <Setter Property="Background" Value="{StaticResource BwcMenuBrush}" />
@@ -187,10 +178,6 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="MenuFlyoutPresenter">
-                    <!--
-                        The items are not scrolled. A ScrollViewer sized to the popup scrolled the first item out of
-                        view, so the items sit directly in the border and the popup grows to fit them.
-                    -->
                     <Border
                         Padding="{TemplateBinding Padding}"
                         Background="{TemplateBinding Background}"
@@ -199,7 +186,19 @@
                         CornerRadius="{TemplateBinding CornerRadius}"
                         Shadow="{StaticResource BwcMenuShadow}"
                         Translation="0,0,32">
-                        <ItemsPresenter />
+                        <ScrollViewer
+                            x:Name="MenuFlyoutPresenterScrollViewer"
+                            HorizontalScrollMode="{TemplateBinding ScrollViewer.HorizontalScrollMode}"
+                            HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                            VerticalScrollMode="{TemplateBinding ScrollViewer.VerticalScrollMode}"
+                            VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                            IsHorizontalRailEnabled="{TemplateBinding ScrollViewer.IsHorizontalRailEnabled}"
+                            IsVerticalRailEnabled="{TemplateBinding ScrollViewer.IsVerticalRailEnabled}"
+                            ZoomMode="{TemplateBinding ScrollViewer.ZoomMode}"
+                            IsTabStop="False"
+                            AutomationProperties.AccessibilityView="Raw">
+                            <ItemsPresenter />
+                        </ScrollViewer>
                     </Border>
                 </ControlTemplate>
             </Setter.Value>
@@ -553,6 +552,7 @@
                             x:Name="ContentElement"
                             Margin="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                             AutomationProperties.AccessibilityView="Raw"
                             Foreground="{TemplateBinding Foreground}"
                             HorizontalScrollBarVisibility="Hidden"

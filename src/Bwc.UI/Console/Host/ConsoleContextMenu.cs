@@ -7,7 +7,7 @@ using Windows.Foundation;
 
 namespace Bwc.UI.Console.Host;
 
-/// <summary>The current context flyout and shared console popup sizing.</summary>
+/// <summary>The current context flyout of a console window.</summary>
 public sealed class ConsoleContextMenu
 {
     private const string AutomationPrefix = "ContextMenuCommand_";
@@ -39,7 +39,7 @@ public sealed class ConsoleContextMenu
         }
 
         prepareItems(flyout.Items);
-        ApplyPopupWidth(flyout.Items, xamlRoot.RasterizationScale);
+        ClassicMenuMetrics.SizePopup(flyout.Items, xamlRoot.RasterizationScale);
         flyout.Closed += (_, _) =>
         {
             if (ReferenceEquals(_currentFlyout, flyout))
@@ -82,44 +82,5 @@ public sealed class ConsoleContextMenu
         }
 
         return false;
-    }
-
-    private static void ApplyPopupWidth(IList<MenuFlyoutItemBase> items, double scale)
-    {
-        var labels = new List<string>();
-        var accelerators = new List<string>();
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is MenuFlyoutItem leaf)
-            {
-                labels.Add(leaf.Text ?? string.Empty);
-                accelerators.Add(leaf.KeyboardAcceleratorTextOverride ?? string.Empty);
-            }
-            else if (entry is MenuFlyoutSubItem sub)
-            {
-                labels.Add(sub.Text ?? string.Empty);
-                accelerators.Add(string.Empty);
-            }
-        }
-
-        double width = ClassicMenuMetrics.PopupItemWidthDip(labels, accelerators, scale);
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is MenuFlyoutItem or MenuFlyoutSubItem)
-            {
-                var element = (FrameworkElement)entry;
-                if (width > 0)
-                {
-                    element.MinWidth = width;
-                }
-
-                ClassicMenuMetrics.ApplyPopupItemHeight(element, scale);
-            }
-        }
-
-        foreach (MenuFlyoutSubItem sub in items.OfType<MenuFlyoutSubItem>())
-        {
-            ApplyPopupWidth(sub.Items, scale);
-        }
     }
 }

@@ -19,6 +19,24 @@ public sealed class RegFileOracleImportTests
     private const string Separator = "\u001f";
     private const int ErrorFileNotFound = 2;
 
+    // The capture tool refused to run these two, so the oracle has no tree for them. The result here is what
+    // reg.exe import does with the same key lines (classic/reg-import.json, "key: a]" and "key: dotdot").
+    private static readonly Dictionary<string, TreeRow[]> MeasuredElsewhere = new(StringComparer.Ordinal)
+    {
+        ["header-extra-close-bracket"] =
+        [
+            new("Import\\C12]", null),
+            new("Import\\C12]", "Text|String|double"),
+        ],
+        ["refused-dotdot-segment"] =
+        [
+            new("..", null),
+            new("..\\..", null),
+            new("..\\..\\Microsoft", null),
+            new("..\\..\\Microsoft", "Bad|String|x"),
+        ],
+    };
+
     [ClassInitialize]
     public static void EnsureSandboxParent(TestContext testContext)
     {
@@ -71,11 +89,17 @@ public sealed class RegFileOracleImportTests
 
             RegFileImportResult result = RegFileImporter.ApplyFile(store, file, CancellationToken.None);
 
+            if (MeasuredElsewhere.TryGetValue(caseName, out TreeRow[]? added))
+            {
+                Assert.AreEqual(0, result.Failures.Count, DescribeFailures(result));
+                AssertTree(ReadTree(store, runRoot), BaseTreeExpectation().Concat(added).ToArray(), caseName);
+                return;
+            }
+
             if (oracleCase.Refused is not null)
             {
-                // The capture tool refused to run these, so there is no classic tree. The sandbox
-                // must still end with the base tree: the file is refused, or every denied write
-                // is reported and none lands.
+                // This one names a key outside the test tree. The sandbox must still end with the base
+                // tree: every denied write is reported and none lands.
                 Assert.AreEqual(0, result.KeysWritten, "A refused file must write no key.");
                 Assert.AreEqual(0, result.ValuesWritten, "A refused file must write no value.");
                 Assert.IsTrue(
@@ -290,7 +314,7 @@ public sealed class RegFileOracleImportTests
         foreach (string child in store.Reader.EnumerateSubKeyNames(key))
         {
             string childRelative = relative.Length == 0 ? child : relative + "\\" + child;
-            Visit(store, key.Append(child), childRelative, rows);
+            Visit(store, key.AppendEnumeratedName(child), childRelative, rows);
         }
     }
 

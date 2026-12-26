@@ -285,6 +285,87 @@ public sealed class SecpolConnectionSecurityDescriptionTests
     [TestMethod]
     [TestCategory("Secpol")]
     [TestCategory("E2EOnly")]
+    public void SecpolConnectionSecurity_RefusedDescriptionKeepsTheDraft()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string descriptionId = RuleEntryId("description");
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-connection-description-draft");
+        string path = SecpolPolicyFixture.CreateConnectionSecurity(dataRoot);
+        using (SecpolRun run = SecpolRun.Open(path, dataRoot))
+        {
+            bool staged = OpenDescriptionEditor(run) &&
+                run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "Draft of this user");
+            SetConfiguredText(path, descriptionId, "Text of the other administrator");
+            AdvanceRevision(path);
+            bool refused = staged && run.ClickDialogButton("SecpolPropertiesApply") &&
+                run.WaitForDialogStatus("changed since it was read", WaitTimeout);
+            string shown = run.DialogValue("SecpolConnectionSecurityRuleDescription");
+            string details = run.DialogValue("SecpolConnectionSecurityRuleDetails");
+            bool canApply = run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesApply", WaitTimeout);
+            E2EResults.Record(
+                "secpol.connection-description.refused-save-keeps-the-draft",
+                refused && shown == "Draft of this user" && canApply &&
+                    details.Contains("Text of the other administrator", StringComparison.Ordinal) &&
+                    SecpolPolicyFixture.StringValue(path, descriptionId, "configured") == "Text of the other administrator",
+                $"Staged={staged}; refused={refused}; box='{shown}'; Apply enabled={canApply}; details hold the latest text={details.Contains("Text of the other administrator", StringComparison.Ordinal)}; status='{run.DialogStatus}'.");
+
+            bool applied = refused && run.ClickDialogButton("SecpolPropertiesApply") &&
+                run.WaitForDialogStatus("applied and verified", WaitTimeout);
+            E2EResults.Record(
+                "secpol.connection-description.second-apply-saves-the-draft",
+                applied && SecpolPolicyFixture.StringValue(path, descriptionId, "configured") == "Draft of this user",
+                $"Applied={applied}; saved='{SecpolPolicyFixture.StringValue(path, descriptionId, "configured")}'; status='{run.DialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "A refused connection-security description lost the text of the user.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolConnectionSecurity_DescriptionKeepsItsLineBreaks()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string descriptionId = RuleEntryId("description");
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-connection-description-lines");
+        string path = SecpolPolicyFixture.CreateConnectionSecurity(dataRoot);
+        SetConfiguredText(path, descriptionId, "First line\r\nSecond line");
+        using (SecpolRun run = SecpolRun.Open(path, dataRoot))
+        {
+            bool dirty = OpenDescriptionEditor(run) &&
+                run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "Something else") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesApply", WaitTimeout);
+            bool clean = dirty && run.ClickDialogButton("SecpolConnectionSecurityRuleUndo") &&
+                ControlTestSupport.WaitUntil(() => run.DialogControlDisabled("SecpolPropertiesApply"), WaitTimeout);
+            bool dirtyAgain = clean && run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "First line\rSecond line!") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesApply", WaitTimeout);
+            bool cleanAgain = dirtyAgain && run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "First line\rSecond line") &&
+                ControlTestSupport.WaitUntil(() => run.DialogControlDisabled("SecpolPropertiesApply"), WaitTimeout);
+            E2EResults.Record(
+                "secpol.connection-description.old-text-is-not-an-edit",
+                clean && cleanAgain && SecpolPolicyFixture.OperationCount(path) == 0,
+                $"Edited={dirty}; clean after Undo={clean}; edited again={dirtyAgain}; clean after the old text was typed={cleanAgain}; status='{run.DialogStatus}'.");
+
+            bool applied = run.SetDialogValue("SecpolConnectionSecurityRuleDescription", "First line\rSecond line, edited") &&
+                run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesApply", WaitTimeout) &&
+                run.ClickDialogButton("SecpolPropertiesApply") && run.WaitForDialogStatus("applied and verified", WaitTimeout);
+            string saved = SecpolPolicyFixture.StringValue(path, descriptionId, "configured");
+            E2EResults.Record(
+                "secpol.connection-description.edit-keeps-the-line-end",
+                applied && saved == "First line\r\nSecond line, edited",
+                $"Applied={applied}; saved='{saved.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)}'.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "The line breaks of a connection-security description were changed.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
     public void SecpolConnectionSecurity_DescriptionEditorIsReadOnlyForDeniedOrDuplicateIdentity()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -668,6 +749,15 @@ public sealed class SecpolConnectionSecurityDescriptionTests
         JsonObject entry = entries.Select(item => item!.AsObject())
             .Single(item => string.Equals(item["id"]?.GetValue<string>(), entryId, StringComparison.Ordinal));
         entry["configured"]!.AsObject()["status"] = status;
+        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static void SetConfiguredText(string path, string entryId, string text)
+    {
+        JsonObject root = JsonNode.Parse(File.ReadAllBytes(path))!.AsObject();
+        JsonObject entry = root["entries"]!.AsArray().Select(item => item!.AsObject())
+            .Single(item => item["id"]?.GetValue<string>() == entryId);
+        entry["configured"]!.AsObject()["text"] = text;
         File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

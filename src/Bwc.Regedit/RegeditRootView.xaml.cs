@@ -103,7 +103,7 @@ public sealed partial class RegeditRootView : UserControl, IRegeditEditCommands
         Shell.TreeContent.DeleteRequested += OnTreeDeleteRequested;
         Shell.TreeContent.CopyKeyNameRequested += OnCopyKeyNameRequested;
         Shell.TreeContent.ExpandFailed += OnTreeExpandFailed;
-        _context.WriteFinished += OnWriteFinished;
+        _context.BecameIdle += OnBecameIdle;
         Shell.ListContent.ContextRequested += OnListContextRequested;
         Shell.ListContent.DeleteRequested += OnListDeleteRequested;
 
@@ -145,8 +145,11 @@ public sealed partial class RegeditRootView : UserControl, IRegeditEditCommands
     /// <summary>Raised when View > Font or View > Theme changes a setting, so the window saves at once.</summary>
     public event EventHandler? SettingsChanged;
 
-    /// <summary>Raised on the UI thread when the last registry write ends. The window closes after a held close.</summary>
-    public event EventHandler? WriteFinished;
+    /// <summary>
+    /// Raised on the UI thread when no command, dialog or registry write runs any more. The window closes then after a
+    /// held close, so the result of the write is shown first.
+    /// </summary>
+    public event EventHandler? BecameIdle;
 
     /// <summary>True while a registry write runs. The window holds a close request until it ends.</summary>
     public bool IsWriteInProgress => _context.WriteInProgress;
@@ -240,8 +243,8 @@ public sealed partial class RegeditRootView : UserControl, IRegeditEditCommands
     public void FindNext() => _findController.FindNext();
 
     /// <summary>
-    /// Go to HKEY_LOCAL_MACHINE (command 918, Ctrl+T and the tree menu). Under HKEY_LOCAL_MACHINE the
-    /// same command goes to HKEY_CURRENT_USER, as the menu text says.
+    /// Go to HKEY_LOCAL_MACHINE (command 918, Ctrl+T). Under HKEY_LOCAL_MACHINE the same command goes to
+    /// HKEY_CURRENT_USER.
     /// </summary>
     public void GoToRoot()
     {
@@ -391,7 +394,14 @@ public sealed partial class RegeditRootView : UserControl, IRegeditEditCommands
     private void OnTreeExpandFailed(object? sender, TreeNodeErrorEventArgs e) =>
         _context.ShowExpandFailedAsync(e.Node, e.Exception).Forget("tree expand failed message");
 
-    private void OnWriteFinished(object? sender, EventArgs e) => WriteFinished?.Invoke(this, EventArgs.Empty);
+    private void OnBecameIdle(object? sender, EventArgs e)
+    {
+        // A .reg file that waited for the idle window can have started already.
+        if (!_context.IsBusy)
+        {
+            BecameIdle?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     private void OnTreeContextRequested(object? sender, TreeNodeContextRequestedEventArgs e) =>
         _contextMenus.ShowTreeContextMenu(e);
@@ -435,7 +445,7 @@ public sealed partial class RegeditRootView : UserControl, IRegeditEditCommands
             return;
         }
 
-        // Ctrl+T is accelerator 12 (command 918), the same command as the tree menu item.
+        // Ctrl+T is accelerator 12 (command 918). The measured classic menus have no item for it.
         if (e.Key == VirtualKey.T && IsControlDown())
         {
             e.Handled = true;

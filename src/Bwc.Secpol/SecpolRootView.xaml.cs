@@ -8,7 +8,6 @@ using Bwc.SecurityPolicy.BasicAudit;
 using Bwc.SecurityPolicy.SecurityOptions;
 using Bwc.SecurityPolicy.SoftwareRestriction;
 using Bwc.SecurityPolicy.UserRights;
-using Bwc.SecurityPolicy.Firewall;
 using Bwc.SecurityPolicy.PublicKey;
 using Bwc.SecurityPolicy.LegacyIpSecurity;
 using Bwc.SecurityPolicy.NetworkList;
@@ -16,6 +15,7 @@ using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Tree;
 using Bwc.UI.Console.Host;
+using Bwc.UI.Console.Frame;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -75,6 +75,7 @@ public sealed partial class SecpolRootView : UserControl
         AutomationProperties.SetAutomationId(_list, "SecpolList");
         _list.SelectionChanged += OnListSelectionChanged;
         _list.ItemActivated += OnListItemActivated;
+        _list.ContextMenuRequested += OnListContextMenuRequested;
         InitializeNetworkListPolicyView();
 
         _profileOverview.ListName = SecpolStrings.Get("FirewallProfileOverview");
@@ -83,6 +84,7 @@ public sealed partial class SecpolRootView : UserControl
         _profileOverview.Visibility = Visibility.Collapsed;
         _profileOverview.SelectionChanged += OnProfileOverviewSelectionChanged;
         _profileOverview.ItemActivated += OnListItemActivated;
+        _profileOverview.ContextMenuRequested += OnListContextMenuRequested;
         _profileOverview.GotFocus += (_, _) => _lastFocusedExportList = _profileOverview;
         _list.GotFocus += (_, _) => _lastFocusedExportList = _list;
 
@@ -109,14 +111,25 @@ public sealed partial class SecpolRootView : UserControl
         Shell.ResultContent = _result;
         Shell.ResultFocusTarget = _list;
 
-        Shell.SetMenuExtensions(new ConsoleMenuExtensions { Exit = RequestExit, ExportList = RunSecpolExportList });
+        Shell.SetMenuExtensions(new ConsoleMenuExtensions
+        {
+            Exit = RequestExit,
+            ExportList = RunSecpolExportList,
+            AddRemoveColumns = RunColumns,
+            HelpTopics = RunHelpTopics,
+            WebSite = RunWebSite,
+            About = RunAbout,
+        });
         Shell.Toolbar.SetButtonVisible(ConsoleToolbarIds.Properties, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Properties, false);
         Shell.Toolbar.SetButtonVisible(ConsoleToolbarIds.ExportList, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.ExportList, true);
         Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Refresh, true);
-        Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Help, false);
-        Shell.ToolbarCommandInvoked += OnToolbarCommand;
+        Shell.Toolbar.SetButtonEnabled(ConsoleToolbarIds.Help, true);
+        AddPageCommands();
+        Shell.ToolbarCommandInvoked += (_, args) => RunCommand(args.Id);
+        Shell.ContextMenuRequested += OnContextMenuRequested;
+        PreviewKeyDown += OnViewPreviewKeyDown;
         Shell.TreePaneWidthChanged += (_, _) => ScheduleSettingsSave();
         Shell.ViewChanged += (_, _) => ScheduleSettingsSave();
         Loaded += OnViewLoaded;
@@ -126,6 +139,9 @@ public sealed partial class SecpolRootView : UserControl
 
     /// <summary>Raised by File &gt; Exit so the app window owns close and settings persistence.</summary>
     public event EventHandler? ExitRequested;
+
+    /// <summary>Raised after a view setting changed. The window saves the settings a short time later.</summary>
+    public event EventHandler? SettingsChanged;
 
     /// <summary>The standalone window caption.</summary>
     public string WindowTitle => SecpolStrings.Get("Title");
@@ -139,6 +155,8 @@ public sealed partial class SecpolRootView : UserControl
         Shell.IsTreeVisible = settings.ViewConsoleTree;
         Shell.IsToolbarVisible = settings.ViewToolbar;
         Shell.IsStatusBarVisible = settings.ViewStatusBar;
+        _columnChoice = ConsoleColumnChoice.From(settings.ColumnOrder, settings.HiddenColumns);
+        ApplyColumnChoice();
         _settingsApplied = true;
     }
 
@@ -149,6 +167,8 @@ public sealed partial class SecpolRootView : UserControl
         _settings.ViewConsoleTree = Shell.IsTreeVisible;
         _settings.ViewToolbar = Shell.IsToolbarVisible;
         _settings.ViewStatusBar = Shell.IsStatusBarVisible;
+        _settings.ColumnOrder = [.. _columnChoice.Order];
+        _settings.HiddenColumns = [.. _columnChoice.Hidden];
         return _settings;
     }
 
@@ -196,37 +216,7 @@ public sealed partial class SecpolRootView : UserControl
         }
     }
 
-    private void OnListSelectionChanged(object? sender, EventArgs args)
-    {
-        OnConsoleListSelectionChanged(_list);
-        UpdateAppLockerCommandState();
-        UpdateSoftwareRestrictionCommandState();
-    }
-
-    private void OnToolbarCommand(object? sender, ConsoleToolbarEventArgs args)
-    {
-        switch (args.Id)
-        {
-            case ConsoleToolbarIds.Back:
-                NavigateHistory(_back, _forward);
-                break;
-            case ConsoleToolbarIds.Forward:
-                NavigateHistory(_forward, _back);
-                break;
-            case ConsoleToolbarIds.UpOneLevel when _currentNode?.Parent is { } parent:
-                SelectTreeNode(parent);
-                break;
-            case ConsoleToolbarIds.Refresh when _currentNode is { } current:
-                _ = DisplayNodeAsync(current);
-                break;
-            case ConsoleToolbarIds.ExportList:
-                RunSecpolExportList();
-                break;
-            case ConsoleToolbarIds.Properties:
-                _ = OpenSelectedPolicyPropertiesAsync();
-                break;
-        }
-    }
+    private void OnListSelectionChanged(object? sender, EventArgs args) => OnConsoleListSelectionChanged(_list);
 
     private void NavigateHistory(Stack<TreeNode> source, Stack<TreeNode> destination)
     {
@@ -275,7 +265,7 @@ public sealed partial class SecpolRootView : UserControl
 
         _currentNode = node;
         SyncNavigationButtons();
-        _ = DisplayNodeAsync(node);
+        _pageRead = DisplayNodeAsync(node);
     }
 
     private void SelectTreeNode(TreeNode node)
@@ -325,23 +315,20 @@ public sealed partial class SecpolRootView : UserControl
         _currentSnapshot = null;
         HideFirewallOverview();
         HideNetworkListPolicy();
-        UpdatePropertiesCommandState();
-        UpdateAppLockerCommandState();
-        UpdateSoftwareRestrictionCommandState();
+        UpdateFrameDialogCommands();
         _pageTitle.Text = node.Name;
         Shell.StatusText = node.Name;
 
-        bool firewallOverview = IsFirewallOverview(node, info);
-        bool publicKeyRoot = info.Family == SecurityPolicyFamily.PublicKey && node.Name == "Public Key Policies";
+        bool firewallOverview = info.Page == SecpolPage.FirewallProfiles;
         if (firewallOverview)
         {
             BeginFirewallOverview(node);
         }
-        else if (node.Children.Count > 0 && !publicKeyRoot)
+        else if (node.Children.Count > 0 && info.Page != SecpolPage.PublicKeyPolicies)
         {
             SetFolderColumns();
             _list.SetRows(node.Children.Select(child => new ConsoleListRow(child.Name) { Tag = child }));
-            _pageStatus.Text = string.Equals(info.PathLabel, "Security Settings", StringComparison.Ordinal)
+            _pageStatus.Text = info.Page == SecpolPage.SecuritySettings
                 ? SecpolStrings.Get("RootInventoryStatus")
                 : string.Format(
                     CultureInfo.CurrentCulture,
@@ -435,8 +422,6 @@ public sealed partial class SecpolRootView : UserControl
             SecurityPolicyFamily.LegacyIpSecurity => snapshot.Entries.Where(outcome => LegacyIpSecurityPolicyProvider.IsPolicyEntry(outcome.EntryId)),
             SecurityPolicyFamily.BasicAudit => snapshot.Entries.Where(outcome => BasicAuditPolicyProvider.IsPolicyEntry(outcome.EntryId)),
             SecurityPolicyFamily.AppLocker => AppLockerOutcomes(snapshot, node),
-            SecurityPolicyFamily.AdvancedAudit when node?.Name == "Global Object Access Auditing" =>
-                snapshot.Entries.Where(outcome => GlobalObjectAccessAuditPolicyProvider.IsPolicyEntry(outcome.EntryId)),
             SecurityPolicyFamily.AdvancedAudit => snapshot.Entries.Where(outcome =>
                 AdvancedAuditPolicyProvider.IsPolicyEntry(outcome.EntryId) &&
                 string.Equals(AdvancedAuditPolicyProvider.GetGroupName(outcome.EntryId), node?.Name, StringComparison.Ordinal)),
@@ -489,7 +474,7 @@ public sealed partial class SecpolRootView : UserControl
         }).ToArray();
 
         SetPolicyColumns(snapshot.Family);
-        _list.SetRows(rows);
+        _list.SetRows(rows, keepScroll: true);
         if (snapshot.Family == SecurityPolicyFamily.NetworkList)
         {
             RenderNetworkListPolicy(snapshot);
@@ -527,17 +512,14 @@ public sealed partial class SecpolRootView : UserControl
             SecurityPolicyFamily.NetworkList => NetworkListStrings.FormatPageStatus(snapshot),
             _ => snapshotStatus,
         };
-        UpdatePropertiesCommandState();
-        UpdateAppLockerCommandState();
-        UpdateSoftwareRestrictionCommandState();
+        UpdateFrameDialogCommands();
     }
 
     private static IEnumerable<SecurityPolicyEntryReadOutcome> AppLockerOutcomes(
         SecurityPolicyFamilySnapshot snapshot,
         TreeNode? node)
     {
-        if (node is null || node.Tag is not SecpolTreeNodeInfo nodeInfo ||
-            !TryGetAppLockerCollection(nodeInfo.PathLabel, out AppLockerCollectionKind collection))
+        if (node?.Tag is not SecpolTreeNodeInfo { AppLockerCollection: { } collection })
         {
             return [];
         }
@@ -547,16 +529,22 @@ public sealed partial class SecpolRootView : UserControl
             entryCollection == collection);
     }
 
-    private void SetFolderColumns() => _list.SetColumns(
+    private void SetFolderColumns() => SetListColumns(_list,
     [
         new ConsoleListColumn("policy", SecpolStrings.Get("NameColumn"), 440),
     ]);
 
-    private void SetPolicyColumns(SecurityPolicyFamily? family = null)
+    private void SetPolicyColumns(SecurityPolicyFamily? family)
     {
+        if (family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity)
+        {
+            SetFirewallRuleColumns(family.Value);
+            return;
+        }
+
         if (family == SecurityPolicyFamily.NetworkList)
         {
-            _list.SetColumns(
+            SetListColumns(_list,
             [
                 new ConsoleListColumn("networkName", NetworkListStrings.Get("NetworkNameColumn"), 260),
                 new ConsoleListColumn("description", NetworkListStrings.Get("DescriptionColumn"), 730),
@@ -570,7 +558,7 @@ public sealed partial class SecpolRootView : UserControl
             return;
         }
 
-        _list.SetColumns(
+        SetListColumns(_list,
         [
             new ConsoleListColumn("policy", SecpolStrings.Get("PolicyColumn"), 300),
             new ConsoleListColumn(
@@ -588,7 +576,7 @@ public sealed partial class SecpolRootView : UserControl
         ]);
     }
 
-    private void SetLegacyIpSecurityColumns() => _list.SetColumns(
+    private void SetLegacyIpSecurityColumns() => SetListColumns(_list,
     [
         new ConsoleListColumn("policy", SecpolStrings.Get("NameColumn"), 300),
         new ConsoleListColumn("description", SecpolStrings.Get("LegacyIpSecurityDescriptionColumn"), 360),
@@ -605,8 +593,6 @@ public sealed partial class SecpolRootView : UserControl
         SecurityPolicyEffectiveValue effective,
         SecurityPolicyFamily? family = null,
         string? entryId = null) => SecpolValueFormatter.Effective(effective, family, entryId);
-
-    private static string ValueLabel(SecurityPolicyValue value) => SecpolValueFormatter.Value(value);
 
     private static string GetEntryCaption(SecurityPolicyFamily family, SecurityPolicyEntryReadOutcome outcome)
     {
@@ -635,8 +621,8 @@ public sealed partial class SecpolRootView : UserControl
                     return effectiveRule;
                 }
 
-                return AppLockerStrings.Get(AppLockerPolicyProvider.IsEnforcementEntry(entryId)
-                    ? "EnforcementMode"
+                return AppLockerStrings.Get(AppLockerPolicyProvider.IsEnforcementEntry(entryId) ? "EnforcementMode"
+                    : AppLockerPolicyProvider.IsCollectionSettingsEntry(entryId) ? "CollectionSettings"
                     : "UnsupportedRule");
             }
 
@@ -677,9 +663,7 @@ public sealed partial class SecpolRootView : UserControl
                 return SecpolStrings.Get(GlobalObjectAccessResourceKey(entryId));
             }
 
-            return family is SecurityPolicyFamily.Firewall or SecurityPolicyFamily.ConnectionSecurity
-                ? FirewallPolicyProvider.GetDisplayName(entryId)
-                : AccountPolicyProvider.GetDisplayName(entryId);
+            return AccountPolicyProvider.GetDisplayName(entryId);
         }
         catch (KeyNotFoundException)
         {
@@ -831,13 +815,35 @@ public sealed partial class SecpolRootView : UserControl
         UpdatePropertiesCommandState();
     }
 
+    /// <summary>Raised when a write without a dialog has ended.</summary>
+    public event EventHandler? WriteFinished;
+
+    /// <summary>True while a write runs that no dialog shows. The window must stay open until it has ended.</summary>
+    public bool IsWriteInProgress { get; private set; }
+
+    /// <summary>Runs a write that no dialog shows, and keeps the window open for it.</summary>
+    private async Task<SecurityPolicyApplyResult> HoldCloseAsync(Func<Task<SecurityPolicyApplyResult>> write)
+    {
+        IsWriteInProgress = true;
+        try
+        {
+            return await write();
+        }
+        finally
+        {
+            IsWriteInProgress = false;
+            WriteFinished?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
     private void RequestExit() => ExitRequested?.Invoke(this, EventArgs.Empty);
 
     private void ScheduleSettingsSave()
     {
-        _settings.TreePaneWidth = Shell.TreePaneWidth;
-        _settings.ViewConsoleTree = Shell.IsTreeVisible;
-        _settings.ViewToolbar = Shell.IsToolbarVisible;
-        _settings.ViewStatusBar = Shell.IsStatusBarVisible;
+        // ApplySettings raises the change events of the shell while the saved values are only half applied.
+        if (_settingsApplied)
+        {
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 }

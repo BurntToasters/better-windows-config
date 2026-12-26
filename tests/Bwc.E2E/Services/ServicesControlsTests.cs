@@ -67,7 +67,7 @@ public sealed class ServicesControlsTests
             bool failureCommand = failureSelected && run.InvokeToolbar("ServicesStart");
             AutomationElement? error = failureCommand ? driver.WaitForElement("ServicesOperationErrorText", TimeSpan.FromSeconds(15)) : null;
             string errorText = driver.TextOf("ServicesOperationErrorText");
-            bool errorKept = error is not null && errorText.StartsWith("Error 5:", StringComparison.Ordinal);
+            bool errorKept = error is not null && NamesFailure(errorText, "start", failureService, 5);
             E2EResults.Record(
                 "services.controls.start-error-preserved",
                 errorKept,
@@ -398,7 +398,9 @@ public sealed class ServicesControlsTests
             _ = accepted && driver.WaitForElement("ProgressTitle", TimeSpan.FromSeconds(5)) is not null;
             AutomationElement? error = accepted ? driver.WaitForElement("ServicesOperationErrorText", TimeSpan.FromSeconds(15)) : null;
             string errorText = driver.TextOf("ServicesOperationErrorText");
-            bool preserved = error is not null && errorText.StartsWith("Error 5:", StringComparison.Ordinal);
+            bool preserved = error is not null
+                && NamesFailure(errorText, "start", sandbox.DisplayNames[1], 5)
+                && ListsNotRunning(errorText, sandbox.DisplayNames[1], sandbox.DisplayNames[2]);
             E2EResults.Record(
                 "services.controls.restart-dependent-error",
                 preserved,
@@ -481,7 +483,7 @@ public sealed class ServicesControlsTests
             string text = driver.TextOf("ServicesOperationErrorText");
             bool honest = message is not null
                 && text.Contains("canceled", StringComparison.OrdinalIgnoreCase)
-                && text.Contains("may remain stopped", StringComparison.OrdinalIgnoreCase);
+                && ListsNotRunning(text, sandbox.DisplayNames[1], sandbox.DisplayNames[2]);
             E2EResults.Record(
                 "services.controls.restart-cancel-partial-message",
                 honest,
@@ -559,7 +561,7 @@ public sealed class ServicesControlsTests
             string text = driver.TextOf("ServicesOperationErrorText");
             E2EResults.Record(
                 "services.controls.dependent-error-preserved",
-                error is not null && text.StartsWith("Error 5:", StringComparison.Ordinal),
+                error is not null && NamesFailure(text, "stop", refused.DisplayNames[1], 5),
                 $"The refused dependent stop shows its SCM error; message='{text}'.");
             if (error is not null)
             {
@@ -635,6 +637,163 @@ public sealed class ServicesControlsTests
             Directory.Exists(refusedEvidence) && Directory.Exists(cycleEvidence),
             $"Refusal and cycle seeds/journals: {refusedEvidence}; {cycleEvidence}.");
         AssertNoFailures(checkStart, "Services dependent refusal and cycle checks failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesControls_FailureTextsNameServiceActionAndStoppedServices()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string core = $"BwcE2E-{GuiGate.Config.RunId}-4";
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "controls-texts",
+            new ServicesFixture("Ending") { EndsOnStart = true },
+            new ServicesFixture("Coded") { StartExitCode = 42 },
+            new ServicesFixture("Quiet")
+            {
+                State = "Running",
+                Accepts = ["Stop"],
+                WaitHintMs = 0,
+                FixedCheckpoint = true,
+                ReportDelayMs = 500,
+                StopMs = 1500,
+                StartMs = 1500,
+            },
+            new ServicesFixture("Core") { State = "Running", Accepts = ["Stop"] },
+            new ServicesFixture("First worker") { State = "Running", Accepts = ["Stop"], DependsOn = [core] },
+            new ServicesFixture("Refusing worker") { State = "Running", Accepts = ["Stop"], DependsOn = [core], Denied = true },
+            new ServicesFixture("Lonely") { State = "Running", Accepts = ["Stop"], StartError = 5 });
+
+        using (ServicesRun run = ServicesRun.Open("controls-texts", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            string ending = RunAndReadError(run, driver, "Ending", "ServicesStart", acceptPrompt: false);
+            E2EResults.Record(
+                "services.controls.text-started-then-stopped",
+                ending.Contains("The Ending service on Local Computer started and then stopped.", StringComparison.Ordinal)
+                    && !ending.Contains("1062", StringComparison.Ordinal),
+                $"A service that ends by itself without an error is told in the words of classic; message='{ending}'.");
+
+            string coded = RunAndReadError(run, driver, "Coded", "ServicesStart", acceptPrompt: false);
+            E2EResults.Record(
+                "services.controls.text-service-specific-code",
+                coded.StartsWith("Windows could not start the Coded service on Local Computer.", StringComparison.Ordinal)
+                    && coded.Contains("service-specific error code 42", StringComparison.Ordinal),
+                $"The own error code of the service is shown; message='{coded}'.");
+
+            bool restartSent = run.SelectService("Quiet") && run.InvokeToolbar("ServicesRestart");
+            bool progressShown = restartSent && driver.WaitForElement("ProgressTitle", TimeSpan.FromSeconds(5)) is not null;
+            bool cancelOffered = progressShown && driver.WaitForElement("DialogSecondary", TimeSpan.FromSeconds(2))?.IsEnabled == true;
+            bool finished = progressShown && driver.WaitForNoDialog(TimeSpan.FromSeconds(20));
+            bool running = finished && run.WaitForCell("Quiet", 2, "Running", TimeSpan.FromSeconds(5));
+            E2EResults.Record(
+                "services.controls.restart-without-wait-hint",
+                progressShown && cancelOffered && running,
+                $"A service without a wait hint that reports its state late restarts under the progress window; shown/cancel/finished={progressShown}/{cancelOffered}/{finished}, state='{run.CellTextFor("Quiet", 2)}'.");
+
+            string refusedStop = RunAndReadError(run, driver, "Core", "ServicesStop", acceptPrompt: true);
+            E2EResults.Record(
+                "services.controls.text-stop-lists-stopped-dependents",
+                NamesFailure(refusedStop, "stop", "Refusing worker", 5) && ListsNotRunning(refusedStop, "First worker"),
+                $"The message names the worker that refused and the one that is stopped now; message='{refusedStop}'.");
+
+            string lonely = RunAndReadError(run, driver, "Lonely", "ServicesRestart", acceptPrompt: false);
+            E2EResults.Record(
+                "services.controls.text-restart-without-dependents",
+                NamesFailure(lonely, "start", "Lonely", 5) && ListsNotRunning(lonely, "Lonely"),
+                $"A failed Restart says that the start failed and that the service is not running; message='{lonely}'.");
+        }
+
+        string evidence = sandbox.PublishEvidence("controls-texts");
+        E2EResults.Record("services.controls.texts-evidence", Directory.Exists(evidence), $"Seed and journal evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services failure text checks failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesControls_DependentsThatStopByThemselvesDoNotEndThePlan()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string core = $"BwcE2E-{GuiGate.Config.RunId}-1";
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "controls-own-stop",
+            new ServicesFixture("Core") { State = "Running", Accepts = ["Stop"] },
+            new ServicesFixture("Leaving worker")
+            {
+                State = "Running",
+                Accepts = ["Stop"],
+                DependsOn = [core],
+                ChangesItself = new ServicesOwnChange("Stopped", 500),
+            },
+            new ServicesFixture("Stopping worker")
+            {
+                State = "StopPending",
+                Accepts = ["Stop"],
+                DependsOn = [core],
+                ChangesItself = new ServicesOwnChange("Stopped", 5000),
+            });
+
+        using (ServicesRun run = ServicesRun.Open("controls-own-stop", sandbox))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool prompted = run.SelectService("Core") && run.InvokeToolbar("ServicesStop")
+                && driver.WaitForElement("ServicesStopDependentsText", TimeSpan.FromSeconds(10)) is not null;
+            // The first worker ends by itself while the question is open. The second is still stopping after it.
+            Thread.Sleep(1000);
+            bool accepted = prompted && driver.Invoke("DialogPrimary");
+            bool closed = accepted && driver.WaitForNoDialog(TimeSpan.FromSeconds(20));
+            string message = closed ? string.Empty : driver.TextOf("ServicesOperationErrorText");
+            bool allStopped = closed && sandbox.DisplayNames.All(name => run.WaitForCell(name, 2, "Stopped", TimeSpan.FromSeconds(5)));
+            E2EResults.Record(
+                "services.controls.own-stop-is-no-error",
+                allStopped,
+                $"Stop goes on after a dependent that stopped by itself and one that was stopping; closed={closed}, states=[{string.Join(",", sandbox.DisplayNames.Select(name => run.CellTextFor(name, 2)))}], message='{message}'.");
+            if (!closed)
+            {
+                _ = driver.Invoke("DialogPrimary");
+            }
+        }
+
+        string evidence = sandbox.PublishEvidence("controls-own-stop");
+        E2EResults.Record("services.controls.own-stop-evidence", Directory.Exists(evidence), $"Seed and journal evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services dependents that stop by themselves failed");
+    }
+
+    private static string RunAndReadError(ServicesRun run, EditingDriver driver, string service, string toolbar, bool acceptPrompt)
+    {
+        if (!run.SelectService(service) || !run.InvokeToolbar(toolbar))
+        {
+            return $"(the command {toolbar} was not available for {service})";
+        }
+
+        if (acceptPrompt && (driver.WaitForElement("ServicesStopDependentsText", TimeSpan.FromSeconds(10)) is null || !driver.Invoke("DialogPrimary")))
+        {
+            return "(the question about the dependents was not shown)";
+        }
+
+        bool shown = driver.WaitForElement("ServicesOperationErrorText", TimeSpan.FromSeconds(20)) is not null;
+        string text = shown ? driver.TextOf("ServicesOperationErrorText") : "(no message)";
+        _ = shown && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+        return text;
+    }
+
+    private static bool NamesFailure(string text, string action, string service, int code) =>
+        text.StartsWith($"Windows could not {action} the {service} service on Local Computer.", StringComparison.Ordinal)
+        && text.Contains($"Error {code}: ", StringComparison.Ordinal);
+
+    private static bool ListsNotRunning(string text, params string[] services)
+    {
+        const string Heading = "not running now";
+        int start = text.IndexOf(Heading, StringComparison.Ordinal);
+        string[] listed = start < 0
+            ? []
+            : text[start..].Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Skip(1).Select(line => line.Trim()).ToArray();
+        return services.All(service => listed.Contains(service, StringComparer.Ordinal))
+            && listed.Length == services.Length;
     }
 
     private static void AssertNoFailures(int checkStart, string message)

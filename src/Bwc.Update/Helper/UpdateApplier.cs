@@ -58,7 +58,7 @@ public sealed class UpdateApplier
             }
 
             // The wait for the pids is skipped here: the failure may have come from the process check itself.
-            return await RefuseAsync(request, UpdateFailure.Unexpected, "unexpected error: " + ex.GetType().Name, ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.Unexpected, "unexpected error: " + ex.GetType().Name, alreadyWaited: true);
         }
     }
 
@@ -70,76 +70,76 @@ public sealed class UpdateApplier
         // from it, so this mode refuses. The elevated work is done by --apply-elevated, which copies the installer first.
         if (_host.IsElevated())
         {
-            return await RefuseAsync(request, UpdateFailure.RunningElevated, "the update helper runs elevated, so the update was not applied", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.RunningElevated, "the update helper runs elevated, so the update was not applied", alreadyWaited: false);
         }
 
         if (!SemVer.TryParse(request.CurrentVersion, out var current))
         {
-            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "installed version is not a SemVer version", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "installed version is not a SemVer version", alreadyWaited: false);
         }
 
         if (!Architectures.IsKnown(request.Architecture))
         {
-            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "architecture is not supported", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "architecture is not supported", alreadyWaited: false);
         }
 
         if (request.WaitPids.Any(pid => pid <= 0) || request.WaitTimeout <= TimeSpan.Zero)
         {
-            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "wait process ids and timeout must be positive", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.InvalidOptions, "wait process ids and timeout must be positive", alreadyWaited: false);
         }
 
         var keyCheck = MinisignVerifier.ValidatePublicKeys(_options.TrustedPublicKeys);
         if (!keyCheck.Ok)
         {
-            return await RefuseAsync(request, TrustedKeys.FailureFor(_options.TrustedPublicKeys), keyCheck.Failure, ct, alreadyWaited: false);
+            return await RefuseAsync(request, TrustedKeys.FailureFor(_options.TrustedPublicKeys), keyCheck.Failure, alreadyWaited: false);
         }
 
         var folder = InstallerPaths.Check(request.InstallerPath, request.ReceiptPath, request.StagingRoot);
         if (!folder.Ok)
         {
-            return await RefuseAsync(request, folder.Failure, folder.Detail, ct, alreadyWaited: false);
+            return await RefuseAsync(request, folder.Failure, folder.Detail, alreadyWaited: false);
         }
 
         // The switches are checked as before, although the elevated helper builds its own command line and ignores them.
         var arguments = InstallerArguments.Build(request.InstallDir, request.InstallerSwitches, Environment.ProcessId);
         if (!arguments.Ok)
         {
-            return await RefuseAsync(request, arguments.Failure, arguments.Detail, ct, alreadyWaited: false);
+            return await RefuseAsync(request, arguments.Failure, arguments.Detail, alreadyWaited: false);
         }
 
         // The install dir is the folder of the running BwcUpdate.exe. The elevated helper derives the same folder itself.
         if (!PathRules.SameDirectory(request.InstallDir, _host.HelperDirectory))
         {
-            return await RefuseAsync(request, UpdateFailure.InstallDirUnsafe, "the install folder is not the folder of the update helper", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.InstallDirUnsafe, "the install folder is not the folder of the update helper", alreadyWaited: false);
         }
 
         if (_options.ProgramFilesRoot is { } programFiles && !ProgramFilesRule.IsUnder(_host.HelperDirectory, programFiles))
         {
-            return await RefuseAsync(request, UpdateFailure.InstallDirUnsafe, "the update helper does not run from Program Files, so it is not run elevated", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.InstallDirUnsafe, "the update helper does not run from Program Files, so it is not run elevated", alreadyWaited: false);
         }
 
         var receipt = UpdateReceipt.Read(request.ReceiptPath);
         if (!receipt.Ok)
         {
-            return await RefuseAsync(request, receipt.Failure, receipt.Detail, ct, alreadyWaited: false);
+            return await RefuseAsync(request, receipt.Failure, receipt.Detail, alreadyWaited: false);
         }
 
         var offered = receipt.Value!;
         if (offered.Architecture != request.Architecture)
         {
-            return await RefuseAsync(request, UpdateFailure.ArchitectureMismatch, "the receipt is for another architecture", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.ArchitectureMismatch, "the receipt is for another architecture", alreadyWaited: false);
         }
 
         // The receipt reader already accepted only canonical SemVer, so Parse cannot fail here.
         var order = SemVer.Parse(offered.Version).CompareTo(current);
         if (order == 0)
         {
-            return await RefuseAsync(request, UpdateFailure.SameVersion, "the staged version is the installed version", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.SameVersion, "the staged version is the installed version", alreadyWaited: false);
         }
 
         if (order < 0)
         {
-            return await RefuseAsync(request, UpdateFailure.Downgrade, "the staged version is older than the installed version", ct, alreadyWaited: false);
+            return await RefuseAsync(request, UpdateFailure.Downgrade, "the staged version is older than the installed version", alreadyWaited: false);
         }
 
         try
@@ -147,19 +147,19 @@ public sealed class UpdateApplier
             var exited = await WaitForExitAsync(request.WaitPids, request.InstallDir, request.WaitTimeout, ct);
             if (!exited)
             {
-                return await RefuseAsync(request, UpdateFailure.ProcessesStillRunning, "apps are still running after the wait limit; nothing was installed", ct, alreadyWaited: true);
+                return await RefuseAsync(request, UpdateFailure.ProcessesStillRunning, "apps are still running after the wait limit; nothing was installed", alreadyWaited: true);
             }
 
-            return await VerifyAndStartAsync(request, offered, ct);
+            return await VerifyAndStartAsync(request, offered);
         }
         catch (OperationCanceledException)
         {
             Log.Warn("apply was canceled");
-            return await RefuseAsync(request, UpdateFailure.Canceled, "apply was canceled", ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.Canceled, "apply was canceled", alreadyWaited: true);
         }
     }
 
-    private async Task<ApplyOutcome> VerifyAndStartAsync(ApplyRequest request, UpdateReceipt offered, CancellationToken ct)
+    private async Task<ApplyOutcome> VerifyAndStartAsync(ApplyRequest request, UpdateReceipt offered)
     {
         var keys = _options.TrustedPublicKeys;
         var expected = new InstallerExpectation(
@@ -174,7 +174,7 @@ public sealed class UpdateApplier
         var layout = InstallerPaths.Check(request.InstallerPath, request.ReceiptPath, request.StagingRoot);
         if (!layout.Ok)
         {
-            return await RefuseAsync(request, layout.Failure, layout.Detail, ct, alreadyWaited: true);
+            return await RefuseAsync(request, layout.Failure, layout.Detail, alreadyWaited: true);
         }
 
         // The file stays open with FileShare.Read only, so no other process can write or delete it while this method
@@ -187,40 +187,40 @@ public sealed class UpdateApplier
         using var folder = InstallerPaths.OpenFolder(Path.GetDirectoryName(request.InstallerPath)!);
         if (folder is null)
         {
-            return await RefuseAsync(request, UpdateFailure.PathRejected, "staging folder cannot be opened for verification", ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.PathRejected, "staging folder cannot be opened for verification", alreadyWaited: true);
         }
 
         using var file = OpenInstaller(request.InstallerPath);
         if (file is null)
         {
-            return await RefuseAsync(request, UpdateFailure.PathRejected, "installer cannot be opened for verification", ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.PathRejected, "installer cannot be opened for verification", alreadyWaited: true);
         }
 
-        var finalPath = InstallerPaths.FinalPathOf(file.SafeFileHandle);
+        var finalPath = ResolvedPath.Of(file.SafeFileHandle);
         if (finalPath is null || !InstallerPaths.InFolder(folder, finalPath))
         {
-            return await RefuseAsync(request, UpdateFailure.PathRejected, "installer is not in the folder that was checked", ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.PathRejected, "installer is not in the folder that was checked", alreadyWaited: true);
         }
 
         var verified = InstallerVerifier.Verify(file, expected, keys);
         if (!verified.Ok)
         {
             Log.Warn($"installer refused before start: {verified.Failure}");
-            return await RefuseAsync(request, verified.Failure, verified.Detail, ct, alreadyWaited: true);
+            return await RefuseAsync(request, verified.Failure, verified.Detail, alreadyWaited: true);
         }
 
         // The only argument is the staging folder that was just verified. Nothing else of the request is forwarded.
         var helperExe = Path.Combine(_host.HelperDirectory, HelperExecutableName);
         var stagingFolder = Path.GetDirectoryName(Path.GetFullPath(request.InstallerPath))!;
-        // The runas start hands this process's environment to the elevated helper, and takes no environment block of its
-        // own. A startup hook, a profiler, or a host trace set by a medium process must not reach it, so the runtime
-        // variables are out of the environment for the start and put back after it (HE2).
+        // The runas start takes no environment block of its own. A startup hook, a profiler, or a host trace of this process
+        // must not reach the elevated helper, so the runtime variables are out of the environment for the start and put back
+        // after it. This is a second layer: Windows was seen to build the elevated block from the registry instead (HE2).
         var removed = ChildEnvironment.RemoveRuntimeVariables();
         try
         {
             if (_host.StartElevatedHelper(helperExe, stagingFolder) == ElevatedStart.Declined)
             {
-                return await RefuseAsync(request, UpdateFailure.ElevationDeclined, "the elevation prompt was declined", ct, alreadyWaited: true);
+                return await RefuseAsync(request, UpdateFailure.ElevationDeclined, "the elevation prompt was declined", alreadyWaited: true);
             }
 
             _handedOff = true;
@@ -228,7 +228,7 @@ public sealed class UpdateApplier
         catch (Exception ex) when (ex is IOException or InvalidOperationException or Win32Exception)
         {
             Log.Exception("elevated helper did not start", ex);
-            return await RefuseAsync(request, UpdateFailure.InstallerFailed, "elevated helper did not start: " + ex.GetType().Name, ct, alreadyWaited: true);
+            return await RefuseAsync(request, UpdateFailure.InstallerFailed, "elevated helper did not start: " + ex.GetType().Name, alreadyWaited: true);
         }
         finally
         {
@@ -243,7 +243,7 @@ public sealed class UpdateApplier
     /// Ends the apply without starting the installer, and starts the Hub with the failure code. Before the
     /// installer starts, the Hub may still be running, so the wait-for pids are waited for first.
     /// </summary>
-    private async Task<ApplyOutcome> RefuseAsync(ApplyRequest request, UpdateFailure failure, string detail, CancellationToken ct, bool alreadyWaited)
+    private async Task<ApplyOutcome> RefuseAsync(ApplyRequest request, UpdateFailure failure, string detail, bool alreadyWaited)
     {
         Log.Warn($"update not applied: {failure}. {detail}");
         if (!alreadyWaited && request.WaitPids.Count > 0)

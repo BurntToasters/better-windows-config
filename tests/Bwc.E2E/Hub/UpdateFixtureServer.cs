@@ -8,7 +8,8 @@ namespace Bwc.E2E.Hub;
 /// <summary>
 /// A loopback HTTP/1.1 server for the update fixture. It serves one manifest at a time, so a test
 /// can offer a newer or an equal version between checks, and it can delay the manifest to hold the
-/// progress window open. It listens only on 127.0.0.1 and runs inside the test process.
+/// progress window open. It can also stop in the middle of an installer, and answer the manifest with an error status.
+/// It listens only on 127.0.0.1 and runs inside the test process.
 /// </summary>
 internal sealed class UpdateFixtureServer : IDisposable
 {
@@ -24,6 +25,8 @@ internal sealed class UpdateFixtureServer : IDisposable
     private int _manifestRequestCount;
     private volatile int _manifestDelayMilliseconds;
     private volatile TaskCompletionSource? _manifestHold;
+    private volatile string? _manifestError;
+    private volatile InstallerHold? _installerHold;
 
     public UpdateFixtureServer()
     {
@@ -86,6 +89,33 @@ internal sealed class UpdateFixtureServer : IDisposable
     public void ReleaseManifest()
     {
         _manifestHold?.TrySetResult();
+    }
+
+    /// <summary>The status for every manifest request, such as "503 Service Unavailable". Null serves the manifest.</summary>
+    public string? ManifestError
+    {
+        get => _manifestError;
+        set => _manifestError = value;
+    }
+
+    /// <summary>
+    /// Sends the first half of the next installers and then waits for <see cref="ReleaseInstaller"/>, or for the hold limit
+    /// (60 seconds, which is also the limit of the helper for a silent server).
+    /// </summary>
+    public void HoldInstallerAtHalf()
+    {
+        _installerHold = new InstallerHold();
+    }
+
+    /// <summary>Waits until the first half of an installer has been sent and the rest is held back.</summary>
+    public bool WaitForHeldInstaller(TimeSpan timeout) => _installerHold is { } hold && hold.Reached.Task.Wait(timeout);
+
+    /// <summary>Lets the rest of the held installer go out now, and later installers without a stop.</summary>
+    public void ReleaseInstaller()
+    {
+        InstallerHold? hold = _installerHold;
+        _installerHold = null;
+        hold?.Release.TrySetResult();
     }
 
     /// <summary>
@@ -176,9 +206,14 @@ internal sealed class UpdateFixtureServer : IDisposable
                     await WaitForReleaseAsync();
                 }
 
-                if (_routes.TryGetValue(target, out byte[]? body))
+                if (target == ManifestPath && ManifestError is { } error)
                 {
-                    await WriteResponseAsync(stream, "200 OK", body);
+                    await WriteResponseAsync(stream, error, Encoding.ASCII.GetBytes("no manifest"));
+                }
+                else if (_routes.TryGetValue(target, out byte[]? body))
+                {
+                    InstallerHold? hold = target.EndsWith(".exe", StringComparison.Ordinal) ? _installerHold : null;
+                    await WriteResponseAsync(stream, "200 OK", body, hold);
                 }
                 else
                 {
@@ -204,7 +239,7 @@ internal sealed class UpdateFixtureServer : IDisposable
         _ = await Task.WhenAny(hold.Task, Task.Delay(HoldLimit, _stop.Token));
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, string status, byte[] body)
+    private async Task WriteResponseAsync(NetworkStream stream, string status, byte[] body, InstallerHold? hold = null)
     {
         string header =
             "HTTP/1.1 " + status + "\r\n" +
@@ -213,8 +248,26 @@ internal sealed class UpdateFixtureServer : IDisposable
             "Connection: close\r\n\r\n";
         byte[] headerBytes = Encoding.ASCII.GetBytes(header);
         await stream.WriteAsync(headerBytes);
-        await stream.WriteAsync(body);
+        int sent = 0;
+        if (hold is not null)
+        {
+            sent = body.Length / 2;
+            await stream.WriteAsync(body.AsMemory(0, sent));
+            await stream.FlushAsync();
+            hold.Reached.TrySetResult();
+            _ = await Task.WhenAny(hold.Release.Task, Task.Delay(HoldLimit, _stop.Token));
+        }
+
+        await stream.WriteAsync(body.AsMemory(sent));
         await stream.FlushAsync();
+    }
+
+    /// <summary>One stop in the middle of an installer: reached by the server, and released by the test.</summary>
+    private sealed class InstallerHold
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private static async Task<string?> ReadLineAsync(NetworkStream stream)

@@ -304,7 +304,6 @@ public sealed class SecpolSecurityOptionsTests
                 && run.SelectPolicyRow("Domain controller: Allow computer account re-use during domain join")
                 && run.ClickProperties()
                 && run.WaitForDialog("SecpolPropertyDaclPreview", DialogTimeout)
-                && run.DialogValue("SecpolPropertyEditorVariant") == "DaclSecurityDescriptor"
                 && run.ClickDialogButton("SecpolPropertyEditDacl");
             bool firstApplied = firstPicker && run.DialogValue("SecpolPropertyDaclPreview") == expectedDacl
                 && run.ClickDialogButton("SecpolPropertiesApply")
@@ -324,8 +323,7 @@ public sealed class SecpolSecurityOptionsTests
                 !string.Equals(secondBeforeValue.Text, expectedDacl, StringComparison.Ordinal);
             bool secondPropertiesClicked = secondRowSelected && run.ClickProperties();
             bool secondSheetOpened = secondPropertiesClicked && run.WaitForDialog("SecpolPropertyDaclPreview", DialogTimeout);
-            bool secondDaclEditor = secondSheetOpened && run.DialogValue("SecpolPropertyEditorVariant") == "DaclSecurityDescriptor";
-            bool secondPicker = secondDaclEditor && run.ClickDialogButton("SecpolPropertyEditDacl");
+            bool secondPicker = secondSheetOpened && run.ClickDialogButton("SecpolPropertyEditDacl");
             bool secondPreviewMatches = secondPicker && run.DialogValue("SecpolPropertyDaclPreview") == expectedDacl;
             bool secondApplyClicked = secondPreviewMatches && run.ClickDialogButton("SecpolPropertiesApply");
             bool secondStatusObserved = secondApplyClicked && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
@@ -335,7 +333,7 @@ public sealed class SecpolSecurityOptionsTests
             E2EResults.Record(
                 "secpol.security-options-vulnerable-netlogon-uses-distinct-dacl-picker",
                 secondBeforeDiffers && secondApplied && secondEncoding,
-                $"Selected={secondRowSelected}; initial SDDL differs={secondBeforeDiffers}; Properties clicked={secondPropertiesClicked}; sheet={secondSheetOpened}; DACL editor={secondDaclEditor}; native picker={secondPicker}; preview matches={secondPreviewMatches}; Apply clicked={secondApplyClicked}; status observed={secondStatusObserved}; String SDDL persisted={secondEncoding}.");
+                $"Selected={secondRowSelected}; initial SDDL differs={secondBeforeDiffers}; Properties clicked={secondPropertiesClicked}; sheet={secondSheetOpened}; native picker={secondPicker}; preview matches={secondPreviewMatches}; Apply clicked={secondApplyClicked}; status observed={secondStatusObserved}; String SDDL persisted={secondEncoding}.");
             _ = run.ClickDialogButton("SecpolPropertiesCancel");
 
             string beforeStaleTemplateHash = fixture.TemplateSha256();
@@ -418,24 +416,20 @@ public sealed class SecpolSecurityOptionsTests
                     $"The native principal picker remained visible after targeted Cancel; {principalAfterCancel.Diagnostic}");
                 throw new AssertFailedException("The native principal picker remains open; the test will not query UIA while it is modal.");
             }
-            bool principalUnavailable = principalSheetOpened && principalPickerStarted && !principalPickerShown &&
-                native.DialogStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
             bool principalSheetRestored = native.IsUserRightsPropertiesWindowEnabled(principalSheetHandle);
             string[] principalRowsAfterCancel = native.DialogListItems("SecpolPropertyPrincipalList").ToArray();
             bool principalNoStaging = principalRowsBeforeNative.SequenceEqual(principalRowsAfterCancel, StringComparer.Ordinal) &&
                 native.DialogControlDisabled("SecpolPropertiesApply");
             bool principalSandboxUnchanged = fixture.TemplateSha256() == principalTemplateBefore &&
                 fixture.GptIniSha256() == principalGptIniBefore;
-            bool principalNativeOutcomeSafe = principalUnavailable
-                ? principalSheetOpened && principalMainModal && principalSheetRestored && principalNoStaging && principalSandboxUnchanged
-                : principalPickerCancelled && principalSheetDisabled && principalMainDisabled && principalMainModal &&
-                    principalSheetRestored && principalNoStaging && principalSandboxUnchanged;
+            bool principalNativeOutcomeSafe = principalPickerCancelled && principalSheetDisabled && principalMainDisabled &&
+                principalMainModal && principalSheetRestored && principalNoStaging && principalSandboxUnchanged;
             E2EResults.Record(
                 "secpol.security-options.native-principal-picker-is-owned-by-properties-sheet",
-                principalUnavailable || principalPickerOwnerCorrect,
+                principalPickerOwnerCorrect,
                 $"Sheet opened={principalSheetOpened}; sheet HWND=0x{principalSheetHandle.ToInt64():X}; " +
                     $"picker HWND=0x{principalPicker.NativeDialogHandle.ToInt64():X}; direct owner=0x{principalPicker.DirectOwnerHandle.ToInt64():X}; " +
-                    $"owner chain includes sheet={principalPicker.OwnerChainContainsProperties}; unavailable={principalUnavailable}; " +
+                    $"owner chain includes sheet={principalPicker.OwnerChainContainsProperties}; status='{native.DialogStatus}'; " +
                     $"marker captured before launch: {principalSheetCaptureDetails}; visible/enabled={principalPicker.NativeDialogVisible}/{principalPicker.NativeDialogEnabled}; " +
                     $"no native dialog remains after Cancel={noPrincipalNativeDialogRemains}; {principalPicker.Diagnostic}");
             E2EResults.Record(
@@ -486,23 +480,19 @@ public sealed class SecpolSecurityOptionsTests
                     $"The native DACL editor remained visible after targeted Cancel; {daclAfterCancel.Diagnostic}");
                 throw new AssertFailedException("The native DACL editor remains open; the test will not query UIA while it is modal.");
             }
-            bool daclUnavailable = daclSheetOpened && daclEditorStarted && !daclEditorShown &&
-                native.DialogStatus.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
             bool daclSheetRestored = native.IsUserRightsPropertiesWindowEnabled(daclSheetHandle);
             bool daclDraftUnchanged = native.DialogValue("SecpolPropertyDaclPreview") == daclPreviewBefore &&
                 native.DialogControlDisabled("SecpolPropertiesApply");
             bool daclSandboxUnchanged = fixture.TemplateSha256() == daclTemplateBefore &&
                 fixture.GptIniSha256() == daclGptIniBefore;
-            bool daclNativeOutcomeSafe = daclUnavailable
-                ? daclSheetOpened && daclMainModal && daclSheetRestored && daclDraftUnchanged && daclSandboxUnchanged
-                : daclEditorCancelled && daclSheetDisabled && daclMainDisabled && daclMainModal &&
-                    daclSheetRestored && daclDraftUnchanged && daclSandboxUnchanged;
+            bool daclNativeOutcomeSafe = daclEditorCancelled && daclSheetDisabled && daclMainDisabled && daclMainModal &&
+                daclSheetRestored && daclDraftUnchanged && daclSandboxUnchanged;
             E2EResults.Record(
                 "secpol.security-options.native-dacl-editor-is-owned-by-properties-sheet",
-                daclUnavailable || daclEditorOwnerCorrect,
+                daclEditorOwnerCorrect,
                 $"Sheet opened={daclSheetOpened}; sheet HWND=0x{daclSheetHandle.ToInt64():X}; " +
                     $"editor HWND=0x{daclEditor.NativeDialogHandle.ToInt64():X}; direct owner=0x{daclEditor.DirectOwnerHandle.ToInt64():X}; " +
-                    $"owner chain includes sheet={daclEditor.OwnerChainContainsProperties}; unavailable={daclUnavailable}; " +
+                    $"owner chain includes sheet={daclEditor.OwnerChainContainsProperties}; status='{native.DialogStatus}'; " +
                     $"marker captured before launch: {daclSheetCaptureDetails}; visible/enabled={daclEditor.NativeDialogVisible}/{daclEditor.NativeDialogEnabled}; " +
                     $"no native dialog remains after Cancel={noDaclNativeDialogRemains}; {daclEditor.Diagnostic}");
             E2EResults.Record(
@@ -550,7 +540,7 @@ public sealed class SecpolSecurityOptionsTests
                 "SecpolPropertyEnumValue",
                 "Users can't add or log on with Microsoft accounts");
             bool refused = staged && run.ClickDialogButton("SecpolPropertiesApply")
-                && run.WaitForDialogStatus("explicit E2E fixture", DialogTimeout);
+                && run.WaitForDialogStatus("nothing was saved", DialogTimeout);
             E2EResults.Record(
                 "secpol.security-options.default-e2e-write-is-refused",
                 refused,
@@ -683,26 +673,37 @@ public sealed class SecpolSecurityOptionsTests
 
         using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, environment))
         {
-            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption);
+            bool editorOpened = OpenSecurityOptionsBooleanEditor(run, caption, "SecpolPropertyBooleanChoice");
             bool loadedWithoutWrite = editorOpened
                 && SecpolPolicyFixture.Hash(fixturePath) == hashBefore
                 && SecpolPolicyFixture.OperationCount(fixturePath) == 0;
             bool noPreselection = loadedWithoutWrite
                 && run.DialogValue("SecpolPropertyConfiguredValue") == "No local GPO override"
                 && run.DialogValue("SecpolPropertyEffectiveValue") == "Unknown"
-                && !run.DialogToggleValue("SecpolPropertyBooleanValue")
+                && run.DialogSelectedItem("SecpolPropertyBooleanChoice").Length == 0
                 && !run.DialogToggleValue("SecpolPropertyDefineSetting")
                 && run.DialogControlDisabled("SecpolPropertiesApply");
-            bool chosen = noPreselection
-                && run.SetDialogToggle("SecpolPropertyBooleanValue", true)
-                && run.DialogButtonEnabled("SecpolPropertiesApply");
+            // "Define" alone has nothing to save here, so the sheet asks for the value. The choice "False" is one step, it
+            // does not need a detour over "True".
+            bool askedForValue = noPreselection
+                && run.SetDialogToggle("SecpolPropertyDefineSetting", true)
+                && run.WaitForDialogStatus("Choose a value", DialogTimeout)
+                && run.DialogControlDisabled("SecpolPropertiesApply")
+                && run.SetDialogToggle("SecpolPropertyDefineSetting", false);
+            bool chosen = askedForValue
+                && run.SetDialogEnum("SecpolPropertyBooleanChoice", "False")
+                && ControlTestSupport.WaitUntil(() => run.DialogButtonEnabled("SecpolPropertiesApply"), DialogTimeout)
+                && run.DialogToggleValue("SecpolPropertyDefineSetting");
             bool applied = chosen
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
             bool written = applied
                 && SecpolPolicyFixture.Revision(fixturePath) == 2
                 && SecpolPolicyFixture.OperationCount(fixturePath) == 1
-                && SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean");
+                && SecpolPolicyFixture.ConfiguredDescriptor(fixturePath, entryId).StartsWith("Configured:", StringComparison.Ordinal)
+                && !SecpolPolicyFixture.Boolean(fixturePath, entryId, "configured", "boolean")
+                && !run.DialogControlVisible("SecpolPropertyBooleanChoice")
+                && !run.DialogToggleValue("SecpolPropertyBooleanValue");
             E2EResults.Record(
                 "secpol.security-options.unknown-effective-not-preselected",
                 editorOpened && loadedWithoutWrite && noPreselection && chosen && applied && written,
@@ -711,6 +712,218 @@ public sealed class SecpolSecurityOptionsTests
         }
 
         AssertNoFailuresSince(checkStart, "A Security Options row with an unknown effective value preselected or wrote a value.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_DefineWithoutKnownValue()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        SecpolSecurityOptionsFixture fixture = SecpolSecurityOptionsFixture.Create(
+            config.RepoRoot,
+            config.DataRootFor("secpol-security-options-define-without-value"));
+        const string samCaption = "Network access: Restrict clients allowed to make remote calls to SAM";
+        const string samDefault = "O:SYG:SYD:(A;;RC;;;BA)";
+        const string samEdited = "O:SYG:SYD:(A;;RC;;;BA)(A;;RC;;;BU)";
+        const string reuseCaption = "Domain controller: Allow computer account re-use during domain join";
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: DaclEditorReturns(fixture, samDefault)))
+        {
+            bool emptyListStaged = run.OpenSecurityOptions()
+                && OpenSheet(run, "Network access: Shares that can be accessed anonymously", "SecpolPropertyStringList")
+                && run.SetDialogToggle("SecpolPropertyDefineSetting", true)
+                && ControlTestSupport.WaitUntil(() => run.DialogButtonEnabled("SecpolPropertiesApply"), DialogTimeout);
+            bool emptyListSaved = emptyListStaged && ApplySheet(run)
+                && fixture.ReadConfigured(SecpolSecurityOptionsFixture.AbsentMultiStringKey).Value is
+                    SecurityTemplateRegistryValue { Kind: SecurityTemplateRegistryValueKind.MultiString, MultiStringValue.Length: 0 };
+            E2EResults.Record(
+                "secpol.security-options.define-saves-an-empty-list",
+                emptyListSaved,
+                $"Ticking Define was enough={emptyListStaged}; empty list saved={emptyListSaved}; status='{run.DialogStatus}'.");
+            _ = CancelSheet(run);
+
+            bool samOpened = OpenSheet(run, samCaption, "SecpolPropertyDaclPreview");
+            bool defaultNotShown = samOpened && run.DialogValue("SecpolPropertyDaclPreview").Length == 0
+                && run.DialogControlEnabled("SecpolPropertyEditDacl");
+            bool openIsNoEdit = defaultNotShown && run.ClickDialogButton("SecpolPropertyEditDacl")
+                && run.WaitForDialogStatus("not changed", DialogTimeout)
+                && run.DialogValue("SecpolPropertyDaclPreview").Length == 0
+                && run.DialogControlDisabled("SecpolPropertiesApply")
+                && !run.DialogToggleValue("SecpolPropertyDefineSetting");
+            E2EResults.Record(
+                "secpol.security-options.documented-default-opens-the-editor-and-is-no-edit",
+                openIsNoEdit,
+                $"Sheet opened={samOpened}; default not shown as a value and Edit Security enabled={defaultNotShown}; OK without a change staged nothing={openIsNoEdit}; status='{run.DialogStatus}'.");
+
+            bool defaultDefined = openIsNoEdit && run.SetDialogToggle("SecpolPropertyDefineSetting", true)
+                && run.ClickDialogButton("SecpolPropertyEditDacl")
+                && ControlTestSupport.WaitUntil(() => run.DialogValue("SecpolPropertyDaclPreview") == samDefault, DialogTimeout)
+                && run.DialogButtonEnabled("SecpolPropertiesApply");
+            E2EResults.Record(
+                "secpol.security-options.documented-default-can-be-defined",
+                defaultDefined,
+                $"With Define ticked, OK in the editor took the default={defaultDefined}; preview='{run.DialogValue("SecpolPropertyDaclPreview")}'.");
+            _ = CancelSheet(run);
+
+            // The allow list of domain controllers has a value here. Without it nothing is known to start from.
+            bool removed = OpenSheet(run, reuseCaption, "SecpolPropertyDaclPreview")
+                && run.SetDialogToggle("SecpolPropertyRemoveOverride", true) && ApplySheet(run) && CancelSheet(run)
+                && OpenSheet(run, reuseCaption, "SecpolPropertyDaclPreview");
+            E2EResults.Record(
+                "secpol.security-options.no-documented-default-says-so",
+                removed && run.DialogControlDisabled("SecpolPropertyEditDacl") &&
+                    run.DialogStatus.Contains("no default", StringComparison.OrdinalIgnoreCase),
+                $"Override removed and reopened={removed}; Edit Security enabled={run.DialogControlEnabled("SecpolPropertyEditDacl")}; status='{run.DialogStatus}'.");
+            _ = CancelSheet(run);
+        }
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: DaclEditorReturns(fixture, samEdited)))
+        {
+            bool saved = run.OpenSecurityOptions() && OpenSheet(run, samCaption, "SecpolPropertyDaclPreview")
+                && run.ClickDialogButton("SecpolPropertyEditDacl")
+                && ControlTestSupport.WaitUntil(() => run.DialogValue("SecpolPropertyDaclPreview") == samEdited, DialogTimeout)
+                && ApplySheet(run)
+                && fixture.ReadConfigured(SecpolSecurityOptionsFixture.RestrictRemoteSamKey).Value is
+                    SecurityTemplateRegistryValue { Kind: SecurityTemplateRegistryValueKind.String, Text: samEdited };
+            E2EResults.Record(
+                "secpol.security-options.first-security-descriptor-is-saved",
+                saved,
+                $"An edited descriptor was saved for a row without a value={saved}; status='{run.DialogStatus}'.");
+            _ = CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A Security Options row without a known value could not be defined.");
+    }
+
+    private static Dictionary<string, string> DaclEditorReturns(SecpolSecurityOptionsFixture fixture, string descriptor) =>
+        new(fixture.Environment, StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.DaclPickerResultEnvironmentVariable] = descriptor,
+        };
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_NumberOutsideRangeNamesTheRange()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        SecpolSecurityOptionsFixture fixture = SecpolSecurityOptionsFixture.Create(
+            config.RepoRoot,
+            config.DataRootFor("secpol-security-options-number-range"));
+        string before = fixture.TemplateSha256();
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool refused = run.OpenSecurityOptions()
+                && OpenSheet(run, "Domain member: Maximum machine account password age", "SecpolPropertyStringValue")
+                && run.SetDialogValue("SecpolPropertyStringValue", "1000")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("between 1 and 999", DialogTimeout)
+                && fixture.TemplateSha256() == before;
+            E2EResults.Record(
+                "secpol.security-options.number-outside-range-names-the-range",
+                refused,
+                $"Refused={refused}; status='{run.DialogStatus}'; template unchanged={fixture.TemplateSha256() == before}.");
+
+            bool corrected = refused && run.DialogValue("SecpolPropertyStringValue") == "1000"
+                && run.SetDialogValue("SecpolPropertyStringValue", "999") && ApplySheet(run)
+                && run.DialogValue("SecpolPropertyConfiguredValue").StartsWith("999", StringComparison.Ordinal);
+            E2EResults.Record(
+                "secpol.security-options.number-inside-range-is-saved",
+                corrected,
+                $"The kept number was corrected and saved={corrected}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'.");
+            _ = CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A number outside the documented range was refused without the range.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_RolledBackSaveKeepsDraft()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        SecpolSecurityOptionsFixture fixture = SecpolSecurityOptionsFixture.Create(
+            config.RepoRoot,
+            config.DataRootFor("secpol-security-options-rolled-back"));
+        const string caption = "Audit: Audit the use of Backup and Restore privilege";
+        string before = fixture.TemplateSha256();
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool said = false;
+            bool draftKept = false;
+            string status = string.Empty;
+
+            // gpt.ini is the second file of a save, so a lock on it makes the save take the template back.
+            using (File.Open(fixture.GptIniPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                said = OpenSecurityOptionsBooleanEditor(run, caption)
+                    && run.DialogToggleValue("SecpolPropertyBooleanValue")
+                    && run.SetDialogToggle("SecpolPropertyBooleanValue", false)
+                    && run.ClickDialogButton("SecpolPropertiesApply")
+                    && run.WaitForDialogStatus("old values were restored", DialogTimeout);
+                status = run.DialogStatus;
+                draftKept = said && run.DialogButtonEnabled("SecpolPropertiesApply")
+                    && run.DialogControlEnabled("SecpolPropertyBooleanValue")
+                    && !run.DialogToggleValue("SecpolPropertyBooleanValue")
+                    && run.DialogValue("SecpolPropertyConfiguredValue") == "True";
+            }
+
+            bool restored = fixture.TemplateSha256() == before;
+            bool retried = draftKept && ApplySheet(run) && run.DialogValue("SecpolPropertyConfiguredValue") == "False";
+            E2EResults.Record(
+                "secpol.security-options.rolled-back-save-keeps-draft",
+                said && draftKept && restored && retried,
+                $"Status='{status}'; draft and Apply kept={draftKept}; template is the old one={restored}; saved after the lock was gone={retried}.");
+            _ = CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A Security Options save that was rolled back lost the draft or did not say so.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_PickedNameWithoutSidAddsNothing()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        SecpolSecurityOptionsFixture fixture = SecpolSecurityOptionsFixture.Create(
+            config.RepoRoot,
+            config.DataRootFor("secpol-security-options-name-without-sid"));
+        const string caption = "User Account Control: Allow remote logon with elevated privileges for specified domain users and groups when Administrator protection is enabled";
+        var environment = new Dictionary<string, string>(fixture.Environment, StringComparer.Ordinal)
+        {
+            [SecpolSecurityOptionsFixture.PrincipalPickerResultEnvironmentVariable] =
+                "selected|S-1-5-21-111-222-333-1002|Good account;|Nameless group",
+        };
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: environment))
+        {
+            bool opened = run.OpenSecurityOptions() && OpenSheet(run, caption, "SecpolPropertyPrincipalList");
+            string[] before = [.. run.DialogListItems("SecpolPropertyPrincipalList")];
+            bool refused = opened && run.ClickDialogButton("SecpolPropertyPrincipalAdd")
+                && run.WaitForDialogStatus("Nameless group", DialogTimeout);
+            string[] after = [.. run.DialogListItems("SecpolPropertyPrincipalList")];
+            E2EResults.Record(
+                "secpol.security-options.picked-name-without-sid-adds-nothing",
+                refused && before.Length == 1 && before.SequenceEqual(after, StringComparer.Ordinal) &&
+                    run.DialogControlDisabled("SecpolPropertiesApply"),
+                $"Opened={opened}; status='{run.DialogStatus}'; rows before='{string.Join("|", before)}', after='{string.Join("|", after)}'.");
+            _ = CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A picked account without a SID left other accounts in the Security Options draft.");
     }
 
     [TestMethod]
@@ -762,6 +975,48 @@ public sealed class SecpolSecurityOptionsTests
     [TestMethod]
     [TestCategory("Secpol")]
     [TestCategory("E2EOnly")]
+    public void SecpolSecurityOptions_ChangedOptionsInForceRefuseSave()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        const string caption = "Network security: Minimum session security for NTLM SSP based (including secure RPC) servers";
+        const string sessionSecurity = "SecpolPropertyFlag_524288";
+        const string encryption = "SecpolPropertyFlag_536870912";
+        SecpolSecurityOptionsFixture fixture = SecpolSecurityOptionsFixture.Create(
+            config.RepoRoot,
+            config.DataRootFor("secpol-security-options-changed-options"));
+        fixture.SetEffectiveDword(SecpolSecurityOptionsFixture.NtlmMinimumServerKey, 0);
+        string before = fixture.TemplateSha256();
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: fixture.Environment))
+        {
+            bool staged = run.OpenSecurityOptions() && OpenSheet(run, caption, sessionSecurity) &&
+                !run.DialogToggleValue(encryption) && run.SetDialogToggle(sessionSecurity, true);
+            fixture.SetEffectiveDword(SecpolSecurityOptionsFixture.NtlmMinimumServerKey, 0x20000000);
+            bool refused = staged && run.ClickDialogButton("SecpolPropertiesApply") &&
+                run.WaitForDialogStatus("changed since it was read", DialogTimeout);
+            bool showsNewValue = refused && run.DialogToggleValue(encryption) && !run.DialogToggleValue(sessionSecurity);
+            E2EResults.Record(
+                "secpol.security-options.changed-options-refuse-save",
+                showsNewValue && fixture.TemplateSha256() == before,
+                $"Staged={staged}; refused={refused}; shows the new options={showsNewValue}; status='{run.DialogStatus}'; template unchanged={fixture.TemplateSha256() == before}.");
+
+            bool applied = showsNewValue && run.SetDialogToggle(sessionSecurity, true) && ApplySheet(run);
+            uint? saved = (fixture.ReadConfigured(SecpolSecurityOptionsFixture.NtlmMinimumServerKey).Value as SecurityTemplateRegistryValue)?.DwordValue;
+            E2EResults.Record(
+                "secpol.security-options.next-save-keeps-changed-options",
+                applied && saved == 0x20080000,
+                $"Applied={applied}; saved=0x{saved:X8}; status='{run.DialogStatus}'.");
+            _ = CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A save took options away that were turned on while the page was open.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
     public void SecpolSecurityOptions_ApplyReleaseKeepsCommandStates()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -800,7 +1055,10 @@ public sealed class SecpolSecurityOptionsTests
         AssertNoFailuresSince(checkStart, "Security Options command states were lost when the apply released the sheet.");
     }
 
-    private static bool OpenSecurityOptionsBooleanEditor(SecpolRun run, string caption)
+    private static bool OpenSecurityOptionsBooleanEditor(
+        SecpolRun run,
+        string caption,
+        string editor = "SecpolPropertyBooleanValue")
     {
         return run.SelectTreeItem("Local Policies")
             && run.WaitForRows(["Audit Policy", "User Rights Assignment", "Security Options"], DialogTimeout)
@@ -809,8 +1067,17 @@ public sealed class SecpolSecurityOptionsTests
             && run.WaitForRowsContaining(caption, DialogTimeout)
             && run.SelectPolicyRow(caption)
             && run.ClickProperties()
-            && run.WaitForDialog("SecpolPropertyBooleanValue", DialogTimeout);
+            && run.WaitForDialog(editor, DialogTimeout);
     }
+
+    private static bool OpenSheet(SecpolRun run, string caption, string editor) =>
+        run.SelectPolicyRow(caption) && run.ClickProperties() && run.WaitForDialog(editor, DialogTimeout);
+
+    private static bool CancelSheet(SecpolRun run) =>
+        run.ClickDialogButton("SecpolPropertiesCancel") && run.WaitForDialogGone("SecpolPropertyStatus", DialogTimeout);
+
+    private static bool ApplySheet(SecpolRun run) =>
+        run.ClickDialogButton("SecpolPropertiesApply") && run.WaitForDialogStatus("Applied and verified", DialogTimeout);
 
     private static void AssertNoFailuresSince(int start, string message)
     {

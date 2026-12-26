@@ -12,7 +12,8 @@ namespace Bwc.E2E.Favorites;
 
 /// <summary>
 /// Favorites regressions from docs/failure-modes/favorites.md: a default value under the Favorites key is
-/// not a favorite, a whitespace-only name is refused on add, and a soft-hyphen name is not a duplicate.
+/// not a favorite, a whitespace-only name is refused on add, a soft-hyphen name is not a duplicate, and a favorite that
+/// classic saved on a Windows in another language works.
 /// </summary>
 [TestClass]
 public sealed class FavoritesFixesTests
@@ -21,6 +22,7 @@ public sealed class FavoritesFixesTests
     private const string SoftHyphenFavorite = "a­b";
     private const string WhitespaceFavorite = "   ";
     private const string DefaultPath = @"Computer\HKEY_CURRENT_USER\Software";
+    private const string SpanishFavorite = "spanish";
 
     private static int _checkStart;
 
@@ -64,8 +66,15 @@ public sealed class FavoritesFixesTests
             {
                 favorites.SetValue(string.Empty, DefaultPath, RegistryValueKind.String);
                 favorites.SetValue(ExistingFavorite, runRootDisplay, RegistryValueKind.String);
+
+                // Classic writes the word for Computer in the language of Windows.
+                favorites.SetValue(
+                    SpanishFavorite,
+                    $@"Equipo\HKEY_CURRENT_USER\{sandbox.RunRootPath}\{SpanishFavorite}",
+                    RegistryValueKind.String);
             }
 
+            sandbox.CreateKey(SpanishFavorite);
             dataRoot = HexEditingTests.CreateFreshDataRoot(config, "favfix");
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
             {
@@ -81,14 +90,18 @@ public sealed class FavoritesFixesTests
             bool navigated = ControlTestSupport.NavigateToSandboxKey(session, config);
             E2EGuards.RequireSandboxNavigation(session, sandbox, navigated, "favfix.sandbox.navigate");
 
-            string[] names = FavoritesTests.ReadFavoriteEntryNames(session, driver, automation, expectedCount: 1);
+            string[] names = FavoritesTests.ReadFavoriteEntryNames(session, driver, automation, expectedCount: 2);
             E2EResults.Record(
                 "favfix.default",
-                names.Length == 1 && names[0] == ExistingFavorite,
-                $"menu entries=[{string.Join(",", names)}], expected only '{ExistingFavorite}'.");
+                names.Length == 2 && names.Contains(ExistingFavorite) && names.Contains(SpanishFavorite),
+                $"menu entries=[{string.Join(",", names)}], expected '{ExistingFavorite}' and '{SpanishFavorite}'.");
 
             CheckAdd(session, driver, sandbox, WhitespaceFavorite, runRootDisplay, "favfix.whitespace", expectStored: false);
             CheckAdd(session, driver, sandbox, SoftHyphenFavorite, runRootDisplay, "favfix.culture", expectStored: true);
+
+            bool clicked = FavoritesTests.InvokeFavoriteEntry(session, driver, automation, SpanishFavorite);
+            bool opened = clicked && ControlTestSupport.WaitForTreeSelection(session, SpanishFavorite, TimeSpan.FromSeconds(10));
+            E2EResults.Record("favfix.language.navigates", opened, $"entry clicked={clicked}, its key selected={opened}.");
         }
         finally
         {

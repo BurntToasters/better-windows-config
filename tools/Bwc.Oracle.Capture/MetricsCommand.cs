@@ -17,7 +17,6 @@ internal static class MetricsCommand
     private const string WindowClass = "RegEdit_RegEdit";
     private const string MixedKeyName = "Mixed";
     private const string LastKeyValue = @"Computer\HKEY_CURRENT_USER\Software\BWC-Oracle\Mixed";
-    private const string SeededKeyPath = @"Software\BWC-Oracle\Mixed";
     private const int ExpectedListRows = 8; // seven values in Mixed plus the (Default) row
 
     // Runs inside OracleSession (GUI mutex, applet snapshot and restore, BWC-Oracle cleanup).
@@ -44,7 +43,7 @@ internal static class MetricsCommand
                 ? "metrics: this regedit has no View > Status Bar item"
                 : $"metrics: status bar visible at launch: {statusBarWasVisible}");
 
-            JsonObject root = Collect(paths, hwnd, proc, systemDpi, allowDpi, statusBarWasVisible);
+            JsonObject root = Collect(hwnd, proc, systemDpi, allowDpi, statusBarWasVisible);
 
             Screenshot(paths, hwnd);
             if (statusBarWasVisible is bool wasVisible)
@@ -218,7 +217,7 @@ internal static class MetricsCommand
         return found;
     }
 
-    private static JsonObject Collect(RepoPaths paths, IntPtr hwnd, Process proc, uint systemDpi, bool allowDpi, bool? statusBarWasVisible)
+    private static JsonObject Collect(IntPtr hwnd, Process proc, uint systemDpi, bool allowDpi, bool? statusBarWasVisible)
     {
         var measure = new RegeditMeasure(hwnd, proc.Handle);
         List<RegeditMeasure.ChildInfo> children = measure.Children();

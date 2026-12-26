@@ -17,6 +17,9 @@ internal sealed class HiveRemoteCommands
     private const string ConnectTargetVariable = "BWC_E2E_CONNECT_TARGET";
 #endif
 
+    /// <summary>How long a connect runs before its window with Cancel opens. A normal connect ends before that.</summary>
+    private static readonly TimeSpan ConnectWindowDelay = TimeSpan.FromMilliseconds(500);
+
     private readonly RegeditContext _context;
     private bool _remoteConnectionsDisposed;
 
@@ -91,7 +94,6 @@ internal sealed class HiveRemoteCommands
         }
 
         int result;
-        SecurityWriteFailure? writeFailure;
         _context.DialogOpen = true;
         try
         {
@@ -100,21 +102,11 @@ internal sealed class HiveRemoteCommands
                 location.Reader,
                 location.Store,
                 location.Path,
-                location.Connection?.ComputerName,
-                out writeFailure);
+                location.Connection?.ComputerName);
         }
         finally
         {
             _context.DialogOpen = false;
-        }
-
-        if (writeFailure is { } failure)
-        {
-            Log.Warn($"Registry Editor could not save the permissions for '{location.DisplayPath}': Win32 {failure.Win32Error}.");
-            await _context.ShowErrorAsync(
-                new ClassicMessage(Get("DialogErrorTitle"), Get(RegistryPermissionsDialog.SaveMessageKey(failure)))
-                    .ToErrorDialog());
-            return;
         }
 
         if (result >= 0)
@@ -298,12 +290,10 @@ internal sealed class HiveRemoteCommands
             return;
         }
 
-        RemoteRegistryConnection connection;
+        RemoteRegistryConnection? connection;
         try
         {
-            // The connect runs under the write gate, so a second Connect cannot pass the duplicate check
-            // while this one is still connecting.
-            connection = await _context.RunRegistryWriteAsync(() => RemoteRegistryConnection.Connect(computerName));
+            connection = await ConnectAsync(computerName);
         }
         catch (RemoteRegistryException ex)
         {
@@ -315,6 +305,12 @@ internal sealed class HiveRemoteCommands
         {
             Log.Warn($"Registry Editor could not connect to '{computerName}': {ex.Message}");
             await _context.ShowErrorAsync(_context.Messages.ForConnect(RemoteRegistryFailureReason.ConnectFailed, 0, computerName).ToErrorDialog());
+            return;
+        }
+
+        if (connection is null)
+        {
+            Log.Info($"Registry Editor connect to '{computerName}' was cancelled.");
             return;
         }
 
@@ -333,7 +329,7 @@ internal sealed class HiveRemoteCommands
         _context.TreeSource.AddRemoteComputer(connection);
         _context.Shell.TreeContent.SetRoots(_context.TreeSource.Roots);
 
-        TreeNode? node = FindChild(_context.TreeSource.Computer, @"\\" + connection.ComputerName);
+        TreeNode? node = RegistryTreeSource.FindChild(_context.TreeSource.Computer, @"\\" + connection.ComputerName);
         if (node is not null)
         {
             _context.Shell.TreeContent.SelectNode(node);
@@ -350,6 +346,62 @@ internal sealed class HiveRemoteCommands
 
         _context.UpdateCommandStates();
         Log.Info($"Registry Editor connected to the remote computer '{connection.ComputerName}'.");
+    }
+
+    /// <summary>
+    /// Connects to a computer, or returns null when the user cancelled. A computer that does not answer can hold the call
+    /// for a long time, and nothing stops the call. So a connect that is not done after a moment gets a window with Cancel,
+    /// and a cancelled one is left behind and closed when it arrives. The write gate and then the modal window keep a
+    /// second Connect out all the time.
+    /// </summary>
+    private async Task<RemoteRegistryConnection?> ConnectAsync(string computerName)
+    {
+        Task<RemoteRegistryConnection> connect = _context.RunRegistryAsync(() => OpenConnection(computerName));
+        await _context.RunRegistryWriteAsync(() => { _ = Task.WaitAny([connect], ConnectWindowDelay); });
+        if (connect.IsCompleted)
+        {
+            return await connect;
+        }
+
+        var progress = new ClassicProgressDialog(
+            Get("DialogConnectTitle"),
+            string.Format(CultureInfo.CurrentCulture, Get("ConnectProgress"), computerName),
+            Get("DialogCancel"),
+            onCancel: null);
+        Task<bool> dialog = _context.ShowDialogAsync(progress);
+        _ = await Task.WhenAny(connect, dialog);
+        if (connect.IsCompleted && !progress.Cancelled)
+        {
+            progress.CompleteFromHost();
+            _ = await dialog;
+            return await connect;
+        }
+
+        _ = await dialog;
+        CloseLateConnectionAsync(connect, computerName).Forget("close of a late remote connection");
+        return null;
+    }
+
+    private static RemoteRegistryConnection OpenConnection(string computerName)
+    {
+#if BWC_E2E
+        RegeditContext.WaitForInjectedDelayAsync("BWC_E2E_DELAY_CONNECT_MS").GetAwaiter().GetResult();
+#endif
+        return RemoteRegistryConnection.Connect(computerName);
+    }
+
+    /// <summary>Waits for a connect that the user cancelled and closes the connection when it still arrives.</summary>
+    private static async Task CloseLateConnectionAsync(Task<RemoteRegistryConnection> connect, string computerName)
+    {
+        try
+        {
+            (await connect).Dispose();
+            Log.Info($"Registry Editor closed a connection to '{computerName}' that arrived after the cancel.");
+        }
+        catch (Exception ex) when (ex is RemoteRegistryException or ArgumentException)
+        {
+            Log.Info($"Registry Editor connect to '{computerName}' failed after the cancel: {ex.Message}");
+        }
     }
 
     /// <summary>
@@ -503,30 +555,33 @@ internal sealed class HiveRemoteCommands
     }
 
     /// <summary>
-    /// Removes a connected computer from the tree, forgets its store, and disposes its connection. The
-    /// selection moves to the virtual Computer node. Writes nothing to the registry.
+    /// Removes a connected computer from the tree, forgets its store, and disposes its connection. A selected key of
+    /// that computer gives the selection to Computer. Any other selection and every other open key stay. Writes nothing
+    /// to the registry.
     /// </summary>
     private async Task CloseConnectionAsync(RemoteRegistryConnection connection)
     {
+        string prefix = RemoteRegistryTreeSource.DisplayPrefix(connection.ComputerName);
+        string? selected = _context.Shell.TreeContent.SelectedNode?.RegistryPath;
+        bool selectionStays = selected is not null &&
+            !string.Equals(selected, prefix, StringComparison.OrdinalIgnoreCase) &&
+            !selected.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase);
+
+        // The connection stays open until its nodes are gone, because a load of one of them can still run.
         _context.RemoteConnections.Remove(connection);
-        _context.ForgetRemoteStore(connection);
-        RemoveRemoteTreeNode();
-        connection.Dispose();
-        await _context.RefreshTreeAsync("Computer");
+        try
+        {
+            await _context.RefreshTreeAsync(selectionStays ? selected : "Computer", keepView: selectionStays, mutation: true);
+        }
+        finally
+        {
+            _context.ForgetRemoteStore(connection);
+            connection.Dispose();
+        }
+
         _context.Shell.TreeContent.FocusSelected();
         _context.UpdateCommandStates();
         Log.Info($"Registry Editor disconnected the remote computer '{connection.ComputerName}'.");
-    }
-
-    /// <summary>
-    /// Drops a disconnected remote node before its connection is closed. TreeNode has no removal
-    /// API, so the source is rebuilt from the remaining connections; RefreshTreeAsync rebuilds it
-    /// once more and selects the virtual Computer node.
-    /// </summary>
-    private void RemoveRemoteTreeNode()
-    {
-        _context.TreeSource = new RegistryTreeSource(_context.Store.Reader, _context.RemoteConnections);
-        _context.Shell.TreeContent.SetRoots(_context.TreeSource.Roots);
     }
 
     /// <summary>The local registry path of a tree node. False for Computer, a remote node, or an invalid path.</summary>
@@ -542,18 +597,5 @@ internal sealed class HiveRemoteCommands
 
         path = null!;
         return false;
-    }
-
-    private static TreeNode? FindChild(TreeNode parent, string name)
-    {
-        foreach (TreeNode child in parent.Children)
-        {
-            if (string.Equals(child.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                return child;
-            }
-        }
-
-        return null;
     }
 }

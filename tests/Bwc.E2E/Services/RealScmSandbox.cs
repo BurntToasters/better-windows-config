@@ -123,10 +123,12 @@ internal sealed class RealScmContractFixture : IScmContractFixture
         new(4, ServiceStartMode.Manual, [], StartDelayMs: 100, StopDelayMs: 100, PauseDelayMs: 0, AcceptsPause: false),
         new(1, ServiceStartMode.Manual, [], StartDelayMs: 100, StopDelayMs: 100, PauseDelayMs: 100, AcceptsPause: true),
         new(3, ServiceStartMode.Disabled, [], StartDelayMs: 0, StopDelayMs: 100, PauseDelayMs: 0, AcceptsPause: false),
+        new(8, ServiceStartMode.Manual, [], StartDelayMs: 2000, StopDelayMs: 2000, PauseDelayMs: 2000, AcceptsPause: true, GivesNoHint: true),
+        new(9, ServiceStartMode.Manual, [], StartDelayMs: 100, StopDelayMs: 100, PauseDelayMs: 100, AcceptsPause: true, ReportDelayMs: 1000),
     ];
 
     private static readonly int[] StartOrder = [7, 5, 6, 2, 4];
-    private static readonly int[] CleanupOrder = [6, 5, 2, 4, 1, 3, 7];
+    private static readonly int[] CleanupOrder = [6, 5, 2, 4, 1, 3, 7, 8, 9];
 
     private readonly string _runId;
     private readonly string _rid;
@@ -172,6 +174,8 @@ internal sealed class RealScmContractFixture : IScmContractFixture
         ParentServiceName = ServiceName(runId, 5);
         DependentServiceName = ServiceName(runId, 6);
         DependencyServiceName = ServiceName(runId, 7);
+        NoHintServiceName = ServiceName(runId, 8);
+        LateReportServiceName = ServiceName(runId, 9);
         MissingServiceName = ServiceName(runId, 999);
     }
 
@@ -192,6 +196,10 @@ internal sealed class RealScmContractFixture : IScmContractFixture
     public string ParentServiceName { get; }
 
     public string DependentServiceName { get; }
+
+    public string NoHintServiceName { get; }
+
+    public string LateReportServiceName { get; }
 
     internal string DependencyServiceName { get; }
 
@@ -1334,28 +1342,32 @@ internal sealed class RealScmContractFixture : IScmContractFixture
         definition.StartDelayMs,
         definition.StopDelayMs,
         definition.PauseDelayMs,
-        definition.AcceptsPause);
+        definition.AcceptsPause,
+        definition.GivesNoHint,
+        definition.ReportDelayMs);
 
     private static FixtureSpec GetSpec(int sequence, string runId) =>
-        Bind(GetDefinition(sequence, runId), runId);
+        Bind(GetDefinition(sequence), runId);
 
-    private static FixtureDefinition GetDefinition(int sequence, string runId)
-    {
-        _ = runId;
-        return Definitions.SingleOrDefault(definition => definition.Sequence == sequence)
+    private static FixtureDefinition GetDefinition(int sequence) =>
+        Definitions.SingleOrDefault(definition => definition.Sequence == sequence)
             ?? throw new InvalidOperationException($"Unknown fixed SCM fixture sequence '{sequence}'.");
-    }
 
+    // A manifest of an older run is checked against this text. The command line of an existing sequence must not change.
     private static string BuildImagePath(string binaryPath, FixtureSpec spec)
     {
         string imagePath = $"\"{binaryPath}\" --service-name {spec.ServiceName}"
             + $" --start-ms {spec.StartDelayMs.ToString(CultureInfo.InvariantCulture)}"
             + $" --stop-ms {spec.StopDelayMs.ToString(CultureInfo.InvariantCulture)}"
             + $" --pause-ms {spec.PauseDelayMs.ToString(CultureInfo.InvariantCulture)}"
-            + " --wait-hint-ms 500";
+            + (spec.GivesNoHint ? " --wait-hint-ms 0 --fixed-checkpoint" : " --wait-hint-ms 500");
         if (!spec.AcceptsPause)
         {
             imagePath += " --no-pause";
+        }
+        if (spec.ReportDelayMs != 0)
+        {
+            imagePath += $" --report-delay-ms {spec.ReportDelayMs.ToString(CultureInfo.InvariantCulture)}";
         }
 
         return imagePath;
@@ -1462,7 +1474,9 @@ internal sealed class RealScmContractFixture : IScmContractFixture
         uint StartDelayMs,
         uint StopDelayMs,
         uint PauseDelayMs,
-        bool AcceptsPause);
+        bool AcceptsPause,
+        bool GivesNoHint = false,
+        uint ReportDelayMs = 0);
 
     private sealed record FixtureSpec(
         int Sequence,
@@ -1473,7 +1487,9 @@ internal sealed class RealScmContractFixture : IScmContractFixture
         uint StartDelayMs,
         uint StopDelayMs,
         uint PauseDelayMs,
-        bool AcceptsPause);
+        bool AcceptsPause,
+        bool GivesNoHint,
+        uint ReportDelayMs);
 
     private sealed record OwnedManifest(
         int Version,

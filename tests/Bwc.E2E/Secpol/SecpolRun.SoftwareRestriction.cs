@@ -27,9 +27,11 @@ internal sealed partial class SecpolRun
                 effective.Contains(expectedEffectiveName, StringComparison.OrdinalIgnoreCase);
         }, timeout);
 
-    internal bool ClickSoftwareRestrictionNewPathRule()
+    internal bool ClickSoftwareRestrictionNewPathRule() => ClickSoftwareRestrictionCommand("SecpolSoftwareRestrictionNewPathRule");
+
+    internal bool ClickSoftwareRestrictionCommand(string automationId)
     {
-        AutomationElement? button = Session.Find("ConsoleToolbar_SecpolSoftwareRestrictionNewPathRule");
+        AutomationElement? button = Session.Find("ConsoleToolbar_" + automationId);
         if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
         {
             return false;
@@ -39,17 +41,19 @@ internal sealed partial class SecpolRun
         return true;
     }
 
-    internal bool ClickSoftwareRestrictionCreate()
-    {
-        AutomationElement? button = Session.Find("ConsoleToolbar_SecpolSoftwareRestrictionCreate");
-        if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
-        {
-            return false;
-        }
+    /// <summary>Opens the sheet of a rule. The editor is a control that the sheet shows for that kind of rule.</summary>
+    internal bool OpenSoftwareRestrictionRule(string name, string editor) =>
+        SelectPolicyRow(name) && ClickProperties() && WaitForDialog(editor, TimeSpan.FromSeconds(8));
 
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool ApplySoftwareRestrictionRule() =>
+        ClickDialogButton("SecpolSoftwareRestrictionApply") &&
+        WaitForSoftwareRestrictionDialogStatus("Applied and verified", TimeSpan.FromSeconds(8));
+
+    internal bool CloseSoftwareRestrictionRule() =>
+        ClickDialogButton("SecpolSoftwareRestrictionCancel") &&
+        WaitForDialogGone("SecpolSoftwareRestrictionStatus", TimeSpan.FromSeconds(8));
+
+    internal bool ClickSoftwareRestrictionCreate() => ClickSoftwareRestrictionCommand("SecpolSoftwareRestrictionCreate");
 
     internal bool SoftwareRestrictionCommandVisible(string automationId)
     {

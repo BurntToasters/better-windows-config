@@ -6,8 +6,8 @@ namespace Bwc.Update;
 /// inherit it. It also never passes on the .NET host and runtime switches (DOTNET_*, COREHOST_*, CORECLR_*, COMPlus_*):
 /// a startup hook, a profiler, or a host trace set by a medium process would otherwise run inside the elevated helper,
 /// or in the installer it starts. The helper is NativeAOT, so it reads none of those switches (update-elevation.md HE1
-/// and HE5). The system names (SystemRoot, windir, PATH, ComSpec, PATHEXT, SystemDrive) are never taken from the caller
-/// either: their values come from Windows (HE6).
+/// and HE5). The system names (SystemRoot, windir, PATH, ComSpec, PATHEXT, SystemDrive, ProgramData, ALLUSERSPROFILE) are
+/// never taken from the caller either: their values come from Windows (HE6 and HE7).
 /// </summary>
 public static class ChildEnvironment
 {
@@ -16,7 +16,7 @@ public static class ChildEnvironment
     private static readonly string[] RuntimePrefixes = ["DOTNET_", "COREHOST_", "CORECLR_", "COMPlus_"];
 
     private static readonly HashSet<string> SystemNames =
-        new(["SystemRoot", "windir", "SystemDrive", "PATH", "PATHEXT", "ComSpec"], StringComparer.OrdinalIgnoreCase);
+        new(["SystemRoot", "windir", "SystemDrive", "PATH", "PATHEXT", "ComSpec", "ProgramData", "ALLUSERSPROFILE"], StringComparer.OrdinalIgnoreCase);
 
     public static void RemoveCompatibilityLayer() =>
         Environment.SetEnvironmentVariable(CompatibilityLayer, null, EnvironmentVariableTarget.Process);
@@ -70,11 +70,12 @@ public static class ChildEnvironment
     }
 
     /// <summary>
-    /// The values of the system names, taken from the Windows folder and the system folder, which Windows fixes. Neither comes
-    /// from the environment, so a caller cannot plant them (HE6).
+    /// The values of the system names, taken from the Windows folder, the system folder, and <see cref="SystemFolders"/>. None
+    /// comes from the environment, so a caller cannot plant them (HE6 and HE7).
     /// </summary>
     public static IReadOnlyDictionary<string, string> SystemValues()
     {
+        var programData = SystemFolders.ProgramData;
         var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
         return new Dictionary<string, string>(StringComparer.Ordinal)
@@ -85,10 +86,15 @@ public static class ChildEnvironment
             ["PATH"] = string.Join(';', system, windows, Path.Combine(system, "Wbem"), Path.Combine(system, "WindowsPowerShell", "v1.0")),
             ["PATHEXT"] = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC",
             ["ComSpec"] = Path.Combine(system, "cmd.exe"),
+            ["ProgramData"] = programData,
+            ["ALLUSERSPROFILE"] = programData,
         };
     }
 
-    /// <summary>Sets the system names of this process from <see cref="SystemValues"/>. Each elevated mode calls it.</summary>
+    /// <summary>
+    /// Sets the system names of this process from <see cref="SystemValues"/>. Each elevated mode calls it before anything else.
+    /// Windows and .NET find the all-users folders through these names, and keep the first answer.
+    /// </summary>
     public static void SetSystemValuesInProcess()
     {
         foreach (var pair in SystemValues())

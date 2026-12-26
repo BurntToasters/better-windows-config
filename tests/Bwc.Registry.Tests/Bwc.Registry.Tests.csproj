@@ -27,6 +27,7 @@
     <None Include="..\..\docs\parity\oracle\sort-order.json"
           Link="oracle\sort-order.json"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Update="classic\reg-import.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

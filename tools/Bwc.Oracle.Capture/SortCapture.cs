@@ -36,11 +36,11 @@ internal static class SortCapture
 
         IntPtr header = w.ChildOfClass(list, "SysHeader32");
 
-        ClickHeader(w, list, header, column: 0);
+        ClickHeader(w, header, column: 0);
         Thread.Sleep(1000);
         List<string> afterName = w.ListNames();
 
-        ClickHeader(w, list, header, column: 1);
+        ClickHeader(w, header, column: 1);
         Thread.Sleep(1000);
         List<string> afterType = w.ListNames();
 
@@ -78,7 +78,7 @@ internal static class SortCapture
         Report.WriteJson(paths.SortOrderJson, record);
     }
 
-    private static void ClickHeader(RegeditWindow w, IntPtr list, IntPtr header, int column)
+    private static void ClickHeader(RegeditWindow w, IntPtr header, int column)
     {
         if (header == IntPtr.Zero)
         {

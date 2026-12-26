@@ -147,16 +147,21 @@ public sealed class GpeditKeysNavTests
         sandbox.SeedStandard();
         using GpeditRun run = GpeditRun.Open("gpedit-keys-tree-history-result", sandbox);
 
-        // The history keys with the focus on the result list change no node (the capture shows no change, ACC-030, ACC-031).
+        // Classic changes nothing here. BWC walks the history from every pane, a declared difference (ACC-030, ACC-031 in
+        // docs/parity/gpedit-audit.md).
         run.GoTo(OraclePath);
         string[] before = run.NodePath();
         checks.Record("ACC-030.focus", run.FocusPane("result"), $"focused pane={run.Shell.FocusedPane()}.");
         run.PressAlt(GpeditKeys.Left);
         Thread.Sleep(800);
-        checks.Note("ACC-030", $"gap: Alt+Left with the focus on the result list gives node '{run.Str("Node")}' from '{string.Join(" > ", before)}'; the capture shows no change.");
+        string[] back = run.NodePath();
+        checks.Record(
+            "ACC-030",
+            back.Length > 0 && !back.SequenceEqual(before),
+            $"Alt+Left with the focus on the result list goes back from '{string.Join(" > ", before)}' to '{string.Join(" > ", back)}'.");
+        checks.Record("ACC-031.focus", run.FocusPane("result"), $"focused pane={run.Shell.FocusedPane()}.");
         run.PressAlt(GpeditKeys.Right);
-        Thread.Sleep(800);
-        checks.Note("ACC-031", "gap: Alt+Right with the focus on the result list is not asserted; the console frame handles it in every pane.");
+        checks.Record("ACC-031", run.WaitNode(before), $"Alt+Right with the focus on the result list goes forward to '{run.Str("Node")}'.");
 
         run.WriteArtifacts("gpedit-keys-tree-history-result.png");
         checks.AssertAllPassed();

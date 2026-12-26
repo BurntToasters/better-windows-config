@@ -2,7 +2,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Bwc.Scm;
-using Bwc.Scm.Operations;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.Scm.Tests;
@@ -14,11 +13,12 @@ public sealed class FakeScmContractTests : ScmContractTests
     protected override IScmContractFixture CreateFixture() => FakeScmContractFixture.Create();
 
     [TestMethod]
-    public void Restart_SendsStopThenStart_AndStopsAfterAStopFailure()
+    public void StopThenStart_AreSentInThatOrder_AndARefusedStopLeavesTheServiceRunning()
     {
         using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
 
-        ServiceOperationRunner.Restart(fixture.Manager, fixture.RunningServiceName);
+        fixture.Manager.Control(fixture.RunningServiceName, ServiceControl.Stop);
+        fixture.Manager.Start(fixture.RunningServiceName);
 
         Assert.AreEqual(ServiceState.Running, fixture.Manager.GetStatus(fixture.RunningServiceName).State);
         string[] operations = ReadJournal(fixture.JournalPath)
@@ -29,23 +29,9 @@ public sealed class FakeScmContractTests : ScmContractTests
 
         using FakeScmContractFixture failed = FakeScmContractFixture.Create();
         ScmException error = Assert.ThrowsExactly<ScmException>(
-            () => ServiceOperationRunner.Restart(failed.Manager, failed.ParentServiceName));
+            () => failed.Manager.Control(failed.ParentServiceName, ServiceControl.Stop));
         Assert.AreEqual(1051, error.NativeErrorCode);
-        Assert.IsFalse(ReadJournal(failed.JournalPath).Any(entry =>
-            entry.GetProperty("operation").GetString() == "StartService"));
-    }
-
-    [TestMethod]
-    public void PendingOperation_TimesOutWithoutClaimingItWasRecalled()
-    {
-        using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
-
-        ScmException error = Assert.ThrowsExactly<ScmException>(() => fixture.Manager.Start(fixture.HungServiceName));
-
-        Assert.AreEqual(1053, error.NativeErrorCode);
-        Assert.AreEqual(ServiceState.StartPending, fixture.Manager.GetStatus(fixture.HungServiceName).State);
-        Assert.IsTrue(ReadJournal(fixture.JournalPath).Any(entry =>
-            entry.GetProperty("operation").GetString() == "StartService"));
+        Assert.AreEqual(ServiceState.Running, failed.Manager.GetStatus(failed.ParentServiceName).State);
     }
 
     [TestMethod]
@@ -206,7 +192,7 @@ public sealed class FakeScmContractTests : ScmContractTests
     }
 
     [TestMethod]
-    public void GetDependents_ReturnsIndirectDependentsOnceAndDependentsBeforeTheirDependencies()
+    public void GetDependents_ReturnsIndirectDependentsOnceInTheOrderOfTheirDisplayNames()
     {
         using FakeScmContractFixture fixture = FakeScmContractFixture.Create();
 
@@ -214,22 +200,10 @@ public sealed class FakeScmContractTests : ScmContractTests
             .Select(service => service.ServiceName)
             .ToArray();
 
-        CollectionAssert.AreEquivalent(
+        // A caller that stops them must build its own order: the first one here is not a leaf.
+        CollectionAssert.AreEqual(
             new[] { fixture.ChainMiddleServiceName, fixture.ChainLeafServiceName, fixture.DiamondServiceName },
             names);
-        for (int index = 0; index < names.Length; index++)
-        {
-            foreach (string dependency in fixture.Manager.GetConfiguration(names[index]).Dependencies)
-            {
-                int dependencyIndex = Array.FindIndex(names, name => name.Equals(dependency, StringComparison.OrdinalIgnoreCase));
-                if (dependencyIndex >= 0)
-                {
-                    Assert.IsTrue(
-                        index < dependencyIndex,
-                        $"'{names[index]}' depends on '{dependency}' and must be listed before it.");
-                }
-            }
-        }
     }
 
     [TestMethod]

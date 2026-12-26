@@ -259,6 +259,47 @@ internal static partial class SelfTest
             Expect(none == 0, "cases were skipped without --resume");
         });
 
+        Case("a restore that starts during a case reset leaves the backup state", () =>
+        {
+            TemplateSet templates = Reset(paths, groupPolicy: true, mmcState: true);
+            Before before = Snapshot(paths);
+            GpeditSession.RunCore(paths, "selftest", templates, ctx => Mutate(paths), simulateCrash: true);
+
+            using var inReset = new ManualResetEventSlim();
+            using var restored = new ManualResetEventSlim();
+            var start = new StartState("paused in the middle", new PausedStartFiles(inReset, restored));
+            Task reset = Task.Run(() => CaseReset.Apply(paths, start, CancellationToken.None));
+            Expect(inReset.Wait(TimeSpan.FromSeconds(10)), "the reset did not reach its start files");
+            RestoreResult result = GpeditRestorer.Restore(paths, _ => { });
+            restored.Set();
+            try
+            {
+                reset.Wait();
+            }
+            catch (AggregateException)
+            {
+                // A reset that lost against the restore may fail. Only the folders are judged here.
+            }
+
+            Expect(result.Ok, "restore failed: " + string.Join("; ", result.Errors));
+            AssertRestored(paths, before);
+        });
+
+        Case("a reset after a cancel or after the restore changes nothing", () =>
+        {
+            TemplateSet templates = Reset(paths, groupPolicy: true, mmcState: true);
+            Before before = Snapshot(paths);
+            GpeditSession.RunCore(paths, "selftest", templates, ctx => Mutate(paths), simulateCrash: true);
+            Before changed = Snapshot(paths);
+            Expect(Refuses(() => CaseReset.Apply(paths, StartState.Empty, new CancellationToken(canceled: true))), "a cancelled session still ran a reset");
+            AssertTreesUnchanged(paths, changed);
+
+            RestoreResult result = GpeditRestorer.Restore(paths, _ => { });
+            Expect(result.Ok, "restore failed: " + string.Join("; ", result.Errors));
+            Expect(Refuses(() => CaseReset.Apply(paths, StartState.Empty, CancellationToken.None)), "a reset ran with no backup to undo it");
+            AssertRestored(paths, before);
+        });
+
         Case("stray close: only a recorded mmc.exe with the same pid, name and start time may be closed", () =>
         {
             const long started = 600_000_000;
@@ -270,8 +311,8 @@ internal static partial class SelfTest
             Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 0, Name = "mmc", StartUtcTicks = started }, "mmc", started), "pid 0 may be closed");
             Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 4242, Name = "mmc", StartUtcTicks = 0 }, "mmc", 0), "an entry with no start time may be closed");
             Expect(!StrayMmc.MayClose(new StartedProcess { Pid = 4242, Name = "notepad", StartUtcTicks = started }, "mmc", started), "an entry of another name may be closed");
-            Expect(!StrayMmc.IsUsable(new StartedProcess { Pid = -1, Name = "mmc", StartUtcTicks = started }), "a negative pid counts as usable");
-            Expect(StrayMmc.IsUsable(recorded), "a complete entry does not count as usable");
+            Expect(!StartedProcessCloser.IsUsable(new StartedProcess { Pid = -1, Name = "mmc", StartUtcTicks = started }), "a negative pid counts as usable");
+            Expect(StartedProcessCloser.IsUsable(recorded), "a complete entry does not count as usable");
         });
 
         Case("stray close: an entry with no usable id refuses before any process is looked up", () =>
@@ -284,6 +325,38 @@ internal static partial class SelfTest
             var empty = new GpeditContext(paths, "selftest", new Manifest(), CancellationToken.None);
             Expect(StrayMmc.Close(empty) == 0, "a session that started no mmc.exe closed something");
         });
+    }
+
+    private static bool Refuses(Action action)
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+        {
+            return true;
+        }
+    }
+
+    // One start file, read only after a pause in which a restore can run. A restore that has to wait for the reset lets the pause end.
+    private sealed class PausedStartFiles(ManualResetEventSlim reached, ManualResetEventSlim restored) : IReadOnlyList<StartFile>
+    {
+        private static readonly StartFile File = new(@"Machine\Registry.pol", [1, 2, 3]);
+
+        public int Count => 1;
+
+        public StartFile this[int index] => File;
+
+        public IEnumerator<StartFile> GetEnumerator()
+        {
+            reached.Set();
+            restored.Wait(TimeSpan.FromSeconds(1));
+            yield return File;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     private static WinInfo Win(int id, string cls, bool visible, int width) =>

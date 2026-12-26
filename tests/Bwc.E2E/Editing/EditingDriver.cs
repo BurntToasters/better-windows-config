@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
+using Bwc.E2E.List;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Input;
@@ -22,6 +23,8 @@ internal sealed class EditingDriver : IDisposable
 
     private readonly AppSession _session;
     private readonly UIA3Automation _automation;
+
+    private const int EscapeKey = 0x1B;
 
     internal EditingDriver(AppSession session)
     {
@@ -128,6 +131,23 @@ internal sealed class EditingDriver : IDisposable
             timeout ?? TimeSpan.FromSeconds(10),
             callerFile: callerFile,
             callerLine: callerLine);
+
+    /// <summary>
+    /// Closes the dialogs a test has left open with Escape, the top one first. An app that a dialog keeps open does not
+    /// take the close message, and the harness counts that as a failed close.
+    /// </summary>
+    internal void CloseDialogs()
+    {
+        for (int attempt = 0; attempt < 4 && !WaitForNoDialog(TimeSpan.FromMilliseconds(500)); attempt++)
+        {
+            // A dialog can be owned by another one, so the main window is the only window that must not get the key.
+            IntPtr window = Win32.RootWindowOf(Win32.GetForegroundWindow());
+            if (window != _session.MainHwnd && Win32.ProcessIdOf(window) == unchecked((uint)_session.ProcessId))
+            {
+                RawKeyboard.Tap(EscapeKey);
+            }
+        }
+    }
 
     internal string FocusedAutomationId()
     {

@@ -64,6 +64,7 @@
   <data name="LogOnConfigurationUnavailable" xml:space="preserve"><value>Account configuration is unavailable.</value></data>
   <data name="LogOnInvalidAccount" xml:space="preserve"><value>Enter a valid service account name.</value></data>
   <data name="LogOnPasswordsMismatch" xml:space="preserve"><value>The passwords do not match.</value></data>
+  <data name="LogOnPasswordNotSaved" xml:space="preserve"><value>The password that you typed was not saved. Type it again in both boxes, or choose Cancel to keep the old one.</value></data>
   <data name="LogOnRestartRequired" xml:space="preserve"><value>You must stop and restart the service before the new logon settings take effect.</value></data>
   <data name="LogOnRightGrantFailed" xml:space="preserve"><value>The account could not be granted the Log On As A Service right. The service may not run correctly under this account.</value></data>
   <data name="LogOnRightAccountLookupFailed" xml:space="preserve"><value>The selected account could not be identified, so its Log On As A Service right was not changed.</value></data>
@@ -96,17 +97,19 @@
   <data name="RecoveryActionInvalid" xml:space="preserve"><value>Select a valid failure action.</value></data>
   <data name="RecoveryConfigurationUnavailable" xml:space="preserve"><value>Failure action configuration is unavailable.</value></data>
   <data name="RecoveryUnrepresentedAction" xml:space="preserve"><value>Current action (preserved)</value></data>
+  <data name="RecoverySeveralActions" xml:space="preserve"><value>Several different actions</value></data>
+  <data name="RecoverySeveralActionsNote" xml:space="preserve"><value>Failures {0} to {1} have different actions. Choose one to replace them all.</value></data>
+  <data name="RecoveryFailureFormat" xml:space="preserve"><value>Failure {0}: {1}</value></data>
+  <data name="RecoveryLastFailureFormat" xml:space="preserve"><value>Failure {0} and later: {1}</value></data>
   <data name="RecoveryComputerOptionsTitle" xml:space="preserve"><value>Restart Computer Options</value></data>
   <data name="RecoveryComputerDelay" xml:space="preserve"><value>&amp;Restart computer after:</value></data>
   <data name="RecoveryComputerMessageEnabled" xml:space="preserve"><value>&amp;Before restart, send this message to computers on the network:</value></data>
   <data name="RecoveryComputerOptionsInvalid" xml:space="preserve"><value>Enter a valid non-negative restart delay.</value></data>
+  <data name="RecoveryComputerOptionsOk" xml:space="preserve"><value>OK</value></data>
+  <data name="RecoveryComputerOptionsCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="DependenciesPrerequisites" xml:space="preserve"><value>&amp;This service depends on the following system components:</value></data>
   <data name="DependenciesDependents" xml:space="preserve"><value>The &amp;following system components depend on this service:</value></data>
   <data name="DependenciesOverview" xml:space="preserve"><value>Some services depend on other services, system drivers or load order groups. If a system component is stopped, or is not running properly, dependent services can be affected.</value></data>
   <data name="DependenciesEmpty" xml:space="preserve"><value>&lt;No Dependencies&gt;</value></data>
-  <data name="DependenciesReadFailed" xml:space="preserve"><value>The dependency list could not be read.</value></data>
-  <data name="RecoveryEmptyActions" xml:space="preserve"><value>Take No Action</value></data>
-  <data name="ProgressCaption" xml:space="preserve"><value>Service Control</value></data>
-  <data name="ProgressCancel" xml:space="preserve"><value>&amp;Cancel</value></data>
-  <data name="ProgressTitle" xml:space="preserve"><value>Updating service status</value></data>
+  <data name="DependenciesReadFailed" xml:space="preserve"><value>The dependency list could not be read. Service {0}: {1}</value></data>
 </root>

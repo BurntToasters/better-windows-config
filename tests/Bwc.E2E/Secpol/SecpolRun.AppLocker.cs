@@ -47,6 +47,20 @@ internal sealed partial class SecpolRun
             () => AppLockerDialogStatus.Contains(expectedText, StringComparison.OrdinalIgnoreCase),
             timeout);
 
+    /// <summary>Opens the sheet of a rule on the page that is open.</summary>
+    internal bool OpenAppLockerRule(string name) =>
+        SelectPolicyRow(name) && ClickProperties() && WaitForDialog("SecpolAppLockerRuleProperties", TimeSpan.FromSeconds(8));
+
+    /// <summary>Fills a new path rule. The sheet must be open.</summary>
+    internal bool FillAppLockerPathRule(string name, string path) =>
+        SetDialogValue("SecpolAppLockerRuleName", name) &&
+        SetDialogValue("SecpolAppLockerRuleSid", "S-1-1-0") &&
+        SetDialogEnum("SecpolAppLockerRuleConditionKind", "Path") &&
+        SetDialogValue("SecpolAppLockerRuleConditionValue", path);
+
+    internal bool CloseAppLockerRule() =>
+        ClickDialogButton("SecpolAppLockerCancel") && WaitForDialogGone("SecpolAppLockerRuleProperties", TimeSpan.FromSeconds(8));
+
     internal string AppLockerDialogStatus
     {
         get

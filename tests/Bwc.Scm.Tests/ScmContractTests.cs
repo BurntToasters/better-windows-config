@@ -69,6 +69,32 @@ public abstract class ScmContractTests
     }
 
     [TestMethod]
+    public void ServiceWithoutAWaitHint_ReachesEveryRequestedState()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+        RunEveryTransition(fixture.Manager, fixture.NoHintServiceName);
+    }
+
+    [TestMethod]
+    public void ServiceThatReportsItsPendingStateLate_ReachesEveryRequestedState()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+        RunEveryTransition(fixture.Manager, fixture.LateReportServiceName);
+    }
+
+    [TestMethod]
+    public void EnsureStopped_StopsARunningServiceAndAcceptsAStoppedOne()
+    {
+        using IScmContractFixture fixture = CreateFixture();
+
+        fixture.Manager.EnsureStopped(fixture.RunningNoPauseServiceName);
+        Assert.AreEqual(ServiceState.Stopped, fixture.Manager.WaitForStableStatus(fixture.RunningNoPauseServiceName).State);
+
+        fixture.Manager.EnsureStopped(fixture.RunningNoPauseServiceName);
+        Assert.AreEqual(ServiceState.Stopped, fixture.Manager.GetStatus(fixture.RunningNoPauseServiceName).State);
+    }
+
+    [TestMethod]
     public void StandardServiceFailures_PreserveTheirWin32Codes()
     {
         using IScmContractFixture fixture = CreateFixture();
@@ -190,6 +216,22 @@ public abstract class ScmContractTests
         AssertRecoveryMatches(original, manager.GetRecoveryConfiguration(fixture.StoppedServiceName));
     }
 
+    private static void RunEveryTransition(IServiceManager manager, string serviceName)
+    {
+        manager.Start(serviceName);
+        Assert.AreEqual(ServiceState.Running, manager.GetStatus(serviceName).State);
+        manager.Control(serviceName, ServiceControl.Pause);
+        Assert.AreEqual(ServiceState.Paused, manager.GetStatus(serviceName).State);
+        manager.Control(serviceName, ServiceControl.Continue);
+        Assert.AreEqual(ServiceState.Running, manager.GetStatus(serviceName).State);
+        manager.Control(serviceName, ServiceControl.Stop);
+        Assert.AreEqual(ServiceState.Stopped, manager.GetStatus(serviceName).State);
+        manager.Start(serviceName);
+        Assert.AreEqual(ServiceState.Running, manager.GetStatus(serviceName).State);
+        manager.Control(serviceName, ServiceControl.Stop);
+        Assert.AreEqual(ServiceState.Stopped, manager.GetStatus(serviceName).State);
+    }
+
     private static void AssertErrorCode(int expectedCode, Action action)
     {
         ScmException error = Assert.ThrowsExactly<ScmException>(action);
@@ -269,6 +311,12 @@ public interface IScmContractFixture : IDisposable
     string ParentServiceName { get; }
 
     string DependentServiceName { get; }
+
+    /// <summary>A stopped service that takes longer than a second, gives no wait hint and never moves its checkpoint.</summary>
+    string NoHintServiceName { get; }
+
+    /// <summary>A stopped service that reports its pending state some time after its control handler returned.</summary>
+    string LateReportServiceName { get; }
 
     string MissingServiceName { get; }
 
