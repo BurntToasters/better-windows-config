@@ -5,10 +5,13 @@
  * Inputs: each product exe project's project.assets.json (written by restore or build).
  * Every product project under src uses only the assets for the selected flavor. A package ships when its target for
  * the chosen RID has runtime, native, resource, or runtimeTargets assets. Build-only and compile-only packages are left out.
+ * Some packages ship in another way: a downloaded pack, or files that a build target copies. So each library in the
+ * publish folder is looked up as well. One that belongs to no restored package stops the run.
  *
  * License text: read from the local NuGet package cache (NUGET_PACKAGES if set, otherwise
  * %USERPROFILE%\.nuget\packages). The nuspec <license> element names the expression or the file.
- * License files in the package root are added when present. No network access.
+ * License files in the package root are added when present. A package with only a license URL is listed with it.
+ * No network access.
  *
  * Output is deterministic: packages sort by lowercase id, then by version. The file has no
  * timestamp and no local paths.
@@ -30,6 +33,8 @@ const PROJECTS = [
   ...TOOLS.map((tool) => ({ name: tool.project, dir: tool.projectDir, flavorIsolated: tool.flavorIsolated })),
   { name: BWC_UPDATE.project, dir: BWC_UPDATE.projectDir, flavorIsolated: BWC_UPDATE.flavorIsolated },
 ];
+const LIBRARY_FILE_PATTERN = /\.(?:dll|exe|winmd)$/i;
+const OWN_FILE_PATTERN = /^(?:Bwc|BetterWindowsConfig)/;
 const LICENSE_FILE_PATTERN = /^(licen[cs]e|copying|notice|third[-_ ]?party)/i;
 const RULE = "-".repeat(80);
 
@@ -89,6 +94,39 @@ function hasRuntimeAssets(entry) {
     nonEmpty(entry.native) ||
     nonEmpty(entry.resource) ||
     nonEmpty(entry.runtimeTargets)
+  );
+}
+
+/** Every package a restore put in the cache for a project: its libraries, and the packs the SDK downloads. */
+function restoredPackages(assets) {
+  const found = [];
+  for (const [libraryKey, library] of Object.entries(assets?.libraries ?? {})) {
+    const slash = libraryKey.indexOf("/");
+    if (library?.type === "package" && slash > 0) found.push({ id: libraryKey.slice(0, slash), version: libraryKey.slice(slash + 1) });
+  }
+  for (const framework of Object.values(assets?.project?.frameworks ?? {})) {
+    for (const pack of framework?.downloadDependencies ?? []) {
+      // The SDK pins a pack to one version, written as the range [x, x].
+      const exact = String(pack?.version ?? "").match(/^\[([^,\]\s]+)(?:,\s*([^,\]\s]+))?\]$/);
+      if (exact && (exact[2] === undefined || exact[2] === exact[1])) found.push({ id: pack.name, version: exact[1] });
+    }
+  }
+  return found;
+}
+
+/** Relative paths of all files under a folder. Empty when it does not exist. */
+function filesUnder(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"))
+    .sort(compareStrings);
+}
+
+/** The published libraries that are not built from this repository. */
+function thirdPartyFiles(publishDir) {
+  return filesUnder(publishDir).filter(
+    (file) => LIBRARY_FILE_PATTERN.test(file) && !OWN_FILE_PATTERN.test(path.posix.basename(file)),
   );
 }
 
@@ -182,8 +220,8 @@ function readLicenseFiles(dir, declaredFile) {
 }
 
 /**
- * Reads one package from the cache. Throws when the package is missing or has no license
- * expression and no license file, because a shipped notice cannot be complete without one.
+ * Reads one package from the cache. Throws when the package is missing or names no license
+ * (expression, file, or URL), because a shipped notice cannot be complete without one.
  */
 export function readPackageLicense(cacheRoot, id, version) {
   const dir = path.join(cacheRoot, id.toLowerCase(), version);
@@ -197,13 +235,13 @@ export function readPackageLicense(cacheRoot, id, version) {
     throw new Error(`package ${id} ${version} has no .nuspec in the NuGet cache`);
   }
   const meta = parseNuspec(readFileSync(nuspecPath, "utf8"));
-  if (!meta.license) {
+  if (!meta.license && !meta.licenseUrl) {
     throw new Error(
-      `package ${id} ${version} declares no <license> expression or file in its nuspec`,
+      `package ${id} ${version} declares no license expression, file, or URL in its nuspec`,
     );
   }
-  const files = readLicenseFiles(dir, meta.license.file);
-  if (meta.license.file && !files) {
+  const files = readLicenseFiles(dir, meta.license?.file);
+  if (meta.license?.file && !files) {
     throw new Error(
       `package ${id} ${version} declares license file ${meta.license.file}, which is not in the cache`,
     );
@@ -211,7 +249,7 @@ export function readPackageLicense(cacheRoot, id, version) {
   return {
     id,
     version,
-    expression: meta.license.expression,
+    expression: meta.license?.expression ?? null,
     licenseUrl: meta.licenseUrl,
     projectUrl: meta.projectUrl,
     authors: meta.authors,
@@ -247,7 +285,7 @@ export function renderNotices(packages, { rids }) {
   for (const pkg of packages) {
     lines.push(RULE);
     lines.push(`Package: ${pkg.id} ${pkg.version}`);
-    lines.push(`License: ${pkg.expression ?? "see license text below"}`);
+    lines.push(`License: ${pkg.expression ?? (pkg.files ? "see license text below" : "see license URL")}`);
     if (pkg.licenseUrl) lines.push(`License URL: ${pkg.licenseUrl}`);
     if (pkg.projectUrl) lines.push(`Project URL: ${pkg.projectUrl}`);
     if (pkg.authors) lines.push(`Authors: ${pkg.authors}`);
@@ -263,7 +301,7 @@ export function renderNotices(packages, { rids }) {
       }
     } else {
       lines.push(
-        "No license file ships in this package. The declared license expression above applies.",
+        `No license file ships in this package. The ${pkg.expression ? "declared license expression" : "license at the URL"} above applies.`,
       );
       lines.push("");
     }
@@ -289,6 +327,47 @@ export function publishedRuntimeVersion(root, rid, publishDir = null, flavor = "
 }
 
 /**
+ * Adds the packages that ship but have no runtime assets in project.assets.json: each restored package that holds a
+ * published library of no listed package, and the NativeAOT runtime that is linked into the updater. Throws when a
+ * published library belongs to no restored package, because its notice would be missing.
+ */
+function addRemainingPackages({ publishDir, rid, cacheRoot, restored, byKey, addEntry }) {
+  const addPackage = ({ id, version, users }) => {
+    for (const user of users) addEntry(id, version, user);
+  };
+  const otherRids = RID_VALUES.filter((value) => value !== rid);
+  const forRid = ({ id }) => !otherRids.some((other) => id.toLowerCase().endsWith(`.${other}`));
+  const libraryNames = ({ id, version }) =>
+    new Set(filesUnder(path.join(cacheRoot, id.toLowerCase(), version)).map((file) => path.posix.basename(file).toLowerCase()));
+
+  if (existsSync(path.join(publishDir, BWC_UPDATE.exe))) {
+    const id = `Microsoft.NETCore.App.Runtime.NativeAOT.${rid}`;
+    const runtime = [...restored.values()].find((pkg) => pkg.id.toLowerCase() === id.toLowerCase());
+    if (!runtime) {
+      throw new Error(`${BWC_UPDATE.exe} is published, but ${id} is in no project.assets.json. Restore with --runtime ${rid}.`);
+    }
+    addPackage(runtime);
+  }
+
+  const listed = new Set();
+  for (const pkg of [...byKey.values()].filter(forRid)) {
+    for (const name of libraryNames(pkg)) listed.add(name);
+  }
+  const open = thirdPartyFiles(publishDir).filter((file) => !listed.has(path.posix.basename(file).toLowerCase()));
+  if (open.length === 0) return;
+  const candidates = [...restored.values()].filter(forRid).map((pkg) => ({ pkg, names: libraryNames(pkg) }));
+  const unknown = [];
+  for (const file of open) {
+    const holders = candidates.filter(({ names }) => names.has(path.posix.basename(file).toLowerCase()));
+    if (holders.length === 0) unknown.push(file);
+    for (const { pkg } of holders) addPackage(pkg);
+  }
+  if (unknown.length > 0) {
+    throw new Error(`these published files belong to no restored package, so their notices would be missing: ${unknown.join(", ")}`);
+  }
+}
+
+/**
  * Collects the shipped packages across the product app projects, reads their licenses, and writes the
  * notices file. Returns the summary. Throws with a message a user can act on.
  */
@@ -309,6 +388,8 @@ export function generateNugetNotices({
   const rids = rid ? [rid] : RID_VALUES;
   const byKey = new Map();
   const windowsAppSdkVersions = new Map();
+  // Restored packages by "id/version", each with the projects that use it.
+  const restored = new Map();
   const addEntry = (id, version, usedBy) => {
     const key = `${id.toLowerCase()}/${version}`;
     const existing = byKey.get(key) ?? { id, version, usedBy: new Set() };
@@ -333,6 +414,12 @@ export function generateNugetNotices({
       );
     }
     const assets = JSON.parse(readFileSync(assetsPath, "utf8"));
+    for (const pkg of restoredPackages(assets)) {
+      const key = `${pkg.id.toLowerCase()}/${pkg.version}`;
+      const entry = restored.get(key) ?? { ...pkg, users: new Set() };
+      entry.users.add(project.name);
+      restored.set(key, entry);
+    }
     for (const libraryKey of Object.keys(assets.libraries ?? {})) {
       const match = libraryKey.match(/^Microsoft\.WindowsAppSDK\/(.+)$/);
       if (match) {
@@ -378,6 +465,12 @@ export function generateNugetNotices({
       );
     } else {
       runtimePackNotes.push(`${targetRid}: .NET runtime pack skipped (${path.relative(root, runtimeConfigPath)} not built)`);
+    }
+  }
+
+  for (const targetRid of rids) {
+    if (runtimeVersions.get(targetRid)) {
+      addRemainingPackages({ publishDir: publishDir ?? defaultPublishDirectory(root, targetRid, flavor), rid: targetRid, cacheRoot, restored, byKey, addEntry });
     }
   }
 

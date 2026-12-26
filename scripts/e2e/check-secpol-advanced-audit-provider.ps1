@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if (-not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
     throw "RepositoryRoot must resolve to the repository containing this script."
@@ -61,6 +62,7 @@ $artifact = [ordered]@{
     check = "secpol-advanced-audit-provider"
     runId = $runId
     assemblyPath = $resolvedAssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     sandbox = [ordered]@{ runDataRoot = $runDataRoot; gpoRoot = $gpoRoot; backupRoot = $backupRoot; policyType = $null }
     catalog = $null
     configuredAndEffective = $null
@@ -277,7 +279,9 @@ public sealed class E2EThrowAfterAuditWriteObserver
     }
 }
 '@
-    Add-Type -TypeDefinition $fakeNativeSource -ReferencedAssemblies @($resolvedAssemblyPath, $gpoAssemblyPath)
+    # PowerShell may run on a newer .NET than the assemblies were built for. That is a warning (CS1701), and
+    # Add-Type would stop on it.
+    Add-Type -TypeDefinition $fakeNativeSource -CompilerOptions '/nowarn:1701' -ReferencedAssemblies @($resolvedAssemblyPath, $gpoAssemblyPath)
 
     $machineBefore = Get-MachineGpoReadOnlyState
     $artifact.readOnlyMachineObservation = [ordered]@{ before = $machineBefore; after = $null }
@@ -337,7 +341,7 @@ public sealed class E2EThrowAfterAuditWriteObserver
     for ($i = 0; $i -lt $systemKeys.Length; $i++) {
         $key = $systemKeys[$i]
         $entryId = [Bwc.SecurityPolicy.AdvancedAudit.AdvancedAuditPolicyProvider]::GetEntryId($key.SubcategoryGuid)
-        $valueId = @("unchanged", "success", "failure", "success-and-failure", "none")[$i % 5]
+        $valueId = @("success", "none", "failure", "success-and-failure")[$i % 4]
         $expectedConfigured[$entryId] = $valueId
         $systemChanges.Add([Bwc.SecurityPolicy.SecurityPolicySetValueChange]::new($entryId, [Bwc.SecurityPolicy.SecurityPolicyEnumValue]::new($valueId)))
     }

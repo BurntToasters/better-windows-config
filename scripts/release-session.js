@@ -6,20 +6,22 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { EXIT, describeError, exitCodeForErrors, parseArguments, printRefusals, repoRootFrom, writeJson } from "./lib/cli.js";
+import { EXIT, exitCodeForErrors, parseArguments, printRefusals, repoRootFrom, runScript, writeJson } from "./lib/cli.js";
 import {
   currentCommit,
+  DEFAULT_SESSION_HOURS,
   e2eProof,
   qualityGateProof,
   readE2eProof,
   readQualityGateResult,
+  readSessionFile,
   runPreflight,
   sessionPath,
+  verifySessionFile,
 } from "./lib/release-policy.js";
 
 const SCRIPT = "scripts/release-session.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
-const DEFAULT_MAX_AGE_HOURS = 24;
 
 function printHelp() {
   console.log(`Usage:
@@ -37,7 +39,8 @@ Options:
   --trusted-key <path>    Public release key to record and verify.
   --require-trusted-key   Refuse when --trusted-key is absent.
   --artifact-dir <dir>    Also validate a D5 artifact directory.
-  --max-age-hours <n>     Session lifetime. Default ${DEFAULT_MAX_AGE_HOURS}.
+  --max-age-hours <n>     create: the session lifetime, stored in the session. Default ${DEFAULT_SESSION_HOURS}.
+                          verify: a shorter limit for this check. It never extends the stored lifetime.
   --session <path>        Session file. Default artifacts/release/session.json.
   --force                 create: replace an existing session.
   --require-gate          Accepted for compatibility. create always requires a passing gate for HEAD
@@ -83,7 +86,7 @@ function parseOptions(argv) {
     trustedKey: parsed.get("trusted-key"),
     requireTrustedKey: parsed.has("require-trusted-key"),
     artifactDir: parsed.get("artifact-dir") ? path.resolve(parsed.get("artifact-dir")) : null,
-    maxAgeHours: maxAgeHours === undefined ? DEFAULT_MAX_AGE_HOURS : Number(maxAgeHours),
+    maxAgeHours: maxAgeHours === undefined ? undefined : Number(maxAgeHours),
     session: parsed.get("session") ? path.resolve(parsed.get("session")) : null,
     force: parsed.has("force"),
     json: parsed.has("json"),
@@ -92,35 +95,6 @@ function parseOptions(argv) {
 
 function resolveSessionPath(options) {
   return options.session ?? sessionPath(options.root);
-}
-
-function readSession(filePath) {
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return {
-      ok: false,
-      errors: [
-        {
-          reason: "missing-session",
-          detail: `no release session at ${filePath}; run release-session.js create first`,
-          exitCode: EXIT.MISSING,
-        },
-      ],
-    };
-  }
-  try {
-    return { ok: true, session: JSON.parse(fs.readFileSync(filePath, "utf8")) };
-  } catch (error) {
-    return {
-      ok: false,
-      errors: [
-        {
-          reason: "missing-session",
-          detail: `release session is not valid JSON: ${describeError(error)}`,
-          exitCode: EXIT.MISSING,
-        },
-      ],
-    };
-  }
 }
 
 function sessionKeySummary(key) {
@@ -188,7 +162,7 @@ async function create(options) {
     trustedKey: sessionKeySummary(result.trusted.key),
     qualityGate,
     startedUtc: new Date().toISOString(),
-    maxAgeHours: options.maxAgeHours,
+    maxAgeHours: options.maxAgeHours ?? DEFAULT_SESSION_HOURS,
   };
   writeJson(sessionFile, session);
 
@@ -206,83 +180,20 @@ async function create(options) {
 
 async function verify(options) {
   const sessionFile = resolveSessionPath(options);
-  const loaded = readSession(sessionFile);
-  if (!loaded.ok) {
+  const { session, errors, checks } = verifySessionFile(options.root, sessionFile, options);
+  if (!session) {
     if (options.json) {
-      console.log(JSON.stringify({ schema: 1, tool: SCRIPT, ok: false, errors: loaded.errors }));
+      console.log(JSON.stringify({ schema: 1, tool: SCRIPT, ok: false, errors }));
     } else {
-      printRefusals("release-session", loaded.errors);
+      printRefusals("release-session", errors);
     }
-    return exitCodeForErrors(loaded.errors);
-  }
-
-  const session = loaded.session;
-  const errors = [];
-  const checks = [];
-
-  if (session.schema !== 1 || typeof session.version !== "string" || typeof session.channel !== "string") {
-    errors.push({ reason: "session-mismatch", detail: "session schema, version, or channel is invalid", exitCode: EXIT.REFUSED });
-  }
-
-  const requestedVersion = options.version ?? session.version;
-  const requestedChannel = options.channel ?? session.channel;
-  if (session.version !== requestedVersion) {
-    errors.push({
-      reason: "session-mismatch",
-      detail: `session is for ${session.version}, not ${requestedVersion}`,
-      exitCode: EXIT.REFUSED,
-    });
-  }
-  if (session.channel !== requestedChannel) {
-    errors.push({
-      reason: "session-mismatch",
-      detail: `session is for ${session.channel}, not ${requestedChannel}`,
-      exitCode: EXIT.REFUSED,
-    });
-  }
-
-  const head = currentCommit(options.root);
-  if (session.commit !== head) {
-    errors.push({
-      reason: "session-commit-mismatch",
-      detail: `session commit ${String(session.commit).slice(0, 12)} is not HEAD ${head.slice(0, 12)}`,
-      exitCode: EXIT.REFUSED,
-    });
-  } else {
-    checks.push({ name: "session-commit", pass: true, detail: head.slice(0, 12) });
-  }
-
-  if (!session.qualityGate || typeof session.qualityGate !== "object") {
-    errors.push({
-      reason: "missing-quality-gate",
-      detail: "session has no quality gate proof; run the gate, then release-session.js create",
-      exitCode: EXIT.REFUSED,
-    });
-  }
-
-  const started = Date.parse(session.startedUtc);
-  const maxAgeHours = options.maxAgeHours ?? session.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
-  if (!Number.isFinite(started)) {
-    errors.push({ reason: "session-mismatch", detail: "session has no valid startedUtc", exitCode: EXIT.REFUSED });
-  } else {
-    const ageHours = (Date.now() - started) / (60 * 60 * 1000);
-    if (ageHours < 0) {
-      errors.push({ reason: "session-mismatch", detail: "session start time is in the future", exitCode: EXIT.REFUSED });
-    } else if (ageHours > maxAgeHours) {
-      errors.push({
-        reason: "session-expired",
-        detail: `session is ${ageHours.toFixed(1)} hours old, over the ${maxAgeHours} hour limit`,
-        exitCode: EXIT.REFUSED,
-      });
-    } else {
-      checks.push({ name: "session-age", pass: true, detail: `${ageHours.toFixed(1)}h` });
-    }
+    return exitCodeForErrors(errors);
   }
 
   const result = await runPreflight(options.root, {
     ...options,
-    version: requestedVersion,
-    channel: requestedChannel,
+    version: options.version ?? session.version,
+    channel: options.channel ?? session.channel,
   });
   errors.push(...result.errors);
   checks.push(...result.checks);
@@ -318,7 +229,7 @@ async function verify(options) {
 
 function show(options) {
   const sessionFile = resolveSessionPath(options);
-  const loaded = readSession(sessionFile);
+  const loaded = readSessionFile(sessionFile);
   if (!loaded.ok) {
     printRefusals("release-session", loaded.errors);
     return exitCodeForErrors(loaded.errors);
@@ -327,22 +238,10 @@ function show(options) {
   return EXIT.OK;
 }
 
-async function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseOptions(argv);
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (options.help) {
-    printHelp();
-    return EXIT.OK;
-  }
+function run(options) {
   if (options.command === "create") return create(options);
   if (options.command === "show") return show(options);
   return verify(options);
 }
 
-process.exitCode = await main();
+process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse: parseOptions, help: printHelp, run });

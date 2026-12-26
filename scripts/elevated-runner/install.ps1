@@ -34,6 +34,10 @@ param(
     [switch]$Marker
 )
 
+# Only module folders that an administrator controls. The default list starts with a folder in the user profile, and the
+# first command of a module loads it from there. This statement comes first and uses no command, for the same reason.
+$env:PSModulePath = $PSHOME + '\Modules;' + [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
+
 $ErrorActionPreference = 'Stop'
 $TaskName = 'BWC Elevated E2E'
 

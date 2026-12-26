@@ -5,8 +5,13 @@
  * Each row of APP_ICONS pairs a source PNG with the .ico that the build embeds
  * and that the window loads. Every .ico holds ICO_SIZES. ImageMagick does the
  * resize and padding. Nothing is downloaded.
+ *
+ * RECORD_FILE says which image each icon was made from, because git keeps no
+ * file times that could tell. docs/failure-modes/quality-gate.md (IC-1 to IC-5)
+ * lists the failure cases.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +19,7 @@ import { TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/normalize-icons.js";
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const RECORD_FILE = path.join(REPO_ROOT, "resources", "icon-sources.json");
 const SOURCE_SIZE = 1024;
 // The longer side must be SOURCE_SIZE. The shorter side may be up to this many
 // pixels short, because -extent centers the image on a square transparent canvas.
@@ -34,6 +40,7 @@ function printHelp() {
 
 Regenerates each app icon from its PNG source with ImageMagick. Every .ico
 holds these sizes: ${ICO_SIZES.join(", ")}.
+The hashes of both files go to ${displayPath(RECORD_FILE)}.
 
 Source rule: a PNG whose longer side is exactly ${SOURCE_SIZE} px and whose
 shorter side is at most ${MAX_LETTERBOX_PX} px short of it. The image is padded to a
@@ -41,8 +48,10 @@ ${SOURCE_SIZE}x${SOURCE_SIZE} transparent square before the resize.
 
 Options:
   --check          Write nothing. Verify each .ico exists, holds every size,
-                   and is not older than its source. Exit 1 when out of date.
+                   and was made from its source. Exit 1 when out of date.
+                   Needs no ImageMagick.
   --source <png>   Process one source instead of the table. Needs --out.
+                   Nothing is recorded, so --check tests only the sizes.
   --out <ico>      Output for --source. Needs --source.
   --help           Show this help.
 
@@ -238,6 +247,46 @@ function generateIcon(magick, { source, icon }) {
   return summary;
 }
 
+function sha256(file) {
+  return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+function recordOf({ source, icon }) {
+  return { icon: displayPath(icon), iconSha256: sha256(icon), source: displayPath(source), sourceSha256: sha256(source) };
+}
+
+function writeRecord(pairs) {
+  const record = { schemaVersion: 1, generator: SCRIPT, icons: pairs.map(recordOf) };
+  fs.writeFileSync(RECORD_FILE, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+// The problems of the recorded hashes against the files of the table.
+function checkRecord(pairs) {
+  if (!fs.existsSync(RECORD_FILE)) {
+    return [`${displayPath(RECORD_FILE)} does not exist.`];
+  }
+  const recorded = new Map(JSON.parse(fs.readFileSync(RECORD_FILE, "utf8")).icons.map((entry) => [entry.icon, entry]));
+  const problems = [];
+  for (const pair of pairs.filter(({ source, icon }) => fs.existsSync(source) && fs.existsSync(icon))) {
+    const now = recordOf(pair);
+    const then = recorded.get(now.icon);
+    if (then === undefined || then.source !== now.source) {
+      problems.push(`${displayPath(RECORD_FILE)} does not say that ${now.icon} was made from ${now.source}.`);
+    } else if (then.sourceSha256 !== now.sourceSha256) {
+      problems.push(`${now.source} has changed since ${now.icon} was made from it.`);
+    } else if (then.iconSha256 !== now.iconSha256) {
+      problems.push(`${now.icon} is not the file that was made from ${now.source}.`);
+    }
+  }
+  const known = new Set(pairs.map(({ icon }) => displayPath(icon)));
+  for (const icon of recorded.keys()) {
+    if (!known.has(icon)) {
+      problems.push(`${displayPath(RECORD_FILE)} names ${icon}, which no tool uses.`);
+    }
+  }
+  return problems;
+}
+
 function checkPair({ source, icon }) {
   const problems = [];
   try {
@@ -254,9 +303,6 @@ function checkPair({ source, icon }) {
   } catch (error) {
     problems.push(error.message);
   }
-  if (fs.existsSync(source) && fs.statSync(icon).mtimeMs < fs.statSync(source).mtimeMs) {
-    problems.push(`${displayPath(icon)} is older than ${displayPath(source)}.`);
-  }
   return problems;
 }
 
@@ -267,15 +313,17 @@ function main(argv) {
     return 0;
   }
   const pairs = selectPairs(options);
+  const isTable = options.source === null;
 
   if (options.check) {
-    const problems = pairs.flatMap((pair) => checkPair(pair));
+    const problems = [...pairs.flatMap((pair) => checkPair(pair)), ...(isTable ? checkRecord(pairs) : [])];
     if (problems.length > 0) {
       for (const problem of problems) {
         console.error(`icons:normalize --check: ${problem}`);
       }
       console.error(
-        "The app icons are out of date or invalid. Run npm run icons:normalize to regenerate them, then commit the .ico files.",
+        "The app icons are out of date or invalid. Run npm run icons:normalize to regenerate them, then commit " +
+          `the .ico files and ${displayPath(RECORD_FILE)}.`,
       );
       return 1;
     }
@@ -296,6 +344,10 @@ function main(argv) {
       `${displayPath(pair.icon)}: from ${displayPath(pair.source)}, ${sizes.length} sizes ` +
         `(${sizes.join(", ")}), ${bytes} bytes`,
     );
+  }
+  if (isTable) {
+    writeRecord(pairs);
+    console.log(`${displayPath(RECORD_FILE)}: ${pairs.length} icons`);
   }
   return 0;
 }

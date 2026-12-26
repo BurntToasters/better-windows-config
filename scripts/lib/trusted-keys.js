@@ -1,6 +1,6 @@
 // Reads the keys the updater embeds, from src/Bwc.Update/Signing/TrustedKeys.cs. The release
 // tooling uses this list as the only source of truth for "a key this build trusts". Comments are
-// never consulted, so an editor cannot make a test key look like a release key.
+// removed first, so an older list that stands in a comment is never taken for the real one.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -41,12 +41,26 @@ function literalsIn(expression) {
   return literals.map((match) => unescapeCSharp(match[1])).join("");
 }
 
+// A string or character literal, or a comment. Literals come first, so // inside a string is no comment.
+const LITERAL_OR_COMMENT = /"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)+'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g;
+
 /**
  * Parses TrustedKeys.cs text. Returns { ok, isPlaceholder, embedded: string[] } or
  * { ok: false, reason, detail }. Unknown constructs refuse the whole list (fail closed).
  */
-export function parseTrustedKeysSource(text) {
-  const flag = text.match(/IsPlaceholder\s*=\s*(true|false)\s*;/);
+export function parseTrustedKeysSource(source) {
+  const text = source.replace(LITERAL_OR_COMMENT, (token) => (token.startsWith("/") ? " " : token));
+  // The rules above read regular strings only. In a verbatim, raw, or interpolated string they could take text for code.
+  if (/[@$]"|"""/.test(text)) {
+    return { ok: false, reason: "trusted-keys-unreadable", detail: "only regular string literals are supported" };
+  }
+  for (const name of ["IsPlaceholder", "Embedded"]) {
+    const count = [...text.matchAll(new RegExp(`\\b${name}\\s*=(?![=>])`, "g"))].length;
+    if (count > 1) {
+      return { ok: false, reason: "trusted-keys-unreadable", detail: `${name} is set ${count} times; exactly one is allowed` };
+    }
+  }
+  const flag = text.match(/\bIsPlaceholder\s*=\s*(true|false)\s*;/);
   if (!flag) {
     return { ok: false, reason: "trusted-keys-unreadable", detail: "IsPlaceholder is not a bool constant" };
   }
@@ -58,7 +72,7 @@ export function parseTrustedKeysSource(text) {
       return { ok: false, reason: "trusted-keys-unreadable", detail: error.message };
     }
   }
-  const list = text.match(/Embedded\s*=\s*(?:new\s*\w*\s*\[\s*\]\s*)?[[{]([^\]}]*)[\]}]\s*;/);
+  const list = text.match(/\bEmbedded\s*=\s*(?:new\s*\w*\s*\[\s*\]\s*)?[[{]([^\]}]*)[\]}]\s*;/);
   if (!list) {
     return { ok: false, reason: "trusted-keys-unreadable", detail: "the Embedded key list was not found" };
   }

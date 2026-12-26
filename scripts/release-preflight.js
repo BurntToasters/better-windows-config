@@ -4,15 +4,15 @@
  * and optionally a complete D5 artifact directory. No network.
  *
  * --require-trusted-key also runs the signing readiness checks (update key, GPG probe, AFTER_PACK_LOC,
- * signing variables and tools, makensis, Node engines, origin ancestry, and then gh auth and the
- * release list). The network checks run only when every local check passes.
+ * signing variables and tools, makensis, Node engines, origin ancestry, and then gh auth, the
+ * release list, and the release tag). The network checks run only when every local check passes.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { EXIT, describeError, exitCodeForErrors, parseArguments, printRefusals, repoRootFrom } from "./lib/cli.js";
-import { listReleases, ghEnvironment, resolveRepo } from "./lib/github-release.js";
+import { EXIT, describeError, exitCodeForErrors, parseOptionsOnly, printRefusals, repoRootFrom, runScript } from "./lib/cli.js";
+import { listReleases, ghEnvironment, resolveRepo, resolveTag } from "./lib/github-release.js";
 import { runPreflight } from "./lib/release-policy.js";
 import { publicKeyFromEnvironment } from "./embed-update-key.js";
 import { findMakensis } from "./build-installer.js";
@@ -37,7 +37,7 @@ Options:
   --trusted-key <path>    Public release key to parse and report.
   --require-trusted-key   Refuse when there is no trusted key, and run the signing readiness checks:
                           update key, GPG probe, AFTER_PACK_LOC, signing tools, makensis, Node engines,
-                          origin ancestry, gh auth, and the release list. The readiness checks read
+                          origin ancestry, gh auth, the release list, and the tag. The readiness checks read
                           the environment (.env through the npm script) and never print secrets.
   --artifact-dir <dir>    Validate a D5 artifact directory as part of preflight.
   --json                  Print one JSON line.
@@ -46,41 +46,26 @@ Options:
 Exit codes: 0 pass, 1 refused, 2 usage, 3 missing input.`);
 }
 
-function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    const parsed = parseArguments(argv, {
-      values: ["root", "version", "channel", "trusted-key", "artifact-dir"],
-      flags: ["allow-detached", "require-trusted-key", "json", "help"],
-    });
-    if (parsed.has("help")) {
-      printHelp();
-      return EXIT.OK;
-    }
-    if (parsed.positionals.length > 0) {
-      throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-    }
-    const channel = parsed.get("channel");
-    if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-      throw new Error("--channel must be stable or beta");
-    }
-    options = {
-      root: path.resolve(parsed.get("root") ?? REPO_ROOT),
-      version: parsed.get("version"),
-      channel,
-      allowDetached: parsed.has("allow-detached"),
-      trustedKey: parsed.get("trusted-key"),
-      requireTrustedKey: parsed.has("require-trusted-key"),
-      artifactDir: parsed.get("artifact-dir") ? path.resolve(parsed.get("artifact-dir")) : null,
-      json: parsed.has("json"),
-    };
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
+function parseOptions(argv) {
+  const parsed = parseOptionsOnly(argv, {
+    values: ["root", "version", "channel", "trusted-key", "artifact-dir"],
+    flags: ["allow-detached", "require-trusted-key", "json", "help"],
+  });
+  if (parsed.help) return parsed;
+  const channel = parsed.get("channel");
+  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
+    throw new Error("--channel must be stable or beta");
   }
-
-  return run(options);
+  return {
+    root: path.resolve(parsed.get("root") ?? REPO_ROOT),
+    version: parsed.get("version"),
+    channel,
+    allowDetached: parsed.has("allow-detached"),
+    trustedKey: parsed.get("trusted-key"),
+    requireTrustedKey: parsed.has("require-trusted-key"),
+    artifactDir: parsed.get("artifact-dir") ? path.resolve(parsed.get("artifact-dir")) : null,
+    json: parsed.has("json"),
+  };
 }
 
 /** The real readiness dependencies. Each one reads the machine; tests inject fakes instead. */
@@ -102,6 +87,7 @@ export function realReadinessDeps(root) {
     isAncestor: (commit, ref) => gitSucceeds(root, ["merge-base", "--is-ancestor", commit, ref]),
     ghAuthStatus,
     listReleases: () => listReleases(resolveRepo(undefined, process.env), { cwd: root }),
+    resolveTag: (tag) => resolveTag(resolveRepo(undefined, process.env), tag, { cwd: root }),
   };
 }
 
@@ -224,5 +210,5 @@ async function run(options) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse: parseOptions, help: printHelp, run });
 }

@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
- * Compares every RT_STRING of a classic tool with BWC's own strings and writes string-parity.json, per tool.
+ * Compares every RT_STRING of a classic tool with BWC's own strings, and the result with the tracked string-parity.json
+ * of the tool. Exits 1 when an id has another status than in that file, or when a text that cites an id differs from it.
  *
  * Usage:
- *   node scripts/check-regedit-strings.js              every tool whose dump exists
- *   node scripts/check-regedit-strings.js --tool <name>  one tool (regedit, gpedit, or services)
+ *   node scripts/check-regedit-strings.js                every tool whose dump exists
+ *   node scripts/check-regedit-strings.js --tool <name>  one tool (regedit, gpedit, services, or secpol)
+ *   node scripts/check-regedit-strings.js --write        update the tracked files instead of comparing with them
  *   node scripts/check-regedit-strings.js --self-test    run the CLI fixture regression
  *
  * Tools:
  *   regedit  Input docs/parity/oracle/regedit-resources.json (modules[0], regedit.exe). Output
  *            docs/parity/oracle/string-parity.json. Ids are integers. Citation in a resw comment: "Oracle 123".
+ *            Compared: the source of the Registry Editor and of the shared projects, and the two resw files of these.
  *   gpedit   Input docs/parity/oracle/gpedit/gpedit-resources.json (every module with an RT_STRING table). Output
  *            docs/parity/oracle/gpedit/string-parity.json. Ids are qualified by module, "admtmpl.dll.mui:123".
  *            Citation in a resw comment: "Oracle admtmpl.dll.mui:123" (a list may follow the colon).
@@ -20,11 +23,14 @@
  *            docs/parity/oracle/services/string-parity.json. Ids are qualified by module, "filemgmt.dll.mui:123".
  *            Compared: Services source and resources, shared console source and resources, and shared dialog controls
  *            used by Services. UI Resources.resw contributes only the shared Export List entries.
+ *   secpol   Input artifacts/oracle/secpol/resources/secpol-resources.json (the .mui modules; each DLL repeats the
+ *            strings of its .mui). Output docs/parity/oracle/secpol/string-parity.json. Ids as for services.
+ *            Compared: Local Security Policy source and resources, and the shared console source and resources.
  *
  * The dumps are untracked (written by `npm run oracle -- [--tool gpedit] --only resources`). When a tool's dump is
  * absent (CI, a fresh clone) the script prints a skip note for it and exits 0.
  *
- * The folded comparisons apply to gpedit and Services; the regedit comparison is exact, so its tracked file stays as it is.
+ * The folded comparisons apply to every tool but regedit, whose comparison is exact.
  *
  * Status per id:
  *   template  the text has %%u or %1!...! tokens, which are not compared.
@@ -33,7 +39,10 @@
  *             forms are compared (see fold below): access keys (&), a trailing ellipsis, and for a classic string that
  *             holds a help line or tooltip copy after one newline, the label before it. A citing comment that ends
  *             "with <module>:<id>" also lets a classic "%s" stand for the text of that other id (the classic string is
- *             a format; BWC stores the composed text).
+ *             a format; BWC stores the composed text). A file filter ("label#pattern#label#pattern#") is equal when each
+ *             of its labels is the value of a resw entry, and each entry that cites it is one of its labels.
+ *   unused    as equal, but only by resw entries whose name no shipped code has (see readSourceNames), so no user sees
+ *             the text.
  *   differs   a resw entry whose comment cites the id has other text.
  *   absent    none of the above.
  *
@@ -45,16 +54,24 @@
  * the id "forms:<resource file>:<entry name>" and is compared with the same rules, without citations.
  *
  * Tracked output holds ids, statuses, counts, and source metadata only, sorted by id, with no resource text or timestamp.
- * It is written to a temporary file and renamed into place.
+ * It is written to a temporary file and renamed into place. docs/failure-modes/quality-gate.md (STR-1 to STR-9) lists
+ * the failure cases of the gate step.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { tokenizeCSharp } from "./lib/source-tokens.js";
+
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const SOURCE_ROOT = path.join(ROOT, "src");
 const SKIPPED_DIRECTORIES = new Set(["bin", "obj", "node_modules"]);
+const MAX_CHANGES_SHOWN = 40;
+
+// The projects of the Registry Editor. The other tools stay out: a text of theirs must not count for a classic string that
+// the Registry Editor does not show.
+const REGEDIT_ROOTS = ["src/Bwc.Core", "src/Bwc.Regedit", "src/Bwc.Regedit.App", "src/Bwc.Registry", "src/Bwc.UI"];
 
 // The gpedit projects whose strings and C# literals are compared, relative to the repository root.
 const GPEDIT_ROOTS = ["src/Bwc.Gpedit", "src/Bwc.Gpedit.Editor", "src/Bwc.UI/Console"];
@@ -71,6 +88,7 @@ const SERVICES_EXTRA_RESW = [
   "src/Bwc.UI/Strings/en-US/Resources.resw",
 ];
 const SERVICES_SHARED_DIALOG_FILES = [
+  "CancelProgressDialog.cs",
   "ClassicControlFactory.cs",
   "ClassicDialog.cs",
   "ClassicDialogDefinition.cs",
@@ -84,6 +102,7 @@ const SERVICES_SHARED_DIALOG_FILES = [
   "ComputerPicker.cs",
   "CommonFileDialogs.cs",
   "ErrorDialog.cs",
+  "TextInputDialog.cs",
   "TextPromptDialog.cs",
   "Win32Dialog.cs",
 ].map((file) => path.join(ROOT, "src", "Bwc.UI", "Dialogs", file));
@@ -96,6 +115,9 @@ const SERVICES_UI_RESW_NAMES = new Set([
   "FileDialogExportListUnicodeComma",
 ]);
 
+const SECPOL_ROOTS = ["src/Bwc.Secpol", "src/Bwc.Secpol.App", "src/Bwc.SecurityPolicy", "src/Bwc.UI/Console"];
+const SECPOL_EXTRA_RESW = ["src/Bwc.UI/Strings/en-US/Console.resw"];
+
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
 const TOOLS = {
@@ -103,10 +125,9 @@ const TOOLS = {
     dump: path.join("docs", "parity", "oracle", "regedit-resources.json"),
     out: path.join("docs", "parity", "oracle", "string-parity.json"),
     skipHint: "npm run oracle -- --only resources",
-    // Explicit resw files, and the whole of src/ for C# literals.
     reswFiles: () => ["src/Bwc.Regedit/Strings/en-US/Resources.resw", "src/Bwc.UI/Strings/en-US/Resources.resw"],
-    sourceRoots: [SOURCE_ROOT],
-    compared: () => ["src/Bwc.Regedit/Strings/en-US/Resources.resw", "src/Bwc.UI/Strings/en-US/Resources.resw", "src/**/*.cs (excluding bin and obj)"],
+    sourceRoots: REGEDIT_ROOTS.map((root) => path.join(ROOT, root)),
+    compared: () => ["src/Bwc.Regedit/Strings/en-US/Resources.resw", "src/Bwc.UI/Strings/en-US/Resources.resw", ...REGEDIT_ROOTS.map((root) => `${root}/**/*.cs (excluding bin and obj)`)],
     source: "regedit.exe RT_STRING ids (untracked dump, regedit-resources.json)",
     qualified: false,
     folded: false,
@@ -127,7 +148,7 @@ const TOOLS = {
     qualified: true,
     folded: true,
     formsDump: path.join("docs", "parity", "oracle", "gpedit", "gpedit-forms.json"),
-    readOracleStrings: readGpeditStrings,
+    readOracleStrings: (dump) => readModuleStrings(dump, "gpedit-resources.json"),
   },
   services: {
     dump: path.join("docs", "parity", "oracle", "services", "services-resources.json"),
@@ -152,7 +173,23 @@ const TOOLS = {
     source: "Services RT_STRING ids by module (untracked dump, services-resources.json)",
     qualified: true,
     folded: true,
-    readOracleStrings: readServicesStrings,
+    readOracleStrings: (dump) => readModuleStrings(dump, "services-resources.json"),
+  },
+  secpol: {
+    dump: path.join("artifacts", "oracle", "secpol", "resources", "secpol-resources.json"),
+    out: path.join("docs", "parity", "oracle", "secpol", "string-parity.json"),
+    skipHint: "npm run oracle -- --tool secpol --only resources",
+    reswFiles: () => [...findReswFiles(SECPOL_ROOTS), ...SECPOL_EXTRA_RESW].sort(),
+    sourceRoots: SECPOL_ROOTS.map((root) => path.join(ROOT, root)),
+    compared: () => [
+      ...SECPOL_ROOTS.map((root) => `${root}/**/Strings/en-US/**/*.resw`),
+      ...SECPOL_EXTRA_RESW,
+      ...SECPOL_ROOTS.map((root) => `${root}/**/*.cs (excluding bin, obj, and BWC_E2E regions)`),
+    ],
+    source: "Local Security Policy RT_STRING ids by .mui module (untracked dump, secpol-resources.json)",
+    qualified: true,
+    folded: true,
+    readOracleStrings: (dump) => readModuleStrings(dump, "secpol-resources.json", (module) => module.endsWith(".mui")),
   },
 };
 
@@ -204,16 +241,19 @@ function readRegeditStrings(dump) {
   return byId;
 }
 
-// The gpedit key is "<module>:<id>" for every module of the dump, so id 123 of two modules never collides.
-function readGpeditStrings(dump) {
+// The key is "<module>:<id>", so id 123 of two modules never collides.
+function readModuleStrings(dump, file, includes = () => true) {
   if (!Array.isArray(dump.modules) || dump.modules.length === 0) {
-    throw new Error("gpedit-resources.json has no modules.");
+    throw new Error(`${file} has no modules.`);
   }
 
   const byKey = new Map();
   for (const module of dump.modules) {
     if (typeof module.module !== "string" || !Array.isArray(module.stringTables)) {
-      throw new Error("a gpedit-resources.json module has no name or no stringTables.");
+      throw new Error(`a ${file} module has no name or no stringTables.`);
+    }
+    if (!includes(module.module)) {
+      continue;
     }
     for (const table of module.stringTables) {
       for (const entry of table.strings ?? []) {
@@ -229,37 +269,7 @@ function readGpeditStrings(dump) {
   }
 
   if (byKey.size === 0) {
-    throw new Error("gpedit-resources.json has no RT_STRING entries.");
-  }
-  return byKey;
-}
-
-// The Services key is also "<module>:<id>"; numeric ids from different snap-in DLLs do not collide.
-function readServicesStrings(dump) {
-  if (!Array.isArray(dump.modules) || dump.modules.length === 0) {
-    throw new Error("services-resources.json has no modules.");
-  }
-
-  const byKey = new Map();
-  for (const module of dump.modules) {
-    if (typeof module.module !== "string" || !Array.isArray(module.stringTables)) {
-      throw new Error("a services-resources.json module has no name or no stringTables.");
-    }
-    for (const table of module.stringTables) {
-      for (const entry of table.strings ?? []) {
-        if (!Number.isInteger(entry.id) || typeof entry.text !== "string") {
-          throw new Error(`a string table entry of ${module.module} has no integer id or no text.`);
-        }
-        const key = `${module.module}:${entry.id}`;
-        if (!byKey.has(key)) {
-          byKey.set(key, entry.text);
-        }
-      }
-    }
-  }
-
-  if (byKey.size === 0) {
-    throw new Error("services-resources.json has no RT_STRING entries.");
+    throw new Error(`${file} has no RT_STRING entries.`);
   }
   return byKey;
 }
@@ -297,8 +307,8 @@ function readFormsStrings(forms) {
   return byKey;
 }
 
-// Every Strings/en-US/*.resw under the given source folders, relative to the repository root. A folder that does not
-// exist yet contributes nothing.
+// Every *.resw in or below a Strings/en-US folder of the given source folders, relative to the repository root. A folder
+// that does not exist yet contributes nothing.
 function findReswFiles(roots) {
   const found = [];
   const walk = (directory) => {
@@ -309,9 +319,9 @@ function findReswFiles(roots) {
           walk(full);
         }
       } else if (entry.isFile() && entry.name.endsWith(".resw")) {
-        const parent = path.dirname(full).split(path.sep).slice(-2).join("/");
-        if (parent === "Strings/en-US") {
-          found.push(path.relative(ROOT, full).split(path.sep).join("/"));
+        const relative = path.relative(ROOT, full).split(path.sep).join("/");
+        if (relative.includes("/Strings/en-US/")) {
+          found.push(relative);
         }
       }
     }
@@ -543,17 +553,17 @@ function shippingSource(text) {
   return output.join("\n");
 }
 
-// Read C# files under source folders/files, without bin and obj. A string literal is searched in its escaped form.
-function readCSharpSources(paths) {
-  const out = [];
+// The files with one extension under source folders/files, without bin and obj.
+function findSourceFiles(paths, extension) {
+  const found = [];
   const walk = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (!SKIPPED_DIRECTORIES.has(entry.name)) {
           walk(path.join(directory, entry.name));
         }
-      } else if (entry.isFile() && entry.name.endsWith(".cs")) {
-        out.push(shippingSource(fs.readFileSync(path.join(directory, entry.name), "utf8")));
+      } else if (entry.isFile() && entry.name.endsWith(extension)) {
+        found.push(path.join(directory, entry.name));
       }
     }
   };
@@ -561,12 +571,55 @@ function readCSharpSources(paths) {
     if (fs.existsSync(sourcePath)) {
       if (fs.statSync(sourcePath).isDirectory()) {
         walk(sourcePath);
-      } else if (sourcePath.endsWith(".cs")) {
-        out.push(shippingSource(fs.readFileSync(sourcePath, "utf8")));
+      } else if (sourcePath.endsWith(extension)) {
+        found.push(sourcePath);
       }
     }
   }
-  return out;
+  return found;
+}
+
+// A string literal is searched in its escaped form.
+function readCSharpSources(paths) {
+  return findSourceFiles(paths, ".cs").map((file) => shippingSource(fs.readFileSync(file, "utf8")));
+}
+
+let sourceNames;
+
+// The words of all shipped C# code and XAML, without comments, and the first parts of the keys that code builds:
+// "Tool" + id, $"Tool{id}", or a constant whose name ends in Prefix. A word is enough to name a key, because the apps
+// also read keys through nameof and through properties of the same name. So a dead key with a common name stays unseen.
+function readSourceNames() {
+  if (sourceNames) {
+    return sourceNames;
+  }
+
+  const words = new Set();
+  const prefixes = new Set();
+  const addWords = (text) => {
+    for (const word of text.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []) {
+      words.add(word);
+    }
+  };
+  for (const source of readCSharpSources([SOURCE_ROOT])) {
+    const text = tokenizeCSharp(source).withStrings;
+    addWords(text);
+    for (const match of text.matchAll(/"([A-Za-z][A-Za-z0-9_]{3,})(?:"\s*\+|\{)|Prefix\s*=\s*"([A-Za-z][A-Za-z0-9_]{3,})"/g)) {
+      prefixes.add(match[1] ?? match[2]);
+    }
+  }
+  for (const file of findSourceFiles([SOURCE_ROOT], ".xaml")) {
+    addWords(fs.readFileSync(file, "utf8").replace(/<!--[\s\S]*?-->/g, " "));
+  }
+  sourceNames = { words, prefixes: [...prefixes] };
+  return sourceNames;
+}
+
+// A key of x:Uid has the property after a dot or a slash ("SaveButton.Content").
+function isNamed(name) {
+  const { words, prefixes } = readSourceNames();
+  const key = name.split(/[./]/)[0];
+  return words.has(key) || prefixes.some((prefix) => key.startsWith(prefix) && key !== prefix);
 }
 
 function csharpLiteral(text) {
@@ -604,6 +657,20 @@ function composedTexts(text, entry, oracle, qualified) {
   return other === undefined ? [] : [normalizeLines(text.replace("%s", () => other))];
 }
 
+// The labels of a classic file filter, "label#pattern#label#pattern#", or null for any other text.
+function filterLabels(text) {
+  const parts = text.split("#");
+  if (parts.length < 3 || parts.length % 2 === 0 || parts.at(-1) !== "" || !parts.slice(0, -1).every((part) => part.length > 0)) {
+    return null;
+  }
+  return parts.filter((part, index) => part.length > 0 && index % 2 === 0);
+}
+
+// The status of a text that is in the given entries.
+function shownBy(entries) {
+  return entries.some((entry) => isNamed(entry.name)) ? "equal" : "unused";
+}
+
 function statusOf(id, text, context) {
   const { resw, citedBy, sources, oracle, qualified, folded } = context;
   if (text.includes("%%") || /%\d+!/.test(text)) {
@@ -613,34 +680,42 @@ function statusOf(id, text, context) {
   const expected = normalizeLines(text.replace(/%(\d)/g, (_, n) => `{${Number(n) - 1}}`));
   const foldedExpected = folded ? fold(labelPart(expected)) : "";
   const cited = citedBy.get(id) ?? [];
-  if (cited.length > 0) {
-    const matches = (entry) =>
-      entry.value === expected ||
-      (folded && composedTexts(text, entry, oracle, qualified).some((composed) => entry.value === composed)) ||
-      (foldedExpected.length > 0 && fold(entry.value) === foldedExpected);
-    return cited.some(matches) ? "equal" : "differs";
+  const labels = filterLabels(text);
+  if (cited.length > 0 && labels) {
+    const byLabel = labels.map((label) => resw.filter((entry) => entry.value === label));
+    if (byLabel.some((entries) => entries.length === 0) || !cited.every((entry) => labels.includes(entry.value))) {
+      return "differs";
+    }
+    return byLabel.every((entries) => shownBy(entries) === "equal") ? "equal" : "unused";
   }
 
-  if (expected.length === 0) {
-    return "absent";
+  const matches = (entry) =>
+    entry.value === expected ||
+    (folded && composedTexts(text, entry, oracle, qualified).some((composed) => entry.value === composed)) ||
+    (foldedExpected.length > 0 && fold(entry.value) === foldedExpected);
+  const citing = cited.filter(matches);
+  if (cited.length > 0 && citing.length === 0) {
+    return "differs";
   }
-
-  if (resw.some((entry) => entry.value === expected)) {
+  if (shownBy(citing) === "equal") {
     return "equal";
   }
+  if (expected.length === 0) {
+    return citing.length > 0 ? "unused" : "absent";
+  }
 
+  // The code may show the text by another key, or as a literal, also when the citing key is unused.
+  const same = resw.filter((entry) => entry.value === expected || (foldedExpected.length > 0 && fold(entry.value) === foldedExpected));
+  if (shownBy(same) === "equal") {
+    return "equal";
+  }
   if (!expected.includes("\n")) {
     const literal = csharpLiteral(expected);
     if (sources.some((source) => source.includes(literal))) {
       return "equal";
     }
   }
-
-  if (foldedExpected.length > 0 && resw.some((entry) => fold(entry.value) === foldedExpected)) {
-    return "equal";
-  }
-
-  return "absent";
+  return citing.length > 0 || same.length > 0 ? "unused" : "absent";
 }
 
 // Integer ids ascending, or "<module>:<id>" by module (ordinal) then id.
@@ -664,6 +739,39 @@ function compareKeys(a, b) {
   return Number(idA) - Number(idB);
 }
 
+// The ids whose status differs between two reports, as "25 was equal, is differs".
+function describeChanges(tracked, current) {
+  const before = new Map((tracked.strings ?? []).map((entry) => [entry.id, entry.status]));
+  const after = new Map(current.strings.map((entry) => [entry.id, entry.status]));
+  return [...new Set([...before.keys(), ...after.keys()])]
+    .filter((id) => before.get(id) !== after.get(id))
+    .sort(compareKeys)
+    .map((id) => `${id} was ${before.get(id) ?? "not listed"}, is ${after.get(id) ?? "not listed"}`);
+}
+
+// Returns the problems of a tool: its result against the tracked file, and every text that cites another one.
+function compareWithTracked(name, outPath, output, text) {
+  const outName = path.relative(ROOT, outPath).split(path.sep).join("/");
+  const update = `node scripts/check-regedit-strings.js --tool ${name} --write`;
+  if (!fs.existsSync(outPath)) {
+    return [`${outName} is missing. To create it, run ${update}`];
+  }
+
+  const problems = output.strings
+    .filter((entry) => entry.status === "differs")
+    .map((entry) => `${entry.id} has another text than the resource that cites it. Correct the text, or do not cite the id`);
+  const trackedText = fs.readFileSync(outPath, "utf8");
+  if (normalizeLines(trackedText) !== normalizeLines(text)) {
+    const changes = describeChanges(JSON.parse(trackedText), output);
+    problems.push(...changes.slice(0, MAX_CHANGES_SHOWN));
+    if (changes.length > MAX_CHANGES_SHOWN) {
+      problems.push(`and ${changes.length - MAX_CHANGES_SHOWN} more ids`);
+    }
+    problems.push(`${outName} is out of date. If each change is right, run ${update}`);
+  }
+  return problems;
+}
+
 function writeAtomically(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let existing;
@@ -683,13 +791,14 @@ function writeAtomically(file, text) {
   fs.renameSync(temp, file);
 }
 
-function checkTool(name) {
+// Returns false when the tool has a problem.
+function checkTool(name, write) {
   const tool = TOOLS[name];
   const dumpPath = path.join(ROOT, tool.dump);
   const outPath = path.join(ROOT, tool.out);
   if (!fs.existsSync(dumpPath)) {
     console.log(`string-parity: ${name}: skipped, ${tool.dump.split(path.sep).join("/")} is absent (untracked; run ${tool.skipHint})`);
-    return;
+    return true;
   }
 
   const missingSources = (tool.requiredSourceFiles ?? []).filter((file) => !fs.existsSync(file));
@@ -723,7 +832,7 @@ function checkTool(name) {
 
   const keys = [...oracle.keys()].sort(compareKeys);
   const strings = keys.map((id) => ({ id, status: statusOf(id, oracle.get(id), { resw, citedBy, sources, oracle, qualified: tool.qualified, folded: tool.folded }) }));
-  const counts = { equal: 0, differs: 0, template: 0, absent: 0 };
+  const counts = { equal: 0, unused: 0, differs: 0, template: 0, absent: 0 };
   for (const s of strings) {
     counts[s.status] += 1;
   }
@@ -736,19 +845,36 @@ function checkTool(name) {
     counts,
     strings,
   };
-  writeAtomically(outPath, `${JSON.stringify(output, null, 2)}\n`);
+  const text = `${JSON.stringify(output, null, 2)}\n`;
   console.log(
-    `string-parity: ${name}: ${strings.length} ids: equal ${counts.equal}, differs ${counts.differs}, template ${counts.template}, absent ${counts.absent}`,
+    `string-parity: ${name}: ${strings.length} ids: ${Object.entries(counts).map(([status, count]) => `${status} ${count}`).join(", ")}`,
   );
-  console.log(`string-parity: ${name}: wrote ${path.relative(ROOT, outPath).split(path.sep).join("/")}`);
+  const unusedKeys = [...new Set(resw.map((entry) => entry.name).filter((key) => !isNamed(key)))].sort();
+  if (unusedKeys.length > 0) {
+    console.log(`string-parity: ${name}: no shipped code names these resource keys: ${unusedKeys.join(", ")}`);
+  }
+
+  if (write) {
+    writeAtomically(outPath, text);
+    console.log(`string-parity: ${name}: wrote ${path.relative(ROOT, outPath).split(path.sep).join("/")}`);
+    return true;
+  }
+  const problems = compareWithTracked(name, outPath, output, text);
+  for (const problem of problems) {
+    console.error(`string-parity: ${name}: ${problem}`);
+  }
+  return problems.length === 0;
 }
 
 function parseArgs(argv) {
   let only = null;
   let selfTest = false;
+  let write = false;
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--self-test") {
       selfTest = true;
+    } else if (argv[i] === "--write") {
+      write = true;
     } else if (argv[i] === "--tool") {
       const value = argv[i + 1];
       if (!value || !Object.hasOwn(TOOLS, value)) {
@@ -761,10 +887,10 @@ function parseArgs(argv) {
     }
   }
 
-  if (selfTest && (only !== null || argv.length !== 1)) {
+  if (selfTest && argv.length !== 1) {
     throw new Error("--self-test cannot be combined with other arguments.");
   }
-  return { only, selfTest };
+  return { only, selfTest, write };
 }
 
 function main() {
@@ -778,11 +904,8 @@ function main() {
     return result.status ?? 1;
   }
 
-  const only = options.only;
-  for (const name of only ? [only] : Object.keys(TOOLS)) {
-    checkTool(name);
-  }
-  return 0;
+  const names = options.only ? [options.only] : Object.keys(TOOLS);
+  return names.map((name) => checkTool(name, options.write)).every(Boolean) ? 0 : 1;
 }
 
 try {

@@ -5,12 +5,16 @@
 #
 # It runs exactly one test command, from the repo recorded in config.json at install time:
 #   node scripts/test-e2e.js --rid <host rid> --flavor e2e --filter "TestCategory=Elevated"
-# It disables the scheduled task first, before any check, then checks the E2E and the ship publish
+# It disables the scheduled task before any check, then checks the E2E and the ship publish
 # folders with scripts/flavor-metadata.js. It writes its log to %ProgramData%\BwcElevatedRunner\logs
 # and its state to last-run.txt, then exits.
 #
 # Exit codes: 0 pass, 1 fail, 2 refused before the tests ran, 3 not run.
 # Windows PowerShell 5.1 compatible. Keep this file ASCII.
+
+# Only module folders that an administrator controls. The default list starts with a folder in the user profile, and the
+# first command of a module loads it from there. This statement comes first and uses no command, for the same reason.
+$env:PSModulePath = $PSHOME + '\Modules;' + [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'
 
 $ErrorActionPreference = 'Continue'
 
@@ -249,10 +253,10 @@ Set-Location -LiteralPath $repo -ErrorAction Stop
 $env:Path = (Join-Path $env:SystemRoot 'System32') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')
 # The task's inherited environment must not steer node, dotnet or the E2E publish folder. NODE_OPTIONS and NODE_PATH
 # load code, BWC_* (BWC_PUBLISH_DIR above all) moves the folder under test, and DOTNET_*, MSBuild*, COMPlus_* and
-# CORECLR_* change how the build and the runtime start. All of them are removed before the first node, dotnet or
-# test process starts. The runner takes no parameters, so BWC_PUBLISH_DIR is never set here: test-e2e.js then uses
+# CORECLR_* change how the build and the runtime start. TESTINGPLATFORM_* can make a run with failed tests exit 0. All of
+# them are removed before the first node, dotnet or test process starts. The runner takes no parameters, so BWC_PUBLISH_DIR is never set here: test-e2e.js then uses
 # its default publish folder.
-$inheritedPattern = '^(BWC_|DOTNET_|MSBuild|COMPlus_|CORECLR_)'
+$inheritedPattern = '^(BWC_|DOTNET_|MSBuild|COMPlus_|CORECLR_|TESTINGPLATFORM_)'
 foreach ($inherited in @('NODE_OPTIONS', 'NODE_PATH')) {
     Remove-Item -LiteralPath ('Env:' + $inherited) -ErrorAction SilentlyContinue
 }
@@ -260,7 +264,7 @@ Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -ma
     Remove-Item -LiteralPath ('Env:' + $_.Name) -ErrorAction SilentlyContinue
 }
 if (@(Get-ChildItem -LiteralPath 'Env:' -ErrorAction Stop | Where-Object { $_.Name -match $inheritedPattern }).Count -gt 0) {
-    Stop-Refused 'Could not clear the inherited BWC, DOTNET, MSBuild, COMPlus or CORECLR settings. Nothing ran.'
+    Stop-Refused 'Could not clear the inherited BWC, DOTNET, MSBuild, COMPlus, CORECLR or TESTINGPLATFORM settings. Nothing ran.'
 }
 # Only these two build settings are set, and only after the inherited ones are gone.
 $env:MSBUILDDISABLENODEREUSE = '1'

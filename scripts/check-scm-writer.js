@@ -267,17 +267,60 @@ const selfTestFixtures = [
     source: "Invoke-CimMethod -InputObject $service -MethodName StopService\nInvoke-CimMethod -ClassName Win32_Service -MethodName Change -Arguments @{ StartMode = 'Disabled' }\nInvoke-CimMethod -InputObject $service -MethodName GetSecurityDescriptor",
     violations: ["process-write", "process-write"],
   },
+  // SG-6 to SG-9 in docs/failure-modes/quality-gate.md: forms that hide the code after them.
+  {
+    path: "src/DirectiveText.cs",
+    source: "#region The user's services\nNativeMethods.DeleteService(handle);\n#endregion\nconst char Quote = 'q';",
+    violations: ["native-write"],
+  },
+  {
+    path: "src/DisabledText.cs",
+    source: "#if NEVER\nit's prose, not code\n#endif\nNativeMethods.DeleteService(handle);\nconst char Quote = 'q';",
+    violations: ["native-write"],
+  },
+  {
+    path: "src/InterpolatedRaw.cs",
+    source: 'var text = $"""5" {name} DeleteService(x)""";\nNativeMethods.DeleteService(handle);\nvar json = $$"""{"a": "{{name}}"}""";\nNativeMethods.CreateServiceW(manager);',
+    violations: ["native-write", "native-write"],
+  },
+  {
+    path: "src/InterpolationHole.cs",
+    source: 'var text = $"{NativeMethods.DeleteService(handle)} and {{DeleteService(handle)}}";',
+    violations: ["native-write"],
+  },
+  {
+    path: "scripts/HereString.ps1",
+    source: "$text = @'\nThe user's text\n'@\nStop-Service -Name $name",
+    violations: ["process-write"],
+  },
+  // SG-13: a batch file hands its PowerShell commands on, with or without quotes.
+  {
+    path: "scripts/BatchPowerShell.cmd",
+    source: "@echo off\nrem Stop-Service Demo\npowershell -NoProfile -Command Stop-Service Demo\npowershell -NoProfile -Command \"Set-Service -Name Demo -StartupType Disabled\"\npowershell -NoProfile -Command \"Get-Service Demo\"",
+    violations: ["process-write", "process-write"],
+  },
+  {
+    path: "scripts/BatchCim.bat",
+    source: "powershell -Command \"Invoke-CimMethod -ClassName Win32_Service -MethodName StopService\"",
+    violations: ["process-write"],
+  },
 ];
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lineOf, tokenizeCSharp, tokenizeScript } from "./lib/source-tokens.js";
+import {
+  Allowlist,
+  GUARD_OPTIONS_HELP,
+  isNativeMethods,
+  runGuard,
+  scanFixtures,
+  scriptKind,
+  testGuardFrame,
+} from "./lib/writer-guard.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
-const scriptDir = path.dirname(scriptPath);
-const repoRoot = path.resolve(scriptDir, "..");
-const skippedDirectories = new Set(["bin", "obj", "node_modules", ".git"]);
 const allowedWriterFile = "src/Bwc.Scm/Native/ScmWriter.cs";
 const managerFile = "src/Bwc.Scm/ServiceManager.cs";
 const countedFixtureWriteAllowlist = new Map([
@@ -318,10 +361,16 @@ const countedFixtureWriteAllowlist = new Map([
     },
   ],
 ]);
-const selfAllowlist = new Map([
+const selfAllowlist = new Allowlist("selfAllowlist", [
   ["scripts/check-scm-writer.js", "Contains the checker patterns and temporary self-test fixtures, not service writes."],
 ]);
-const sourceExtensions = new Set([".cs", ".ps1", ".psm1", ".js", ".mjs", ".cjs", ".cmd", ".bat"]);
+// One entry for each allowed call or declaration, "<file> (<method>|<name>)", to find the ones that exempt nothing.
+const countedFixtureUses = new Allowlist(
+  "countedFixtureWriteAllowlist",
+  [...countedFixtureWriteAllowlist].flatMap(([file, entry]) =>
+    ["api", "entryPoint"].flatMap((category) => [...entry[category].keys()].map((key) => [`${file} (${category} ${key})`, entry.reason])),
+  ),
+);
 const serviceWriteNames = [
   "CreateService(?:A|W)?",
   "ChangeServiceConfig2?(?:A|W)?",
@@ -353,7 +402,6 @@ const scWriteVerbs = new Set(["create", "config", "delete", "start", "stop", "pa
 const managedRegistryWriteName = /\b(?:SetValue|CreateSubKey|DeleteSubKey(?:Tree)?|DeleteValue)\s*\(/gi;
 const serviceRegistryPath = /\bSYSTEM\\+CurrentControlSet\\+Services(?:\\|["'\s]|$)|\bSYSTEM\\+ControlSet\d+\\+Services(?:\\|["'\s]|$)/i;
 const psServiceRegistryWriteName = /\b(?:Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|New-Item|Remove-Item)\b/gi;
-const commandScriptExtensions = new Set([".ps1", ".psm1", ".cmd", ".bat"]);
 const processLaunchPattern = /\b(?:Process\s*\.\s*Start|ProcessStartInfo|ShellExecute\w*|CreateProcess\w*|spawn(?:Sync)?|exec(?:Sync|File|FileSync)?\s*\(|Start-Process)\b/i;
 const serviceExecutableLiteral = /["'](?:[^"']*[\\/])?(sc|net|wmic|installutil|powershell|pwsh|cmd)(?:\.exe)?["']/gi;
 const scReadOnlyVerbs = new Set(["query", "queryex", "qc", "qdescription", "qfailure", "qfailureflag", "qtriggerinfo", "qsidtype", "qprivs", "showsid", "enumdepend", "getdisplayname", "getkeyname", "sdshow"]);
@@ -365,207 +413,7 @@ Only ${allowedWriterFile} may contain production SCM native writes. The test ser
 fixture have counted allowances scoped to exact fixture methods and declarations; calls elsewhere
 remain violations.
 
-Options:
-  --root <repo>   Repository root to scan (default: the script's parent folder)
-  --self-test     Scan temporary fixtures and require exactly the expected findings
-  --help          Show this help
-`;
-
-function parseArgs(argv) {
-  const options = { root: repoRoot, selfTest: false, help: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-      continue;
-    }
-    if (arg === "--self-test") {
-      options.selfTest = true;
-      continue;
-    }
-    if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("Missing value for --root.");
-      }
-      options.root = path.resolve(value);
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unknown argument: ${arg}`);
-  }
-  return options;
-}
-
-function listFiles(directory, results) {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (!skippedDirectories.has(entry.name)) {
-        listFiles(fullPath, results);
-      }
-      continue;
-    }
-    if (!entry.isFile()) {
-      continue;
-    }
-    const extension = path.extname(entry.name).toLowerCase();
-    if (sourceExtensions.has(extension) || entry.name.toLowerCase() === "nativemethods.txt") {
-      results.push(fullPath);
-    }
-  }
-}
-
-function toRelative(root, filePath) {
-  return path.relative(root, filePath).split(path.sep).join("/");
-}
-
-function blankRange(characters, start, end) {
-  for (let index = start; index < end; index += 1) {
-    if (characters[index] !== "\n" && characters[index] !== "\r") {
-      characters[index] = " ";
-    }
-  }
-}
-
-function stripComments(source, kind) {
-  const characters = source.split("");
-  let index = 0;
-  let quote = null;
-  let verbatim = false;
-  const isPowerShell = kind === "ps";
-
-  while (index < source.length) {
-    const character = source[index];
-    if (quote !== null) {
-      if (quote === "`" && !isPowerShell) {
-        if (character === "\\") {
-          index += 2;
-          continue;
-        }
-        if (character === quote) {
-          quote = null;
-        }
-        index += 1;
-        continue;
-      }
-      if (isPowerShell && character === "`" && quote === '"') {
-        index += 2;
-        continue;
-      }
-      if (!verbatim && character === "\\" && !isPowerShell) {
-        index += 2;
-        continue;
-      }
-      if (character === quote) {
-        if (verbatim && source[index + 1] === quote) {
-          index += 2;
-          continue;
-        }
-        quote = null;
-        verbatim = false;
-      }
-      index += 1;
-      continue;
-    }
-
-    if (character === '"' || character === "'" || (!isPowerShell && character === "`")) {
-      quote = character;
-      verbatim = !isPowerShell && character === '"' && source[index - 1] === "@";
-      index += 1;
-      continue;
-    }
-    if (isPowerShell && character === "#") {
-      const start = index;
-      while (index < source.length && source[index] !== "\n") {
-        index += 1;
-      }
-      blankRange(characters, start, index);
-      continue;
-    }
-    if (isPowerShell && character === "<" && source[index + 1] === "#") {
-      const start = index;
-      index += 2;
-      while (index < source.length && !(source[index] === "#" && source[index + 1] === ">")) {
-        index += 1;
-      }
-      index = Math.min(index + 2, source.length);
-      blankRange(characters, start, index);
-      continue;
-    }
-    if (!isPowerShell && character === "/" && source[index + 1] === "/") {
-      const start = index;
-      while (index < source.length && source[index] !== "\n") {
-        index += 1;
-      }
-      blankRange(characters, start, index);
-      continue;
-    }
-    if (!isPowerShell && character === "/" && source[index + 1] === "*") {
-      const start = index;
-      index += 2;
-      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
-        index += 1;
-      }
-      index = Math.min(index + 2, source.length);
-      blankRange(characters, start, index);
-      continue;
-    }
-    index += 1;
-  }
-  return characters.join("");
-}
-
-function blankStrings(source, kind) {
-  const characters = source.split("");
-  let index = 0;
-  let quote = null;
-  let verbatim = false;
-  const isPowerShell = kind === "ps";
-  while (index < source.length) {
-    const character = source[index];
-    if (quote === null) {
-      if (character === '"' || character === "'" || (!isPowerShell && character === "`")) {
-        const start = index;
-        quote = character;
-        verbatim = !isPowerShell && character === '"' && source[index - 1] === "@";
-        index += 1;
-        while (index < source.length && quote !== null) {
-          const inside = source[index];
-          if (isPowerShell && inside === "`" && quote === '"') {
-            index += 2;
-            continue;
-          }
-          if (!verbatim && inside === "\\" && !isPowerShell) {
-            index += 2;
-            continue;
-          }
-          if (inside === quote) {
-            if (verbatim && source[index + 1] === quote) {
-              index += 2;
-              continue;
-            }
-            quote = null;
-            verbatim = false;
-          }
-          index += 1;
-        }
-        blankRange(characters, start, index);
-        continue;
-      }
-    }
-    index += 1;
-  }
-  return characters.join("");
-}
-
-function sourceKind(relative) {
-  return [".ps1", ".psm1", ".cmd", ".bat"].includes(path.extname(relative).toLowerCase()) ? "ps" : "code";
-}
-
-function lineAt(source, offset) {
-  return source.slice(0, offset).split("\n").length;
-}
+${GUARD_OPTIONS_HELP}`;
 
 function csharpMethodAtOffset(source, offset) {
   const declaration = /\b(?:public|private|protected|internal)\s+(?:(?:static|extern|unsafe|async|virtual|override|sealed|partial|new)\s+)*[A-Za-z_][A-Za-z0-9_<>,?.\[\]]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{/g;
@@ -609,10 +457,10 @@ function csharpExternNameAfter(source, offset) {
   return declaration?.[1];
 }
 
-function addPatternFindings(findings, relative, source, pattern, rule, sourceForLines = source, category = undefined) {
-  pattern.lastIndex = 0;
-  for (const match of source.matchAll(pattern)) {
-    findings.push({ path: relative, rule, line: lineAt(sourceForLines, match.index), symbol: match[0], category, offset: match.index });
+// The text has the offsets of the source, so an offset in it gives the line.
+function addPatternFindings(findings, text, pattern, rule, category = undefined) {
+  for (const match of text.matchAll(pattern)) {
+    findings.push({ rule, symbol: match[0], category, offset: match.index });
   }
 }
 
@@ -641,11 +489,12 @@ function applyCountedFixtureAllowance(relative, findings, code) {
       return true;
     }
     category.set(key, remaining - 1);
+    countedFixtureUses.exempts(`${relative} (${finding.category === "entry-point" ? "entryPoint" : "api"} ${key})`);
     return false;
   });
 }
 
-function managedWriteFindings(relative, code, source) {
+function managedWriteFindings(code) {
   const findings = [];
   const controllerTypes = new Set(["ServiceController"]);
   const aliasPattern = /\busing\s+(\w+)\s*=\s*(?:global::)?(?:System\.ServiceProcess\.)?ServiceController\s*;/g;
@@ -664,61 +513,59 @@ function managedWriteFindings(relative, code, source) {
     variables.add(match[1]);
   }
   const controllerMemberPattern = new RegExp(`\\b(${[...variables].join("|") || "(?!)"})\\s*\\.\\s*(${[...serviceControllerMutations].join("|")})\\s*\\(`, "gi");
-  addPatternFindings(findings, relative, code, controllerMemberPattern, "managed-write", source);
+  addPatternFindings(findings, code, controllerMemberPattern, "managed-write");
 
   const directControllerPattern = new RegExp(`\\bnew\\s+(?:System\\.ServiceProcess\\.)?ServiceController\\s*\\([^)]*\\)\\s*\\.\\s*(${[...serviceControllerMutations].join("|")})\\s*\\(`, "gi");
-  addPatternFindings(findings, relative, code, directControllerPattern, "managed-write", source);
+  addPatternFindings(findings, code, directControllerPattern, "managed-write");
 
   // A controller taken from GetServices() with no variable, such as GetServices()[0].Stop(). A call made through
   // using static ServiceController also reaches GetServices with no receiver, so this pattern does not need the type name.
   const getServicesMutationPattern = new RegExp(`\\bGetServices\\s*\\([^;]*?\\.\\s*(${[...serviceControllerMutations].join("|")})\\s*\\(`, "gi");
-  addPatternFindings(findings, relative, code, getServicesMutationPattern, "managed-write", source);
+  addPatternFindings(findings, code, getServicesMutationPattern, "managed-write");
 
   if (/\b(?:System\.Configuration\.Install\.)?ServiceInstaller\b/i.test(code)) {
     const installerPattern = new RegExp(`\\.\\s*(${[...installerMutations].join("|")})\\s*\\(`, "gi");
-    addPatternFindings(findings, relative, code, installerPattern, "managed-write", source);
+    addPatternFindings(findings, code, installerPattern, "managed-write");
   }
-  addPatternFindings(findings, relative, code, /\bManagedInstallerClass\s*\.\s*InstallHelper\s*\(/gi, "managed-write", source);
+  addPatternFindings(findings, code, /\bManagedInstallerClass\s*\.\s*InstallHelper\s*\(/gi, "managed-write");
   // A file that imports ManagedInstallerClass with using static calls InstallHelper with no receiver.
   if (/\busing\s+static\s+(?:global::)?(?:System\.Configuration\.Install\.)?ManagedInstallerClass\s*;/.test(code)) {
-    addPatternFindings(findings, relative, code, /(?<![\w.])InstallHelper\s*\(/gi, "managed-write", source);
+    addPatternFindings(findings, code, /(?<![\w.])InstallHelper\s*\(/gi, "managed-write");
   }
 
   if (/\bWin32_Service\b/i.test(code)) {
     const wmiPattern = new RegExp(`\\.\\s*(${[...wmiServiceMutations].join("|")})\\s*\\(`, "gi");
-    addPatternFindings(findings, relative, code, wmiPattern, "managed-write", source);
-    addPatternFindings(findings, relative, code, /\b(?:Invoke-CimMethod|Invoke-WmiMethod|InvokeMethod)\s*\(/gi, "managed-write", source);
+    addPatternFindings(findings, code, wmiPattern, "managed-write");
+    addPatternFindings(findings, code, /\b(?:Invoke-CimMethod|Invoke-WmiMethod|InvokeMethod)\s*\(/gi, "managed-write");
   }
   return findings;
 }
 
-function serviceToolFindings(relative, code, noComments, kind, source) {
+function serviceToolFindings(code, noComments, kind) {
   const findings = [];
-  if (kind === "ps") {
+  if (kind === "ps1" || kind === "bat") {
+    // Quotes make no string in a batch file. The program that it starts gets their text as a command.
+    const commands = kind === "bat" ? noComments : code;
     const cmdletPattern = new RegExp(`\\b(?:${[...powerShellServiceMutations].join("|")})\\b`, "gi");
-    addPatternFindings(findings, relative, code, cmdletPattern, "process-write", source);
+    addPatternFindings(findings, commands, cmdletPattern, "process-write");
     // Invoke-CimMethod or Invoke-WmiMethod with a service write method name, such as -MethodName StopService.
     const cimServiceWritePattern = new RegExp(`\\bInvoke-(?:CimMethod|WmiMethod)\\b[^\\n;]*?-MethodName\\s+['"]?(?:${[...wmiServiceMutations].join("|")})\\b`, "gi");
-    addPatternFindings(findings, relative, noComments, cimServiceWritePattern, "process-write", source);
+    addPatternFindings(findings, noComments, cimServiceWritePattern, "process-write");
     // A call operator launches sc or net through a quoted or full path, which the code text blanks.
     const verbs = [...scWriteVerbs].join("|");
     const ampersandScWritePattern = new RegExp(`&\\s*(['"]?)(?:[^'"\\s]*[\\\\/])?sc(?:\\.exe)?\\1\\s+(?:${verbs})\\b`, "gi");
     const ampersandNetWritePattern = new RegExp(`&\\s*(['"]?)(?:[^'"\\s]*[\\\\/])?net(?:\\.exe)?\\1\\s+(?:start|stop)\\b`, "gi");
-    addPatternFindings(findings, relative, noComments, ampersandScWritePattern, "process-write", source);
-    addPatternFindings(findings, relative, noComments, ampersandNetWritePattern, "process-write", source);
-  }
-
-  const extension = path.extname(relative).toLowerCase();
-  if (commandScriptExtensions.has(extension)) {
+    addPatternFindings(findings, noComments, ampersandScWritePattern, "process-write");
+    addPatternFindings(findings, noComments, ampersandNetWritePattern, "process-write");
     const directCommandPattern = new RegExp(`\\b(?:sc(?:\\.exe)?\\s+(?:${[...scWriteVerbs].join("|")})|net(?:\\.exe)?\\s+(?:start|stop)|wmic(?:\\.exe)?\\s+service\\b[\\s\\S]{0,100}\\bcall\\s+(?:create|change|delete|startservice|stopservice|pauseservice|resumeservice)|installutil(?:\\.exe)?\\b)`, "gi");
-    addPatternFindings(findings, relative, code, directCommandPattern, "process-write", source);
+    addPatternFindings(findings, commands, directCommandPattern, "process-write");
   }
 
   if (processLaunchPattern.test(code) || processLaunchPattern.test(noComments)) {
     for (const match of noComments.matchAll(serviceExecutableLiteral)) {
       const trailing = noComments.slice(match.index + match[0].length, match.index + match[0].length + 400);
       if (isServiceWriteLaunch(match[1].toLowerCase(), trailing)) {
-        findings.push({ path: relative, rule: "process-write", line: lineAt(source, match.index), symbol: match[0] });
+        findings.push({ rule: "process-write", symbol: match[0], offset: match.index });
       }
     }
   }
@@ -746,75 +593,34 @@ function isServiceWriteLaunch(executable, argumentsText) {
   return /\b(?:sc(?:\.exe)?\s+(?:create|config|delete|start|stop|pause|continue|failure|failureflag|sdset|privs|sidtype|description|triggerinfo)|net(?:\.exe)?\s+(?:start|stop)|wmic(?:\.exe)?\s+service\b[\s\S]{0,100}\bcall\s+(?:create|change|delete|startservice|stopservice|pauseservice|resumeservice)|installutil(?:\.exe)?\b)/i.test(argumentsText);
 }
 
-function skipCSharpString(source, index) {
-  let quoteIndex = index;
-  if (source[quoteIndex] === "@" && source[quoteIndex + 1] === '"') quoteIndex += 1;
-  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === '"') quoteIndex += 1;
-  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === "@" && source[quoteIndex + 2] === '"') quoteIndex += 2;
-  if (source[quoteIndex] !== '"') return index;
-
-  const verbatim = source[index] === "@" || (source[index] === "$" && source[index + 1] === "@");
-  let cursor = quoteIndex + 1;
-  while (cursor < source.length) {
-    if (verbatim && source[cursor] === '"' && source[cursor + 1] === '"') {
-      cursor += 2;
-      continue;
-    }
-    if (!verbatim && source[cursor] === "\\") {
-      cursor += 2;
-      continue;
-    }
-    if (source[cursor] === '"') return cursor + 1;
-    cursor += 1;
-  }
-  return source.length;
-}
-
-function csharpStructuralView(source) {
-  const structure = blankStrings(source, "code").split("");
-  for (let index = 0; index < source.length; index += 1) {
-    const end = skipCSharpString(source, index);
-    if (end === index) continue;
-    structure[index] = "\u0001";
-    index = end - 1;
+// The code with the start of each string marked, so an expression that begins with a string is not empty.
+function csharpStructuralView(tokens) {
+  const structure = tokens.code.split("");
+  for (const literal of tokens.literals) {
+    structure[literal.offset] = "\u0001";
   }
   return structure.join("");
 }
 
-function readCSharpString(source, index) {
-  const start = index;
-  let quoteIndex = index;
-  const interpolated = source[quoteIndex] === "$";
-  if (source[quoteIndex] === "@" && source[quoteIndex + 1] === '"') quoteIndex += 1;
-  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === '"') quoteIndex += 1;
-  else if (source[quoteIndex] === "$" && source[quoteIndex + 1] === "@" && source[quoteIndex + 2] === '"') quoteIndex += 2;
-  if (source[quoteIndex] !== '"') return undefined;
-
-  const verbatim = source[start] === "@" || (source[start] === "$" && source[start + 1] === "@");
-  let cursor = quoteIndex + 1;
-  let value = "";
-  while (cursor < source.length) {
-    const character = source[cursor];
-    if (verbatim && character === '"' && source[cursor + 1] === '"') {
-      value += '"';
-      cursor += 2;
-      continue;
-    }
-    if (!verbatim && character === "\\") {
-      const escaped = source[cursor + 1];
-      if (escaped === undefined) return undefined;
-      const decoded = ({ n: "\n", r: "\r", t: "\t", "\\": "\\", '"': '"', "'": "'", "0": "\0" })[escaped];
-      value += decoded ?? escaped;
-      cursor += 2;
-      continue;
-    }
-    if (character === '"') {
-      return { value: interpolated ? value.split("{")[0] : value, end: cursor + 1, interpolated };
-    }
-    value += character;
-    cursor += 1;
+// The text of a string literal with its simple escapes resolved.
+function literalValue(literal) {
+  if (literal.raw || literal.prefix.includes("@")) {
+    return literal.text;
   }
-  return undefined;
+  const escapes = { n: "\n", r: "\r", t: "\t", 0: "\0" };
+  return literal.text.replace(/\\(.)/gs, (_, character) => escapes[character] ?? character);
+}
+
+// The string literal that an expression starts with, or undefined.
+function leadingLiteral(expression) {
+  const [literal] = tokenizeCSharp(expression).literals;
+  return literal?.offset === 0 ? literal : undefined;
+}
+
+// The first word of a command line. Of an interpolated string only the text before the first hole is known.
+function leadingWord(literal) {
+  const value = literalValue(literal);
+  return (literal.prefix.includes("$") ? value.split("{")[0] : value).trim().split(/\s+/)[0]?.toLowerCase();
 }
 
 function splitCSharpArguments(structure, rawSource, openParen) {
@@ -840,26 +646,16 @@ function splitCSharpArguments(structure, rawSource, openParen) {
   return { argumentsList, end: structure.length };
 }
 
-function findCSharpStatementEnd(source, start) {
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  for (let index = start; index < source.length; index += 1) {
-    const skipped = skipCSharpString(source, index);
-    if (skipped !== index) {
-      index = skipped - 1;
-      continue;
-    }
-    const character = source[index];
-    if (character === "(") paren += 1;
-    else if (character === ")") paren = Math.max(0, paren - 1);
-    else if (character === "[") bracket += 1;
-    else if (character === "]") bracket = Math.max(0, bracket - 1);
-    else if (character === "{") brace += 1;
-    else if (character === "}") brace = Math.max(0, brace - 1);
-    else if (character === ";" && paren === 0 && bracket === 0 && brace === 0) return index;
+// The offset where an expression ends: a separator that is in no bracket. Strings are blank in the structural view.
+function findExpressionEnd(structure, start, separator) {
+  let depth = 0;
+  for (let index = start; index < structure.length; index += 1) {
+    const character = structure[index];
+    if ("([{".includes(character)) depth += 1;
+    else if (")]}".includes(character)) depth = Math.max(0, depth - 1);
+    else if (character === separator && depth === 0) return index;
   }
-  return source.length;
+  return structure.length;
 }
 
 function parseProcessStartInfoCreation(structure, rawSource, newOffset) {
@@ -912,63 +708,33 @@ function initializerProperty(structure, rawSource, propertyName) {
   const match = pattern.exec(structure);
   if (match === null) return undefined;
   const start = match.index + match[0].length;
-  let paren = 0;
-  let bracket = 0;
-  let brace = 0;
-  for (let index = start; index < structure.length; index += 1) {
-    const skipped = skipCSharpString(rawSource, index);
-    if (skipped !== index) {
-      index = skipped - 1;
-      continue;
-    }
-    const character = structure[index];
-    if (character === "(") paren += 1;
-    else if (character === ")") paren = Math.max(0, paren - 1);
-    else if (character === "[") bracket += 1;
-    else if (character === "]") bracket = Math.max(0, bracket - 1);
-    else if (character === "{") brace += 1;
-    else if (character === "}") brace = Math.max(0, brace - 1);
-    else if (character === "," && paren === 0 && bracket === 0 && brace === 0) return rawSource.slice(start, index).trim();
-  }
-  return rawSource.slice(start).trim();
+  return rawSource.slice(start, findExpressionEnd(structure, start, ",")).trim();
 }
 
 function isScExecutableExpression(expression) {
-  if (expression === undefined) return false;
-  for (let index = 0; index < expression.length; index += 1) {
-    const literal = readCSharpString(expression, index);
-    if (literal === undefined) continue;
-    const basename = path.win32.basename(literal.value).toLowerCase();
-    if (basename === "sc.exe" || basename === "sc") return true;
-    index = literal.end - 1;
-  }
-  return false;
+  return expression !== undefined && tokenizeCSharp(expression).literals.some((literal) =>
+    ["sc", "sc.exe"].includes(path.win32.basename(literalValue(literal)).toLowerCase()));
 }
 
 function isProvenReadOnlyScOperation(expression) {
   if (expression === undefined) return false;
   const trimmed = expression.trim();
-  const literal = readCSharpString(trimmed, 0);
-  if (literal === undefined || literal.interpolated) return false;
-  const operation = literal.value.trim().split(/\s+/)[0]?.toLowerCase();
-  if (operation === undefined || !scReadOnlyVerbs.has(operation)) return false;
+  const literal = leadingLiteral(trimmed);
+  if (literal === undefined || literal.prefix.includes("$") || !scReadOnlyVerbs.has(leadingWord(literal))) return false;
 
   const suffix = trimmed.slice(literal.end).trimStart();
-  if (suffix.length === 0) return true;
-  return suffix.startsWith("+") && /\s$/.test(literal.value);
+  return suffix.length === 0 || (suffix.startsWith("+") && /\s$/.test(literalValue(literal)));
 }
 
 function isKnownScWriteOperation(expression) {
   if (expression === undefined) return false;
-  const literal = readCSharpString(expression.trim(), 0);
-  if (literal === undefined) return false;
-  const operation = literal.value.trim().split(/\s+/)[0]?.toLowerCase();
-  return operation !== undefined && scWriteVerbs.has(operation);
+  const literal = leadingLiteral(expression.trim());
+  return literal !== undefined && scWriteVerbs.has(leadingWord(literal));
 }
 
-function csharpProcessStartInfoFindings(relative, noComments, source) {
-  if (path.extname(relative).toLowerCase() !== ".cs") return [];
-  const structure = csharpStructuralView(noComments);
+function csharpProcessStartInfoFindings(tokens) {
+  const noComments = tokens.withStrings;
+  const structure = csharpStructuralView(tokens);
   const findings = [];
   const processVariables = [];
   const declarationPattern = /\b(?:(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo)|var)\s+([A-Za-z_]\w*)\s*=\s*(new(?:\s+(?:(?:System\s*\.\s*Diagnostics\s*\.\s*)?ProcessStartInfo))?\s*)/g;
@@ -979,7 +745,7 @@ function csharpProcessStartInfoFindings(relative, noComments, source) {
     const creationStart = match.index + match[0].lastIndexOf("new");
     const creation = parseProcessStartInfoCreation(structure, noComments, creationStart);
     if (creation === undefined) continue;
-    const statementEnd = findCSharpStatementEnd(noComments, afterNew);
+    const statementEnd = findExpressionEnd(structure, afterNew, ";");
     processVariables.push({
       name: match[1],
       start: match.index,
@@ -1002,7 +768,7 @@ function csharpProcessStartInfoFindings(relative, noComments, source) {
     const assignmentPattern = new RegExp(`\\b${variable}\\s*\\.\\s*(FileName|Arguments)\\s*=\\s*`, "gi");
     for (const assignment of boundStructure.matchAll(assignmentPattern)) {
       const expressionStart = assignment.index + assignment[0].length;
-      const expressionEnd = findCSharpStatementEnd(boundSource, expressionStart);
+      const expressionEnd = findExpressionEnd(boundStructure, expressionStart, ";");
       const expression = boundSource.slice(expressionStart, expressionEnd).trim();
       if (assignment[1].toLowerCase() === "filename") process.fileNameExpressions.push(expression);
       else process.argumentExpressions.push({ expression, constructor: false });
@@ -1028,9 +794,8 @@ function csharpProcessStartInfoFindings(relative, noComments, source) {
       !isProvenReadOnlyScOperation(expression) && !(constructor && isKnownScWriteOperation(expression)));
     if (invokesSc && hasUnprovenArguments) {
       findings.push({
-        path: relative,
         rule: "process-write",
-        line: lineAt(source, process.start),
+        offset: process.start,
         symbol: "ProcessStartInfo sc.exe operation not proven read-only",
       });
     }
@@ -1044,127 +809,81 @@ function csharpProcessStartInfoFindings(relative, noComments, source) {
         || isProvenReadOnlyScOperation(creation.argumentsText)
         || (creation.constructorArguments && isKnownScWriteOperation(creation.argumentsText))) continue;
     findings.push({
-      path: relative,
       rule: "process-write",
-      line: lineAt(source, match.index),
+      offset: match.index,
       symbol: "ProcessStartInfo sc.exe operation not proven read-only",
     });
   }
   return findings;
 }
 
-function scanFile(root, filePath) {
-  const relative = toRelative(root, filePath);
-  if (selfAllowlist.has(relative)) {
-    return [];
+function scanFile(root, relative, report) {
+  if (selfAllowlist.exempts(relative)) {
+    return;
   }
-  const source = readFileSync(filePath, "utf8");
-  const kind = sourceKind(relative);
-  const noComments = stripComments(source, kind);
-  const code = relative.toLowerCase().endsWith("nativemethods.txt") ? noComments : blankStrings(noComments, kind);
+  const source = readFileSync(path.join(root, relative), "utf8");
+  const kind = scriptKind(relative);
+  // The names in NativeMethods.txt count wherever they are, so the file is read as code.
+  const tokens = kind === undefined ? tokenizeCSharp(source) : tokenizeScript(source, kind);
+  const { code, withStrings } = tokens;
   const findings = [];
-  const isWriter = relative === allowedWriterFile;
 
-  if (!isWriter) {
-    const isNativeMethods = relative.toLowerCase().endsWith("nativemethods.txt");
-    addPatternFindings(
-      findings,
-      relative,
-      code,
-      isNativeMethods ? serviceWriteNameInNativeMethods : serviceWriteName,
-      "native-write",
-      source,
-      isNativeMethods ? "native-methods" : "api",
-    );
-    addPatternFindings(findings, relative, noComments, entryPointWriteName, "native-write", source, "entry-point");
+  if (relative !== allowedWriterFile) {
+    if (isNativeMethods(relative)) {
+      addPatternFindings(findings, code, serviceWriteNameInNativeMethods, "native-write", "native-methods");
+    } else {
+      addPatternFindings(findings, code, serviceWriteName, "native-write", "api");
+    }
+    addPatternFindings(findings, withStrings, entryPointWriteName, "native-write", "entry-point");
 
-    const registryApi = kind === "ps" ? psServiceRegistryWriteName : managedRegistryWriteName;
-    if (serviceRegistryPath.test(noComments)) {
-      addPatternFindings(findings, relative, code, registryApi, "registry-write", source);
-      if (kind === "ps") {
-        addPatternFindings(findings, relative, code, /\b(?:reg(?:\.exe)?\s+(?:add|delete|import)|New-ItemProperty|Set-ItemProperty|Remove-ItemProperty)\b/gi, "registry-write", source);
+    if (serviceRegistryPath.test(withStrings)) {
+      if (kind === "ps1" || kind === "bat") {
+        addPatternFindings(findings, code, psServiceRegistryWriteName, "registry-write");
+        addPatternFindings(findings, code, /\breg(?:\.exe)?\s+(?:add|delete|import)\b/gi, "registry-write");
+      } else {
+        addPatternFindings(findings, code, managedRegistryWriteName, "registry-write");
       }
     }
-    findings.push(...managedWriteFindings(relative, code, source));
-    findings.push(...serviceToolFindings(relative, code, noComments, kind, source));
-    findings.push(...csharpProcessStartInfoFindings(relative, noComments, source));
-  }
-
-  if (relative !== managerFile && relative !== allowedWriterFile) {
-    addPatternFindings(findings, relative, code, /\b(?:ScmWriter|ScmWriterTicket)\b/g, "writer-call", source);
-  }
-
-  return applyCountedFixtureAllowance(relative, findings, code);
-}
-
-function scanTree(root) {
-  const files = [];
-  for (const directory of ["src", "tests", "tools", "scripts"]) {
-    const fullPath = path.join(root, directory);
-    try {
-      listFiles(fullPath, files);
-    } catch (error) {
-      if (error?.code !== "ENOENT") {
-        throw error;
-      }
+    findings.push(...managedWriteFindings(code));
+    findings.push(...serviceToolFindings(code, withStrings, kind));
+    if (kind === undefined) {
+      findings.push(...csharpProcessStartInfoFindings(tokens));
+    }
+    if (relative !== managerFile) {
+      addPatternFindings(findings, code, /\b(?:ScmWriter|ScmWriterTicket)\b/g, "writer-call");
     }
   }
-  return files.flatMap((filePath) => scanFile(root, filePath));
-}
 
-function expectedSelfTestFindings() {
-  return selfTestFixtures.flatMap((fixture) => fixture.violations.map((rule) => ({ path: fixture.path, rule })));
-}
-
-function sortFindings(findings) {
-  return findings.map(({ path: findingPath, rule }) => `${findingPath}|${rule}`).sort();
+  for (const finding of applyCountedFixtureAllowance(relative, findings, code)) {
+    report(lineOf(source, finding.offset), finding.rule, finding.symbol);
+  }
 }
 
 function runSelfTest() {
-  const root = mkdtempSync(path.join(tmpdir(), "bwc-scm-writer-selftest-"));
-  try {
-    for (const fixture of selfTestFixtures) {
-      const filePath = path.join(root, fixture.path);
-      mkdirSync(path.dirname(filePath), { recursive: true });
-      writeFileSync(filePath, fixture.source, "utf8");
-    }
-    const actual = scanTree(root);
-    const expected = expectedSelfTestFindings();
-    const actualKeys = sortFindings(actual);
-    const expectedKeys = sortFindings(expected);
-    if (JSON.stringify(actualKeys) !== JSON.stringify(expectedKeys)) {
-      throw new Error(`SCM writer self-test mismatch.\nExpected: ${JSON.stringify(expectedKeys)}\nActual: ${JSON.stringify(actualKeys)}`);
-    }
-    process.stdout.write(`SCM writer self-test passed (${actual.length} findings across ${selfTestFixtures.length} fixtures).\n`);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+  const files = Object.fromEntries(selfTestFixtures.map((fixture) => [fixture.path, fixture.source.split("\n")]));
+  const { output } = scanFixtures(scriptPath, files);
+  const actual = [...output.matchAll(/^(\S+):\d+: ([\w-]+): /gm)].map(([, file, rule]) => `${file}|${rule}`).sort();
+  const expected = selfTestFixtures.flatMap((fixture) => fixture.violations.map((rule) => `${fixture.path}|${rule}`)).sort();
+  if (actual.join("\n") !== expected.join("\n")) {
+    const only = (left, right) => left.filter((item) => !right.includes(item));
+    throw new Error(
+      `the findings differ (${actual.length}, expected ${expected.length}).\n` +
+        `Not reported: ${only(expected, actual).join(", ")}\nNot expected: ${only(actual, expected).join(", ")}\n${output}`,
+    );
   }
+  testGuardFrame(scriptPath, guard);
+  console.log(`check-scm-writer self-test: ${actual.length} findings across ${selfTestFixtures.length} fixtures.`);
 }
 
-function main() {
-  const options = parseArgs(process.argv.slice(2));
-  if (options.help) {
-    process.stdout.write(usage);
-    return;
-  }
-  if (options.selfTest) {
-    runSelfTest();
-    return;
-  }
-  const findings = scanTree(options.root);
-  if (findings.length === 0) {
-    process.stdout.write("SCM writer guard passed.\n");
-    return;
-  }
-  for (const finding of findings) {
-    process.stderr.write(`${finding.path}:${finding.line}: [${finding.rule}] ${finding.symbol}\n`);
-  }
-  process.exitCode = 1;
-}
+const guard = {
+  name: "check-scm-writer",
+  usage,
+  repoRoot: path.resolve(path.dirname(scriptPath), ".."),
+  writers: [allowedWriterFile, managerFile],
+  allowlists: [selfAllowlist, countedFixtureUses],
+  scanFile,
+  selfTest: runSelfTest,
+  passed: "no service writes outside the service writer and its counted test fixtures",
+};
 
-try {
-  main();
-} catch (error) {
-  process.stderr.write(`SCM writer guard failed: ${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-}
+process.exitCode = runGuard(guard);

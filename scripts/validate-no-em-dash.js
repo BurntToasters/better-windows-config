@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheckScript } from "./lib/check-script.js";
 
 const SCRIPT = "scripts/validate-no-em-dash.js";
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -57,13 +58,15 @@ const SKIP_DIRECTORIES = new Set([
   "TestResults",
 ]);
 
-function printHelp() {
-  console.log(`Usage:
+// Other checkouts of this repository. Each one is checked by its own gate, and one can disappear during the walk.
+const SKIP_PATHS = new Set([".claude/worktrees"]);
+
+const USAGE = `Usage:
   node ${SCRIPT} [--root <dir>] [--self-test] [--help]
 
 Scans tracked text files for U+2014 EM DASH and prints path:line:column.
 Skipped directories: bin, obj, publish, artifacts, TestResults, .git,
-node_modules. Skipped binary extensions and files containing NUL bytes.
+node_modules, .claude/worktrees. Skipped binary extensions and files containing NUL bytes.
 
 Options:
   --root <dir>  Scan this directory by walking the tree instead of asking git.
@@ -71,51 +74,7 @@ Options:
                 and remove the fixture. Does not touch the repository.
   --help        Show this help.
 
-Exit codes: 0 clean, 1 em dash found, 2 argument error.`);
-}
-
-function parseArgs(argv) {
-  const options = {
-    root: DEFAULT_ROOT,
-    explicitRoot: false,
-    selfTest: false,
-    help: false,
-  };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-      continue;
-    }
-    if (arg === "--self-test") {
-      options.selfTest = true;
-      continue;
-    }
-    if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("--root requires a directory");
-      }
-      options.root = path.resolve(value);
-      options.explicitRoot = true;
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--root=")) {
-      const value = arg.slice("--root=".length);
-      if (!value) {
-        throw new Error("--root requires a directory");
-      }
-      options.root = path.resolve(value);
-      options.explicitRoot = true;
-      continue;
-    }
-    throw new Error(`unrecognized argument: ${arg}`);
-  }
-
-  return options;
-}
+Exit codes: 0 clean, 1 em dash found or no text file to scan, 2 argument error.`;
 
 function isBinaryExtension(relativePath) {
   return BINARY_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
@@ -133,17 +92,17 @@ function walkTree(root) {
   function visit(directory) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name);
+      const relative = path
+        .relative(root, absolute)
+        .split(path.sep)
+        .join("/");
       if (entry.isDirectory()) {
-        if (!SKIP_DIRECTORIES.has(entry.name)) {
+        if (!SKIP_DIRECTORIES.has(entry.name) && !SKIP_PATHS.has(relative)) {
           visit(absolute);
         }
         continue;
       }
       if (!entry.isFile() && !entry.isSymbolicLink()) continue;
-      const relative = path
-        .relative(root, absolute)
-        .split(path.sep)
-        .join("/");
       if (!shouldSkip(relative)) {
         files.push(relative);
       }
@@ -181,7 +140,7 @@ function scanFile(root, relativePath) {
   // Binary files and UTF-16 text both contain NUL bytes. Decoding them as
   // UTF-8 would produce false positives, so leave them out of the scan.
   if (buffer.includes(0)) {
-    return [];
+    return null;
   }
 
   const text = buffer.toString("utf8");
@@ -260,55 +219,47 @@ function runSelfTest() {
       throw new Error(`scanner reported the clean fixture line.\n${output}`);
     }
 
+    // A finding in another checkout is not a finding here.
+    const other = path.join(temporaryRoot, ".claude", "worktrees", "other");
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, "other.txt"), EM_DASH);
+    const withOther = spawnSync(process.execPath, [SCRIPT_PATH, "--root", temporaryRoot], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 60_000,
+    });
+    if (!withOther.stderr.includes("em-dash.txt:2:5") || withOther.stderr.includes("other.txt")) {
+      throw new Error(`expected no finding from another worktree.\n${withOther.stdout}${withOther.stderr}`);
+    }
+
+    // Only a binary file: nothing is scanned, so nothing is proven.
+    fs.writeFileSync(path.join(temporaryRoot, "em-dash.txt"), Buffer.from([0]));
+    const nothing = spawnSync(process.execPath, [SCRIPT_PATH, "--root", temporaryRoot], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 60_000,
+    });
+    if (nothing.status !== 1 || !nothing.stderr.includes("no text file")) {
+      throw new Error(`expected exit code 1 for a folder without text, received ${nothing.status}.\n${nothing.stdout}${nothing.stderr}`);
+    }
+
     console.log(
-      `validate-no-em-dash self-test: detected ${expected} and ignored line 1.`,
+      `validate-no-em-dash self-test: detected ${expected}, ignored line 1, and refused a folder without text files.`,
     );
-    return 0;
-  } catch (error) {
-    console.error(
-      `validate-no-em-dash self-test failed: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return 1;
   } finally {
     fs.rmSync(temporaryRoot, { recursive: true, force: true });
   }
 }
 
-function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseArgs(argv);
-  } catch (error) {
-    console.error(
-      `validate-no-em-dash: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    console.error(`Try: node ${SCRIPT} --help`);
-    return 2;
-  }
-
-  if (options.help) {
-    printHelp();
-    return 0;
-  }
-
-  if (options.selfTest) {
-    return runSelfTest();
-  }
-
-  if (!fs.existsSync(options.root) || !fs.statSync(options.root).isDirectory()) {
-    console.error(
-      `validate-no-em-dash: root is not a directory: ${options.root}`,
-    );
-    return 1;
-  }
-
+function scanForEmDash(options) {
   // An explicit --root always walks the tree. The default root prefers git so
   // ignored build output is skipped without reading it.
-  const result = scanRoot(options.root, options.explicitRoot);
+  const result = scanRoot(options.root, options.rootGiven);
+
+  if (result.scanned === 0) {
+    console.error(`validate-no-em-dash: no text file under ${options.root}, so the check would prove nothing.`);
+    return 1;
+  }
 
   if (result.hits.length > 0) {
     console.error(
@@ -329,4 +280,10 @@ function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-process.exitCode = main();
+process.exitCode = runCheckScript({
+  name: "validate-no-em-dash",
+  usage: USAGE,
+  defaultRoot: DEFAULT_ROOT,
+  selfTest: runSelfTest,
+  run: scanForEmDash,
+});

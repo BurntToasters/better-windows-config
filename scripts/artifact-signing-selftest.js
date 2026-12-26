@@ -456,7 +456,7 @@ function checkToolLists() {
     ["src/Bwc.Core/ToolCatalog.cs ids", toolRows.map((tool) => tool.id), catalogRows.map((row) => row.id)],
     ["src/Bwc.Core/ToolCatalog.cs exe names", toolRows.map((tool) => tool.exe), catalogRows.map((row) => row.exe)],
     ["src/Bwc.Core/ToolCatalog.cs icon files", toolRows.map((tool) => path.basename(tool.icon.ico)), catalogRows.map((row) => row.icon)],
-    ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.filter((tool) => tool.id !== "secpol").map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
+    ["tests/Bwc.E2E/Harness/E2EConfig.cs exe constants", TOOLS.map((tool) => tool.exe), [...readRepoFile("tests", "Bwc.E2E", "Harness", "E2EConfig.cs").matchAll(/public const string \w+ExeName = "([^"]+)"/g)].map((match) => match[1])],
     ["scripts/release-policy.js BWC_ROOT_APPS", rootExes, BWC_ROOT_APPS.map((app) => `${app}.exe`)],
     ["installer/include/bwc-common.nsh BWC_*_EXE defines", rootExes, [...readRepoFile("installer", "include", "bwc-common.nsh").matchAll(/^!define BWC_[A-Z]+_EXE "([^"]+)"/gm)].map((match) => match[1])],
   ];
@@ -673,6 +673,89 @@ function checkNoticeFlavorSelection() {
     else pass(name, "E2E selection, missing-file refusals, standalone ship default, and both-RID mode");
   } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+}
+
+/** Every shipped file needs a notice (build-scripts.md, "Third-party notices leave out a shipped file"). */
+function checkNoticeCoverage() {
+  const name = "notices: every shipped file belongs to a listed package";
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-notices-coverage-"));
+  const cacheRoot = path.join(root, "nuget-cache");
+  const publishDir = path.join(root, "publish", "win-x64");
+  const outPath = path.join(root, "notices.txt");
+  const problems = [];
+  const writeFile = (file, text) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  const writePackage = (id, license, files = []) => {
+    const directory = path.join(cacheRoot, id.toLowerCase(), "1.0.0");
+    writeFile(path.join(directory, `${id.toLowerCase()}.nuspec`), `<package><metadata><id>${id}</id>${license}</metadata></package>`);
+    for (const file of files) writeFile(path.join(directory, file), "library\n");
+  };
+  const MIT = '<license type="expression">MIT</license>';
+  // The projection is a downloaded pack, the framework file sits in a package with no runtime assets, and the NativeAOT
+  // runtime has no file in the publish folder.
+  const packs = ["Microsoft.Windows.SDK.NET.Ref", "Microsoft.NETCore.App.Runtime.NativeAOT.win-x64", "Microsoft.NETCore.App.Runtime.win-x64"];
+  const writeAssets = (downloads) => {
+    for (const project of [...TOOLS, BWC_UPDATE]) {
+      writeFile(
+        path.join(root, project.projectDir, "obj", ...(project.flavorIsolated ? ["ship"] : []), "project.assets.json"),
+        JSON.stringify({
+          libraries: { "Fixture.Ship/1.0.0": { type: "package" }, "Fixture.Framework/1.0.0": { type: "package" }, "Bwc.Core/0.0.1": { type: "project" } },
+          targets: { "net10.0/win-x64": { "Fixture.Ship/1.0.0": { runtime: { "lib/net10.0/Fixture.Ship.dll": {} } }, "Fixture.Framework/1.0.0": {} } },
+          project: { frameworks: { "net10.0": { downloadDependencies: downloads.map((id) => ({ name: id, version: "[1.0.0, 1.0.0]" })) } } },
+        }),
+      );
+    }
+  };
+  const generate = () => {
+    try {
+      generateNugetNotices({ root, cacheRoot, rid: "win-x64", publishDir, outPath });
+      return { text: fs.readFileSync(outPath, "utf8"), error: null };
+    } catch (error) {
+      return { text: "", error: error.message };
+    }
+  };
+  const expectError = (label, named) => {
+    const { error } = generate();
+    if (error === null || !error.includes(named)) problems.push(`${label}: expected a failure that names ${named}, got ${error ?? "a pass"}`);
+  };
+  try {
+    writePackage("Fixture.Ship", MIT, ["lib/net10.0/Fixture.Ship.dll"]);
+    writePackage("Fixture.Framework", MIT, ["runtimes-framework/win-x64/native/Framework.dll"]);
+    writePackage("Microsoft.NETCore.App.Runtime.win-x64", MIT, ["runtimes/win-x64/lib/System.Runtime.dll"]);
+    writePackage("Microsoft.NETCore.App.Runtime.NativeAOT.win-x64", MIT);
+    writePackage("Microsoft.Windows.SDK.NET.Ref", "<licenseUrl>https://aka.ms/WinSDKLicenseURL</licenseUrl>", ["lib/net8.0/WinRT.Runtime.dll"]);
+    writeAssets(packs);
+    writeFile(
+      path.join(publishDir, "BetterWindowsConfig.runtimeconfig.json"),
+      JSON.stringify({ runtimeOptions: { includedFrameworks: [{ name: "Microsoft.NETCore.App", version: "1.0.0" }] } }),
+    );
+    for (const file of ["BetterWindowsConfig.exe", "Bwc.Core.dll", "BwcUpdate.exe", "Fixture.Ship.dll", "Framework.dll", "System.Runtime.dll", "WinRT.Runtime.dll", "en-us/notes.mui"]) {
+      writeFile(path.join(publishDir, file), "shipped\n");
+    }
+    const { text, error } = generate();
+    if (error) problems.push(`the complete fixture failed: ${error}`);
+    for (const id of ["Fixture.Ship", "Fixture.Framework", ...packs]) {
+      if (!text.includes(`Package: ${id} 1.0.0`)) problems.push(`${id} is not listed`);
+    }
+    if (!text.includes("License URL: https://aka.ms/WinSDKLicenseURL")) problems.push("the license URL of the Windows SDK projection is not listed");
+
+    writeFile(path.join(publishDir, "tools", "Unknown.Vendor.dll"), "shipped\n");
+    expectError("a file of no restored package", "tools/Unknown.Vendor.dll");
+    fs.rmSync(path.join(publishDir, "tools"), { recursive: true });
+
+    writeAssets(packs.filter((id) => !id.includes("NativeAOT")));
+    expectError("BwcUpdate.exe without the NativeAOT runtime package", "Microsoft.NETCore.App.Runtime.NativeAOT.win-x64");
+    writeAssets(packs);
+
+    writePackage("Microsoft.Windows.SDK.NET.Ref", "", ["lib/net8.0/WinRT.Runtime.dll"]);
+    expectError("a package that names no license", "Microsoft.Windows.SDK.NET.Ref");
+    if (problems.length) fail(name, problems.join("; "));
+    else pass(name, "projection, framework file, and NativeAOT runtime listed; unknown file, missing runtime, and missing license refused");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -1013,6 +1096,7 @@ function main() {
       checkHistoricalInstallerLayouts,
       checkRunAppHelp,
       checkNoticeFlavorSelection,
+      checkNoticeCoverage,
       checkInstallerResultBinding,
       checkDefines,
       checkPathGuard,

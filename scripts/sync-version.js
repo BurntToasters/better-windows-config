@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  parsePackageJsonVersion,
   parsePackageVersion,
   readAppManifestVersion,
   readDirectoryBuildPropsVersion,
@@ -19,6 +20,7 @@ const DEFAULT_ROOT = path.dirname(
   path.dirname(SELF_PATH),
 );
 const SCRIPT = "scripts/sync-version.js";
+const CHANGELOG_CHECK = path.join(path.dirname(SELF_PATH), "validate-changelog-version.js");
 
 function printHelp() {
   console.log(`Usage:
@@ -106,21 +108,6 @@ function findAppManifests(root) {
     .map((entry) => path.join(srcDir, entry.name, "app.manifest"))
     .filter((file) => fs.existsSync(file) && fs.statSync(file).isFile())
     .sort();
-}
-
-function readPackageVersion(file) {
-  const text = fs.readFileSync(file, "utf8");
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${file} is not valid JSON: ${message}`);
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`${file} must contain a JSON object`);
-  }
-  return parsePackageVersion(parsed.version);
 }
 
 const SELF_TEST_CHANGELOG = [
@@ -272,6 +259,39 @@ const SELF_TEST_CASES = [
         : `manifest bytes differ beyond the version attribute`;
     },
   },
+  {
+    name: "the changelog check wants one canonical link for each architecture",
+    run(root) {
+      const link = (rid, change = (url) => url) =>
+        change(`https://github.com/BurntToasters/better-windows-config/releases/download/v0.2.0/BetterWindowsConfig-0.2.0-${rid}-setup.exe`);
+      const check = (links) => {
+        writeSelfTestRoot(root, "0.2.0", {});
+        const table = links.map((url) => `[setup](${url})`).join(" / ");
+        const changelog = `# ⬇️ Downloads\n\n${table}\n\n## Changes in \`v0.2.0:\`\n\n- **Misc:** self-test fixture.\n`;
+        fs.writeFileSync(path.join(root, "CHANGELOG.md"), changelog);
+        const result = spawnSync(process.execPath, [CHANGELOG_CHECK, "--root", root], { encoding: "utf8" });
+        return { status: result.status, output: `${result.stdout ?? ""}${result.stderr ?? ""}` };
+      };
+      const both = [link("win-x64"), link("win-arm64")];
+      const good = check(both);
+      if (good.status !== 0) return `both links: expected exit 0, got ${good.status}: ${good.output.trim()}`;
+      const refused = [
+        ["no arm64 link", [both[0]], "win-arm64"],
+        ["no x64 link", [both[1]], "win-x64"],
+        ["two x64 links", [...both, both[0]], "win-x64"],
+        ["another account", [both[0], link("win-arm64", (url) => url.replace("BurntToasters", "someone"))], "someone"],
+        ["another host", [both[0], link("win-arm64", (url) => url.replace("github.com", "github.example.invalid"))], "example.invalid"],
+        ["http", [both[0], link("win-arm64", (url) => url.replace("https:", "http:"))], "http:"],
+        ["another version", [both[0], link("win-arm64", (url) => url.replaceAll("0.2.0", "0.1.0"))], "v0.1.0"],
+      ];
+      for (const [name, links, named] of refused) {
+        const result = check(links);
+        if (result.status !== 1) return `${name}: expected exit 1, got ${result.status}`;
+        if (!result.output.includes(named)) return `${name}: output does not name ${named}: ${result.output.trim()}`;
+      }
+      return null;
+    },
+  },
 ];
 
 function runSelfTest() {
@@ -339,7 +359,7 @@ function main(argv = process.argv) {
     const propsFile = requireFile(root, "Directory.Build.props");
     const changelogFile = requireFile(root, "CHANGELOG.md");
 
-    const parsed = readPackageVersion(packageFile);
+    const parsed = parsePackageJsonVersion(fs.readFileSync(packageFile, "utf8"), packageFile);
 
     const props = fs.readFileSync(propsFile, "utf8");
     const beforeProps = readDirectoryBuildPropsVersion(props);

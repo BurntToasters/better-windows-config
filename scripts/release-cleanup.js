@@ -13,7 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isDirectExecutionOf } from "./direct-execution.mjs";
-import { EXIT, describeError, parseArguments, printRefusals, repoRootFrom } from "./lib/cli.js";
+import { EXIT, describeError, parseOptionsOnly, printRefusals, repoRootFrom, runScript } from "./lib/cli.js";
 import { porcelainPaths, readPackageVersion } from "./lib/release-policy.js";
 import { channelForVersion, tryParseSemVer } from "./lib/semver.js";
 
@@ -125,32 +125,15 @@ export function runCleanup(root) {
   return { ok: true, version, upstream, commit: target };
 }
 
-function main(argv = process.argv.slice(2)) {
-  let parsed;
-  try {
-    parsed = parseArguments(argv, { values: ["root"], flags: ["json", "help"] });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
-  if (parsed.positionals.length > 0) {
-    console.error(`${SCRIPT}: unexpected argument: ${parsed.positionals[0]}`);
-    return EXIT.USAGE;
-  }
-
-  const root = path.resolve(parsed.get("root") ?? REPO_ROOT);
+function run(options) {
+  const root = path.resolve(options.get("root") ?? REPO_ROOT);
   const result = runCleanup(root);
   if (!result.ok) {
     printRefusals(SCRIPT, [result.error]);
-    if (parsed.has("json")) console.log(JSON.stringify({ schema: 1, tool: SCRIPT, ok: false, reason: result.error.reason }));
+    if (options.has("json")) console.log(JSON.stringify({ schema: 1, tool: SCRIPT, ok: false, reason: result.error.reason }));
     return result.error.exitCode;
   }
-  if (parsed.has("json")) {
+  if (options.has("json")) {
     console.log(JSON.stringify({ schema: 1, tool: SCRIPT, ok: true, version: result.version, upstream: result.upstream, commit: result.commit }));
   } else {
     console.log(`${SCRIPT}: PASS v${result.version} reset to ${result.upstream} (${result.commit.slice(0, 12)})`);
@@ -159,5 +142,6 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = main();
+  const parse = (argv) => parseOptionsOnly(argv, { values: ["root"], flags: ["json", "help"] });
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse, help: printHelp, run });
 }

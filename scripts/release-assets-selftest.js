@@ -9,16 +9,17 @@
  * empty PATH. The result is written to artifacts/release/selftest/release-assets-result.json.
  */
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { EXIT, repoRootFrom, writeJson } from "./lib/cli.js";
+import { EXIT, repoRootFrom, sha256File } from "./lib/cli.js";
 import { envelope, generateKeyPair, signFile } from "./lib/minisign.js";
+import { reportCases, sha256, write, writeTrustedKeys } from "./lib/selftest-support.js";
 import { buildManifest, serializeManifest } from "./lib/update-manifest.js";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
+import * as gpgSign from "./gpg-sign.js";
 import { signReleaseAssets } from "./gpg-sign.js";
 import { mirrorReleaseAssets } from "./finalize-release-assets.js";
 
@@ -106,19 +107,6 @@ function expectExit(cases, name, result, { status, reasons = [] }) {
   const matched = reasons.filter((reason) => text.includes(`[${reason}]`));
   const pass = result.status === status && matched.length === reasons.length;
   return record(cases, name, pass, `exit ${result.status} (want ${status}); ${tail(result)}`, result.status, matched);
-}
-
-function write(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, value);
-}
-
-function sha256(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function sha256File(filePath) {
-  return sha256(fs.readFileSync(filePath));
 }
 
 /** Names of hidden temporary siblings left in a folder. A clean run leaves none. */
@@ -247,6 +235,15 @@ async function runGpgCases(temp, cases) {
     "CLI: unknown option is a usage error",
     await runChild("scripts/gpg-sign.js", ["--bogus"], { env: childEnv() }),
     { status: EXIT.USAGE },
+  );
+
+  const folderOf = typeof gpgSign.defaultSigningFolder === "function" ? gpgSign.defaultSigningFolder : () => "missing helper";
+  record(
+    cases,
+    "G23 without --dir the signer uses the folder of the version's channel",
+    folderOf("/r", "1.2.3") === path.join("/r", "artifacts", "release", "1.2.3", "stable") &&
+      folderOf("/r", "1.2.3-beta.4") === path.join("/r", "artifacts", "release", "1.2.3-beta.4", "beta"),
+    folderOf("/r", "1.2.3-beta.4"),
   );
 
   // Fake runner: the passphrase never reaches argv, logs, or errors.
@@ -644,28 +641,6 @@ async function runMirrorCases(temp, cases) {
 // validate-updater-live.js (local HTTP server on 127.0.0.1 only)
 // ---------------------------------------------------------------------------------------------
 
-/** A TrustedKeys.cs that embeds the given keys (or the placeholder list) under a temporary root. */
-function writeTrustedKeysRoot(root, { placeholder = false, embedded = [] } = {}) {
-  const csLiteral = (text) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\n/g, "\\n")}"`;
-  const constants = embedded.map((text, index) => `    private const string Key${index} = ${csLiteral(text)};`);
-  const list = embedded.map((_, index) => `Key${index}`).join(", ");
-  write(
-    path.join(root, "src", "Bwc.Update", "Signing", "TrustedKeys.cs"),
-    [
-      "namespace Bwc.Update;",
-      "",
-      "public static class TrustedKeys",
-      "{",
-      `    public const bool IsPlaceholder = ${placeholder ? "true" : "false"};`,
-      ...constants,
-      `    public static readonly IReadOnlyList<string> Embedded = [${list}];`,
-      "}",
-      "",
-    ].join("\n"),
-  );
-  return root;
-}
-
 function startRouteServer() {
   const routes = new Map();
   const server = http.createServer((request, response) => {
@@ -691,8 +666,8 @@ async function runLiveCases(temp, cases) {
   try {
     const keyA = generateKeyPair({ comment: "untrusted comment: BWC selftest live key A" });
     const keyB = generateKeyPair({ comment: "untrusted comment: BWC selftest live key B" });
-    const rootA = writeTrustedKeysRoot(path.join(temp, "live-root-a"), { embedded: [keyA.publicKeyText] });
-    const rootPlaceholder = writeTrustedKeysRoot(path.join(temp, "live-root-placeholder"), {
+    const rootA = writeTrustedKeys(path.join(temp, "live-root-a"), { embedded: [keyA.publicKeyText] });
+    const rootPlaceholder = writeTrustedKeys(path.join(temp, "live-root-placeholder"), {
       placeholder: true,
       embedded: ["untrusted comment: PLACEHOLDER replace with the release public key\nPLACEHOLDER-NOT-A-KEY"],
     });
@@ -897,30 +872,16 @@ async function main() {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 
-  const ok = fatal === null && cases.every((entry) => entry.pass);
-  const report = {
-    schema: 1,
-    tool: SCRIPT,
-    ok,
-    network: "127.0.0.1 only",
-    version: VERSION,
-    startedUtc: new Date(started).toISOString(),
-    durationMs: Date.now() - started,
-    passed: cases.filter((entry) => entry.pass).length,
-    failed: cases.filter((entry) => !entry.pass).length,
+  return reportCases({
+    script: SCRIPT,
+    name: "release-assets-selftest",
     cases,
     fatal,
-  };
-  writeJson(RESULT_PATH, report);
-
-  for (const entry of cases) {
-    const reasons = entry.matchedReasons?.length ? ` (${entry.matchedReasons.join(", ")})` : "";
-    console.log(`${entry.pass ? "PASS" : "FAIL"} ${entry.name}${reasons}`);
-    if (!entry.pass) console.log(`  ${entry.detail}`);
-  }
-  console.log(`release-assets-selftest: ${ok ? "PASS" : "FAIL"} (${report.passed}/${cases.length})`);
-  console.log("  result: artifacts/release/selftest/release-assets-result.json");
-  return ok ? EXIT.OK : EXIT.REFUSED;
+    started,
+    network: "127.0.0.1 only",
+    version: VERSION,
+    resultPath: RESULT_PATH,
+  });
 }
 
 if (isDirectExecutionOf(import.meta.url)) {

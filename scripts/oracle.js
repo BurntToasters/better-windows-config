@@ -8,7 +8,8 @@
  *   2. resources: dump C:\Windows\regedit.exe and its en-US MUI into docs/parity/oracle (untracked).
  *   3. One capture per command: export, metrics, dialogs, menus, import, find, sort, permissions, keys, context,
  * binary, print, security, remote, manifest (tracked numbers and goldens; screenshots and control text are untracked).
- *   4. cleanup: delete HKCU\Software\BWC-Oracle if anything left it behind.
+ *   4. cleanup: delete HKCU\Software\BWC-Oracle if anything left it behind, and restore the Regedit settings that a
+ *      stopped capture left changed. Run it alone with --only cleanup when a capture says that a backup exists.
  *
  * Tool gpedit. Steps:
  *   resources: dump gpedit.dll, admtmpl.dll, mmc.exe, mmcndmgr.dll, mmcbase.dll and their en-US MUI, the managed
@@ -52,6 +53,7 @@
  *   npm run oracle
  *   npm run oracle -- --only dialogs
  *   npm run oracle -- --only metrics,menus --skip-build
+ *   npm run oracle -- --only cleanup
  *   npm run oracle -- --list
  *   npm run oracle -- --tool gpedit --only resources
  *   npm run oracle -- --tool services --only resources
@@ -75,7 +77,8 @@
  *   - Each capture runs under the named mutex Local\BwcGuiTestLock (the same mutex as the E2E tests).
  *     The mutex is taken inside the tool, per command, and is not held by this script, because a
  *     nested acquire in a child process would wait on its parent forever.
- *   - Regedit's Applets\Regedit state is snapshotted before each command and restored exactly after it.
+ *   - Regedit's Applets\Regedit state is saved to artifacts/oracle/regedit-applet-backup.json before each command and
+ *     restored exactly after it. The tool also restores it on Ctrl+C, so this script needs no signal handler.
  *   - Writes go only under HKCU\Software\BWC-Oracle, plus the Applets\Regedit restore.
  *
  * The run record (step names, exit codes, timings) is written to artifacts/oracle/last-run.json.
@@ -116,9 +119,15 @@ const CAPTURES = [
   "resource-viewers",
   "tree-order",
 ];
+const CLEANUP = "cleanup";
+
+// The capture tool ends with this code when it refused to start and changed nothing.
+const REFUSED = 2;
+
 const TOOLS = {
   regedit: {
     steps: ["resources", ...CAPTURES],
+    optionalSteps: [CLEANUP],
     runRecord: path.join(ROOT, "artifacts", "oracle", "last-run.json"),
     resourcesOut: "docs/parity/oracle",
   },
@@ -294,7 +303,7 @@ function projectsForSteps(toolName, steps) {
   if (toolName === "regedit") {
     return [
       ...(steps.includes("resources") ? [RESOURCES_PROJECT] : []),
-      ...(steps.some((step) => CAPTURES.includes(step)) ? [CAPTURE_PROJECT] : []),
+      ...(steps.some((step) => step === CLEANUP || CAPTURES.includes(step)) ? [CAPTURE_PROJECT] : []),
     ];
   }
 
@@ -394,9 +403,15 @@ function main() {
 
     // --allow-dpi lets the captures run on a desktop that is not at 100 percent. The tool records the DPI
     // in every output, so a non-96 value is visible in the data rather than hidden.
-    const outcome = run(captureExe, [step, "--allow-dpi"], `capture ${step}`);
+    const outcome = run(captureExe, [step, "--allow-dpi"], step === CLEANUP ? CLEANUP : `capture ${step}`);
     results.push(outcome);
-    if (options.tool === "regedit" && !outcome.error) {
+    if (options.tool === "regedit" && step !== CLEANUP && outcome.status === REFUSED) {
+      // A backup of an earlier capture is there. The cleanup would restore it over the settings of today, so it runs
+      // by itself only when a capture of this run left it.
+      console.error(`oracle: step '${step}' was refused and changed nothing. The steps after it are skipped.`);
+      break;
+    }
+    if (options.tool === "regedit" && step !== CLEANUP && !outcome.error) {
       regeditCaptureStarted = true;
     }
     if (outcome.status !== 0) {
@@ -406,7 +421,7 @@ function main() {
   }
 
   if (options.tool === "regedit" && regeditCaptureStarted) {
-    const cleanup = run(captureExe, ["cleanup"], "cleanup");
+    const cleanup = run(captureExe, [CLEANUP], CLEANUP);
     results.push(cleanup);
   }
 

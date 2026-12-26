@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { main } from "./embed-update-key.js";
 import { generateKeyPair } from "./lib/minisign.js";
-import { TRUSTED_KEYS_RELATIVE_PATH, matchEmbeddedKey, readTrustedKeysFile } from "./lib/trusted-keys.js";
+import { TRUSTED_KEYS_RELATIVE_PATH, matchEmbeddedKey, parseTrustedKeysSource, readTrustedKeysFile } from "./lib/trusted-keys.js";
 
 const results = [];
 
@@ -172,6 +172,41 @@ try {
     const before = fs.readFileSync(path.join(root, TRUSTED_KEYS_RELATIVE_PATH), "utf8");
     assert(main(["--pub", pub, "--root", root], noEnv, quiet) === 0, "exit 0");
     assert(fs.readFileSync(path.join(root, TRUSTED_KEYS_RELATIVE_PATH), "utf8") === before, "unchanged");
+  });
+
+  check("M10 only the code counts: comments with an older key list and flag are not read", () => {
+    const [current, older] = [releaseLikeKey(), releaseLikeKey()];
+    const literal = (pair) => JSON.stringify(pair.publicKeyText);
+    const code = [
+      "public static class TrustedKeys",
+      "{",
+      "    public const bool IsPlaceholder = false;",
+      `    private const string ReleaseKey0 = ${literal(current)};`,
+      "    public static readonly IReadOnlyList<string> Embedded = [ReleaseKey0];",
+      "}",
+      "",
+    ].join("\n");
+    const onlyCurrent = (text) => {
+      const read = parseTrustedKeysSource(text);
+      return read.ok && read.isPlaceholder === false && read.embedded.length === 1 && matchEmbeddedKey(current.publicKeyText, read.embedded).ok;
+    };
+    assert(onlyCurrent(code), "the plain file is read");
+    assert(
+      onlyCurrent(`// const string Old = ${literal(older)};\n// Embedded = [Old];\n// IsPlaceholder = true;\n${code}`),
+      "a line comment was read as code",
+    );
+    assert(
+      onlyCurrent(`/* was:\n   IsPlaceholder = true;\n   Embedded = [${literal(older)}];\n*/\n${code}`),
+      "a block comment was read as code",
+    );
+    assert(
+      onlyCurrent(code.replace("    public const bool", '    private const string Site = "https://example.invalid/*keys*/";\n    public const bool')),
+      "comment characters inside a string changed the result",
+    );
+    for (const second of [`    static readonly IReadOnlyList<string> Embedded = [${literal(older)}];`, "    const bool IsPlaceholder = true;"]) {
+      const read = parseTrustedKeysSource(code.replace("{\n", `{\n${second}\n`));
+      assert(read.ok === false && read.reason === "trusted-keys-unreadable", `a second definition was accepted: ${second.trim().slice(0, 60)}`);
+    }
   });
 
   check("--check writes nothing", () => {

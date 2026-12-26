@@ -22,24 +22,21 @@
 //
 // Modeled on scripts/check-registry-writer.js: comments are stripped before matching, every allowlist entry
 // records a reason, and --self-test proves each rule against a temporary tree.
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { lineOf, tokenizeCSharp, tokenizeScript } from "./lib/source-tokens.js";
+import {
+  Allowlist,
+  GUARD_OPTIONS_HELP,
+  isNativeMethods,
+  runGuard,
+  scanFixtures,
+  scriptKind,
+  testGuardFrame,
+} from "./lib/writer-guard.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
-const scriptDir = path.dirname(scriptPath);
-const repoRoot = path.resolve(scriptDir, "..");
-
-const scannedRoots = ["src", "tests", "tools", "scripts"];
-const skippedDirectories = new Set(["bin", "obj", "node_modules"]);
-const scriptExtensions = new Map([
-  [".ps1", "ps1"],
-  [".js", "js"],
-  [".mjs", "js"],
-  [".cjs", "js"],
-]);
 
 // Projects where no file may be written, whatever the path. The two writers are the only exceptions.
 const protectedPrefixes = [
@@ -54,9 +51,6 @@ const protectedPrefixes = [
 const gpoWriterFile = "src/Bwc.Gpo/Store/GpoFileWriter.cs";
 const templateWriterFile = "src/Bwc.Policy/Store/TemplateStoreWriter.cs";
 const refreshFile = "src/Bwc.Gpo/Refresh/PolicyRefresh.cs";
-// A NativeMethods.txt beside a writer may list the native calls that writer needs.
-const writerNativeMethods = new Set(["src/Bwc.Gpo/Store/NativeMethods.txt", "src/Bwc.Policy/Store/NativeMethods.txt"]);
-const refreshNativeMethods = "src/Bwc.Gpo/Refresh/NativeMethods.txt";
 const launchAllowedPrefix = "tools/Bwc.Oracle.Capture/Gpedit/";
 
 // Names a policy folder or file. GroupPolicy counts only as a whole word with no dot beside it, so GroupPolicyObject
@@ -208,7 +202,7 @@ const nodeFileWriteCall =
 
 // Files that may use these APIs or name these paths. Each entry records why it is exempt. An entry ending in /**
 // covers the folder.
-const selfAllowlist = new Map([
+const selfAllowlist = new Allowlist("selfAllowlist", [
   [
     "scripts/check-policy-writer.js",
     "Defines the patterns this checker looks for. Its own literals are the patterns, not policy writes.",
@@ -218,11 +212,7 @@ const selfAllowlist = new Map([
 // Files that write while naming a policy path. Today the tests and the app have none, so only the oracle capture is
 // listed. A test that writes a sandbox folder named GroupPolicy under a temp or run root is listed here with that reason.
 const oracleCaptureReason = "oracle capture: runs only elevated by hand inside GpeditSession, which backs up and restores";
-const policyPathAllowlist = new Map([
-  [
-    "scripts/check-registry-writer.js",
-    "Writes only a temporary fixture tree under os.tmpdir() for its --self-test. Registry.pol appears only in an allowlist reason string.",
-  ],
+const policyPathAllowlist = new Allowlist("policyPathAllowlist", [
   [
     "tests/Bwc.E2E/Harness/GpoGuardTests.cs",
     "Self test of GpoGuard: writes only folders under the run's data root (DataRootFor gpo-guard), and names GptTmpl.inf as a fixture file name. The real GPO folder is never touched.",
@@ -230,6 +220,10 @@ const policyPathAllowlist = new Map([
   [
     "tests/Bwc.E2E/Installer/InstallerRollbackAndDataTests.cs",
     "Installer E2E: writes only under the run's stand-in %ProgramData% folder (a temp run folder), never the real one; PolicyDefinitions is a name it seeds there.",
+  ],
+  [
+    "tests/Bwc.E2E/Gpedit/Templates/GpeditTemplatesSupport.cs",
+    "Writes test templates only below the run's own data root, and refuses a template folder outside it. GroupPolicy is part of the XML namespace of a template, not a folder.",
   ],
   ["tools/Bwc.Oracle.Capture/Gpedit/Session/**", oracleCaptureReason],
   ["tools/Bwc.Oracle.Capture/Gpedit/Driver/**", oracleCaptureReason],
@@ -244,20 +238,18 @@ const policyPathAllowlist = new Map([
     "Elevated live-save tests: GptTmpl.inf, audit.csv and gpt.ini are copied to memory before the shipping save and restored byte for byte in finally, proven by an independent reread.",
   ],
 ]);
-const guardedSandboxPolicyPathFiles = new Set([
+const guardedSandboxPolicyPathFiles = [
   "scripts/e2e/check-secpol-template.ps1",
   "scripts/e2e/check-secpol-account-policy-template.ps1",
   "scripts/e2e/check-secpol-basic-audit-template.ps1",
   "scripts/e2e/check-secpol-advanced-audit-store.ps1",
   "scripts/e2e/check-secpol-advanced-audit-provider.ps1",
   "scripts/e2e/check-secpol-user-rights-provider.ps1",
-]);
-const guardedSandboxReadOnlyArtifactFiles = new Set([
-  "scripts/e2e/check-secpol-security-options.ps1",
-]);
+];
+const guardedSandboxReadOnlyArtifactFiles = ["scripts/e2e/check-secpol-security-options.ps1"];
 
 function hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings) {
-  if (!guardedSandboxPolicyPathFiles.has(relative)) return false;
+  if (!guardedSandboxPolicyPathFiles.includes(relative)) return false;
   const isAdvancedAuditStore = relative === "scripts/e2e/check-secpol-advanced-audit-store.ps1" ||
     relative === "scripts/e2e/check-secpol-advanced-audit-provider.ps1";
   const isUserRightsProvider = relative === "scripts/e2e/check-secpol-user-rights-provider.ps1";
@@ -305,7 +297,7 @@ function hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings) 
 }
 
 function hasGuardedSandboxReadOnlyArtifactWrites(relative, code, withStrings, writes) {
-  if (!guardedSandboxReadOnlyArtifactFiles.has(relative)) return false;
+  if (!guardedSandboxReadOnlyArtifactFiles.includes(relative)) return false;
 
   const writeCounts = new Map();
   for (const hit of writes) {
@@ -360,30 +352,6 @@ function hasGuardedSandboxReadOnlyArtifactWrites(relative, code, withStrings, wr
 // violation, and so is every hit of a label beyond its maximum.
 const countedWriteAllowlist = new Map([
   [
-    "src/Bwc.Gpedit/GpeditRootView.Editor.cs",
-    {
-      allowances: [{ label: ".Save over a path", max: 1 }],
-      reason:
-        "Bwc.Core.SettingsStore<T>.Save writes the editor's view settings (window, tree width, columns, view mode, tab) to settings.json in the BWC data root. It never reaches the GPO folder or a template folder.",
-    },
-  ],
-  [
-    "src/Bwc.Secpol.App/MainWindow.xaml.cs",
-    {
-      allowances: [{ label: ".Save over a path", max: 1 }],
-      reason:
-        "Bwc.Core.SettingsStore<T>.Save writes the Security Policy window settings (bounds and maximized state) to the app's settings file (AppPaths.SettingsFile) in the BWC data root. It never reaches the GPO folder or a template folder.",
-    },
-  ],
-  [
-    "src/Bwc.Gpedit/Save/PolicySaveStore.cs",
-    {
-      allowances: [{ label: ".Save over a path", max: 1 }],
-      reason:
-        "PolicySave.Save is the one policy save: it validates the edit and calls GpoStore.Save, which writes through GpoFileWriter under the write lock after the write policy has checked every path. This file opens no file itself and names no policy folder.",
-    },
-  ],
-  [
     "src/Bwc.Gpo/Store/WriteLock.cs",
     {
       allowances: [
@@ -428,18 +396,30 @@ const exactGpoStoreSaveAllowlist = new Map([
 
 // Files that name a refresh API, a policy tool, or a policy COM name without calling it. Each entry says what the
 // literal is.
-const refreshNameAllowlist = new Map([
+const refreshNameAllowlist = new Allowlist("refreshNameAllowlist", [
   [
     "tools/Bwc.Oracle.Capture/Gpedit/Probe/ProbeCommand.cs",
     "Prints a help line that says gpupdate and RefreshPolicyEx are never called. It calls neither.",
   ],
 ]);
-const launchAllowlist = new Map([
+const launchAllowlist = new Allowlist("launchAllowlist", [
   [
     "tests/Bwc.E2E/Gpedit/Interop/GpeditInteropSupport.cs",
     "Elevated interop tests: starts mmc.exe gpedit.msc to read the policy BWC saved, and closes only the mmc.exe this test started.",
   ],
 ]);
+
+// The lists above that hold more than a reason. These note which of their entries exempted something.
+const withReason = (list) => [...list].map(([file, entry]) => [file, entry.reason]);
+const countedWriteUses = new Allowlist(
+  "countedWriteAllowlist",
+  [...countedWriteAllowlist].flatMap(([file, entry]) => entry.allowances.map((item) => [`${file} (${item.label})`, entry.reason])),
+);
+const exactGpoStoreSaveUses = new Allowlist("exactGpoStoreSaveAllowlist", withReason(exactGpoStoreSaveAllowlist));
+const guardedSandboxUses = new Allowlist(
+  "guardedSandboxPolicyPathFiles and guardedSandboxReadOnlyArtifactFiles",
+  [...guardedSandboxPolicyPathFiles, ...guardedSandboxReadOnlyArtifactFiles].map((file) => [file, "writes only below its pinned artifact root"]),
+);
 
 function countedUsage() {
   return [...countedWriteAllowlist]
@@ -449,7 +429,7 @@ function countedUsage() {
 
 const usage = `Usage: node scripts/check-policy-writer.js [options]
 
-Scans every .cs, NativeMethods.txt, .ps1, .js, .mjs, and .cjs file under src/, tests/, tools/, and scripts/
+Scans every .cs, NativeMethods.txt, .ps1, .psm1, .js, .mjs, .cjs, .cmd, and .bat file under src/, tests/, tools/, and scripts/
 (skipping bin/, obj/, and node_modules/). Fails when:
   - a file-write API appears in src/Bwc.Gpo, Bwc.Policy, Bwc.Gpedit, Bwc.Gpedit.Editor, or Bwc.Gpedit.App outside
     ${gpoWriterFile}
@@ -463,370 +443,10 @@ Scans every .cs, NativeMethods.txt, .ps1, .js, .mjs, and .cjs file under src/, t
   - a writer names the other writer's folder.
 Comments are stripped before matching.
 
-Options:
-  --root <repo>   Repository root to scan (default: the script's parent folder)
-  --self-test     Create a temporary tree with one violation of each rule and the files that must pass,
-                  require the scan to report exactly the violations, then clean up.
-  --help          Show this help
-`;
-
-function parseArgs(argv) {
-  const options = { root: repoRoot, selfTest: false, help: false };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-      continue;
-    }
-
-    if (arg === "--self-test") {
-      options.selfTest = true;
-      continue;
-    }
-
-    if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("Missing value for --root.");
-      }
-
-      options.root = path.resolve(value);
-      index += 1;
-      continue;
-    }
-
-    throw new Error(`Unknown argument: ${arg}`);
-  }
-
-  return options;
-}
-
-function listFiles(directory, results) {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-
-    if (entry.isDirectory()) {
-      if (skippedDirectories.has(entry.name)) {
-        continue;
-      }
-
-      listFiles(fullPath, results);
-      continue;
-    }
-
-    if (!entry.isFile()) {
-      continue;
-    }
-
-    const extension = path.extname(entry.name).toLowerCase();
-    if (entry.name.endsWith(".cs") || entry.name === "NativeMethods.txt" || scriptExtensions.has(extension)) {
-      results.push(fullPath);
-    }
-  }
-}
-
-function toRelative(root, filePath) {
-  return path.relative(root, filePath).split(path.sep).join("/");
-}
-
-function allowlistReason(list, relative) {
-  for (const [pattern, reason] of list) {
-    if (pattern.endsWith("/**") ? relative.startsWith(pattern.slice(0, -2)) : relative === pattern) {
-      return reason;
-    }
-  }
-
-  return null;
-}
+${GUARD_OPTIONS_HELP}`;
 
 function isProtected(relative) {
   return protectedPrefixes.some((prefix) => relative.startsWith(prefix));
-}
-
-// Walks C# source once. Returns the source with comments and literal contents blanked, plus each
-// string literal with the offset where it starts. Offsets match the source, so a match in code maps to source text.
-function tokenize(source) {
-  const code = source.split("");
-  const literals = [];
-  let index = 0;
-
-  const blank = (start, end) => {
-    for (let position = start; position < end; position += 1) {
-      if (code[position] !== "\n" && code[position] !== "\r") {
-        code[position] = " ";
-      }
-    }
-  };
-
-  while (index < source.length) {
-    const character = source[index];
-
-    if (character === "/" && source[index + 1] === "/") {
-      const start = index;
-      while (index < source.length && source[index] !== "\n") {
-        index += 1;
-      }
-
-      blank(start, index);
-      continue;
-    }
-
-    if (character === "/" && source[index + 1] === "*") {
-      const start = index;
-      index += 2;
-      while (index < source.length && !(source[index] === "*" && source[index + 1] === "/")) {
-        index += 1;
-      }
-
-      index = Math.min(index + 2, source.length);
-      blank(start, index);
-      continue;
-    }
-
-    const literal = readStringLiteral(source, index);
-    if (literal !== null) {
-      literals.push({ text: literal.content, offset: index });
-      blank(index, literal.end);
-      index = literal.end;
-      continue;
-    }
-
-    if (character === "'") {
-      const end = skipQuoted(source, index, "'");
-      blank(index, end);
-      index = end;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  return { code: code.join(""), literals };
-}
-
-// Walks a script. kind is "js" or "ps1". Returns the code with comments and string contents blanked (code),
-// the text with comments blanked and strings kept (withStrings), and each string literal with its offset.
-function tokenizeScript(source, kind) {
-  const code = source.split("");
-  const withStrings = source.split("");
-  const literals = [];
-  const blank = (chars, start, end) => {
-    for (let position = start; position < end; position += 1) {
-      if (chars[position] !== "\n" && chars[position] !== "\r") {
-        chars[position] = " ";
-      }
-    }
-  };
-
-  let index = 0;
-  while (index < source.length) {
-    const character = source[index];
-    const next = source[index + 1];
-    const isJs = kind === "js";
-
-    if (isJs ? character === "/" && next === "/" : character === "#") {
-      const start = index;
-      while (index < source.length && source[index] !== "\n") {
-        index += 1;
-      }
-
-      blank(code, start, index);
-      blank(withStrings, start, index);
-      continue;
-    }
-
-    if (isJs ? character === "/" && next === "*" : character === "<" && next === "#") {
-      const start = index;
-      const close = isJs ? "*/" : "#>";
-      index += 2;
-      while (index < source.length && !source.startsWith(close, index)) {
-        index += 1;
-      }
-
-      index = Math.min(index + close.length, source.length);
-      blank(code, start, index);
-      blank(withStrings, start, index);
-      continue;
-    }
-
-    const quoted = character === "'" || character === '"' || (isJs && character === "`");
-    if (quoted) {
-      // JavaScript escapes with a backslash. PowerShell escapes with a backtick in double quotes, and doubles a single quote.
-      const escape = isJs ? "\\" : character === '"' ? "`" : null;
-      const end = skipScriptString(source, index, character, escape);
-      literals.push({ text: source.slice(index + 1, Math.max(index + 1, end - 1)), offset: index });
-      blank(code, index, end);
-      index = end;
-      continue;
-    }
-
-    index += 1;
-  }
-
-  return { code: code.join(""), withStrings: withStrings.join(""), literals };
-}
-
-// Returns the index just past the string that starts at start. escape is the escape character, or null.
-function skipScriptString(source, start, quote, escape) {
-  let index = start + 1;
-
-  while (index < source.length) {
-    const character = source[index];
-
-    if (escape !== null && character === escape) {
-      index += 2;
-      continue;
-    }
-
-    if (character === quote) {
-      if (escape === null && source[index + 1] === quote) {
-        index += 2;
-        continue;
-      }
-
-      return index + 1;
-    }
-
-    index += 1;
-  }
-
-  return source.length;
-}
-
-function skipQuoted(source, start, quote) {
-  let index = start + 1;
-
-  while (index < source.length) {
-    if (source[index] === "\\") {
-      index += 2;
-      continue;
-    }
-
-    if (source[index] === quote) {
-      return index + 1;
-    }
-
-    index += 1;
-  }
-
-  return source.length;
-}
-
-// Returns { end, content } when a string literal starts at index, otherwise null.
-function readStringLiteral(source, index) {
-  let position = index;
-  let verbatim = false;
-  let interpolated = false;
-
-  if (source[position] === "$") {
-    interpolated = true;
-    position += 1;
-  }
-
-  if (source[position] === "@") {
-    verbatim = true;
-    position += 1;
-    if (!interpolated && source[position] === "$") {
-      interpolated = true;
-      position += 1;
-    }
-  }
-
-  if (source[position] !== '"') {
-    return null;
-  }
-
-  if (!interpolated && !verbatim) {
-    let quoteCount = 0;
-    while (source[position + quoteCount] === '"') {
-      quoteCount += 1;
-    }
-
-    if (quoteCount >= 3) {
-      return readRawString(source, position, quoteCount);
-    }
-  }
-
-  const contentStart = position + 1;
-  let cursor = contentStart;
-
-  while (cursor < source.length) {
-    const character = source[cursor];
-
-    if (verbatim) {
-      if (character === '"') {
-        if (source[cursor + 1] === '"') {
-          cursor += 2;
-          continue;
-        }
-
-        return { end: cursor + 1, content: source.slice(contentStart, cursor).replace(/""/g, '"') };
-      }
-
-      cursor += 1;
-      continue;
-    }
-
-    if (character === "\\") {
-      cursor += 2;
-      continue;
-    }
-
-    if (character === '"') {
-      return { end: cursor + 1, content: source.slice(contentStart, cursor) };
-    }
-
-    cursor += 1;
-  }
-
-  return { end: source.length, content: source.slice(contentStart) };
-}
-
-function readRawString(source, start, quoteCount) {
-  const contentStart = start + quoteCount;
-  let cursor = contentStart;
-
-  while (cursor < source.length) {
-    if (source[cursor] !== '"') {
-      cursor += 1;
-      continue;
-    }
-
-    let runLength = 0;
-    while (source[cursor + runLength] === '"') {
-      runLength += 1;
-    }
-
-    if (runLength >= quoteCount) {
-      return { end: cursor + runLength, content: source.slice(contentStart, cursor) };
-    }
-
-    cursor += runLength;
-  }
-
-  return { end: source.length, content: source.slice(contentStart) };
-}
-
-function lineOf(source, offset) {
-  let line = 1;
-  for (let position = 0; position < offset && position < source.length; position += 1) {
-    if (source[position] === "\n") {
-      line += 1;
-    }
-  }
-
-  return line;
-}
-
-function addViolation(violations, relative, line, rule, detail) {
-  const duplicate = violations.some(
-    (item) => item.file === relative && item.line === line && item.rule === rule && item.detail === detail,
-  );
-  if (!duplicate) {
-    violations.push({ file: relative, line, rule, detail });
-  }
 }
 
 // Returns the argument text of the call whose "(" is at openIndex. Balanced on code, so a parenthesis in a
@@ -1027,41 +647,29 @@ function collectNativeWrites(code, literals) {
   return hits;
 }
 
-function scanRefreshNames(relative, source, code, literals, violations) {
-  if (relative === refreshFile || allowlistReason(refreshNameAllowlist, relative) !== null) {
-    return;
+// Reports refresh and critical section names in the text, and the GUIDs of the policy COM objects.
+function scanRefreshNames(source, text, offset, report) {
+  const lineAt = (index) => lineOf(source, offset ?? index);
+  for (const match of text.matchAll(refreshNameIdentifier)) {
+    report(lineAt(match.index), "refresh-name", match[1]);
   }
-
-  for (const match of code.matchAll(refreshNameIdentifier)) {
-    addViolation(violations, relative, lineOf(source, match.index), "refresh-name", match[1]);
-  }
-
-  for (const literal of literals) {
-    for (const match of literal.text.matchAll(refreshNameIdentifier)) {
-      addViolation(violations, relative, lineOf(source, literal.offset), "refresh-name", match[1]);
-    }
-
-    const guid = literal.text.match(groupPolicyGuid);
-    if (guid !== null) {
-      addViolation(violations, relative, lineOf(source, literal.offset), "refresh-name", `group policy COM GUID ${guid[0]}`);
-    }
+  const guid = text.match(groupPolicyGuid);
+  if (guid !== null) {
+    report(lineAt(guid.index), "refresh-name", `group policy COM GUID ${guid[0]}`);
   }
 }
 
-function scanNativeMethods(relative, source, violations) {
-  const lines = source.split(/\r?\n/);
-  lines.forEach((rawLine, index) => {
+function scanNativeMethods(relative, source, report) {
+  source.split(/\r?\n/).forEach((rawLine, index) => {
     const line = rawLine.trim();
     if (line === "" || line.startsWith("//")) {
       return;
     }
-
-    if (relative !== refreshNativeMethods && refreshNameInLine.test(line)) {
-      addViolation(violations, relative, index + 1, "refresh-name", line);
+    if (refreshNameInLine.test(line)) {
+      report(index + 1, "refresh-name", line);
     }
-
-    if (isProtected(relative) && !writerNativeMethods.has(relative) && nativeFileWriteExactName.test(line)) {
-      addViolation(violations, relative, index + 1, "protected-native-name", line);
+    if (isProtected(relative) && nativeFileWriteExactName.test(line)) {
+      report(index + 1, "protected-native-name", line);
     }
   });
 }
@@ -1071,7 +679,7 @@ function scanNativeMethods(relative, source, violations) {
 // under tests/. Comments and string contents are already blanked in code.
 const inMemoryStoreName = /\bInMemoryPolicyEditStore\b/g;
 
-function scanInMemoryStore(relative, source, code, violations) {
+function scanInMemoryStore(relative, code, report) {
   if (relative.startsWith("tests/") || !code.includes("InMemoryPolicyEditStore")) {
     return;
   }
@@ -1108,24 +716,32 @@ function scanInMemoryStore(relative, source, code, violations) {
     }
 
     for (const match of line.matchAll(inMemoryStoreName)) {
-      addViolation(violations, relative, index + 1, "in-memory-store", match[0]);
+      report(index + 1, "in-memory-store", match[0]);
     }
   });
 }
 
-function scanSource(relative, source, violations) {
-  const { code, literals } = tokenize(source);
+// Reports a hit unless the list has an entry for the file. The list is asked only for a hit, so an entry that
+// exempts nothing shows up as unused.
+function reportUnless(list, relative, report) {
+  return (line, rule, detail) => {
+    if (!list.exempts(relative)) {
+      report(line, rule, detail);
+    }
+  };
+}
+
+function scanSource(relative, source, report) {
+  const { code, literals } = tokenizeCSharp(source);
   const isWriter = relative === gpoWriterFile || relative === templateWriterFile;
   const inProtected = isProtected(relative);
-  const hasProcess = processLaunchReference.test(code);
-  const policyToolLaunchOffset = findPolicyToolLaunch(code, relative);
 
   const writes = collectManagedWrites(code, source).map((hit) => ({ ...hit, native: false }));
   for (const hit of collectNativeWrites(code, literals)) {
     writes.push({ ...hit, native: true });
   }
 
-  if (hasProcess) {
+  if (processLaunchReference.test(code)) {
     for (const literal of literals) {
       if (shellFileCommandLiteral.test(literal.text)) {
         writes.push({ offset: literal.offset, detail: `shell command ${shellCommandName(literal.text)}`, native: false });
@@ -1133,68 +749,63 @@ function scanSource(relative, source, violations) {
     }
   }
 
+  // The SRP and Public Key providers save the Registry.pol transaction through their declared GpoStore receiver.
+  // Only that exact call, with its one-call bound, is exempt, so the same file's other saves are still reported.
+  const exactSave = exactGpoStoreSaveAllowlist.get(relative);
+  let exactSavesUsed = 0;
+  const isAllowedSave = (hit) => {
+    if (exactSave === undefined || exactSavesUsed >= exactSave.max || hit.native ||
+        !isExactGpoStoreSave(relative, code, source, hit, exactSave)) {
+      return false;
+    }
+    exactSavesUsed += 1;
+    return exactGpoStoreSaveUses.exempts(relative);
+  };
+
   if (inProtected && !isWriter) {
     // A counted allowance covers the first max hits of each of its labels; every other hit is reported.
-    const counted = countedWriteAllowlist.get(relative);
-    const allowedLeft = new Map((counted?.allowances ?? []).map((item) => [item.label, item.max]));
-    // The SRP and Public Key providers save the Registry.pol transaction through their declared GpoStore receiver.
-    // Only that exact call, with its one-call bound, is exempt, so the same file's other saves are still reported.
-    const exactSave = exactGpoStoreSaveAllowlist.get(relative);
-    let exactSavesUsed = 0;
+    const allowedLeft = new Map((countedWriteAllowlist.get(relative)?.allowances ?? []).map((item) => [item.label, item.max]));
     for (const hit of writes) {
-      if (exactSave !== undefined && exactSavesUsed < exactSave.max &&
-          !hit.native && isExactGpoStoreSave(relative, code, source, hit, exactSave)) {
-        exactSavesUsed += 1;
+      if (isAllowedSave(hit)) {
         continue;
       }
-
       if (!hit.native && (allowedLeft.get(hit.detail) ?? 0) > 0) {
         allowedLeft.set(hit.detail, allowedLeft.get(hit.detail) - 1);
+        countedWriteUses.exempts(`${relative} (${hit.detail})`);
         continue;
       }
-
-      addViolation(
-        violations,
-        relative,
-        lineOf(source, hit.offset),
-        hit.native ? "protected-native-name" : "protected-write",
-        hit.detail,
-      );
+      report(lineOf(source, hit.offset), hit.native ? "protected-native-name" : "protected-write", hit.detail);
     }
-  } else if (!isWriter && allowlistReason(policyPathAllowlist, relative) === null) {
+  } else if (!isWriter) {
     const named = literals.map((literal) => findPolicyPath(literal.text)).find((match) => match !== null);
     if (named) {
-      const exactSave = exactGpoStoreSaveAllowlist.get(relative);
-      let exactSavesUsed = 0;
+      const reportPath = reportUnless(policyPathAllowlist, relative, report);
       for (const hit of writes) {
-        if (exactSave !== undefined && exactSavesUsed < exactSave.max &&
-            !hit.native && isExactGpoStoreSave(relative, code, source, hit, exactSave)) {
-          exactSavesUsed += 1;
-          continue;
+        if (!isAllowedSave(hit)) {
+          reportPath(lineOf(source, hit.offset), "policy-path-write", `${hit.detail} in a file that names ${named[0]}`);
         }
-
-        addViolation(
-          violations,
-          relative,
-          lineOf(source, hit.offset),
-          "policy-path-write",
-          `${hit.detail} in a file that names ${named[0]}`,
-        );
       }
     }
   }
 
-  scanRefreshNames(relative, source, code, literals, violations);
-  scanInMemoryStore(relative, source, code, violations);
-
-  if (policyToolLaunchOffset !== null && !relative.startsWith(launchAllowedPrefix) && allowlistReason(launchAllowlist, relative) === null) {
+  if (relative !== refreshFile) {
+    const reportName = reportUnless(refreshNameAllowlist, relative, report);
+    scanRefreshNames(source, code, undefined, reportName);
     for (const literal of literals) {
-      const text = literal.text.trim();
-      if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
+      scanRefreshNames(source, literal.text, literal.offset, reportName);
+    }
+  }
+  scanInMemoryStore(relative, code, report);
+
+  const policyToolLaunchOffset = findPolicyToolLaunch(code, relative);
+  if (policyToolLaunchOffset !== null && !relative.startsWith(launchAllowedPrefix)) {
+    const reportLaunch = reportUnless(launchAllowlist, relative, report);
+    for (const literal of literals) {
+      if (namesPolicyTool(literal)) {
         const launchOffset = policyToolLaunchOffset.kind === "instance"
           ? policyToolLaunchOffset.offset
           : literal.offset;
-        addViolation(violations, relative, lineOf(source, launchOffset), "policy-process-launch", text);
+        reportLaunch(lineOf(source, launchOffset), "policy-process-launch", literal.text.trim());
       }
     }
   }
@@ -1202,22 +813,20 @@ function scanSource(relative, source, violations) {
   if (relative === gpoWriterFile) {
     const named = literals.find((literal) => policyDefinitionsLiteral.test(literal.text));
     if (named) {
-      addViolation(violations, relative, lineOf(source, named.offset), "writer-scope", "GpoFileWriter names PolicyDefinitions");
+      report(lineOf(source, named.offset), "writer-scope", "GpoFileWriter names PolicyDefinitions");
     }
   }
 
   if (relative === templateWriterFile) {
     const named = literals.find((literal) => gpoFolderLiteral.test(literal.text));
     if (named) {
-      addViolation(
-        violations,
-        relative,
-        lineOf(source, named.offset),
-        "writer-scope",
-        `TemplateStoreWriter names ${named.text.match(gpoFolderLiteral)[0]}`,
-      );
+      report(lineOf(source, named.offset), "writer-scope", `TemplateStoreWriter names ${named.text.match(gpoFolderLiteral)[0]}`);
     }
   }
+}
+
+function namesPolicyTool(literal) {
+  return policyToolExecutable.test(literal.text.trim()) || policyToolCommandLine.test(literal.text);
 }
 
 function findPolicyToolLaunch(code, relative) {
@@ -1238,15 +847,13 @@ function findPolicyToolLaunch(code, relative) {
   return { kind: "direct", offset: processReference.index };
 }
 
-function scanScript(relative, source, kind, violations) {
+function scanScript(relative, source, kind, report) {
   const { code, withStrings, literals } = tokenizeScript(source, kind);
   const codeLines = code.split("\n");
   const writes = [];
 
-  if (kind === "ps1") {
-    for (const hit of collectManagedWrites(code, source)) {
-      writes.push(hit);
-    }
+  if (kind !== "js") {
+    writes.push(...collectManagedWrites(code, source));
 
     codeLines.forEach((line, lineIndex) => {
       const match = line.match(powerShellFileCmdlet) ?? line.match(powerShellFileAlias);
@@ -1265,7 +872,8 @@ function scanScript(relative, source, kind, violations) {
     writes.push({ offset: match.index, detail: match[1] });
   }
 
-  if (scriptProcessLaunch.test(code)) {
+  const launches = scriptProcessLaunch.test(code);
+  if (launches) {
     for (const literal of literals) {
       if (shellFileCommandLiteral.test(literal.text)) {
         writes.push({ offset: literal.offset, detail: `shell command ${shellCommandName(literal.text)}` });
@@ -1273,65 +881,32 @@ function scanScript(relative, source, kind, violations) {
     }
   }
 
-  const guardedSandboxPolicyWrites = hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings);
-  const guardedSandboxReadOnlyArtifactWrites = hasGuardedSandboxReadOnlyArtifactWrites(
-    relative,
-    code,
-    withStrings,
-    writes,
-  );
-
-  if (allowlistReason(policyPathAllowlist, relative) === null &&
-      !guardedSandboxPolicyWrites && !guardedSandboxReadOnlyArtifactWrites) {
-    const named = findPolicyPath(withStrings);
-    if (named) {
-      for (const hit of writes) {
-        addViolation(
-          violations,
-          relative,
-          lineOf(source, hit.offset),
-          "policy-path-write",
-          `${hit.detail} in a file that names ${named[0]}`,
-        );
-      }
+  const named = findPolicyPath(withStrings);
+  if (named && writes.length > 0) {
+    const guarded = hasGuardedSandboxPolicyPathWrites(relative, source, code, withStrings) ||
+      hasGuardedSandboxReadOnlyArtifactWrites(relative, code, withStrings, writes);
+    const reportPath = reportUnless(guarded ? guardedSandboxUses : policyPathAllowlist, relative, report);
+    for (const hit of writes) {
+      reportPath(lineOf(source, hit.offset), "policy-path-write", `${hit.detail} in a file that names ${named[0]}`);
     }
   }
 
   // Refresh names count wherever they are written, including a P/Invoke name in a string.
-  if (relative !== refreshFile && allowlistReason(refreshNameAllowlist, relative) === null) {
-    for (const match of withStrings.matchAll(refreshNameIdentifier)) {
-      addViolation(violations, relative, lineOf(source, match.index), "refresh-name", match[1]);
-    }
+  scanRefreshNames(source, withStrings, undefined, reportUnless(refreshNameAllowlist, relative, report));
 
-    const guid = withStrings.match(groupPolicyGuid);
-    if (guid !== null) {
-      addViolation(violations, relative, lineOf(source, guid.index), "refresh-name", `group policy COM GUID ${guid[0]}`);
-    }
-  }
-
-  if (!relative.startsWith(launchAllowedPrefix) && allowlistReason(launchAllowlist, relative) === null) {
-    if (kind === "ps1") {
+  if (!relative.startsWith(launchAllowedPrefix)) {
+    const reportLaunch = reportUnless(launchAllowlist, relative, report);
+    if (kind !== "js") {
       codeLines.forEach((line, lineIndex) => {
         const match = line.match(powerShellDirectPolicyTool);
         if (match) {
-          addViolation(violations, relative, lineIndex + 1, "policy-process-launch", match[0].trim().replace(/^&\s*/, ""));
+          reportLaunch(lineIndex + 1, "policy-process-launch", match[0].trim().replace(/^&\s*/, ""));
         }
       });
-
-      if (scriptProcessLaunch.test(code)) {
-        for (const literal of literals) {
-          const text = literal.text.trim();
-          if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
-            addViolation(violations, relative, lineOf(source, literal.offset), "policy-process-launch", text);
-          }
-        }
-      }
-    } else if (scriptProcessLaunch.test(code)) {
-      for (const literal of literals) {
-        const text = literal.text.trim();
-        if (policyToolExecutable.test(text) || policyToolCommandLine.test(literal.text)) {
-          addViolation(violations, relative, lineOf(source, literal.offset), "policy-process-launch", text);
-        }
+    }
+    if (launches) {
+      for (const literal of literals.filter(namesPolicyTool)) {
+        reportLaunch(lineOf(source, literal.offset), "policy-process-launch", literal.text.trim());
       }
     }
   }
@@ -1355,706 +930,712 @@ function offsetOfLine(source, lineIndex) {
   return offset;
 }
 
-function scan(root) {
-  const files = [];
-
-  for (const scannedRoot of scannedRoots) {
-    const directory = path.join(root, scannedRoot);
-    try {
-      listFiles(directory, files);
-    } catch (error) {
-      if (error.code !== "ENOENT") {
-        throw error;
-      }
-    }
+function scanFile(root, relative, report) {
+  if (selfAllowlist.exempts(relative)) {
+    return;
   }
-
-  files.sort();
-  const violations = [];
-
-  for (const filePath of files) {
-    const relative = toRelative(root, filePath);
-    if (allowlistReason(selfAllowlist, relative) !== null) {
-      continue;
-    }
-
-    const source = readFileSync(filePath, "utf8");
-
-    if (path.basename(filePath) === "NativeMethods.txt") {
-      scanNativeMethods(relative, source, violations);
-      continue;
-    }
-
-    const kind = scriptExtensions.get(path.extname(filePath).toLowerCase());
-    if (kind !== undefined) {
-      scanScript(relative, source, kind, violations);
-      continue;
-    }
-
-    scanSource(relative, source, violations);
+  const source = readFileSync(path.join(root, relative), "utf8");
+  if (isNativeMethods(relative)) {
+    scanNativeMethods(relative, source, report);
+    return;
   }
-
-  return violations;
+  const kind = scriptKind(relative);
+  if (kind === undefined) {
+    scanSource(relative, source, report);
+  } else {
+    scanScript(relative, source, kind, report);
+  }
 }
 
-function printViolations(violations) {
-  for (const violation of violations) {
-    console.error(`${violation.file}:${violation.line}: ${violation.rule}: ${violation.detail}`);
+const guard = {
+  name: "check-policy-writer",
+  usage,
+  repoRoot: path.resolve(path.dirname(scriptPath), ".."),
+  writers: [gpoWriterFile, templateWriterFile, refreshFile, ...processIdentityObserverFiles],
+  allowlists: [
+    selfAllowlist,
+    policyPathAllowlist,
+    guardedSandboxUses,
+    countedWriteUses,
+    exactGpoStoreSaveUses,
+    refreshNameAllowlist,
+    launchAllowlist,
+  ],
+  scanFile,
+  selfTest: runSelfTest,
+  passed: "no policy file writes, refresh calls, or policy tool launches outside the named writers and their allowlists",
+};
+
+// Runs the guard over each case's own temporary tree.
+function runCases(cases) {
+  for (const testCase of cases) {
+    const { status, output } = scanFixtures(scriptPath, testCase.files);
+    if (status !== testCase.exit) {
+      throw new Error(`Self-test case ${testCase.name} expected exit ${testCase.exit} but got ${status}.\n${output}`);
+    }
+    for (const fragment of testCase.expected) {
+      if (!output.includes(fragment)) {
+        throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
+      }
+    }
+    for (const fragment of testCase.forbidden) {
+      if (output.includes(fragment)) {
+        throw new Error(`Self-test case ${testCase.name} reported "${fragment}", which must pass.\n${output}`);
+      }
+    }
   }
 }
 
 function runSelfTest() {
-  const temporaryRoot = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-"));
+  const fixtures = {
+    // protected-write: every protected project, each kind of write API.
+    "src/Bwc.Gpo/Pol/DirectWrite.cs": [
+      "using System.IO;",
+      "internal static class DirectWrite",
+      "{",
+      '    internal static void A(string p) => File.WriteAllText(p, "x");',
+      "    internal static void B(string p) => File.Replace(p, p, null);",
+      "    internal static void C(string p) { using var s = new FileStream(p, FileMode.Create, FileAccess.Read); }",
+      "    internal static void D(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Write); }",
+      "    internal static void E(string p) { using var s = new FileStream(p, FileMode.Open); }",
+      "    internal static void F(string p) => Directory.CreateDirectory(p);",
+      "    internal static void G(FileInfo info) => info.Delete();",
+      "    internal static void H(string p) { using var w = new StreamWriter(p); }",
+      "    internal static void I(string p) => File.Move(p, p + \".bak\");",
+      "    internal static void J(string p) => File.Delete(p);",
+      "    internal static void K(string p) { using var s = File.Open(p, FileMode.OpenOrCreate, FileAccess.Read); }",
+      "    internal static void L(XDocument document, string path) => document.Save(path);",
+      "    internal static void M(FileInfo info) => info.OpenWrite();",
+      "    internal static void N(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose); }",
+      "    internal static void O(string p) => new FileInfo(p).Delete();",
+      "}",
+    ],
+    "src/Bwc.Gpo/Pol/ReadOnly.cs": [
+      "using System.IO;",
+      "// File.WriteAllText(path) and new FileStream(path, FileMode.Create) in a comment.",
+      "/* File.Delete(path); Directory.CreateDirectory(path); */",
+      "internal static class ReadOnly",
+      "{",
+      '    internal const string Message = "File.WriteAllText is not used here.";',
+      "    internal static byte[] Read(string p) => File.ReadAllBytes(p);",
+      "    internal static bool Has(string p) => File.Exists(p) || Directory.Exists(p);",
+      "    internal static void Open(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read); }",
+      "    internal static void OpenAgain(string p) { using var s = File.Open(p, FileMode.Open, FileAccess.Read); }",
+      "    internal static void Memory(MemoryStream memory) { using var w = new StreamWriter(memory); w.Flush(); }",
+      "    internal static string Fix(string text) => text.Replace(\"a\", \"b\").Replace(\"c\", \"d\");",
+      "    internal static void Copy(Stream a, Stream b) => a.CopyTo(b);",
+      "    internal static void Settings(Options options) => options.Save();",
+      "    internal static void Xml(XDocument document, Stream stream) => document.Save(stream);",
+      "    internal static void Typed(FileInfo info, Stream s) { var r = XmlReader.Create(s); var t = \"x\".Replace(\"a\", \"b\"); long n = info.Length; }",
+      "}",
+    ],
+    "src/Bwc.Gpo/Pol/Natives.cs": [
+      "using System.Runtime.InteropServices;",
+      "internal static partial class Natives",
+      "{",
+      '    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW")]',
+      "    internal static partial bool Move(string a, string b, int flags);",
+      "    internal static extern SafeFileHandle CreateFileW(string name);",
+      "    internal static bool Use(string p) => PInvoke.DeleteFile(p);",
+      "    internal static bool Free(string p) => CloseHandle(p) && Directory.CreateDirectory(p) != null;",
+      "}",
+    ],
+    // SG-6 to SG-9 in docs/failure-modes/quality-gate.md: forms that hide the code after them.
+    "src/Bwc.Gpo/Pol/HiddenByText.cs": [
+      "internal static class HiddenByText",
+      "{",
+      "    #region The user's files",
+      "    internal static void A(string p) => File.Delete(p);",
+      "    #endregion",
+      "    internal const char Quote = 'q';",
+      '    internal static string B(string name) => $"""5" {name} File.Delete(x)""";',
+      "    internal static void C(string p) => File.Delete(p);",
+      "#if NEVER",
+      "    it's prose, not code",
+      "#endif",
+      "    internal static void D(string p) => File.Delete(p);",
+      "    internal const char Other = 'q';",
+      '    internal static string E(string p) => $"{Directory.CreateDirectory(p)} and {{File.Delete(p)}}";',
+      "}",
+    ],
+    "src/Bwc.Gpo/NativeMethods.txt": ["// a comment", "GetLastError", "CreateFileW", "ReplaceFile"],
+    "src/Bwc.Gpo/Store/NativeMethods.txt": ["CreateFileW"],
+    "src/Bwc.Gpo/Store/GpoFileWriter.cs": [
+      "namespace Bwc.Gpo.Store;",
+      "internal sealed class GpoFileWriter",
+      "{",
+      '    internal const string Folder = "GroupPolicy";',
+      '    internal const string Pol = "Registry.pol";',
+      "    internal void Write(string temp, string target) { File.WriteAllBytes(temp, new byte[0]); File.Replace(temp, target, target + \".bak\"); }",
+      "    internal void Open(string temp) { using var s = new FileStream(temp, FileMode.Create); }",
+      "}",
+    ],
+    "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs": [
+      "using Bwc.Gpo.Store;",
+      "using System.IO;",
+      "namespace Bwc.SecurityPolicy.SoftwareRestriction;",
+      "internal sealed class SoftwareRestrictionPolicyProvider",
+      "{",
+      "    private readonly GpoStore _store;",
+      "    private readonly OtherStore _other;",
+      "    internal void Apply(CancellationToken token) => _store.Save(GpoSide.Machine, session => { }, token);",
+      "    internal void Other() => _other.Save(GpoSide.Machine, session => { });",
+      '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
+      "}",
+    ],
+    "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs": [
+      "using Bwc.Gpo.Store;",
+      "using System.IO;",
+      "namespace Bwc.SecurityPolicy.PublicKey;",
+      "internal sealed class PublicKeyPolicyProvider",
+      "{",
+      "    private readonly GpoStore _store;",
+      "    private readonly OtherStore _other;",
+      "    internal void Apply() => _store.Save(GpoSide.Machine, edit => { });",
+      "    internal void Other() => _other.Save(GpoSide.Machine, edit => { });",
+      '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
+      "}",
+    ],
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs": [
+      "using Bwc.Gpo.Store;",
+      "using System.IO;",
+      "internal static class PublicKeySeed",
+      "{",
+      "    private static void Seed(SandboxGpoStorePolicy policy)",
+      "    {",
+      "        var store = new GpoStore(policy);",
+      "        _ = store.Save(GpoSide.Machine, edit => { });",
+      "    }",
+      "    private static void NonSandbox()",
+      "    {",
+      "        var store = new GpoStore();",
+      "        _ = store.Save(GpoSide.Machine, edit => { });",
+      "    }",
+      "    private static void OtherReceiver(OtherStore other) => other.Save(GpoSide.Machine, edit => { });",
+      '    private static void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
+      "}",
+    ],
+    "src/Bwc.Policy/Store/TemplateStoreWriter.cs": [
+      "namespace Bwc.Policy.Store;",
+      "internal sealed class TemplateStoreWriter",
+      "{",
+      '    internal const string Folder = "PolicyDefinitions";',
+      "    internal void Write(string temp, string target) { File.Move(temp, target); Directory.CreateDirectory(target); }",
+      "}",
+    ],
+    "src/Bwc.Policy/Admx/Copies.cs": ["internal static class Copies", "{", "    internal static void A(string p) => File.Copy(p, p);", "}"],
+    "src/Bwc.Gpedit/Editor.cs": ["internal static class Editor", "{", "    internal static void A(string p) => File.Delete(p);", "}"],
+    "src/Bwc.Gpedit.Editor/Saves.cs": ["internal static class Saves", "{", "    internal static void A(string p) => File.AppendAllText(p, \"x\");", "}"],
+    "src/Bwc.Gpedit.App/Shell.cs": ["internal static class Shell", "{", "    internal static void A(string p) => File.Move(p, p);", "}"],
+    // A folder that only starts like a protected one is not protected.
+    "src/Bwc.Gpedit.Extra/Other.cs": ["internal static class Other", "{", "    internal static void A(string p) => File.WriteAllText(p, \"x\");", "}"],
+    "src/Bwc.Update/Installer.cs": [
+      "internal static class Installer",
+      "{",
+      "    internal static void A(string p) => File.Move(p, p + \".old\");",
+      "    internal static extern bool MoveFileExW(string a, string b, int flags);",
+      '    internal const string Hint = "gpupdate is not run by the installer.";',
+      "}",
+    ],
+    // policy-path-write
+    "src/Bwc.Other/PolicyLiteral.cs": [
+      "using System.IO;",
+      "internal static class PolicyLiteral",
+      "{",
+      '    internal static void A(byte[] b) => File.WriteAllBytes(Path.Combine(root, "GroupPolicy", "Machine", "Registry.pol"), b);',
+      "    internal static void F(string p) { using var s = new FileStream(p, FileMode.Open); }",
+      "}",
+    ],
+    // Each policy name alone is enough to make a write in the same file a violation.
+    "src/Bwc.Other/Names/Users.cs": ["internal static class Users", "{", '    internal static void A() => File.Delete(@"x\\GroupPolicyUsers\\a");', "}"],
+    "src/Bwc.Other/Names/Definitions.cs": [
+      "internal static class Definitions",
+      "{",
+      '    internal static void A() => Directory.CreateDirectory(Path.Combine(data, "BetterWindowsConfig", "PolicyDefinitions"));',
+      "}",
+    ],
+    "src/Bwc.Other/Names/Gpt.cs": ["internal static class Gpt", "{", '    internal static void A(string p) => File.Copy(p, "gpt.ini");', "}"],
+    "src/Bwc.Other/Names/Comment.cs": ["internal static class Comment", "{", '    internal static void A(string p) => File.Move(p, "comment.cmtx");', "}"],
+    "src/Bwc.Other/Names/Pol.cs": ["internal static class Pol", "{", '    internal static void A(byte[] b) => File.WriteAllBytes("Registry.pol", b);', "}"],
+    "src/Bwc.Other/Names/Interpolated.cs": [
+      "internal static class Interpolated",
+      "{",
+      '    internal static void A(string root) => File.WriteAllText($"{root}\\\\GroupPolicy\\\\x", "x");',
+      "}",
+    ],
+    "tests/Fixture/Shell.cs": [
+      "using System.Diagnostics;",
+      "internal static class Shell",
+      "{",
+      '    internal static void A() => Process.Start("cmd.exe", "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini");',
+      "}",
+    ],
+    "tests/Fixture/InstanceShell.cs": [
+      "using System.Diagnostics;",
+      "internal static class InstanceShell",
+      "{",
+      '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "cmd.exe"; process.StartInfo.Arguments = "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini"; process.Start(); }',
+      "}",
+    ],
+    "tests/Fixture/ReadPolicy.cs": [
+      "using System.IO;",
+      "internal static class ReadPolicy",
+      "{",
+      '    internal static byte[] Read(string root) => File.ReadAllBytes(Path.Combine(root, "GroupPolicy", "Machine", "Registry.pol"));',
+      "    internal static bool Has(string root) => File.Exists(root) && Directory.Exists(root);",
+      "}",
+    ],
+    "tests/Fixture/Sandbox.cs": [
+      "using System.IO;",
+      "// File.Delete(@\"C:\\Windows\\System32\\GroupPolicy\\gpt.ini\") is only a comment.",
+      "internal static class Sandbox",
+      "{",
+      '    internal static void Scratch(string temp) => File.WriteAllText(Path.Combine(temp, "scratch.txt"), "x");',
+      "}",
+    ],
+    "tests/Fixture/XmlName.cs": [
+      "using System.IO;",
+      "internal static class XmlName",
+      "{",
+      '    internal const string Xml = "<policyDefinitions><policyNamespaces /></policyDefinitions>";',
+      '    internal const string Assembly = "Microsoft.GroupPolicy.AdmTmplEditor";',
+      '    internal static void Other(string temp) => File.WriteAllText(Path.Combine(temp, "x.admx"), Xml);',
+      "}",
+    ],
+    "tests/Fixture/ObjectName.cs": [
+      "using System.IO;",
+      "internal static class ObjectName",
+      "{",
+      '    internal const string Name = "GroupPolicyObject";',
+      '    internal static void Other(string temp) => File.WriteAllText(Path.Combine(temp, "x"), Name);',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/Session/Backup.cs": [
+      "internal static class Backup",
+      "{",
+      '    internal static void A(string p) => File.Copy(p, @"C:\\Windows\\System32\\GroupPolicy\\Machine\\Registry.pol", true);',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/Driver/Seed.cs": [
+      "internal static class Seed",
+      "{",
+      '    internal static void A() => Directory.CreateDirectory(@"C:\\Windows\\PolicyDefinitions\\en-US");',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/Matrix/Apply.cs": [
+      "internal static class Apply",
+      "{",
+      '    internal static void A(byte[] b) => File.WriteAllBytes("Registry.pol", b);',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/Probe/PolFiles.cs": [
+      "internal static class PolFiles",
+      "{",
+      '    internal static void A() => File.Delete("gpt.ini");',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs": [
+      "using System.Diagnostics;",
+      "internal static class ServicesDriver",
+      "{",
+      '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+      '    internal const string SystemImage = "mmc.exe";',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs": [
+      "internal static class GpeditCommands",
+      "{",
+      '    internal static void A() => File.Delete("gpt.ini");',
+      "}",
+    ],
+    "scripts/Fixture/Copy.ps1": [
+      "# Copy-Item x C:\\Windows\\System32\\GroupPolicy is only a comment",
+      "Copy-Item $a C:\\Windows\\System32\\GroupPolicy\\Machine\\Registry.pol",
+      "[System.IO.File]::WriteAllText('C:\\Windows\\System32\\GroupPolicy\\gpt.ini', 'x')",
+      "Set-Content -Path (Join-Path $env:ProgramData 'BetterWindowsConfig\\PolicyDefinitions\\a.admx') -Value 'x'",
+      "xcopy a b",
+    ],
+    "scripts/Fixture/CleanWrite.ps1": [
+      "# GroupPolicy and Registry.pol appear only in this comment, with Set-Content.",
+      "Set-Content -Path (Join-Path $env:TEMP 'x.txt') -Value 'a'",
+    ],
+    "scripts/Fixture/ReadOnly.ps1": [
+      "Get-Content 'C:\\Windows\\System32\\GroupPolicy\\gpt.ini'",
+      "Get-ChildItem 'C:\\Windows\\System32\\GroupPolicy\\Machine'",
+      "Test-Path 'C:\\Windows\\PolicyDefinitions'",
+    ],
+    "scripts/Fixture/Write.js": [
+      "import { writeFileSync, copyFileSync } from 'node:fs';",
+      "writeFileSync('C:/Windows/System32/GroupPolicy/gpt.ini', 'x');",
+      "copyFileSync('a', `C:/Windows/System32/PolicyDefinitions/a.admx`);",
+    ],
+    "scripts/Fixture/CleanWrite.js": [
+      "import { writeFileSync } from 'node:fs';",
+      "// writeFileSync('C:/Windows/System32/GroupPolicy/gpt.ini') in a comment",
+      "writeFileSync('x.txt', 'a');",
+    ],
+    "scripts/Fixture/ReadOnly.js": [
+      "import { readFileSync } from 'node:fs';",
+      "readFileSync('C:/Windows/System32/GroupPolicy/gpt.ini');",
+      "const note = 'Registry.pol is read only';",
+    ],
+    "scripts/Fixture/NoFs.js": [
+      "const registry = 'Registry.pol';",
+      "const rename = (value) => value.rename('x');",
+    ],
+    // refresh-name
+    "src/Bwc.Gpo/Refresh/PolicyRefresh.cs": [
+      "using System.Runtime.InteropServices;",
+      "internal static partial class PolicyRefresh",
+      "{",
+      '    [LibraryImport("userenv.dll", EntryPoint = "RefreshPolicyEx")]',
+      "    internal static partial bool RefreshPolicyEx(bool machine, uint options);",
+      "    internal static partial IntPtr EnterCriticalPolicySection(bool machine);",
+      '    private const string Clsid = "EA502722-A23D-11d1-A7D3-0000F87571E3";',
+      "    internal interface IGroupPolicyObject { }",
+      "}",
+    ],
+    "src/Bwc.Gpo/Refresh/NativeMethods.txt": ["RefreshPolicyEx"],
+    "src/Bwc.Gpo/Refresh/OtherRefresh.cs": ["internal static class OtherRefresh", "{", "    internal static void A() => RefreshPolicyEx(true, 0);", "}"],
+    "src/Fixture/Refresh.cs": [
+      "using System.Runtime.InteropServices;",
+      "internal static class Refresh",
+      "{",
+      '    [DllImport("userenv.dll")] static extern bool RefreshPolicy(bool machine);',
+      "    static void A() => ForceSyncFgPolicy();",
+      '    static void B(nint module) => GetProcAddress(module, "RefreshPolicyEx");',
+      '    private const string Id = "EA502723-A23D-11d1-A7D3-0000F87571E3";',
+      "    static void C() => LeaveCriticalPolicySection(0);",
+      '    private const string Class = "CLSID_GroupPolicyObject";',
+      "}",
+    ],
+    "src/Fixture/NativeMethods.txt": ["// RefreshPolicyEx in a comment", "EnterCriticalPolicySection", "LeaveCriticalPolicySection"],
+    "src/Fixture/RefreshClean.cs": [
+      "// RefreshPolicyEx and IGroupPolicyObject in a comment.",
+      "/* ForceSyncFgPolicy in a block comment. */",
+      "internal static class RefreshClean",
+      "{",
+      "    internal static void RefreshPolicyExtra() { }",
+      '    internal const string Message = "GroupPolicyObject is not used here";',
+      "}",
+    ],
+    "scripts/Fixture/Refresh.ps1": [
+      "# RefreshPolicyEx in a comment",
+      "Add-Type -MemberDefinition '[DllImport(\"userenv.dll\")] public static extern bool RefreshPolicy(bool m);' -Name U -Namespace N",
+    ],
+    "scripts/Fixture/Refresh.js": ["// RefreshPolicyEx in a comment is fine.", "const api = 'RefreshPolicyEx';"],
+    // policy-process-launch
+    "src/Fixture/Launch.cs": [
+      "using System.Diagnostics;",
+      "internal static class Launch",
+      "{",
+      '    internal static void A() => Process.Start("gpupdate", "/force");',
+      '    internal static void B() => Process.Start(new ProcessStartInfo("secedit.exe"));',
+      '    internal static void C() => Process.Start("cmd.exe", "/c gpupdate /target:computer");',
+      '    internal static void D() => Process.Start("mmc.exe", "gpedit.msc");',
+      '    internal static void E() => Process.Start(@"C:\\Windows\\System32\\gpupdate.exe");',
+      '    internal static void G() => Process.Start("auditpol.exe", "/backup");',
+      '    internal static void F() => Process.Start("notepad.exe");',
+      "}",
+    ],
+    "src/Fixture/NoLaunch.cs": [
+      "internal static class NoLaunch",
+      "{",
+      '    internal const string Help = "gpupdate";',
+      '    internal const string Tool = "mmc.exe";',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Gpedit/Driver/Launch.cs": [
+      "using System.Diagnostics;",
+      "internal static class Launch",
+      "{",
+      '    internal static void A() => Process.Start("mmc.exe", "gpedit.msc");',
+      '    internal static void B() => Process.Start("gpupdate", "/force");',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Other/Launch.cs": [
+      "using System.Diagnostics;",
+      "internal static class Launch",
+      "{",
+      '    internal static void A() => Process.Start("mmc.exe", "gpedit.msc");',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Services/Launch.cs": [
+      "using System.Diagnostics;",
+      "internal static class Launch",
+      "{",
+      '    internal static void A() => Process.Start("mmc.exe", "services.msc");',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs": [
+      "using System.Diagnostics;",
+      "internal static class LaunchWithIdentityRead",
+      "{",
+      '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
+      '    internal static void A() => Process.Start(new ProcessStartInfo("mmc.exe", "services.msc"));',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs": [
+      "using System.Diagnostics;",
+      "internal static class InstanceStart",
+      "{",
+      '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "mmc.exe"; process.Start(); }',
+      "}",
+    ],
+    "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs": [
+      "using System.Diagnostics;",
+      "internal static class InstanceStartMethodGroup",
+      "{",
+      '    internal static Action A() { Process process = new(); return process.Start; }',
+      '    internal const string Target = "mmc.exe";',
+      "}",
+    ],
+    "scripts/Fixture/Launch.ps1": [
+      "# gpupdate in a comment",
+      "& gpupdate /force",
+      "Start-Process 'secedit.exe' -ArgumentList '/configure'",
+      "Start-Process 'auditpol.exe' -ArgumentList '/backup'",
+      "Write-Output 'Run gpupdate later'",
+    ],
+    "scripts/Fixture/Launch.js": [
+      "import { execFileSync, spawnSync } from 'node:child_process';",
+      "execFileSync('gpupdate', ['/force']);",
+      "spawnSync('mmc.exe', ['gpedit.msc']);",
+      "spawnSync('node', ['--version']);",
+      "const note = 'Run gpupdate later';",
+    ],
+    "scripts/Fixture/NoLaunch.js": ["const help = 'gpupdate';", "const tool = 'mmc.exe';"],
+    // Secpol projects are protected, and GptTmpl.inf, audit.csv, and SecEdit name policy files.
+    "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs": [
+      "using System.IO;",
+      "internal static class DirectDelete",
+      "{",
+      "    internal static void A(string p) => File.Delete(p);",
+      "}",
+    ],
+    "src/Bwc.Secpol.App/Fixture/DirectWrite.cs": [
+      "using System.IO;",
+      "internal static class DirectWrite",
+      "{",
+      '    internal static void A(string p) => File.WriteAllText(p, "x");',
+      "}",
+    ],
+    "src/Fixture/SecEditTemplate.cs": [
+      "using System.IO;",
+      "internal static class SecEditTemplate",
+      "{",
+      '    internal static void A(string root) => File.WriteAllText(Path.Combine(root, "GptTmpl.inf"), "x");',
+      "}",
+    ],
+    "src/Fixture/AuditCsv.cs": [
+      "using System.IO;",
+      "internal static class AuditCsv",
+      "{",
+      '    internal static void A(string root) => File.Copy(root, Path.Combine(root, "audit.csv"));',
+      "}",
+    ],
+    "src/Fixture/SecEditLaunch.cs": [
+      "using System.Diagnostics;",
+      "internal static class SecEditLaunch",
+      "{",
+      '    internal static void A() => Process.Start("SecEdit.exe", "/export /cfg out.inf");',
+      "}",
+    ],
+    "scripts/Fixture/SecEdit.ps1": [
+      "& SecEdit.exe /export /cfg out.inf",
+      "Start-Process 'SecEdit.exe' -ArgumentList '/configure'",
+    ],
+  };
 
-  try {
-    const fixtures = {
-      // protected-write: every protected project, each kind of write API.
-      "src/Bwc.Gpo/Pol/DirectWrite.cs": [
-        "using System.IO;",
-        "internal static class DirectWrite",
-        "{",
-        '    internal static void A(string p) => File.WriteAllText(p, "x");',
-        "    internal static void B(string p) => File.Replace(p, p, null);",
-        "    internal static void C(string p) { using var s = new FileStream(p, FileMode.Create, FileAccess.Read); }",
-        "    internal static void D(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Write); }",
-        "    internal static void E(string p) { using var s = new FileStream(p, FileMode.Open); }",
-        "    internal static void F(string p) => Directory.CreateDirectory(p);",
-        "    internal static void G(FileInfo info) => info.Delete();",
-        "    internal static void H(string p) { using var w = new StreamWriter(p); }",
-        "    internal static void I(string p) => File.Move(p, p + \".bak\");",
-        "    internal static void J(string p) => File.Delete(p);",
-        "    internal static void K(string p) { using var s = File.Open(p, FileMode.OpenOrCreate, FileAccess.Read); }",
-        "    internal static void L(XDocument document, string path) => document.Save(path);",
-        "    internal static void M(FileInfo info) => info.OpenWrite();",
-        "    internal static void N(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.DeleteOnClose); }",
-        "    internal static void O(string p) => new FileInfo(p).Delete();",
-        "}",
+  runCases([
+    {
+      name: "each writer names the folder of the other one",
+      files: {
+        [gpoWriterFile]: ["internal sealed class GpoFileWriter", "{", '    internal const string Wrong = "PolicyDefinitions";', "}"],
+        [templateWriterFile]: [
+          "internal sealed class TemplateStoreWriter",
+          "{",
+          '    internal const string Wrong = "Registry.pol";',
+          '    internal const string Folder = @"C:\\Windows\\System32\\GroupPolicy";',
+          "}",
+        ],
+      },
+      exit: 1,
+      expected: [
+        `${gpoWriterFile}:3: writer-scope: GpoFileWriter names PolicyDefinitions`,
+        `${templateWriterFile}:3: writer-scope: TemplateStoreWriter names Registry.pol`,
       ],
-      "src/Bwc.Gpo/Pol/ReadOnly.cs": [
-        "using System.IO;",
-        "// File.WriteAllText(path) and new FileStream(path, FileMode.Create) in a comment.",
-        "/* File.Delete(path); Directory.CreateDirectory(path); */",
-        "internal static class ReadOnly",
-        "{",
-        '    internal const string Message = "File.WriteAllText is not used here.";',
-        "    internal static byte[] Read(string p) => File.ReadAllBytes(p);",
-        "    internal static bool Has(string p) => File.Exists(p) || Directory.Exists(p);",
-        "    internal static void Open(string p) { using var s = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.Read); }",
-        "    internal static void OpenAgain(string p) { using var s = File.Open(p, FileMode.Open, FileAccess.Read); }",
-        "    internal static void Memory(MemoryStream memory) { using var w = new StreamWriter(memory); w.Flush(); }",
-        "    internal static string Fix(string text) => text.Replace(\"a\", \"b\").Replace(\"c\", \"d\");",
-        "    internal static void Copy(Stream a, Stream b) => a.CopyTo(b);",
-        "    internal static void Settings(Options options) => options.Save();",
-        "    internal static void Xml(XDocument document, Stream stream) => document.Save(stream);",
-        "    internal static void Typed(FileInfo info, Stream s) { var r = XmlReader.Create(s); var t = \"x\".Replace(\"a\", \"b\"); long n = info.Length; }",
-        "}",
-      ],
-      "src/Bwc.Gpo/Pol/Natives.cs": [
-        "using System.Runtime.InteropServices;",
-        "internal static partial class Natives",
-        "{",
-        '    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW")]',
-        "    internal static partial bool Move(string a, string b, int flags);",
-        "    internal static extern SafeFileHandle CreateFileW(string name);",
-        "    internal static bool Use(string p) => PInvoke.DeleteFile(p);",
-        "    internal static bool Free(string p) => CloseHandle(p) && Directory.CreateDirectory(p) != null;",
-        "}",
-      ],
-      "src/Bwc.Gpo/NativeMethods.txt": ["// a comment", "GetLastError", "CreateFileW", "ReplaceFile"],
-      "src/Bwc.Gpo/Store/NativeMethods.txt": ["CreateFileW", "ReplaceFile", "MoveFileExW"],
-      "src/Bwc.Policy/Store/NativeMethods.txt": ["CreateFileW", "ReplaceFile"],
-      "src/Bwc.Gpo/Store/GpoFileWriter.cs": [
-        "namespace Bwc.Gpo.Store;",
-        "internal sealed class GpoFileWriter",
-        "{",
-        '    internal const string Folder = "GroupPolicy";',
-        '    internal const string Pol = "Registry.pol";',
-        "    internal void Write(string temp, string target) { File.WriteAllBytes(temp, new byte[0]); File.Replace(temp, target, target + \".bak\"); }",
-        "    internal void Open(string temp) { using var s = new FileStream(temp, FileMode.Create); }",
-        "}",
-      ],
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs": [
-        "using Bwc.Gpo.Store;",
-        "using System.IO;",
-        "namespace Bwc.SecurityPolicy.SoftwareRestriction;",
-        "internal sealed class SoftwareRestrictionPolicyProvider",
-        "{",
-        "    private readonly GpoStore _store;",
-        "    private readonly OtherStore _other;",
-        "    internal void Apply(CancellationToken token) => _store.Save(GpoSide.Machine, session => { }, token);",
-        "    internal void Other() => _other.Save(GpoSide.Machine, session => { });",
-        '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
-        "}",
-      ],
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs": [
-        "using Bwc.Gpo.Store;",
-        "using System.IO;",
-        "namespace Bwc.SecurityPolicy.PublicKey;",
-        "internal sealed class PublicKeyPolicyProvider",
-        "{",
-        "    private readonly GpoStore _store;",
-        "    private readonly OtherStore _other;",
-        "    internal void Apply() => _store.Save(GpoSide.Machine, edit => { });",
-        "    internal void Other() => _other.Save(GpoSide.Machine, edit => { });",
-        '    internal void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
-        "}",
-      ],
-      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs": [
-        "using Bwc.Gpo.Store;",
-        "using System.IO;",
-        "internal static class PublicKeySeed",
-        "{",
-        "    private static void Seed(SandboxGpoStorePolicy policy)",
-        "    {",
-        "        var store = new GpoStore(policy);",
-        "        _ = store.Save(GpoSide.Machine, edit => { });",
-        "    }",
-        "    private static void NonSandbox()",
-        "    {",
-        "        var store = new GpoStore();",
-        "        _ = store.Save(GpoSide.Machine, edit => { });",
-        "    }",
-        "    private static void OtherReceiver(OtherStore other) => other.Save(GpoSide.Machine, edit => { });",
-        '    private static void Direct(string path, byte[] bytes) => File.WriteAllBytes(Path.Combine(path, "Registry.pol"), bytes);',
-        "}",
-      ],
-      "src/Bwc.Policy/Store/TemplateStoreWriter.cs": [
-        "namespace Bwc.Policy.Store;",
-        "internal sealed class TemplateStoreWriter",
-        "{",
-        '    internal const string Folder = "PolicyDefinitions";',
-        "    internal void Write(string temp, string target) { File.Move(temp, target); Directory.CreateDirectory(target); }",
-        "}",
-      ],
-      "src/Bwc.Policy/Admx/Copies.cs": ["internal static class Copies", "{", "    internal static void A(string p) => File.Copy(p, p);", "}"],
-      "src/Bwc.Gpedit/Editor.cs": ["internal static class Editor", "{", "    internal static void A(string p) => File.Delete(p);", "}"],
-      "src/Bwc.Gpedit.Editor/Saves.cs": ["internal static class Saves", "{", "    internal static void A(string p) => File.AppendAllText(p, \"x\");", "}"],
-      "src/Bwc.Gpedit.App/Shell.cs": ["internal static class Shell", "{", "    internal static void A(string p) => File.Move(p, p);", "}"],
-      // A folder that only starts like a protected one is not protected.
-      "src/Bwc.Gpedit.Extra/Other.cs": ["internal static class Other", "{", "    internal static void A(string p) => File.WriteAllText(p, \"x\");", "}"],
-      "src/Bwc.Update/Installer.cs": [
-        "internal static class Installer",
-        "{",
-        "    internal static void A(string p) => File.Move(p, p + \".old\");",
-        "    internal static extern bool MoveFileExW(string a, string b, int flags);",
-        '    internal const string Hint = "gpupdate is not run by the installer.";',
-        "}",
-      ],
-      // policy-path-write
-      "src/Bwc.Other/PolicyLiteral.cs": [
-        "using System.IO;",
-        "internal static class PolicyLiteral",
-        "{",
-        '    internal static void A(byte[] b) => File.WriteAllBytes(Path.Combine(root, "GroupPolicy", "Machine", "Registry.pol"), b);',
-        "    internal static void F(string p) { using var s = new FileStream(p, FileMode.Open); }",
-        "}",
-      ],
-      // Each policy name alone is enough to make a write in the same file a violation.
-      "src/Bwc.Other/Names/Users.cs": ["internal static class Users", "{", '    internal static void A() => File.Delete(@"x\\GroupPolicyUsers\\a");', "}"],
-      "src/Bwc.Other/Names/Definitions.cs": [
-        "internal static class Definitions",
-        "{",
-        '    internal static void A() => Directory.CreateDirectory(Path.Combine(data, "BetterWindowsConfig", "PolicyDefinitions"));',
-        "}",
-      ],
-      "src/Bwc.Other/Names/Gpt.cs": ["internal static class Gpt", "{", '    internal static void A(string p) => File.Copy(p, "gpt.ini");', "}"],
-      "src/Bwc.Other/Names/Comment.cs": ["internal static class Comment", "{", '    internal static void A(string p) => File.Move(p, "comment.cmtx");', "}"],
-      "src/Bwc.Other/Names/Pol.cs": ["internal static class Pol", "{", '    internal static void A(byte[] b) => File.WriteAllBytes("Registry.pol", b);', "}"],
-      "src/Bwc.Other/Names/Interpolated.cs": [
-        "internal static class Interpolated",
-        "{",
-        '    internal static void A(string root) => File.WriteAllText($"{root}\\\\GroupPolicy\\\\x", "x");',
-        "}",
-      ],
-      "tests/Fixture/Shell.cs": [
-        "using System.Diagnostics;",
-        "internal static class Shell",
-        "{",
-        '    internal static void A() => Process.Start("cmd.exe", "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini");',
-        "}",
-      ],
-      "tests/Fixture/InstanceShell.cs": [
-        "using System.Diagnostics;",
-        "internal static class InstanceShell",
-        "{",
-        '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "cmd.exe"; process.StartInfo.Arguments = "/c copy a C:\\\\Windows\\\\System32\\\\GroupPolicy\\\\gpt.ini"; process.Start(); }',
-        "}",
-      ],
-      "tests/Fixture/ReadPolicy.cs": [
-        "using System.IO;",
-        "internal static class ReadPolicy",
-        "{",
-        '    internal static byte[] Read(string root) => File.ReadAllBytes(Path.Combine(root, "GroupPolicy", "Machine", "Registry.pol"));',
-        "    internal static bool Has(string root) => File.Exists(root) && Directory.Exists(root);",
-        "}",
-      ],
-      "tests/Fixture/Sandbox.cs": [
-        "using System.IO;",
-        "// File.Delete(@\"C:\\Windows\\System32\\GroupPolicy\\gpt.ini\") is only a comment.",
-        "internal static class Sandbox",
-        "{",
-        '    internal static void Scratch(string temp) => File.WriteAllText(Path.Combine(temp, "scratch.txt"), "x");',
-        "}",
-      ],
-      "tests/Fixture/XmlName.cs": [
-        "using System.IO;",
-        "internal static class XmlName",
-        "{",
-        '    internal const string Xml = "<policyDefinitions><policyNamespaces /></policyDefinitions>";',
-        '    internal const string Assembly = "Microsoft.GroupPolicy.AdmTmplEditor";',
-        '    internal static void Other(string temp) => File.WriteAllText(Path.Combine(temp, "x.admx"), Xml);',
-        "}",
-      ],
-      "tests/Fixture/ObjectName.cs": [
-        "using System.IO;",
-        "internal static class ObjectName",
-        "{",
-        '    internal const string Name = "GroupPolicyObject";',
-        '    internal static void Other(string temp) => File.WriteAllText(Path.Combine(temp, "x"), Name);',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/Session/Backup.cs": [
-        "internal static class Backup",
-        "{",
-        '    internal static void A(string p) => File.Copy(p, @"C:\\Windows\\System32\\GroupPolicy\\Machine\\Registry.pol", true);',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/Driver/Seed.cs": [
-        "internal static class Seed",
-        "{",
-        '    internal static void A() => Directory.CreateDirectory(@"C:\\Windows\\PolicyDefinitions\\en-US");',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/Matrix/Apply.cs": [
-        "internal static class Apply",
-        "{",
-        '    internal static void A(byte[] b) => File.WriteAllBytes("Registry.pol", b);',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/Probe/PolFiles.cs": [
-        "internal static class PolFiles",
-        "{",
-        '    internal static void A() => File.Delete("gpt.ini");',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs": [
-        "using System.Diagnostics;",
-        "internal static class ServicesDriver",
-        "{",
-        '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
-        '    internal const string SystemImage = "mmc.exe";',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs": [
-        "internal static class GpeditCommands",
-        "{",
-        '    internal static void A() => File.Delete("gpt.ini");',
-        "}",
-      ],
-      "scripts/Fixture/Copy.ps1": [
-        "# Copy-Item x C:\\Windows\\System32\\GroupPolicy is only a comment",
-        "Copy-Item $a C:\\Windows\\System32\\GroupPolicy\\Machine\\Registry.pol",
-        "[System.IO.File]::WriteAllText('C:\\Windows\\System32\\GroupPolicy\\gpt.ini', 'x')",
-        "Set-Content -Path (Join-Path $env:ProgramData 'BetterWindowsConfig\\PolicyDefinitions\\a.admx') -Value 'x'",
-        "xcopy a b",
-      ],
-      "scripts/Fixture/CleanWrite.ps1": [
-        "# GroupPolicy and Registry.pol appear only in this comment, with Set-Content.",
-        "Set-Content -Path (Join-Path $env:TEMP 'x.txt') -Value 'a'",
-      ],
-      "scripts/Fixture/ReadOnly.ps1": [
-        "Get-Content 'C:\\Windows\\System32\\GroupPolicy\\gpt.ini'",
-        "Get-ChildItem 'C:\\Windows\\System32\\GroupPolicy\\Machine'",
-        "Test-Path 'C:\\Windows\\PolicyDefinitions'",
-      ],
-      "scripts/Fixture/Write.js": [
-        "import { writeFileSync, copyFileSync } from 'node:fs';",
-        "writeFileSync('C:/Windows/System32/GroupPolicy/gpt.ini', 'x');",
-        "copyFileSync('a', `C:/Windows/System32/PolicyDefinitions/a.admx`);",
-      ],
-      "scripts/Fixture/CleanWrite.js": [
-        "import { writeFileSync } from 'node:fs';",
-        "// writeFileSync('C:/Windows/System32/GroupPolicy/gpt.ini') in a comment",
-        "writeFileSync('x.txt', 'a');",
-      ],
-      "scripts/Fixture/ReadOnly.js": [
-        "import { readFileSync } from 'node:fs';",
-        "readFileSync('C:/Windows/System32/GroupPolicy/gpt.ini');",
-        "const note = 'Registry.pol is read only';",
-      ],
-      "scripts/Fixture/NoFs.js": [
-        "const registry = 'Registry.pol';",
-        "const rename = (value) => value.rename('x');",
-      ],
-      // refresh-name
-      "src/Bwc.Gpo/Refresh/PolicyRefresh.cs": [
-        "using System.Runtime.InteropServices;",
-        "internal static partial class PolicyRefresh",
-        "{",
-        '    [LibraryImport("userenv.dll", EntryPoint = "RefreshPolicyEx")]',
-        "    internal static partial bool RefreshPolicyEx(bool machine, uint options);",
-        "    internal static partial IntPtr EnterCriticalPolicySection(bool machine);",
-        '    private const string Clsid = "EA502722-A23D-11d1-A7D3-0000F87571E3";',
-        "    internal interface IGroupPolicyObject { }",
-        "}",
-      ],
-      "src/Bwc.Gpo/Refresh/NativeMethods.txt": ["RefreshPolicyEx", "EnterCriticalPolicySection", "LeaveCriticalPolicySection"],
-      "src/Bwc.Gpo/Refresh/OtherRefresh.cs": ["internal static class OtherRefresh", "{", "    internal static void A() => RefreshPolicyEx(true, 0);", "}"],
-      "src/Fixture/Refresh.cs": [
-        "using System.Runtime.InteropServices;",
-        "internal static class Refresh",
-        "{",
-        '    [DllImport("userenv.dll")] static extern bool RefreshPolicy(bool machine);',
-        "    static void A() => ForceSyncFgPolicy();",
-        '    static void B(nint module) => GetProcAddress(module, "RefreshPolicyEx");',
-        '    private const string Id = "EA502723-A23D-11d1-A7D3-0000F87571E3";',
-        "    static void C() => LeaveCriticalPolicySection(0);",
-        '    private const string Class = "CLSID_GroupPolicyObject";',
-        "}",
-      ],
-      "src/Fixture/NativeMethods.txt": ["// RefreshPolicyEx in a comment", "EnterCriticalPolicySection", "LeaveCriticalPolicySection"],
-      "src/Fixture/RefreshClean.cs": [
-        "// RefreshPolicyEx and IGroupPolicyObject in a comment.",
-        "/* ForceSyncFgPolicy in a block comment. */",
-        "internal static class RefreshClean",
-        "{",
-        "    internal static void RefreshPolicyExtra() { }",
-        '    internal const string Message = "GroupPolicyObject is not used here";',
-        "}",
-      ],
-      "scripts/Fixture/Refresh.ps1": [
-        "# RefreshPolicyEx in a comment",
-        "Add-Type -MemberDefinition '[DllImport(\"userenv.dll\")] public static extern bool RefreshPolicy(bool m);' -Name U -Namespace N",
-      ],
-      "scripts/Fixture/Refresh.js": ["// RefreshPolicyEx in a comment is fine.", "const api = 'RefreshPolicyEx';"],
-      // policy-process-launch
-      "src/Fixture/Launch.cs": [
-        "using System.Diagnostics;",
-        "internal static class Launch",
-        "{",
-        '    internal static void A() => Process.Start("gpupdate", "/force");',
-        '    internal static void B() => Process.Start(new ProcessStartInfo("secedit.exe"));',
-        '    internal static void C() => Process.Start("cmd.exe", "/c gpupdate /target:computer");',
-        '    internal static void D() => Process.Start("mmc.exe", "gpedit.msc");',
-        '    internal static void E() => Process.Start(@"C:\\Windows\\System32\\gpupdate.exe");',
-        '    internal static void G() => Process.Start("auditpol.exe", "/backup");',
-        '    internal static void F() => Process.Start("notepad.exe");',
-        "}",
-      ],
-      "src/Fixture/NoLaunch.cs": [
-        "internal static class NoLaunch",
-        "{",
-        '    internal const string Help = "gpupdate";',
-        '    internal const string Tool = "mmc.exe";',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Gpedit/Driver/Launch.cs": [
-        "using System.Diagnostics;",
-        "internal static class Launch",
-        "{",
-        '    internal static void A() => Process.Start("mmc.exe", "gpedit.msc");',
-        '    internal static void B() => Process.Start("gpupdate", "/force");',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Other/Launch.cs": [
-        "using System.Diagnostics;",
-        "internal static class Launch",
-        "{",
-        '    internal static void A() => Process.Start("mmc.exe", "gpedit.msc");',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Services/Launch.cs": [
-        "using System.Diagnostics;",
-        "internal static class Launch",
-        "{",
-        '    internal static void A() => Process.Start("mmc.exe", "services.msc");',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs": [
-        "using System.Diagnostics;",
-        "internal static class LaunchWithIdentityRead",
-        "{",
-        '    internal static Process[] Find() => Process.GetProcessesByName("mmc");',
-        '    internal static void A() => Process.Start(new ProcessStartInfo("mmc.exe", "services.msc"));',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs": [
-        "using System.Diagnostics;",
-        "internal static class InstanceStart",
-        "{",
-        '    internal static void A() { var process = new Process(); process.StartInfo.FileName = "mmc.exe"; process.Start(); }',
-        "}",
-      ],
-      "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs": [
-        "using System.Diagnostics;",
-        "internal static class InstanceStartMethodGroup",
-        "{",
-        '    internal static Action A() { Process process = new(); return process.Start; }',
-        '    internal const string Target = "mmc.exe";',
-        "}",
-      ],
-      "scripts/Fixture/Launch.ps1": [
-        "# gpupdate in a comment",
-        "& gpupdate /force",
-        "Start-Process 'secedit.exe' -ArgumentList '/configure'",
-        "Start-Process 'auditpol.exe' -ArgumentList '/backup'",
-        "Write-Output 'Run gpupdate later'",
-      ],
-      "scripts/Fixture/Launch.js": [
-        "import { execFileSync, spawnSync } from 'node:child_process';",
-        "execFileSync('gpupdate', ['/force']);",
-        "spawnSync('mmc.exe', ['gpedit.msc']);",
-        "spawnSync('node', ['--version']);",
-        "const note = 'Run gpupdate later';",
-      ],
-      "scripts/Fixture/NoLaunch.js": ["const help = 'gpupdate';", "const tool = 'mmc.exe';"],
-      // Secpol projects are protected, and GptTmpl.inf, audit.csv, and SecEdit name policy files.
-      "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs": [
-        "using System.IO;",
-        "internal static class DirectDelete",
-        "{",
-        "    internal static void A(string p) => File.Delete(p);",
-        "}",
-      ],
-      "src/Bwc.Secpol.App/Fixture/DirectWrite.cs": [
-        "using System.IO;",
-        "internal static class DirectWrite",
-        "{",
-        '    internal static void A(string p) => File.WriteAllText(p, "x");',
-        "}",
-      ],
-      "src/Fixture/SecEditTemplate.cs": [
-        "using System.IO;",
-        "internal static class SecEditTemplate",
-        "{",
-        '    internal static void A(string root) => File.WriteAllText(Path.Combine(root, "GptTmpl.inf"), "x");',
-        "}",
-      ],
-      "src/Fixture/AuditCsv.cs": [
-        "using System.IO;",
-        "internal static class AuditCsv",
-        "{",
-        '    internal static void A(string root) => File.Copy(root, Path.Combine(root, "audit.csv"));',
-        "}",
-      ],
-      "src/Fixture/SecEditLaunch.cs": [
-        "using System.Diagnostics;",
-        "internal static class SecEditLaunch",
-        "{",
-        '    internal static void A() => Process.Start("SecEdit.exe", "/export /cfg out.inf");',
-        "}",
-      ],
-      "scripts/Fixture/SecEdit.ps1": [
-        "& SecEdit.exe /export /cfg out.inf",
-        "Start-Process 'SecEdit.exe' -ArgumentList '/configure'",
-      ],
-    };
+      forbidden: [],
+    },
+  ]);
 
-    for (const [relative, lines] of Object.entries(fixtures)) {
-      writeFixture(temporaryRoot, relative, lines);
-    }
-
-    const scopeRoot = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-scope-"));
-    try {
-      writeFixture(scopeRoot, gpoWriterFile, [
-        "internal sealed class GpoFileWriter",
-        "{",
-        '    internal const string Wrong = "PolicyDefinitions";',
-        "}",
-      ]);
-      writeFixture(scopeRoot, templateWriterFile, [
-        "internal sealed class TemplateStoreWriter",
-        "{",
-        '    internal const string Wrong = "Registry.pol";',
-        '    internal const string Folder = @"C:\\Windows\\System32\\GroupPolicy";',
-        "}",
-      ]);
-
-      const scopeResult = spawnSync(process.execPath, [scriptPath, "--root", scopeRoot], { encoding: "utf8" });
-      const scopeOutput = `${scopeResult.stdout ?? ""}${scopeResult.stderr ?? ""}`;
-      if (scopeResult.status !== 1) {
-        throw new Error(`Self-test scope tree expected exit code 1 but got ${scopeResult.status}.\n${scopeOutput}`);
-      }
-
-      for (const fragment of [
-        "src/Bwc.Gpo/Store/GpoFileWriter.cs:3: writer-scope: GpoFileWriter names PolicyDefinitions",
-        "src/Bwc.Policy/Store/TemplateStoreWriter.cs:3: writer-scope: TemplateStoreWriter names Registry.pol",
-      ]) {
-        if (!scopeOutput.includes(fragment)) {
-          throw new Error(`Self-test did not report the scope violation "${fragment}".\n${scopeOutput}`);
-        }
-      }
-    } finally {
-      rmSync(scopeRoot, { recursive: true, force: true });
-    }
-
-    const result = spawnSync(process.execPath, [scriptPath, "--root", temporaryRoot], { encoding: "utf8" });
-    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-
-    if (result.status !== 1) {
-      throw new Error(`Self-test expected exit code 1 but got ${result.status}.\n${output}`);
-    }
-
-    const expectedFragments = [
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:4: protected-write: File.WriteAllText",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:5: protected-write: File.Replace",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:6: protected-write: FileMode.Create",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:7: protected-write: FileAccess.Write",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:8: protected-write: new FileStream without FileAccess.Read",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:9: protected-write: Directory.CreateDirectory",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:10: protected-write: .Delete",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:11: protected-write: new StreamWriter over a path",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:12: protected-write: File.Move",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:13: protected-write: File.Delete",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:14: protected-write: FileMode.OpenOrCreate",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:15: protected-write: .Save over a path",
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:9: protected-write: .Save over a path",
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
-      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:13: policy-path-write: .Save over a path in a file that names Registry.pol",
-      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:15: policy-path-write: .Save over a path in a file that names Registry.pol",
-      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:16: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:9: protected-write: .Save over a path",
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:16: protected-write: .OpenWrite",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:17: protected-write: FileOptions.DeleteOnClose",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:18: protected-write: .Delete",
-      "src/Bwc.Gpo/Pol/Natives.cs:4: protected-native-name: MoveFileExW",
-      "src/Bwc.Gpo/Pol/Natives.cs:6: protected-native-name: CreateFileW",
-      "src/Bwc.Gpo/Pol/Natives.cs:7: protected-native-name: DeleteFile",
-      "src/Bwc.Gpo/Pol/Natives.cs:8: protected-write: Directory.CreateDirectory",
-      "src/Bwc.Gpo/NativeMethods.txt:3: protected-native-name: CreateFileW",
-      "src/Bwc.Gpo/NativeMethods.txt:4: protected-native-name: ReplaceFile",
-      "src/Bwc.Policy/Admx/Copies.cs:3: protected-write: File.Copy",
-      "src/Bwc.Gpedit/Editor.cs:3: protected-write: File.Delete",
-      "src/Bwc.Gpedit.Editor/Saves.cs:3: protected-write: File.AppendAllText",
-      "src/Bwc.Gpedit.App/Shell.cs:3: protected-write: File.Move",
-      "src/Bwc.Other/PolicyLiteral.cs:4: policy-path-write: File.WriteAllBytes in a file that names GroupPolicy",
-      "src/Bwc.Other/PolicyLiteral.cs:5: policy-path-write: new FileStream without FileAccess.Read in a file that names GroupPolicy",
-      "src/Bwc.Other/Names/Users.cs:3: policy-path-write: File.Delete in a file that names GroupPolicyUsers",
-      "src/Bwc.Other/Names/Definitions.cs:3: policy-path-write: Directory.CreateDirectory in a file that names PolicyDefinitions",
-      "src/Bwc.Other/Names/Gpt.cs:3: policy-path-write: File.Copy in a file that names gpt.ini",
-      "src/Bwc.Other/Names/Comment.cs:3: policy-path-write: File.Move in a file that names comment.cmtx",
-      "src/Bwc.Other/Names/Pol.cs:3: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
-      "src/Bwc.Other/Names/Interpolated.cs:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
-      "tests/Fixture/Shell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
-      "tests/Fixture/InstanceShell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
-      "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs:3: policy-path-write: File.Delete in a file that names gpt.ini",
-      "scripts/Fixture/Copy.ps1:2: policy-path-write: Copy-Item in a file that names GroupPolicy",
-      "scripts/Fixture/Copy.ps1:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
-      "scripts/Fixture/Copy.ps1:4: policy-path-write: Set-Content in a file that names GroupPolicy",
-      "scripts/Fixture/Copy.ps1:5: policy-path-write: xcopy in a file that names GroupPolicy",
-      "scripts/Fixture/Write.js:2: policy-path-write: writeFileSync in a file that names GroupPolicy",
-      "scripts/Fixture/Write.js:3: policy-path-write: copyFileSync in a file that names GroupPolicy",
-      "src/Bwc.Gpo/Refresh/OtherRefresh.cs:3: refresh-name: RefreshPolicyEx",
-      "src/Fixture/Refresh.cs:4: refresh-name: RefreshPolicy",
-      "src/Fixture/Refresh.cs:5: refresh-name: ForceSyncFgPolicy",
-      "src/Fixture/Refresh.cs:6: refresh-name: RefreshPolicyEx",
-      "src/Fixture/Refresh.cs:7: refresh-name: group policy COM GUID EA502723-A23D-11d1-A7D3-0000F87571E3",
-      "src/Fixture/Refresh.cs:8: refresh-name: LeaveCriticalPolicySection",
-      "src/Fixture/Refresh.cs:9: refresh-name: CLSID_GroupPolicyObject",
-      "src/Fixture/NativeMethods.txt:2: refresh-name: EnterCriticalPolicySection",
-      "src/Fixture/NativeMethods.txt:3: refresh-name: LeaveCriticalPolicySection",
-      "scripts/Fixture/Refresh.ps1:2: refresh-name: RefreshPolicy",
-      "scripts/Fixture/Refresh.js:2: refresh-name: RefreshPolicyEx",
-      "src/Fixture/Launch.cs:4: policy-process-launch: gpupdate",
-      "src/Fixture/Launch.cs:5: policy-process-launch: secedit.exe",
-      "src/Fixture/Launch.cs:6: policy-process-launch: /c gpupdate /target:computer",
-      "src/Fixture/Launch.cs:7: policy-process-launch: mmc.exe",
-      "src/Fixture/Launch.cs:7: policy-process-launch: gpedit.msc",
-      "src/Fixture/Launch.cs:8: policy-process-launch: C:\\Windows\\System32\\gpupdate.exe",
-      "src/Fixture/Launch.cs:9: policy-process-launch: auditpol.exe",
-      "tools/Bwc.Oracle.Capture/Other/Launch.cs:4: policy-process-launch: mmc.exe",
-      "tools/Bwc.Oracle.Capture/Services/Launch.cs:4: policy-process-launch: mmc.exe",
-      "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs:5: policy-process-launch: mmc.exe",
-      "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs:4: policy-process-launch: mmc.exe",
-      "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs:4: policy-process-launch: mmc.exe",
-      "scripts/Fixture/Launch.ps1:2: policy-process-launch: gpupdate",
-      "scripts/Fixture/Launch.ps1:3: policy-process-launch: secedit.exe",
-      "scripts/Fixture/Launch.ps1:4: policy-process-launch: auditpol.exe",
-      "scripts/Fixture/Launch.js:2: policy-process-launch: gpupdate",
-      "scripts/Fixture/Launch.js:3: policy-process-launch: mmc.exe",
-      "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs:4: protected-write: File.Delete",
-      "src/Bwc.Secpol.App/Fixture/DirectWrite.cs:4: protected-write: File.WriteAllText",
-      "src/Fixture/SecEditTemplate.cs:4: policy-path-write: File.WriteAllText in a file that names GptTmpl.inf",
-      "src/Fixture/AuditCsv.cs:4: policy-path-write: File.Copy in a file that names audit.csv",
-      "src/Fixture/SecEditLaunch.cs:4: policy-process-launch: SecEdit.exe",
-      "scripts/Fixture/SecEdit.ps1:1: policy-process-launch: SecEdit.exe",
-      "scripts/Fixture/SecEdit.ps1:2: policy-process-launch: SecEdit.exe",
-    ];
-
-    for (const fragment of expectedFragments) {
-      if (!output.includes(fragment)) {
-        throw new Error(`Self-test did not report the fixture violation "${fragment}".\n${output}`);
-      }
-    }
-
-    const forbiddenFragments = [
-      "src/Bwc.Gpo/Pol/ReadOnly.cs",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:19",
-      "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:8",
-      "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:8:",
-      "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:8:",
-      "tests/Fixture/XmlName.cs",
-      "src/Bwc.Gpo/Pol/DirectWrite.cs:3:",
-      "src/Bwc.Gpo/Pol/Natives.cs:5:",
-      "src/Bwc.Gpo/Store/NativeMethods.txt",
-      "src/Bwc.Policy/Store/NativeMethods.txt",
-      "src/Bwc.Gpo/NativeMethods.txt:1",
-      "src/Bwc.Gpo/NativeMethods.txt:2",
-      "src/Bwc.Gpo/Store/GpoFileWriter.cs",
-      "src/Bwc.Policy/Store/TemplateStoreWriter.cs",
-      "src/Bwc.Gpedit.Extra/",
-      "src/Bwc.Update/Installer.cs",
-      "src/Bwc.Other/PolicyLiteral.cs:3",
-      "tests/Fixture/ReadPolicy.cs",
-      "tests/Fixture/Sandbox.cs",
-      "tests/Fixture/ObjectName.cs",
-      "scripts/Fixture/ReadOnly.ps1",
-      "scripts/Fixture/ReadOnly.js",
-      "tools/Bwc.Oracle.Capture/Gpedit/Session/",
-      "tools/Bwc.Oracle.Capture/Gpedit/Driver/Seed.cs",
-      "tools/Bwc.Oracle.Capture/Gpedit/Matrix/",
-      "tools/Bwc.Oracle.Capture/Gpedit/Probe/",
-      "tools/Bwc.Oracle.Capture/Gpedit/Driver/Launch.cs",
-      "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs",
-      "scripts/Fixture/Copy.ps1:1:",
-      "scripts/Fixture/CleanWrite.ps1",
-      "scripts/Fixture/CleanWrite.js",
-      "scripts/Fixture/NoFs.js",
-      "scripts/Fixture/NoLaunch.js",
-      "scripts/Fixture/Launch.ps1:1:",
-      "scripts/Fixture/Launch.ps1:5:",
-      "scripts/Fixture/Launch.js:4:",
-      "scripts/Fixture/Launch.js:5:",
-      "scripts/Fixture/Refresh.ps1:1:",
-      "scripts/Fixture/Refresh.js:1:",
-      "src/Bwc.Gpo/Refresh/PolicyRefresh.cs",
-      "src/Bwc.Gpo/Refresh/NativeMethods.txt",
-      "src/Fixture/RefreshClean.cs",
-      "src/Fixture/NoLaunch.cs",
-      "src/Fixture/Launch.cs:10:",
-      "src/Fixture/NativeMethods.txt:1:",
-    ];
-
-    for (const fragment of forbiddenFragments) {
-      if (output.includes(fragment)) {
-        throw new Error(`Self-test reported a file that must pass: ${fragment}.\n${output}`);
-      }
-    }
-
-    runObserverProcessGuardSelfTest();
-    runCountedAllowlistSelfTest();
-    runSandboxPolicyPathGuardSelfTest();
-    runSecurityOptionsNativeProbeGuardSelfTest();
-    runInMemoryStoreSelfTest();
-
-    console.log(
-      `check-policy-writer self-test: ${expectedFragments.length + 2} fixture violations detected across C#, NativeMethods.txt, script, and tool files; comments, prose, read-only opens, the named writers, the oracle capture, and the adjacent NativeMethods.txt passed.`,
-    );
-    return 0;
-  } finally {
-    rmSync(temporaryRoot, { recursive: true, force: true });
+  const { status, output } = scanFixtures(scriptPath, fixtures);
+  if (status !== 1) {
+    throw new Error(`Self-test expected exit code 1 but got ${status}.\n${output}`);
   }
+
+  const expectedFragments = [
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:4: protected-write: File.WriteAllText",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:5: protected-write: File.Replace",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:6: protected-write: FileMode.Create",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:7: protected-write: FileAccess.Write",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:8: protected-write: new FileStream without FileAccess.Read",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:9: protected-write: Directory.CreateDirectory",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:10: protected-write: .Delete",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:11: protected-write: new StreamWriter over a path",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:12: protected-write: File.Move",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:13: protected-write: File.Delete",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:14: protected-write: FileMode.OpenOrCreate",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:15: protected-write: .Save over a path",
+    "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:9: protected-write: .Save over a path",
+    "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:13: policy-path-write: .Save over a path in a file that names Registry.pol",
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:15: policy-path-write: .Save over a path in a file that names Registry.pol",
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:16: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+    "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:9: protected-write: .Save over a path",
+    "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:10: protected-write: File.WriteAllBytes",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:16: protected-write: .OpenWrite",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:17: protected-write: FileOptions.DeleteOnClose",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:18: protected-write: .Delete",
+    "src/Bwc.Gpo/Pol/Natives.cs:4: protected-native-name: MoveFileExW",
+    "src/Bwc.Gpo/Pol/Natives.cs:6: protected-native-name: CreateFileW",
+    "src/Bwc.Gpo/Pol/Natives.cs:7: protected-native-name: DeleteFile",
+    "src/Bwc.Gpo/Pol/Natives.cs:8: protected-write: Directory.CreateDirectory",
+    "src/Bwc.Gpo/NativeMethods.txt:3: protected-native-name: CreateFileW",
+    "src/Bwc.Gpo/NativeMethods.txt:4: protected-native-name: ReplaceFile",
+    "src/Bwc.Gpo/Refresh/NativeMethods.txt:1: refresh-name: RefreshPolicyEx",
+    "src/Bwc.Gpo/Store/NativeMethods.txt:1: protected-native-name: CreateFileW",
+    "src/Bwc.Policy/Admx/Copies.cs:3: protected-write: File.Copy",
+    "src/Bwc.Gpedit/Editor.cs:3: protected-write: File.Delete",
+    "src/Bwc.Gpedit.Editor/Saves.cs:3: protected-write: File.AppendAllText",
+    "src/Bwc.Gpedit.App/Shell.cs:3: protected-write: File.Move",
+    "src/Bwc.Other/PolicyLiteral.cs:4: policy-path-write: File.WriteAllBytes in a file that names GroupPolicy",
+    "src/Bwc.Other/PolicyLiteral.cs:5: policy-path-write: new FileStream without FileAccess.Read in a file that names GroupPolicy",
+    "src/Bwc.Other/Names/Users.cs:3: policy-path-write: File.Delete in a file that names GroupPolicyUsers",
+    "src/Bwc.Other/Names/Definitions.cs:3: policy-path-write: Directory.CreateDirectory in a file that names PolicyDefinitions",
+    "src/Bwc.Other/Names/Gpt.cs:3: policy-path-write: File.Copy in a file that names gpt.ini",
+    "src/Bwc.Other/Names/Comment.cs:3: policy-path-write: File.Move in a file that names comment.cmtx",
+    "src/Bwc.Other/Names/Pol.cs:3: policy-path-write: File.WriteAllBytes in a file that names Registry.pol",
+    "src/Bwc.Other/Names/Interpolated.cs:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
+    "tests/Fixture/Shell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
+    "tests/Fixture/InstanceShell.cs:4: policy-path-write: shell command copy in a file that names GroupPolicy",
+    "tools/Bwc.Oracle.Capture/Gpedit/GpeditCommands.cs:3: policy-path-write: File.Delete in a file that names gpt.ini",
+    "scripts/Fixture/Copy.ps1:2: policy-path-write: Copy-Item in a file that names GroupPolicy",
+    "scripts/Fixture/Copy.ps1:3: policy-path-write: File.WriteAllText in a file that names GroupPolicy",
+    "scripts/Fixture/Copy.ps1:4: policy-path-write: Set-Content in a file that names GroupPolicy",
+    "scripts/Fixture/Copy.ps1:5: policy-path-write: xcopy in a file that names GroupPolicy",
+    "scripts/Fixture/Write.js:2: policy-path-write: writeFileSync in a file that names GroupPolicy",
+    "scripts/Fixture/Write.js:3: policy-path-write: copyFileSync in a file that names GroupPolicy",
+    "src/Bwc.Gpo/Refresh/OtherRefresh.cs:3: refresh-name: RefreshPolicyEx",
+    "src/Fixture/Refresh.cs:4: refresh-name: RefreshPolicy",
+    "src/Fixture/Refresh.cs:5: refresh-name: ForceSyncFgPolicy",
+    "src/Fixture/Refresh.cs:6: refresh-name: RefreshPolicyEx",
+    "src/Fixture/Refresh.cs:7: refresh-name: group policy COM GUID EA502723-A23D-11d1-A7D3-0000F87571E3",
+    "src/Fixture/Refresh.cs:8: refresh-name: LeaveCriticalPolicySection",
+    "src/Fixture/Refresh.cs:9: refresh-name: CLSID_GroupPolicyObject",
+    "src/Fixture/NativeMethods.txt:2: refresh-name: EnterCriticalPolicySection",
+    "src/Fixture/NativeMethods.txt:3: refresh-name: LeaveCriticalPolicySection",
+    "scripts/Fixture/Refresh.ps1:2: refresh-name: RefreshPolicy",
+    "scripts/Fixture/Refresh.js:2: refresh-name: RefreshPolicyEx",
+    "src/Fixture/Launch.cs:4: policy-process-launch: gpupdate",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:4: protected-write: File.Delete",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:8: protected-write: File.Delete",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:12: protected-write: File.Delete",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:14: protected-write: Directory.CreateDirectory",
+    "src/Fixture/Launch.cs:5: policy-process-launch: secedit.exe",
+    "src/Fixture/Launch.cs:6: policy-process-launch: /c gpupdate /target:computer",
+    "src/Fixture/Launch.cs:7: policy-process-launch: mmc.exe",
+    "src/Fixture/Launch.cs:7: policy-process-launch: gpedit.msc",
+    "src/Fixture/Launch.cs:8: policy-process-launch: C:\\Windows\\System32\\gpupdate.exe",
+    "src/Fixture/Launch.cs:9: policy-process-launch: auditpol.exe",
+    "tools/Bwc.Oracle.Capture/Other/Launch.cs:4: policy-process-launch: mmc.exe",
+    "tools/Bwc.Oracle.Capture/Services/Launch.cs:4: policy-process-launch: mmc.exe",
+    "tools/Bwc.Oracle.Capture/Services/LaunchWithIdentityRead.cs:5: policy-process-launch: mmc.exe",
+    "tools/Bwc.Oracle.Capture/Services/InstanceStart.cs:4: policy-process-launch: mmc.exe",
+    "tools/Bwc.Oracle.Capture/Services/InstanceStartMethodGroup.cs:4: policy-process-launch: mmc.exe",
+    "scripts/Fixture/Launch.ps1:2: policy-process-launch: gpupdate",
+    "scripts/Fixture/Launch.ps1:3: policy-process-launch: secedit.exe",
+    "scripts/Fixture/Launch.ps1:4: policy-process-launch: auditpol.exe",
+    "scripts/Fixture/Launch.js:2: policy-process-launch: gpupdate",
+    "scripts/Fixture/Launch.js:3: policy-process-launch: mmc.exe",
+    "src/Bwc.SecurityPolicy/Fixture/DirectDelete.cs:4: protected-write: File.Delete",
+    "src/Bwc.Secpol.App/Fixture/DirectWrite.cs:4: protected-write: File.WriteAllText",
+    "src/Fixture/SecEditTemplate.cs:4: policy-path-write: File.WriteAllText in a file that names GptTmpl.inf",
+    "src/Fixture/AuditCsv.cs:4: policy-path-write: File.Copy in a file that names audit.csv",
+    "src/Fixture/SecEditLaunch.cs:4: policy-process-launch: SecEdit.exe",
+    "scripts/Fixture/SecEdit.ps1:1: policy-process-launch: SecEdit.exe",
+    "scripts/Fixture/SecEdit.ps1:2: policy-process-launch: SecEdit.exe",
+  ];
+
+  for (const fragment of expectedFragments) {
+    if (!output.includes(fragment)) {
+      throw new Error(`Self-test did not report the fixture violation "${fragment}".\n${output}`);
+    }
+  }
+
+  const forbiddenFragments = [
+    "src/Bwc.Gpo/Pol/ReadOnly.cs",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:7:",
+    "src/Bwc.Gpo/Pol/HiddenByText.cs:14: protected-write: File.Delete",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:19",
+    "src/Bwc.SecurityPolicy/SoftwareRestriction/SoftwareRestrictionPolicyProvider.cs:8",
+    "src/Bwc.SecurityPolicy/PublicKey/PublicKeyPolicyProvider.cs:8:",
+    "tests/Bwc.E2E/Secpol/SecpolPublicKeyProviderTests.cs:8:",
+    "tests/Fixture/XmlName.cs",
+    "src/Bwc.Gpo/Pol/DirectWrite.cs:3:",
+    "src/Bwc.Gpo/Pol/Natives.cs:5:",
+    "src/Bwc.Gpo/NativeMethods.txt:1",
+    "src/Bwc.Gpo/NativeMethods.txt:2",
+    "src/Bwc.Gpo/Store/GpoFileWriter.cs",
+    "src/Bwc.Policy/Store/TemplateStoreWriter.cs",
+    "src/Bwc.Gpedit.Extra/",
+    "src/Bwc.Update/Installer.cs",
+    "src/Bwc.Other/PolicyLiteral.cs:3",
+    "tests/Fixture/ReadPolicy.cs",
+    "tests/Fixture/Sandbox.cs",
+    "tests/Fixture/ObjectName.cs",
+    "scripts/Fixture/ReadOnly.ps1",
+    "scripts/Fixture/ReadOnly.js",
+    "tools/Bwc.Oracle.Capture/Gpedit/Session/",
+    "tools/Bwc.Oracle.Capture/Gpedit/Driver/Seed.cs",
+    "tools/Bwc.Oracle.Capture/Gpedit/Matrix/",
+    "tools/Bwc.Oracle.Capture/Gpedit/Probe/",
+    "tools/Bwc.Oracle.Capture/Gpedit/Driver/Launch.cs",
+    "tools/Bwc.Oracle.Capture/Services/ServicesDriver.cs",
+    "scripts/Fixture/Copy.ps1:1:",
+    "scripts/Fixture/CleanWrite.ps1",
+    "scripts/Fixture/CleanWrite.js",
+    "scripts/Fixture/NoFs.js",
+    "scripts/Fixture/NoLaunch.js",
+    "scripts/Fixture/Launch.ps1:1:",
+    "scripts/Fixture/Launch.ps1:5:",
+    "scripts/Fixture/Launch.js:4:",
+    "scripts/Fixture/Launch.js:5:",
+    "scripts/Fixture/Refresh.ps1:1:",
+    "scripts/Fixture/Refresh.js:1:",
+    "src/Bwc.Gpo/Refresh/PolicyRefresh.cs",
+    "src/Fixture/RefreshClean.cs",
+    "src/Fixture/NoLaunch.cs",
+    "src/Fixture/Launch.cs:10:",
+    "src/Fixture/NativeMethods.txt:1:",
+  ];
+
+  for (const fragment of forbiddenFragments) {
+    if (output.includes(fragment)) {
+      throw new Error(`Self-test reported a file that must pass: ${fragment}.\n${output}`);
+    }
+  }
+
+  runObserverProcessGuardSelfTest();
+  runCountedAllowlistSelfTest();
+  runSandboxPolicyPathGuardSelfTest();
+  runSecurityOptionsNativeProbeGuardSelfTest();
+  runInMemoryStoreSelfTest();
+  testGuardFrame(scriptPath, guard);
+
+  console.log(
+    `check-policy-writer self-test: ${expectedFragments.length + 2} fixture violations detected across C#, NativeMethods.txt, script, and tool files; comments, prose, read-only opens, the named writers, and the oracle capture passed.`,
+  );
 }
 
 // The secpol template E2E script may seed its fixed INF and gpt.ini fixture only while the artifact root is pinned to
@@ -2271,25 +1852,7 @@ function runSandboxPolicyPathGuardSelfTest() {
     },
   ];
 
-  for (const testCase of cases) {
-    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-secpol-sandbox-"));
-    try {
-      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
-      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== testCase.exit) {
-        throw new Error(`Self-test case ${testCase.name} expected exit ${testCase.exit} but got ${result.status}.\n${output}`);
-      }
-      for (const fragment of testCase.expected) {
-        if (!output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
-      }
-      for (const fragment of testCase.forbidden) {
-        if (output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} reported "${fragment}".\n${output}`);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+  runCases(cases);
 }
 
 // The Security Options oracle probe reads live Group Policy and writes only a repeatable artifact under its
@@ -2393,25 +1956,7 @@ function runSecurityOptionsNativeProbeGuardSelfTest() {
     },
   ];
 
-  for (const testCase of cases) {
-    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-secpol-native-probe-"));
-    try {
-      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
-      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== testCase.exit) {
-        throw new Error(`Self-test case ${testCase.name} expected exit ${testCase.exit} but got ${result.status}.\n${output}`);
-      }
-      for (const fragment of testCase.expected) {
-        if (!output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
-      }
-      for (const fragment of testCase.forbidden) {
-        if (output.includes(fragment)) throw new Error(`Self-test case ${testCase.name} reported "${fragment}".\n${output}`);
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+  runCases(cases);
 }
 
 // Exact observer files may use Process identity APIs without counting as a launch. All other C# files keep the
@@ -2596,43 +2141,14 @@ function runObserverProcessGuardSelfTest() {
     },
   ];
 
-  for (const testCase of cases) {
-    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-services-process-"));
-    try {
-      for (const [relative, lines] of Object.entries(testCase.files)) writeFixture(root, relative, lines);
-      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== testCase.exit) {
-        throw new Error(
-          `Self-test case ${testCase.name} expected exit code ${testCase.exit} but got ${result.status}.\n${output}`,
-        );
-      }
-
-      for (const fragment of testCase.expected) {
-        if (!output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
-        }
-      }
-
-      for (const fragment of testCase.forbidden) {
-        if (output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} reported "${fragment}", which must pass.\n${output}`);
-        }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+  runCases(cases);
 }
 
 // The counted allowlist cases. Each case runs on its own tree, because the allowlisted file is a real path.
-// (a) one allowed call passes, (b) a second call fails, (c) another write API in the file fails and the allowed call does
-// not, (d) the same call in another protected file fails, (e) every allowance of the lock file passes once and a second
-// use of either label fails, and any other write API in it fails.
+// (a) every allowance of the lock file passes once, (b) a second use of either label fails, (c) another write API in the
+// file fails and the allowed call does not, (d) a save in a protected file that is not on the list fails.
 function runCountedAllowlistSelfTest() {
-  const [allowedFile] = [...countedWriteAllowlist.keys()];
   const save = "    internal static void M(object x, Store s) => s.Save(x);";
-  const saveAgain = "    internal static void N(object x, Store s) => s.Save(x);";
   const lockFile = "src/Bwc.Gpo/Store/WriteLock.cs";
   const lockOpen = "    internal static void O(string p) { using var s = new FileStream(p, FileMode.OpenOrCreate, FileAccess.Read, FileShare.None); }";
   const lockOpenAgain = "    internal static void P(string p) { using var s = new FileStream(p, FileMode.OpenOrCreate, FileAccess.Read, FileShare.None); }";
@@ -2640,50 +2156,14 @@ function runCountedAllowlistSelfTest() {
   const lockFolderAgain = "    internal static void E(string p) => Directory.CreateDirectory(p);";
   const cases = [
     {
-      name: "(a) the allowlisted file with exactly one .Save(x)",
-      files: { [allowedFile]: ["internal static class A", "{", save, "}"] },
-      exit: 0,
-      expected: [],
-      forbidden: [allowedFile],
-    },
-    {
-      name: "(b) the allowlisted file with two .Save(x) calls",
-      files: { [allowedFile]: ["internal static class A", "{", save, saveAgain, "}"] },
-      exit: 1,
-      expected: [`${allowedFile}:4: protected-write: .Save over a path`],
-      forbidden: [`${allowedFile}:3:`],
-    },
-    {
-      name: "(c) the allowlisted file with one .Save(x) and File.WriteAllText",
-      files: {
-        [allowedFile]: [
-          "internal static class A",
-          "{",
-          save,
-          '    internal static void N(string p) => File.WriteAllText(p, "x");',
-          "}",
-        ],
-      },
-      exit: 1,
-      expected: [`${allowedFile}:4: protected-write: File.WriteAllText`],
-      forbidden: [`${allowedFile}:3:`],
-    },
-    {
-      name: "(d) another protected file with .Save(x)",
-      files: { "src/Bwc.Gpedit/Other.cs": ["internal static class B", "{", save, "}"] },
-      exit: 1,
-      expected: ["src/Bwc.Gpedit/Other.cs:3: protected-write: .Save over a path"],
-      forbidden: [],
-    },
-    {
-      name: "(e1) the lock file with one OpenOrCreate open and one CreateDirectory",
+      name: "(a) the lock file with one OpenOrCreate open and one CreateDirectory",
       files: { [lockFile]: ["internal static class L", "{", lockOpen, lockFolder, "}"] },
       exit: 0,
       expected: [],
       forbidden: [lockFile],
     },
     {
-      name: "(e2) the lock file with a second OpenOrCreate open and a second CreateDirectory",
+      name: "(b) the lock file with a second OpenOrCreate open and a second CreateDirectory",
       files: { [lockFile]: ["internal static class L", "{", lockOpen, lockFolder, lockOpenAgain, lockFolderAgain, "}"] },
       exit: 1,
       expected: [
@@ -2693,44 +2173,22 @@ function runCountedAllowlistSelfTest() {
       forbidden: [`${lockFile}:3:`, `${lockFile}:4:`],
     },
     {
-      name: "(e3) the lock file with another write API",
+      name: "(c) the lock file with another write API",
       files: { [lockFile]: ["internal static class L", "{", lockOpen, '    internal static void W(string p) => File.WriteAllText(p, "x");', "}"] },
       exit: 1,
       expected: [`${lockFile}:4: protected-write: File.WriteAllText`],
       forbidden: [`${lockFile}:3:`],
     },
+    {
+      name: "(d) another protected file with .Save(x)",
+      files: { "src/Bwc.Gpedit/Other.cs": ["internal static class B", "{", save, "}"] },
+      exit: 1,
+      expected: ["src/Bwc.Gpedit/Other.cs:3: protected-write: .Save over a path"],
+      forbidden: [],
+    },
   ];
 
-  for (const testCase of cases) {
-    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-counted-"));
-    try {
-      for (const [relative, lines] of Object.entries(testCase.files)) {
-        writeFixture(root, relative, lines);
-      }
-
-      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== testCase.exit) {
-        throw new Error(
-          `Self-test case ${testCase.name} expected exit code ${testCase.exit} but got ${result.status}.\n${output}`,
-        );
-      }
-
-      for (const fragment of testCase.expected) {
-        if (!output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".\n${output}`);
-        }
-      }
-
-      for (const fragment of testCase.forbidden) {
-        if (output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} reported "${fragment}", which must pass.\n${output}`);
-        }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+  runCases(cases);
 }
 
 // The in-memory store rule (piece G4, dispatch T: these cases are written before the rule exists, so --self-test fails until
@@ -2828,82 +2286,7 @@ function runInMemoryStoreSelfTest() {
     },
   ];
 
-  for (const testCase of cases) {
-    const root = mkdtempSync(path.join(tmpdir(), "bwc-policy-writer-memory-"));
-    try {
-      for (const [relative, lines] of Object.entries(testCase.files)) {
-        writeFixture(root, relative, lines);
-      }
-
-      const result = spawnSync(process.execPath, [scriptPath, "--root", root], { encoding: "utf8" });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== testCase.exit) {
-        throw new Error(
-          `Self-test case ${testCase.name} expected exit code ${testCase.exit} but got ${result.status}.
-${output}`,
-        );
-      }
-
-      for (const fragment of testCase.expected) {
-        if (!output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} did not report "${fragment}".
-${output}`);
-        }
-      }
-
-      for (const fragment of testCase.forbidden) {
-        if (output.includes(fragment)) {
-          throw new Error(`Self-test case ${testCase.name} reported "${fragment}", which must pass.
-${output}`);
-        }
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
+  runCases(cases);
 }
 
-function writeFixture(root, relative, lines) {
-  const filePath = path.join(root, ...relative.split("/"));
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(filePath, lines.join("\n") + "\n", "utf8");
-}
-
-function main() {
-  let options;
-
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    console.error(error.message);
-    console.error(usage);
-    return 2;
-  }
-
-  if (options.help) {
-    console.log(usage);
-    return 0;
-  }
-
-  if (options.selfTest) {
-    try {
-      return runSelfTest();
-    } catch (error) {
-      console.error(`check-policy-writer self-test failed: ${error.message}`);
-      return 1;
-    }
-  }
-
-  const violations = scan(options.root);
-  printViolations(violations);
-
-  if (violations.length > 0) {
-    console.error(`check-policy-writer: ${violations.length} violation(s) outside the named policy writers and their allowlists.`);
-    return 1;
-  }
-
-  console.log("check-policy-writer: no policy file writes, refresh calls, or policy tool launches outside the named writers and their allowlists.");
-  return 0;
-}
-
-process.exitCode = main();
+process.exitCode = runGuard(guard);

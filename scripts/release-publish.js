@@ -7,59 +7,48 @@
  * It never creates a draft.
  */
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import path from "node:path";
 
 import {
   EXIT,
-  describeError,
   formatCommand,
-  parseArguments,
   printRefusals,
+  refuse,
   relativeTo,
   repoRootFrom,
+  runScript,
   writeJson,
 } from "./lib/cli.js";
 import {
   displayGh,
-  draftTargetCommit,
   getRelease,
   ghGetReleaseArgs,
   ghListReleasesArgs,
+  ghMatchingTagsArgs,
+  ghRequestDir,
   listReleases,
   publishBody,
+  resolveTag,
   runGhJson,
+  runGhStep,
   selectRelease,
-  ghRequestDir,
+  tagProblem,
   writeGhBody,
 } from "./lib/github-release.js";
-import { prepareReleaseContext } from "./lib/release-context.js";
-import { readUploadInventory, verifyUploadInventory } from "./lib/release-bundle.js";
+import {
+  inventoryOptions,
+  loadFrozenInventory,
+  parseReleaseOptions,
+  prepareReleaseContext,
+  releaseMismatch,
+} from "./lib/release-context.js";
+import { verifyUploadInventory } from "./lib/release-bundle.js";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 
 const SCRIPT = "scripts/release-publish.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
+const TAG_READ_WAITS_MS = [500, 1000, 2000];
 const VERIFY_SCRIPT = path.join(REPO_ROOT, "scripts", "release-verify.js");
-
-/**
- * Why an already-published release does not match this checkout, or null when it matches. The asset
- * bytes are checked separately by release-verify.js --allow-published.
- */
-export function publishedReleaseMismatch(release, { commit, targetCommit, prerelease }) {
-  if (targetCommit !== commit) {
-    return {
-      reason: "draft-target-mismatch",
-      detail: `published release targets ${release?.target_commitish ?? "(unknown)"}, not HEAD ${commit}`,
-    };
-  }
-  if (Boolean(release?.prerelease) !== Boolean(prerelease)) {
-    return {
-      reason: "prerelease-mismatch",
-      detail: `published prerelease=${release?.prerelease}, expected ${Boolean(prerelease)}`,
-    };
-  }
-  return null;
-}
 
 function printHelp() {
   console.log(`Usage:
@@ -79,49 +68,12 @@ Options:
   --allow-detached         Allow a detached HEAD contained in the expected branch.
   --skip-preflight         Dry run only.
   --skip-session           Dry run only.
-  --max-age-hours <n>      Session limit. Default 24.
+  --max-age-hours <n>      A shorter session limit than the one stored in the session.
   --json                   Print one JSON line.
   --help                   Show this help.
 
 Exit codes: 0 published, no-op, or plan printed; 1 refused; 2 usage; 3 missing input;
 4 gh failed. No gh process runs unless --apply is given.`);
-}
-
-function parseOptions(argv) {
-  const parsed = parseArguments(argv, {
-    values: ["root", "version", "channel", "dir", "session", { name: "trusted-key", multi: true }, "repo", "commit", "max-age-hours"],
-    flags: ["apply", "dry-run", "skip-preflight", "skip-session", "allow-detached", "json", "help"],
-  });
-  if (parsed.has("help")) return { help: true };
-  if (parsed.positionals.length > 0) throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-  const apply = parsed.has("apply");
-  if (apply && parsed.has("dry-run")) throw new Error("--apply and --dry-run cannot be combined");
-  if (apply && parsed.has("skip-preflight")) throw new Error("--skip-preflight is dry-run only");
-  if (apply && parsed.has("skip-session")) throw new Error("--skip-session is dry-run only");
-  const channel = parsed.get("channel");
-  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-    throw new Error("--channel must be stable or beta");
-  }
-  const maxAgeHours = parsed.get("max-age-hours");
-  if (maxAgeHours !== undefined && (!Number.isFinite(Number(maxAgeHours)) || Number(maxAgeHours) <= 0)) {
-    throw new Error("--max-age-hours must be a positive number");
-  }
-  return {
-    version: parsed.get("version"),
-    channel,
-    dir: parsed.get("dir"),
-    session: parsed.get("session"),
-    trustedKeys: parsed.all("trusted-key"),
-    repo: parsed.get("repo"),
-    commit: parsed.get("commit"),
-    maxAgeHours: maxAgeHours === undefined ? 24 : Number(maxAgeHours),
-    apply,
-    skipPreflight: parsed.has("skip-preflight"),
-    root: parsed.get("root"),
-    skipSession: parsed.has("skip-session"),
-    allowDetached: parsed.has("allow-detached"),
-    json: parsed.has("json"),
-  };
 }
 
 /**
@@ -177,8 +129,8 @@ function printPlan(context, plan) {
   }
   console.log(`  gh api --method PATCH ${context.repo.api}/releases/<draft-id> --input ${plan.publishBody}`);
   console.log(`  gh api ${context.repo.api}/releases/<draft-id>  # read back the published release`);
-  const body = JSON.parse(fs.readFileSync(plan.publishBody, "utf8"));
-  console.log(`  # PATCH body: ${JSON.stringify(body)}`);
+  console.log(`  ${displayGh(ghMatchingTagsArgs(context.repo, context.tag))}  # the tag must be at HEAD`);
+  console.log(`  # PATCH body: ${JSON.stringify(plan.body)}`);
 }
 
 function runVerification(context, options, { allowPublished = false } = {}) {
@@ -231,15 +183,10 @@ function writePublishResult(context, { releaseId, htmlUrl, noop }) {
  * files (release-verify.js --allow-published). Then nothing is sent to GitHub: exit 0, a no-op.
  */
 async function rerunPublished(context, options, release) {
-  const mismatch = publishedReleaseMismatch(release, {
-    commit: context.commit,
-    targetCommit: draftTargetCommit(release.target_commitish),
-    prerelease: context.prerelease,
-  });
-  if (mismatch) {
-    console.error(`${SCRIPT}: REFUSED [${mismatch.reason}]: ${mismatch.detail}`);
-    return EXIT.REFUSED;
-  }
+  const mismatch =
+    releaseMismatch(release, context, "published") ??
+    tagProblem(resolveTag(context.repo, context.tag, { cwd: context.root }), { tag: context.tag, commit: context.commit, required: true });
+  if (mismatch) return refuse(SCRIPT, mismatch);
   const verification = runVerification(context, options, { allowPublished: true });
   if (verification !== EXIT.OK) return verification;
   writePublishResult(context, { releaseId: release.id, htmlUrl: release.html_url ?? null, noop: true });
@@ -249,9 +196,18 @@ async function rerunPublished(context, options, release) {
   return EXIT.OK;
 }
 
+/** GitHub creates the tag during the publish. It can be missing in the first reads, so a missing tag is read again. */
+async function publishedTagProblem(context) {
+  const expected = { tag: context.tag, commit: context.commit, required: true };
+  for (const wait of [...TAG_READ_WAITS_MS, null]) {
+    const problem = tagProblem(resolveTag(context.repo, context.tag, { cwd: context.root }), expected);
+    if (problem?.reason !== "tag-missing" || wait === null) return problem;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
 async function applyPublish(context, options, publishFile) {
-  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
-  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions(context));
   if (!startingInventory.ok) {
     for (const error of startingInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
     return EXIT.REFUSED;
@@ -290,20 +246,8 @@ async function applyPublish(context, options, publishFile) {
   }
 
   const release = selected.release;
-  const target = draftTargetCommit(release.target_commitish);
-  if (target === null || target !== context.commit) {
-    console.error(
-      `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
-        `not HEAD ${context.commit}`,
-    );
-    return EXIT.REFUSED;
-  }
-  if (Boolean(release.prerelease) !== context.prerelease) {
-    console.error(
-      `${SCRIPT}: REFUSED [prerelease-mismatch]: draft prerelease=${release.prerelease}, expected ${context.prerelease}`,
-    );
-    return EXIT.REFUSED;
-  }
+  const mismatch = releaseMismatch(release, context);
+  if (mismatch) return refuse(SCRIPT, mismatch);
 
   // Re-read immediately before the PATCH. The full asset set, including detached signatures, must
   // match its verified snapshot and the immutable local inventory.
@@ -331,15 +275,23 @@ async function applyPublish(context, options, publishFile) {
     }
   }
 
-  const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+  const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions(context));
   if (!finalInventory.ok) {
     for (const error of finalInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
     return EXIT.REFUSED;
   }
 
+  const tagBefore = tagProblem(resolveTag(context.repo, context.tag, { cwd: context.root }), { tag: context.tag, commit: context.commit });
+  if (tagBefore) return refuse(SCRIPT, tagBefore);
+
   const args = ["api", "--method", "PATCH", `${context.repo.api}/releases/${release.id}`, "--input", publishFile];
   console.log(`release-publish: running ${displayGh(args)}`);
   const published = runGhJson(args, { cwd: context.root });
+  const tagAfter = await publishedTagProblem(context);
+  if (tagAfter) {
+    console.error(`${SCRIPT}: release ${release.id} is published, but its tag is wrong. No publish record was written; see docs/RELEASE.md.`);
+    return refuse(SCRIPT, tagAfter);
+  }
   writePublishResult(context, {
     releaseId: release.id,
     htmlUrl: published?.html_url ?? release.html_url ?? null,
@@ -363,30 +315,13 @@ async function run(options) {
     return EXIT.USAGE;
   }
   if (options.apply && context.errors.length === 0) {
-    const saved = readUploadInventory(context.bundle);
-    if (!saved.exists) {
-      context.errors.push({ reason: "asset-inventory-missing", detail: "release:draft has not frozen the upload inventory", exitCode: EXIT.REFUSED });
-    } else if (saved.errors.length > 0) {
-      context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
-    } else {
-      const verified = await verifyUploadInventory(context.bundle, saved.inventory, {
-        version: context.version,
-        channel: context.channel,
-        tag: context.tag,
-      });
-      if (!verified.ok) {
-        context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
-      } else {
-        context.uploadInventory = { file: saved.file, inventory: saved.inventory };
-      }
-    }
+    await loadFrozenInventory(context);
   }
-  fs.mkdirSync(context.dir, { recursive: true });
-  const publishFile = writeGhBody(
-    path.join(ghRequestDir(context.dir), "publish.json"),
-    publishBody({ prerelease: context.prerelease }),
-  );
-  const plan = publishPlan(context, options, publishFile);
+  // A refused run writes nothing, so its plan names the request body that a good run would write.
+  const publishFile = path.join(ghRequestDir(context.dir), "publish.json");
+  const body = publishBody({ prerelease: context.prerelease });
+  if (context.errors.length === 0) writeGhBody(publishFile, body);
+  const plan = { ...publishPlan(context, options, publishFile), body };
 
   if (options.json && !options.apply) {
     console.log(
@@ -424,32 +359,15 @@ async function run(options) {
     return EXIT.REFUSED;
   }
 
-  try {
-    return await applyPublish(context, options, publishFile);
-  } catch (error) {
-    const reason = error?.reason ?? "gh-failed";
-    const exitCode = error?.exitCode ?? EXIT.EXTERNAL;
-    console.error(`${SCRIPT}: REFUSED [${reason}]: ${describeError(error)}`);
-    return exitCode;
-  }
-}
-
-async function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseOptions(argv);
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (options.help) {
-    printHelp();
-    return EXIT.OK;
-  }
-  return run(options);
+  return runGhStep(SCRIPT, () => applyPublish(context, options, publishFile));
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await runScript({
+    script: SCRIPT,
+    argv: process.argv.slice(2),
+    parse: parseReleaseOptions,
+    help: printHelp,
+    run,
+  });
 }

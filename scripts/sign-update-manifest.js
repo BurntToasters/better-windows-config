@@ -11,19 +11,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isDirectExecutionOf } from "./direct-execution.mjs";
-import { EXIT, describeError, parseArguments } from "./lib/cli.js";
+import { EXIT, describeError, parseArguments, refuse, runScript } from "./lib/cli.js";
 import {
   envelope,
   generateKeyPair,
   isPlaceholderKeyText,
   loadKeyMaterial,
   parsePublicKeyText,
-  parseSecretKeyText,
   secretKeyNeedsPassword,
   signFile,
   verifyFile,
 } from "./lib/minisign.js";
-import { passwordArgumentGiven, passwordFromEnvironment, resolvePassword } from "./lib/secret-input.js";
+import { PASSWORD_ARGUMENT, passwordArgumentGiven, passwordFromEnvironment, resolvePassword } from "./lib/secret-input.js";
 
 const SCRIPT = "scripts/sign-update-manifest.js";
 
@@ -173,12 +172,10 @@ function keygen(parsed) {
   const publicPath = path.join(directory, "minisign.pub");
   const secretPath = path.join(directory, "minisign.key");
   if (!parsed.has("force") && (fs.existsSync(publicPath) || fs.existsSync(secretPath))) {
-    console.error(`${SCRIPT}: REFUSED [key-exists]: ${directory} already has a key; pass --force to overwrite`);
-    return EXIT.REFUSED;
+    return refuse(SCRIPT, { reason: "key-exists", detail: `${directory} already has a key; pass --force to overwrite` });
   }
   if (parsed.has("test-kdf") && !(parsed.has("test-key") && parsed.has("password-env"))) {
-    console.error(`${SCRIPT}: REFUSED [usage]: --test-kdf needs --test-key and --password-env`);
-    return EXIT.USAGE;
+    return refuse(SCRIPT, { reason: "usage", detail: "--test-kdf needs --test-key and --password-env", exitCode: EXIT.USAGE });
   }
 
   const testKey = parsed.has("test-key");
@@ -186,10 +183,7 @@ function keygen(parsed) {
   let password;
   if (parsed.has("password-env")) {
     const fromEnvironment = passwordFromEnvironment(parsed.get("password-env"));
-    if (!fromEnvironment.ok) {
-      console.error(`${SCRIPT}: REFUSED [${fromEnvironment.reason}]: ${fromEnvironment.detail}`);
-      return EXIT.USAGE;
-    }
+    if (!fromEnvironment.ok) return refuse(SCRIPT, { ...fromEnvironment, exitCode: EXIT.USAGE });
     password = fromEnvironment.password;
   }
   const pair = generateKeyPair({
@@ -218,24 +212,18 @@ async function sign(parsed) {
   if (!file) throw new UsageError("sign needs a file argument");
   const filePath = path.resolve(file);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${filePath}`);
-    return EXIT.MISSING;
+    return refuse(SCRIPT, { reason: "signature-input-missing", detail: filePath, exitCode: EXIT.MISSING });
   }
   const trustedComment = parsed.get("trusted-comment");
   if (!trustedComment) throw new UsageError("sign needs --trusted-comment <text>");
   if (/[\r\n]/.test(trustedComment)) {
-    console.error(`${SCRIPT}: REFUSED [trusted-comment-invalid]: comment must be one line`);
-    return EXIT.REFUSED;
+    return refuse(SCRIPT, { reason: "trusted-comment-invalid", detail: "comment must be one line" });
   }
 
   const key = resolveSigningKey({ keyPath: parsed.get("key") });
-  if (!key.ok) {
-    console.error(`${SCRIPT}: REFUSED [${key.reason}]: ${key.detail}`);
-    return key.exitCode;
-  }
+  if (!key.ok) return refuse(SCRIPT, key);
   if (isPlaceholderKeyText(key.text)) {
-    console.error(`${SCRIPT}: REFUSED [placeholder-key]: the secret key is a placeholder`);
-    return EXIT.REFUSED;
+    return refuse(SCRIPT, { reason: "placeholder-key", detail: "the secret key is a placeholder" });
   }
 
   const resolved = await resolveKeyPassword({
@@ -243,10 +231,7 @@ async function sign(parsed) {
     source: key.source,
     passwordEnv: parsed.get("password-env"),
   });
-  if (!resolved.ok) {
-    console.error(`${SCRIPT}: REFUSED [${resolved.reason}]: ${resolved.detail}`);
-    return EXIT.USAGE;
-  }
+  if (!resolved.ok) return refuse(SCRIPT, { ...resolved, exitCode: EXIT.USAGE });
   const password = resolved.password;
 
   let signatureText;
@@ -256,9 +241,7 @@ async function sign(parsed) {
       password,
     });
   } catch (error) {
-    const reason = error?.reason ?? "sign-failed";
-    console.error(`${SCRIPT}: REFUSED [${reason}]: ${describeError(error)}`);
-    return error?.exitCode ?? EXIT.REFUSED;
+    return refuse(SCRIPT, { reason: error?.reason ?? "sign-failed", detail: describeError(error), exitCode: error?.exitCode });
   }
 
   const outputPath = parsed.get("out") ? path.resolve(parsed.get("out")) : `${filePath}.minisig`;
@@ -281,19 +264,12 @@ function fingerprint(parsed) {
   const keyValue = parsed.get("key");
   if (!keyValue) throw new UsageError("fingerprint needs --key <dir|file>");
   const loaded = loadKeyMaterial(keyValue, { kind: "public" });
-  if (!loaded.ok) {
-    console.error(`${SCRIPT}: REFUSED [${loaded.reason}]: ${loaded.detail}`);
-    return EXIT.MISSING;
-  }
+  if (!loaded.ok) return refuse(SCRIPT, { ...loaded, exitCode: EXIT.MISSING });
   if (isPlaceholderKeyText(loaded.text)) {
-    console.error(`${SCRIPT}: REFUSED [placeholder-key]: the public key is a placeholder`);
-    return EXIT.REFUSED;
+    return refuse(SCRIPT, { reason: "placeholder-key", detail: "the public key is a placeholder" });
   }
   const parsedKey = parsePublicKeyText(loaded.text);
-  if (!parsedKey.ok) {
-    console.error(`${SCRIPT}: REFUSED [${parsedKey.reason}]: ${parsedKey.detail}`);
-    return EXIT.REFUSED;
-  }
+  if (!parsedKey.ok) return refuse(SCRIPT, { ...parsedKey, exitCode: EXIT.REFUSED });
   console.log(`keyId=${parsedKey.keyIdHex}`);
   console.log(`fingerprint=${parsedKey.fingerprint}`);
   return EXIT.OK;
@@ -304,53 +280,38 @@ async function verify(parsed) {
   if (!file) throw new UsageError("verify needs a file argument");
   const filePath = path.resolve(file);
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${filePath}`);
-    return EXIT.MISSING;
+    return refuse(SCRIPT, { reason: "signature-input-missing", detail: filePath, exitCode: EXIT.MISSING });
   }
   const signaturePath = parsed.get("signature");
   const keyValue = parsed.get("trusted-key");
   if (!signaturePath) throw new UsageError("verify needs --signature <path>");
   if (!keyValue) throw new UsageError("verify needs --trusted-key <path>");
   if (!fs.existsSync(path.resolve(signaturePath))) {
-    console.error(`${SCRIPT}: REFUSED [signature-input-missing]: ${path.resolve(signaturePath)}`);
-    return EXIT.MISSING;
+    return refuse(SCRIPT, { reason: "signature-input-missing", detail: path.resolve(signaturePath), exitCode: EXIT.MISSING });
   }
   const key = loadKeyMaterial(keyValue, { kind: "public" });
-  if (!key.ok) {
-    console.error(`${SCRIPT}: REFUSED [${key.reason}]: ${key.detail}`);
-    return EXIT.MISSING;
-  }
+  if (!key.ok) return refuse(SCRIPT, { ...key, exitCode: EXIT.MISSING });
   const result = await verifyFile(filePath, fs.readFileSync(path.resolve(signaturePath), "utf8"), [key.text]);
-  if (!result.ok) {
-    console.error(`${SCRIPT}: REFUSED [${result.reason}]: ${result.detail}`);
-    return EXIT.REFUSED;
-  }
+  if (!result.ok) return refuse(SCRIPT, { ...result, exitCode: EXIT.REFUSED });
   console.log(`sign-update-manifest: ok (${result.keyIdHex})`);
   console.log(`  trusted comment: ${result.trustedComment}`);
   return EXIT.OK;
 }
 
 async function main(argv = process.argv.slice(2)) {
-  if (passwordArgumentGiven(argv)) {
-    console.error(`${SCRIPT}: REFUSED [password-argument]: passwords are never command-line arguments; use --password-env <NAME>`);
-    return EXIT.USAGE;
-  }
-  let parsed;
-  try {
-    parsed = parseArguments(argv, {
-      values: ["out", "key", "trusted-comment", "envelope-out", "signature", "trusted-key", "password-env"],
-      flags: ["force", "test-key", "test-kdf", "legacy", "help"],
-    });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
+  if (passwordArgumentGiven(argv)) return refuse(SCRIPT, PASSWORD_ARGUMENT);
+  return runScript({ script: SCRIPT, argv, parse: parseOptions, help: printHelp, run });
+}
 
+function parseOptions(argv) {
+  const parsed = parseArguments(argv, {
+    values: ["out", "key", "trusted-comment", "envelope-out", "signature", "trusted-key", "password-env"],
+    flags: ["force", "test-key", "test-kdf", "legacy", "help"],
+  });
+  return Object.assign(parsed, { help: parsed.has("help") });
+}
+
+async function run(parsed) {
   const command = parsed.positionals[0];
   const rest = { ...parsed, positionals: parsed.positionals.slice(1) };
   try {

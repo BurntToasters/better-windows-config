@@ -38,8 +38,13 @@ if ($winget) {
 }
 
 if (-not $installed) {
-  $msiPath = Join-Path ([IO.Path]::GetTempPath()) "ArtifactSigningClientTools-$PID.msi"
+  # Only administrators can change a folder in Program Files, so nobody can swap the MSI between the check and msiexec.
+  $programFiles = [Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
+  $msiFolder = Join-Path $programFiles "BWC-signing-setup-$([Guid]::NewGuid().ToString('N'))"
+  $msiPath = Join-Path $msiFolder 'ArtifactSigningClientTools.msi'
+  $msiexec = Join-Path ([Environment]::SystemDirectory) 'msiexec.exe'
   try {
+    New-Item -ItemType Directory -Path $msiFolder | Out-Null
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://download.microsoft.com/download/70ad2c3b-761f-4aa9-a9de-e7405aa2b4c1/ArtifactSigningClientTools.msi' -OutFile $msiPath
@@ -51,11 +56,11 @@ if (-not $installed) {
     if (-not $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
       throw 'Artifact Signing Client Tools MSI is not signed by Microsoft Corporation.'
     }
-    $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', ('"{0}"' -f $msiPath), '/quiet', '/norestart')
+    $process = Start-Process $msiexec -Wait -PassThru -ArgumentList @('/i', ('"{0}"' -f $msiPath), '/quiet', '/norestart')
     if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "Artifact Signing Client Tools MSI failed with exit code $($process.ExitCode)" }
     if ($process.ExitCode -in @(1641, 3010)) { Write-Warning 'Installation succeeded and Windows requested a restart.' }
   } finally {
-    Remove-Item -LiteralPath $msiPath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $msiFolder -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
 

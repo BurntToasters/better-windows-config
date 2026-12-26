@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot) -and
     -not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -14,7 +15,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot) -and
 $RepositoryRoot = $ScriptRepositoryRoot
 $AllowedArtifactRoot = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot "artifacts\e2e\secpol-security-template"))
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.Gpo\bin\ship\x64\Debug\net10.0-windows\Bwc.Gpo.dll"
+    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.Gpo\bin\ship\x64\Release\net10.0-windows\Bwc.Gpo.dll"
 }
 if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) {
     $ArtifactRoot = $AllowedArtifactRoot
@@ -66,6 +67,7 @@ $artifact = [ordered]@{
     runId = $runId
     startedAtUtc = [DateTime]::UtcNow.ToString("O")
     assemblyPath = $AssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     sandbox = [ordered]@{
         runDataRoot = $runDataRoot
         gpoRoot = $gpoRoot

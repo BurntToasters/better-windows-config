@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheckScript } from "./lib/check-script.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(scriptPath), "..");
@@ -22,7 +23,8 @@ const MAX_BUFFER = 256 * 1024 * 1024;
 const usage = `Usage: node scripts/check-tracked-paths.js [options]
 
 Lists the files git tracks, skips binary files, and fails when a text file holds an absolute user-profile path:
-a drive letter, a colon, Users, and a name segment, with \\, \\\\ (JSON-escaped), or / separators, in any case.
+a drive letter with a colon, or the /c and /mnt/c forms of Git Bash and WSL, then Users and a name segment, with \\,
+\\\\ (JSON-escaped), or / separators, in any case.
 Allowed name segments: a placeholder that starts with <, %, or $, Public, Default, All Users, and the neutral
 example names user, x, someone, and test. Each hit prints as path:line.
 
@@ -34,28 +36,6 @@ Options:
 
 Exit codes: 0 no hit, 1 a hit or a failed self-test, 2 usage error.
 `;
-
-function parseArgs(argv) {
-  const options = { root: repoRoot, selfTest: false, help: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-    } else if (arg === "--self-test") {
-      options.selfTest = true;
-    } else if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("Missing value for --root.");
-      }
-      options.root = path.resolve(value);
-      index += 1;
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return options;
-}
 
 // Returns the 1-based line numbers of text that hold a profile path with a name that is not allowed.
 function findProfilePathLines(text) {
@@ -70,10 +50,10 @@ function findProfilePathLines(text) {
   return lines;
 }
 
-// Captures the name segment after Users. A separator is one or more of \, \\ (JSON-escaped), or /. The second group
-// holds the " Users" of "All Users", whose name segment has a space.
+// Captures the name segment after Users. A drive is C:, /c (Git Bash) or /mnt/c (WSL). A separator is one or more of
+// \, \\ (JSON-escaped), or /. The second group holds the " Users" of "All Users", whose name segment has a space.
 const profilePathPattern =
-  /(?<![A-Za-z0-9])[A-Za-z]:(?:\\|\/)+users(?:\\|\/)+([^\\/"'`\s,;)\]}]+)(\s+users(?![A-Za-z0-9]))?/gi;
+  /(?<![A-Za-z0-9])(?:[A-Za-z]:|(?<![\w.\/\\-])(?:\/mnt)?\/[A-Za-z])(?:\\|\/)+users(?:\\|\/)+([^\\/"'`\s,;)\]}]+)(\s+users(?![A-Za-z0-9]))?/gi;
 
 function isAllowedName(name, followedByUsers) {
   const lower = name.toLowerCase();
@@ -168,6 +148,11 @@ function profilePath(separator, name, drive = "C") {
   return `${drive}:${separator}Users${separator}${name}${separator}Documents`;
 }
 
+// The form of the same path in Git Bash, and in WSL with the prefix /mnt.
+function bashProfilePath(name, drive = "/c") {
+  return `${drive}/Users/${name}/Documents`;
+}
+
 function runSelfTest() {
   const temporaryRoot = mkdtempSync(path.join(tmpdir(), "bwc-tracked-paths-"));
   try {
@@ -179,6 +164,7 @@ function runSelfTest() {
       "fail/uppercase.txt": [`${profilePath("/", "alice").replace("Users", "USERS")}`],
       "fail/quoted.cs": [`var p = "${profilePath("\\\\", "bob")}";`],
       "fail/twice.txt": [`${profilePath("\\", "alice")} and ${profilePath("/", "bob")}`],
+      "fail/bash.sh": [`cd "${bashProfilePath("alice")}/file.txt"`, `ls ${bashProfilePath("bob", "/mnt/d")}`],
       // A name outside the example list still fails, including a short 8.3 form.
       "fail/short.txt": [`${profilePath("\\", "ABCDEF~1")}`],
     };
@@ -190,6 +176,7 @@ function runSelfTest() {
       ["fail/uppercase.txt", [1]],
       ["fail/quoted.cs", [1]],
       ["fail/twice.txt", [1, 1]],
+      ["fail/bash.sh", [1, 2]],
       ["fail/short.txt", [1]],
     ]);
     const passing = {
@@ -215,7 +202,10 @@ function runSelfTest() {
         `${profilePath("\\", "x")}`,
         `${profilePath("\\\\", "someone")}`,
         `${profilePath("/", "test")}`,
+        `${bashProfilePath("user")}`,
       ],
+      // A web path and a folder of the repository are no drive.
+      "pass/web.txt": ["https://example.test/c/users/alice", "/src/Users/alice", "abc/c/Users/alice"],
       "pass/bare.txt": ["C:\\Users\\", "C:\\Users", "Users\\alice is not rooted at a drive", "Users"],
     };
 
@@ -298,37 +288,8 @@ function runSelfTest() {
   }
 }
 
-function main() {
-  let options;
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    console.error(error.message);
-    console.error(usage);
-    return 2;
-  }
-
-  if (options.help) {
-    console.log(usage);
-    return 0;
-  }
-
-  if (options.selfTest) {
-    try {
-      return runSelfTest();
-    } catch (error) {
-      console.error(`check-tracked-paths self-test failed: ${error.message}`);
-      return 1;
-    }
-  }
-
-  let result;
-  try {
-    result = scanFiles(options.root, trackedFiles(options.root));
-  } catch (error) {
-    console.error(`check-tracked-paths: ${error.message}`);
-    return 1;
-  }
+function run(options) {
+  const result = scanFiles(options.root, trackedFiles(options.root));
 
   // A deletion that is not yet staged leaves the file tracked but absent. Its content cannot be scanned here, so it
   // is named, and the scan of the other files goes on.
@@ -353,4 +314,10 @@ function main() {
   return 0;
 }
 
-process.exitCode = main();
+process.exitCode = runCheckScript({
+  name: "check-tracked-paths",
+  usage,
+  defaultRoot: repoRoot,
+  selfTest: runSelfTest,
+  run,
+});

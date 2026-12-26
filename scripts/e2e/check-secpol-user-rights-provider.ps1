@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) { $RepositoryRoot = $ScriptRepositoryRoot }
 if (-not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -73,6 +74,7 @@ $artifact = [ordered]@{
     mode = $Mode
     runId = $runId
     assemblyPath = $resolvedAssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     assemblyFlavor = $null
     sandbox = [ordered]@{ runRoot = $runRoot; gpoRoot = $gpoRoot; backupRoot = $backupRoot; policyType = $null }
     catalog = $null
@@ -380,7 +382,9 @@ public sealed class E2EThrowAfterTemplateWriteObserver
     }
 }
 '@
-    Add-Type -TypeDefinition $fakeReaderSource -ReferencedAssemblies (@($resolvedAssemblyPath, $gpoAssemblyPath) + $frameworkReferences)
+    # PowerShell may run on a newer .NET than the assemblies were built for. That is a warning (CS1701), and
+    # Add-Type would stop on it.
+    Add-Type -TypeDefinition $fakeReaderSource -CompilerOptions '/nowarn:1701' -ReferencedAssemblies (@($resolvedAssemblyPath, $gpoAssemblyPath) + $frameworkReferences)
     $policy = New-SandboxPolicy
     $artifact.sandbox.policyType = $policy.GetType().FullName
     $rightsReferencePath = Join-Path $RepositoryRoot "docs\parity\oracle\secpol\user-rights.json"

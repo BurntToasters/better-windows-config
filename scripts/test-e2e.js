@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { elevationState } from "./elevated-runner/elevation.mjs";
 import { summaryLines } from "./e2e-timing-report.js";
 import { checkPublishFlavor, formatFlavorReport } from "./flavor-metadata.js";
+import { e2eHostEnvironment, parseDotnetSkipped, readSkipList } from "./lib/test-run.js";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "..");
@@ -23,35 +24,6 @@ const E2E_FILTER = "TestCategory!=Elevated&TestCategory!=Installer";
 // A filter that names the Elevated category selects the elevated run. That run needs an elevated
 // process, and it is never combined with the exclusion above.
 const ELEVATED_SELECTOR = /TestCategory=Elevated(?![A-Za-z0-9_])/;
-
-// Variables a shell may have left set that would redirect the test host: the test harness sets its own
-// BWC_E2E_* and data root, and NODE_OPTIONS would change how this runner's child processes start.
-const DROPPED_INHERITED_NAMES = new Set([
-  "BWC_PUBLISH_DIR",
-  "BWC_DATA_ROOT",
-  "BWC_RID",
-  "BWC_FLAVOR",
-  "BWC_RUN_ID",
-  "BWC_RUN_SCOPE",
-  "NODE_OPTIONS",
-]);
-// Developer switches the harness reads on purpose. BWC_E2E_KEEP_DATA=1 keeps a failed run's data folder.
-const KEPT_E2E_NAMES = new Set(["BWC_E2E_KEEP_DATA"]);
-
-// Copies the environment for the test host without the variables above. Windows names are case-insensitive.
-function testHostEnvironment(source) {
-  const env = {};
-  for (const [key, value] of Object.entries(source)) {
-    const upper = key.toUpperCase();
-    if ((upper.startsWith("BWC_E2E_") && !KEPT_E2E_NAMES.has(upper)) || DROPPED_INHERITED_NAMES.has(upper)) {
-      continue;
-    }
-
-    env[key] = value;
-  }
-
-  return env;
-}
 
 const usage = `Usage: node scripts/test-e2e.js [options]
 
@@ -309,6 +281,42 @@ function runSelfTest() {
     missingRunResultDisposition(1, false) === "fail",
     "exit 1 and no run result",
   );
+  const german = summarizeTestOutcomes(mixedResult, {
+    expectedSkips: [remoteSkip],
+    dotnetSkipped: parseDotnetSkipped("Testlaufzusammenfassung: Bestanden!\n  gesamt: 2\n  \u00fcbersprungen: 1\n"),
+  });
+  check(
+    "a run that exits 0 without a readable skipped count fails",
+    classifyTestRun(0, german) === "fail" && classifyTestRun(0, listed) === "pass",
+    JSON.stringify(german),
+  );
+  check(
+    "a run with failed tests (2) and an aborted session (3) of the test platform both exit 1",
+    exitCodeFor(runVerdict(2, failedOutcomes, false)) === 1 &&
+      exitCodeFor(runVerdict(3, zero, true)) === 1 &&
+      exitCodeFor(runVerdict(null, zero, false)) === 1,
+    `fail ${exitCodeFor("fail")}`,
+  );
+  check(
+    "only a pass exits 0, and only a run judged NOT RUN exits 3",
+    exitCodeFor("pass") === 0 && exitCodeFor("not-run") === NOT_RUN_EXIT_CODE && exitCodeFor("fail") === 1,
+    `pass ${exitCodeFor("pass")}, not-run ${exitCodeFor("not-run")}, fail ${exitCodeFor("fail")}`,
+  );
+  const hostEnv = e2eHostEnvironment({
+    Path: "C:\\bin",
+    TESTINGPLATFORM_EXITCODE_IGNORE: "2;8",
+    testingplatform_ui_language: "de-DE",
+    DOTNET_CLI_UI_LANGUAGE: "de-DE",
+    Bwc_E2E_Theme: "dark",
+    BWC_E2E_KEEP_DATA: "1",
+    BWC_DATA_ROOT: "C:\\data",
+    NODE_OPTIONS: "--require x",
+  });
+  check(
+    "the test host sees no test platform option, no redirect of the harness, and an English .NET CLI",
+    Object.entries(hostEnv).sort().join(";") === "BWC_E2E_KEEP_DATA,1;DOTNET_CLI_UI_LANGUAGE,en;Path,C:\\bin",
+    JSON.stringify(hostEnv),
+  );
   const noSelectionReport = emptySelectionReport();
   check(
     "empty selection report is NOT RUN rather than PASS",
@@ -330,32 +338,10 @@ function parseTestOutcomeId(id) {
   return { className, method, fullName: className ? `${className}.${method}` : method };
 }
 
-// The names in tests/Bwc.E2E/expected-skips.<flavor>.txt. A missing file is an empty list.
-function readExpectedSkips(flavor) {
-  const file = path.join(repoRoot, "tests", "Bwc.E2E", `expected-skips.${flavor}.txt`);
-  if (!existsSync(file)) {
-    return [];
-  }
-  return readFileSync(file, "utf8")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/#.*$/, "").trim())
-    .filter((line) => line.length > 0);
-}
-
-// The count on the last "skipped: N" line of the Microsoft.Testing.Platform summary, or of the VSTest one.
-function parseDotnetSkipped(output) {
-  const text = String(output ?? "");
-  const platform = [...text.matchAll(/^\s*skipped:\s*(\d+)\s*$/gim)];
-  if (platform.length > 0) {
-    return Number(platform[platform.length - 1][1]);
-  }
-  const vstest = [...text.matchAll(/\bSkipped:\s*(\d+),\s*Total:/gi)];
-  return vstest.length > 0 ? Number(vstest[vstest.length - 1][1]) : null;
-}
-
 // Every test outcome of the run result. A skip is an Inconclusive note; NotExecuted tests have no outcome in
-// the result, so dotnetSkipped (the count dotnet printed) shows how many skips the result does not name.
-function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped = null } = {}) {
+// the result, so dotnetSkipped (the count dotnet printed) shows how many skips the result does not name. It is null
+// when dotnet printed no readable count, and then nobody knows whether such a skip exists.
+function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped } = {}) {
   const outcomes = {
     total: 0,
     passed: 0,
@@ -363,6 +349,7 @@ function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped = nul
     skipped: 0,
     unexpectedSkipped: 0,
     unnamedSkipped: 0,
+    skipCountMissing: dotnetSkipped === null,
     tests: [],
     skippedTests: [],
     expectedNotSkipped: [],
@@ -408,7 +395,7 @@ function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped = nul
   }));
   outcomes.unexpectedSkipped = outcomes.skippedTests.filter((skip) => !skip.expected).length;
   outcomes.expectedNotSkipped = expectedSkips.filter((entry) => !skippedTests.some((test) => names(entry, test)));
-  if (dotnetSkipped !== null) {
+  if (typeof dotnetSkipped === "number") {
     outcomes.unnamedSkipped = Math.max(0, dotnetSkipped - outcomes.skipped);
   }
   const unexpected = outcomes.skippedTests.find((skip) => !skip.expected);
@@ -418,12 +405,21 @@ function summarizeTestOutcomes(result, { expectedSkips = [], dotnetSkipped = nul
   if (outcomes.unnamedSkipped > 0) {
     outcomes.error ??= `dotnet skipped ${outcomes.unnamedSkipped} test(s) that the run result does not name`;
   }
+  if (outcomes.skipCountMissing) {
+    outcomes.error ??= "dotnet printed no readable skipped count";
+  }
 
   return outcomes;
 }
 
 function classifyTestRun(exitCode, outcomes) {
-  if (exitCode !== 0 || outcomes.failed > 0 || outcomes.unexpectedSkipped > 0 || outcomes.unnamedSkipped > 0) {
+  if (
+    exitCode !== 0 ||
+    outcomes.failed > 0 ||
+    outcomes.unexpectedSkipped > 0 ||
+    outcomes.unnamedSkipped > 0 ||
+    outcomes.skipCountMissing
+  ) {
     return "fail";
   }
   if (!Number.isSafeInteger(outcomes.passed) || outcomes.passed < 1) {
@@ -449,6 +445,15 @@ function runVerdict(exitCode, outcomes, elevated) {
     return verdict;
   }
   return elevated && !secpolLiveSavesPassed(outcomes) ? "not-run" : "pass";
+}
+
+// The exit code of this script for a verdict. The codes of the test platform never leave it: there, 2 is a failed test
+// and 3 an aborted session, and here 2 is a usage error and 3 is NOT RUN.
+function exitCodeFor(verdict) {
+  if (verdict === "pass") {
+    return 0;
+  }
+  return verdict === "not-run" ? NOT_RUN_EXIT_CODE : 1;
 }
 
 function missingRunResultDisposition(exitCode, runOwnedResultExists) {
@@ -565,9 +570,6 @@ function tail(text, lines = 60) {
   return all.slice(Math.max(0, all.length - lines)).join("\n");
 }
 
-// Known gaps are listed in this order. Each one cites a work package from the parity plan.
-const knownGapOrder = ["E1", "E2", "RF1", "RF4", "RF8", "UF7"];
-
 function printResult(result, verdict = result.pass === true) {
   const checks = Array.isArray(result.checks) ? result.checks : [];
   const notes = Array.isArray(result.notes) ? result.notes : [];
@@ -631,10 +633,7 @@ function printTimings(result) {
 }
 
 function groupedWorkPackages(knownGaps) {
-  const present = new Set(knownGaps.map((gap) => String(gap.workPackage)));
-  const known = knownGapOrder.filter((workPackage) => present.has(workPackage));
-  const unknown = [...present].filter((workPackage) => !knownGapOrder.includes(workPackage)).sort();
-  return [...known, ...unknown];
+  return [...new Set(knownGaps.map((gap) => String(gap.workPackage)))].sort();
 }
 
 let options;
@@ -717,7 +716,7 @@ const runResultPath = runResultPathFor(rid, flavor, runId);
 
 let expectedSkips;
 try {
-  expectedSkips = readExpectedSkips(flavor);
+  expectedSkips = readSkipList(path.join(repoRoot, "tests", "Bwc.E2E", `expected-skips.${flavor}.txt`)).map((entry) => entry.name);
 } catch (error) {
   console.error(`Could not read tests/Bwc.E2E/expected-skips.${flavor}.txt: ${error.message}`);
   process.exit(1);
@@ -788,7 +787,7 @@ if (options.build) {
 
   if (build.code !== 0) {
     console.error(`Build failed with exit code ${build.code}.`);
-    process.exit(build.code ?? 1);
+    process.exit(1);
   }
 }
 
@@ -833,7 +832,7 @@ if (flavor === "e2e" && !elevatedRun) {
 
   if (resourceRun.code !== 0) {
     console.error(`Classic resource oracle failed with exit code ${resourceRun.code}.`);
-    process.exit(resourceRun.code ?? 1);
+    process.exit(1);
   }
 }
 
@@ -866,7 +865,7 @@ if (filter !== undefined) {
 console.log(`filter: ${filter ?? "(none)"}`);
 
 const childEnv = {
-  ...testHostEnvironment(process.env),
+  ...e2eHostEnvironment(process.env),
   BWC_PUBLISH_DIR: publishDir,
   BWC_RID: rid,
   BWC_FLAVOR: flavor,
@@ -987,11 +986,16 @@ if (testRun.code === 0 && testOutcomes.failed > 0) {
 
 if (testRun.code !== 0) {
   console.error(`dotnet test exited with code ${testRun.code}.`);
-  process.exit(testRun.code ?? 1);
+  process.exit(exitCodeFor(testVerdict));
 }
 
 if (testOutcomes.failed > 0) {
   console.error(`Run result reports ${testOutcomes.failed} failed test outcome(s).`);
+  process.exit(1);
+}
+
+if (testOutcomes.skipCountMissing) {
+  console.error("dotnet test exited 0 but printed no readable skipped count, so a skipped test may be hidden.");
   process.exit(1);
 }
 

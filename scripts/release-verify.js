@@ -8,29 +8,37 @@
  */
 import path from "node:path";
 
-import { EXIT, describeError, parseArguments, printRefusals, relativeTo, sha256FileStream, writeJson } from "./lib/cli.js";
+import { EXIT, printRefusals, refuse, relativeTo, runScript, sha256FileStream, writeJson } from "./lib/cli.js";
 import {
   assetByName,
   createTempDirectory,
   displayGh,
   downloadAssetToFile,
-  draftTargetCommit,
   ghDownloadAssetArgs,
   ghGetReleaseArgs,
   ghListReleasesArgs,
+  ghMatchingTagsArgs,
   listReleases,
   removeDirectory,
+  resolveTag,
+  runGhStep,
   selectRelease,
+  tagProblem,
 } from "./lib/github-release.js";
 import {
   expectedAssetNames,
   loadReleaseBundle,
-  readUploadInventory,
   unexpectedAssets,
   uploadAssetPaths,
   verifyUploadInventory,
 } from "./lib/release-bundle.js";
-import { prepareReleaseContext } from "./lib/release-context.js";
+import {
+  inventoryOptions,
+  loadFrozenInventory,
+  parseReleaseOptions,
+  prepareReleaseContext,
+  releaseMismatch,
+} from "./lib/release-context.js";
 import { readTrustedKeysFile } from "./lib/trusted-keys.js";
 
 const SCRIPT = "scripts/release-verify.js";
@@ -54,7 +62,7 @@ Options:
   --allow-published        With --apply: compare the assets of an already published release (rerun of publish).
   --skip-preflight         Dry run only.
   --skip-session           Dry run only.
-  --max-age-hours <n>      Session limit. Default 24.
+  --max-age-hours <n>      A shorter session limit than the one stored in the session.
   --json                   Print one JSON line.
   --help                   Show this help.
 
@@ -63,47 +71,18 @@ Exit codes: 0 verified or plan printed, 1 refused, 2 usage, 3 missing input,
 }
 
 function parseOptions(argv) {
-  const parsed = parseArguments(argv, {
-    values: ["root", "version", "channel", "dir", "session", { name: "trusted-key", multi: true }, "repo", "commit", "max-age-hours"],
-    flags: ["apply", "dry-run", "skip-preflight", "skip-session", "allow-detached", "allow-published", "json", "help"],
-  });
-  if (parsed.has("help")) return { help: true };
-  if (parsed.positionals.length > 0) throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-  const apply = parsed.has("apply");
-  if (apply && parsed.has("dry-run")) throw new Error("--apply and --dry-run cannot be combined");
-  if (apply && parsed.has("skip-preflight")) throw new Error("--skip-preflight is dry-run only");
-  if (apply && parsed.has("skip-session")) throw new Error("--skip-session is dry-run only");
-  const channel = parsed.get("channel");
-  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-    throw new Error("--channel must be stable or beta");
-  }
-  const maxAgeHours = parsed.get("max-age-hours");
-  if (maxAgeHours !== undefined && (!Number.isFinite(Number(maxAgeHours)) || Number(maxAgeHours) <= 0)) {
-    throw new Error("--max-age-hours must be a positive number");
-  }
-  return {
-    version: parsed.get("version"),
-    channel,
-    dir: parsed.get("dir"),
-    session: parsed.get("session"),
-    trustedKeys: parsed.all("trusted-key"),
-    repo: parsed.get("repo"),
-    commit: parsed.get("commit"),
-    root: parsed.get("root"),
-    maxAgeHours: maxAgeHours === undefined ? 24 : Number(maxAgeHours),
-    apply,
-    skipPreflight: parsed.has("skip-preflight"),
-    skipSession: parsed.has("skip-session"),
-    allowDetached: parsed.has("allow-detached"),
-    // Set by release-publish.js on a rerun: the published release's assets are compared, not refused.
-    allowPublished: parsed.has("allow-published"),
-    json: parsed.has("json"),
-  };
+  const options = parseReleaseOptions(argv, { flags: ["allow-published"] });
+  // Set by release-publish.js on a rerun: the published release's assets are compared, not refused.
+  return options.help ? options : { ...options, allowPublished: options.parsed.has("allow-published") };
 }
 
 function verificationCommands(context) {
   if (!context.repo) return [];
-  const commands = [ghListReleasesArgs(context.repo), ghGetReleaseArgs(context.repo, "<draft-id>")];
+  const commands = [
+    ghListReleasesArgs(context.repo),
+    ghGetReleaseArgs(context.repo, "<draft-id>"),
+    ghMatchingTagsArgs(context.repo, context.tag),
+  ];
   const assets = context.uploadInventory?.inventory.assets.map((entry) => entry.name) ??
     (context.bundle ? expectedAssetNames(context.bundle) : []);
   for (const asset of assets) {
@@ -128,8 +107,7 @@ function printPlan(context) {
 }
 
 async function applyVerify(context, options) {
-  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
-  const localInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  const localInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions(context));
   if (!localInventory.ok) {
     for (const error of localInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
     return EXIT.REFUSED;
@@ -150,20 +128,14 @@ async function applyVerify(context, options) {
   }
 
   const release = selected.release;
-  const target = draftTargetCommit(release.target_commitish);
-  if (target === null || target !== context.commit) {
-    console.error(
-      `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
-        `not HEAD ${context.commit}`,
-    );
-    return EXIT.REFUSED;
-  }
-  if (Boolean(release.prerelease) !== context.prerelease) {
-    console.error(
-      `${SCRIPT}: REFUSED [prerelease-mismatch]: draft prerelease=${release.prerelease}, expected ${context.prerelease}`,
-    );
-    return EXIT.REFUSED;
-  }
+  const mismatch = releaseMismatch(release, context, selected.kind);
+  if (mismatch) return refuse(SCRIPT, mismatch);
+  const tagMismatch = tagProblem(resolveTag(context.repo, context.tag, { cwd: context.root }), {
+    tag: context.tag,
+    commit: context.commit,
+    required: selected.kind === "published",
+  });
+  if (tagMismatch) return refuse(SCRIPT, tagMismatch);
 
   const filesByName = new Map(uploadAssetPaths(context.bundle).map((file) => [path.basename(file), file]));
   const expected = context.uploadInventory.inventory.assets.map((entry) => ({
@@ -235,7 +207,7 @@ async function applyVerify(context, options) {
       return EXIT.REFUSED;
     }
 
-    const afterDownload = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+    const afterDownload = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions(context));
     if (!afterDownload.ok) {
       for (const error of afterDownload.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
       return EXIT.REFUSED;
@@ -299,23 +271,7 @@ async function run(options) {
   });
 
   if (options.apply && context.errors.length === 0) {
-    const saved = readUploadInventory(context.bundle);
-    if (!saved.exists) {
-      context.errors.push({ reason: "asset-inventory-missing", detail: "release:draft has not frozen the upload inventory", exitCode: EXIT.REFUSED });
-    } else if (saved.errors.length > 0) {
-      context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
-    } else {
-      const verified = await verifyUploadInventory(context.bundle, saved.inventory, {
-        version: context.version,
-        channel: context.channel,
-        tag: context.tag,
-      });
-      if (!verified.ok) {
-        context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
-      } else {
-        context.uploadInventory = { file: saved.file, inventory: saved.inventory };
-      }
-    }
+    await loadFrozenInventory(context);
   }
 
   if (options.json && !options.apply) {
@@ -356,30 +312,13 @@ async function run(options) {
     return EXIT.USAGE;
   }
 
-  try {
-    return await applyVerify(context, options);
-  } catch (error) {
-    const reason = error?.reason ?? "gh-failed";
-    const exitCode = error?.exitCode ?? EXIT.EXTERNAL;
-    console.error(`${SCRIPT}: REFUSED [${reason}]: ${describeError(error)}`);
-    return exitCode;
-  }
+  return runGhStep(SCRIPT, () => applyVerify(context, options));
 }
 
-async function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseOptions(argv);
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (options.help) {
-    printHelp();
-    return EXIT.OK;
-  }
-  return run(options);
-}
-
-process.exitCode = await main();
+process.exitCode = await runScript({
+  script: SCRIPT,
+  argv: process.argv.slice(2),
+  parse: parseOptions,
+  help: printHelp,
+  run,
+});

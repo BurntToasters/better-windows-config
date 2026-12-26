@@ -45,6 +45,7 @@ import {
 import { generateNugetNotices } from "./generate-nuget-licenses.js";
 import { checkPublishFlavor, checkSetupManifestLevel, formatFlavorReport } from "./flavor-metadata.js";
 import { buildEnvironment } from "./lib/build-environment.js";
+import { e2eHostEnvironment } from "./lib/test-run.js";
 import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 import { installUpdateOutputs, removeStaleFileLists, updateStagingDir } from "./lib/update-publish.js";
 import { parsePackageVersion } from "./sync-version-helpers.js";
@@ -172,6 +173,36 @@ const REQUIRED_PROOF_CHECKS = [
   "serialize.complete",
   "upstale.staleFileGone",
   "uninstallBackup.oldRemoved",
+  "cutswap.payload",
+  "cutmoveout.payload",
+  "cutfirst.payload",
+  "cutlate.payload",
+  "cutuninst.payload",
+  "cutswap.cutVersionGone",
+  "cutswap.userFileKept",
+  "cutheld.backupKept",
+  "cutheld.othersBack",
+  "cutheld.rerun.payload",
+  "cutreal.cut",
+  "cutreal.state",
+  "cutreal.payload",
+  "cutrollback.cut",
+  "cutrollback.state",
+  "cutrollback.payload",
+  "cutforeign.refused",
+  "cutforeign.unchanged",
+  "refused.quiet.hub",
+  "refused.newer.hub",
+  "refused.parentPid.hub",
+  "stageheld.refused",
+  "stageheld.noSwap",
+  "stageheld.rerun.payload",
+  "stagefail.first.stagingGone",
+  "stagefail.first.nothingInstalled",
+  "stagefail.upgrade.stagingGone",
+  "stagefail.upgrade.unchanged",
+  "regedit.hub.refusesWhileToolsOpen",
+  "regedit.hub.installsNothing",
 ];
 const LICENSE_FILE = path.join(REPO_ROOT, "LICENSE");
 const ICON_FILE = path.join(REPO_ROOT, "resources", "bwc.ico");
@@ -631,7 +662,7 @@ function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, 
     "--nologo",
   ];
   const env = {
-    ...process.env,
+    ...e2eHostEnvironment(process.env),
     BWC_PUBLISH_DIR: publishA,
     BWC_RID: rid,
     BWC_FLAVOR: "e2e",

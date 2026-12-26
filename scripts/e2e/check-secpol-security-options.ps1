@@ -11,6 +11,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $scriptDirectory = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($scriptDirectory)) {
     $scriptDirectory = [IO.Path]::GetDirectoryName($MyInvocation.MyCommand.Path)
@@ -121,6 +122,7 @@ $artifact = [ordered]@{
     startedAtUtc = [DateTime]::UtcNow.ToString("O")
     architecture = $Architecture
     assemblyPath = $AssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     repeatsRequested = $RepeatReads
     repeatHandleCounts = @()
     machineGpoBefore = $machineStateBefore

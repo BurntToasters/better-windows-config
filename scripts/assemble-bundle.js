@@ -15,16 +15,32 @@
  * The signing key is --secret-key <path>, else TAURI_SIGNING_PRIVATE_KEY (see sign-update-manifest.js).
  * It must be one of the keys embedded in src/Bwc.Update/Signing/TrustedKeys.cs, matched by key id and
  * key bytes. --dry-run lifts that rule for a test key and labels the output.
+ *
+ * Every installer must be a signed ship build of HEAD, as its build record says. assembly.json records that commit, and
+ * the draft, verify, and publish steps compare it with HEAD again.
  */
 import fs from "node:fs";
 import path from "node:path";
 
 import { isDirectExecutionOf } from "./direct-execution.mjs";
-import { EXIT, describeError, exitCodeForErrors, parseArguments, printRefusals, relativeTo, repoRootFrom, sha256FileStream, writeJson } from "./lib/cli.js";
+import {
+  EXIT,
+  describeError,
+  exitCodeForErrors,
+  parseArguments,
+  printRefusals,
+  refuse,
+  relativeTo,
+  repoRootFrom,
+  runScript,
+  sha256FileStream,
+  writeJson,
+} from "./lib/cli.js";
 import { checkSetupManifestLevel } from "./flavor-metadata.js";
 import { envelope, isPlaceholderKeyText, parseSecretKeyText, publicKeyFingerprint, signFile } from "./lib/minisign.js";
 import { resolveRepo } from "./lib/github-release.js";
-import { passwordArgumentGiven } from "./lib/secret-input.js";
+import { currentCommit } from "./lib/release-policy.js";
+import { PASSWORD_ARGUMENT, passwordArgumentGiven } from "./lib/secret-input.js";
 import { channelForVersion } from "./lib/semver.js";
 import {
   buildManifest,
@@ -36,6 +52,7 @@ import {
 } from "./lib/update-manifest.js";
 import { matchEmbeddedKey, readTrustedKeysFile } from "./lib/trusted-keys.js";
 import { validateUrl } from "./lib/url-policy.js";
+import { unsignedReleaseAllowed } from "./release-policy.js";
 import { parsePackageVersion } from "./sync-version-helpers.js";
 import { resolveKeyPassword, resolveSigningKey } from "./sign-update-manifest.js";
 
@@ -65,8 +82,8 @@ Options:
                                Key text is never a command-line argument.
   --password-env <NAME>        Environment variable with the key password. Never an argument. For an
                                environment key, TAURI_SIGNING_PRIVATE_KEY_PASSWORD is used by default.
-  --root <repo>                Repository whose src/Bwc.Update/Signing/TrustedKeys.cs lists the keys.
-                               Default: this checkout.
+  --root <repo>                Repository whose src/Bwc.Update/Signing/TrustedKeys.cs lists the keys, and whose HEAD
+                               is the commit the installers must be built from. Default: this checkout.
   --out <dir>                  Output root. Default: artifacts/release/<version>.
   --pub-date <utc>             Default now, or SOURCE_DATE_EPOCH. Normalized UTC ending in Z.
   --expires-hours <n>          Signed expiry after the publish time. Default ${DEFAULT_EXPIRES_HOURS}, at most ${MAX_EXPIRES_HOURS}.
@@ -75,7 +92,8 @@ Options:
                                repository from GH_REPO, GH_REPO_OWNER, and GH_REPO_NAME (see resolveRepo).
   --notes-url <url>            Release notes page. Must be https. Default
                                https://github.com/<owner>/<repo>/releases/tag/v<version>.
-  --dry-run                    Allow a key that is not embedded (a test key). The output is labelled.
+  --dry-run                    Allow a key that is not embedded (a test key), and an installer that is unsigned or of
+                               another commit. The output is labelled and cannot be released.
   --json                       Print one JSON line.
   --help                       Show this help.
 
@@ -128,13 +146,13 @@ function fail(errors, reason, detail, exitCode = EXIT.REFUSED) {
 
 /**
  * Only a setup EXE that build-installer.js built for the ship flavor is signed as a release installer (release.md D15 to
- * D17). The build record beside it (the same name with .json) must agree on the flavor, rid, version, and the SHA-256 of
- * the bytes, and the EXE must request requireAdministrator. A dry run may sign its .dry-run.json stand-in, which is
- * labelled and signed with the test key only.
+ * D19). The build record beside it (the same name with .json) must agree on the flavor, rid, version, commit, and the
+ * SHA-256 of the bytes, and the EXE must request requireAdministrator and be signed. A dry run has no commit to compare
+ * (`commit` is null). It may sign its .dry-run.json stand-in, which is labelled and signed with the test key only.
  */
-async function checkInstallerSource({ architecture, resolved, version, dryRun }) {
+async function checkInstallerSource({ architecture, resolved, version, channel, commit, dryRun }) {
   if (dryRun && resolved.endsWith(".dry-run.json")) {
-    return { ok: true, standIn: true };
+    return { ok: true, standIn: true, signed: false };
   }
   const recordPath = `${resolved.replace(/\.exe$/i, "")}.json`;
   if (!fs.existsSync(recordPath)) {
@@ -158,14 +176,33 @@ async function checkInstallerSource({ architecture, resolved, version, dryRun })
   if (record.rid !== architecture) problems.push(`rid is ${record.rid}, not ${architecture}`);
   if (record.version !== version) problems.push(`version is ${record.version}, not ${version}`);
   if (record.sha256 !== digest) problems.push("sha256 is not the sha256 of the installer bytes");
+  if (!dryRun) {
+    if (record.commit !== commit) problems.push(`commit is ${record.commit ?? "not recorded"}, not HEAD ${commit}`);
+    if (record.clean !== true) problems.push("it was not built from a clean tree");
+  }
   if (problems.length > 0) {
     return { ok: false, reason: "setup-record-mismatch", detail: `${architecture}: ${problems.join("; ")} (${recordPath})` };
+  }
+  const signed = record.signed === true;
+  if (!dryRun && !signed && !unsignedReleaseAllowed(channel)) {
+    return {
+      ok: false,
+      reason: "setup-not-signed",
+      detail: `${architecture}: the installer was built without Authenticode signing (${recordPath}); build it again with signing on`,
+    };
   }
   const level = checkSetupManifestLevel(fs.readFileSync(resolved), "ship");
   if (!level.ok) {
     return { ok: false, reason: "setup-level-mismatch", detail: `${architecture}: ${level.problem}` };
   }
-  return { ok: true, standIn: false };
+  return { ok: true, standIn: false, signed };
+}
+
+/** Writes the two forms of a minisign signature, and removes the GPG signature that belonged to the bytes before. */
+function writeSignatures(file, signatureText) {
+  const signatures = { [`${file}.minisig`]: signatureText, [`${file}.sig`]: envelope(signatureText) };
+  for (const [name, text] of Object.entries(signatures)) fs.writeFileSync(name, text, "utf8");
+  for (const name of [file, ...Object.keys(signatures)]) fs.rmSync(`${name}.asc`, { force: true });
 }
 
 /**
@@ -252,20 +289,39 @@ export async function assembleBundle(options) {
     checks.push({ name: "test-key", pass: true, detail: "not an embedded key; dry run only" });
   }
 
-  fs.mkdirSync(channelDir, { recursive: true });
-  const installers = {};
+  // The commit every installer must come from. A dry run describes whatever installers it was given.
+  let commit = null;
+  if (!options.dryRun) {
+    try {
+      commit = currentCommit(options.root);
+    } catch (error) {
+      fail(errors, "source-commit-unknown", `HEAD of ${options.root} cannot be read: ${describeError(error)}`);
+      return result;
+    }
+  }
+
+  // Every installer is checked before the first one is copied, so a refusal leaves the release folder as it was.
+  let signed = !options.dryRun;
+  const sources = {};
   for (const [architecture, sourcePath] of Object.entries(options.installers)) {
     const resolved = path.resolve(sourcePath);
     if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
       fail(errors, "installer-missing", `${architecture}: installer is missing: ${resolved}`, EXIT.MISSING);
       return result;
     }
-    const source = await checkInstallerSource({ architecture, resolved, version, dryRun: Boolean(options.dryRun) });
+    const source = await checkInstallerSource({ architecture, resolved, version, channel, commit, dryRun: Boolean(options.dryRun) });
     if (!source.ok) {
       fail(errors, source.reason, source.detail, source.exitCode);
       return result;
     }
+    signed &&= source.signed;
     checks.push({ name: "setup-record", pass: true, detail: `${architecture}: ${source.standIn ? "dry-run stand-in" : "ship setup record agrees"}` });
+    sources[architecture] = resolved;
+  }
+
+  fs.mkdirSync(channelDir, { recursive: true });
+  const installers = {};
+  for (const [architecture, resolved] of Object.entries(sources)) {
     const fileName = path.basename(resolved);
     const target = path.join(channelDir, fileName);
     if (path.resolve(target) !== resolved) {
@@ -274,8 +330,7 @@ export async function assembleBundle(options) {
     const signatureText = await signFile(target, keyText, installerTrustedComment({ version, architecture, channel }), {
       password: options.password,
     });
-    fs.writeFileSync(`${target}.minisig`, signatureText, "utf8");
-    fs.writeFileSync(`${target}.sig`, envelope(signatureText), "utf8");
+    writeSignatures(target, signatureText);
     installers[architecture] = {
       file: target,
       fileName,
@@ -307,8 +362,7 @@ export async function assembleBundle(options) {
     manifestTrustedComment({ version, channel, expires }),
     { password: options.password },
   );
-  fs.writeFileSync(`${manifestPath}.minisig`, manifestSignature, "utf8");
-  fs.writeFileSync(`${manifestPath}.sig`, envelope(manifestSignature), "utf8");
+  writeSignatures(manifestPath, manifestSignature);
 
   // The bundle must pass the validator the updater's contract describes, with the signing key only.
   const validation = await validateManifestBuffer(manifestBytes, {
@@ -317,6 +371,8 @@ export async function assembleBundle(options) {
     channel,
     version,
     requireArches: arches,
+    currentVersion: options.currentVersion,
+    maxAgeHours: options.maxAgeHours,
     installers: Object.fromEntries(Object.entries(installers).map(([architecture, entry]) => [architecture, entry.file])),
   });
   checks.push(...validation.checks);
@@ -343,6 +399,8 @@ export async function assembleBundle(options) {
     tool: SCRIPT,
     version,
     channel,
+    commit,
+    signed,
     pubDate,
     expires,
     arches,
@@ -436,39 +494,16 @@ function parseOptions(argv) {
   };
 }
 
-async function main(argv = process.argv.slice(2)) {
-  if (passwordArgumentGiven(argv)) {
-    console.error(`${SCRIPT}: REFUSED [password-argument]: passwords are never command-line arguments; use --password-env <NAME>`);
-    return EXIT.USAGE;
-  }
-  let options;
-  try {
-    options = parseOptions(argv);
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (options.help) {
-    printHelp();
-    return EXIT.OK;
-  }
-
+async function run(options) {
   // The key and password are resolved here, never from argv text. Refusals print no key material.
   const key = resolveSigningKey({ keyPath: options.secretKey });
-  if (!key.ok) {
-    console.error(`${SCRIPT}: REFUSED [${key.reason}]: ${key.detail}`);
-    return key.exitCode;
-  }
+  if (!key.ok) return refuse(SCRIPT, key);
   const passwordResult = await resolveKeyPassword({
     text: key.text,
     source: key.source,
     passwordEnv: options.passwordEnv,
   });
-  if (!passwordResult.ok) {
-    console.error(`${SCRIPT}: REFUSED [${passwordResult.reason}]: ${passwordResult.detail}`);
-    return EXIT.USAGE;
-  }
+  if (!passwordResult.ok) return refuse(SCRIPT, { ...passwordResult, exitCode: EXIT.USAGE });
 
   let result;
   try {
@@ -495,5 +530,8 @@ async function main(argv = process.argv.slice(2)) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  const argv = process.argv.slice(2);
+  process.exitCode = passwordArgumentGiven(argv)
+    ? refuse(SCRIPT, PASSWORD_ARGUMENT)
+    : await runScript({ script: SCRIPT, argv, parse: parseOptions, help: printHelp, run });
 }

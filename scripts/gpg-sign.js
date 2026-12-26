@@ -16,10 +16,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { EXIT, describeError, parseArguments, printRefusals, relativeTo, repoRootFrom } from "./lib/cli.js";
+import { EXIT, parseOptionsOnly, printRefusals, relativeTo, repoRootFrom, runScript } from "./lib/cli.js";
 import { LEGACY_GH_REQUEST_DIR } from "./lib/github-release.js";
 import { artifactDirectory } from "./lib/release-context.js";
 import { readPackageVersion } from "./lib/release-policy.js";
+import { channelForVersion } from "./lib/semver.js";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 
 const SCRIPT = "scripts/gpg-sign.js";
@@ -252,6 +253,11 @@ export function signReleaseAssets({ dir, keyId, passphrase, runGpg = runGpgProce
   return { ok: true, errors: [], signed, fingerprint };
 }
 
+/** The channel folder that release:assemble writes for a version. */
+export function defaultSigningFolder(root, version) {
+  return artifactDirectory(root, version, channelForVersion(version));
+}
+
 function printHelp() {
   console.log(`Usage:
   node ${SCRIPT} [--dir <path>] [--json] [--help]
@@ -264,34 +270,17 @@ Environment (read from .env by the npm script, or from the shell):
   GPG_PASSPHRASE    Key passphrase. Sent to gpg on stdin only; never printed.
 
 Options:
-  --dir <path>      Release folder. Default: artifacts/release/<package.json version>/stable.
+  --dir <path>      Release folder. Default: artifacts/release/<package.json version>/<stable|beta>,
+                    by the channel of that version.
   --json            Print one JSON line.
   --help            Show this help.
 
 Exit codes: 0 signed and verified, 1 refused, 2 usage, 3 missing input, 4 gpg missing or failed.`);
 }
 
-function main(argv = process.argv.slice(2)) {
-  let parsed;
-  try {
-    parsed = parseArguments(argv, { values: ["dir"], flags: ["json", "help"] });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
-  if (parsed.positionals.length > 0) {
-    console.error(`${SCRIPT}: unexpected argument: ${parsed.positionals[0]}`);
-    return EXIT.USAGE;
-  }
-
-  const version = readPackageVersion(REPO_ROOT);
-  const dir = parsed.get("dir") ? path.resolve(parsed.get("dir")) : artifactDirectory(REPO_ROOT, version, "stable");
-  const json = parsed.has("json");
+function run(options) {
+  const dir = options.get("dir") ? path.resolve(options.get("dir")) : defaultSigningFolder(REPO_ROOT, readPackageVersion(REPO_ROOT));
+  const json = options.has("json");
   const result = signReleaseAssets({
     dir,
     keyId: process.env.GPG_KEY_ID,
@@ -315,5 +304,6 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = main();
+  const parse = (argv) => parseOptionsOnly(argv, { values: ["dir"], flags: ["json", "help"] });
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse, help: printHelp, run });
 }

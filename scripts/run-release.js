@@ -221,8 +221,11 @@ export function quoteForCmd(arg) {
 const UPDATE_KEY_ENV = Object.freeze(["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]);
 const AZURE_PUBLISHER_ENV = Object.freeze(["AZURE_ARTIFACT_SIGNING_PUBLISHER", "AZURE_ARTIFACT_SIGNING_PUBLISHER_DN"]);
 
+// No step reads these. gh runs on its own login, so a token of the shell must not reach a package build.
+const GITHUB_TOKEN_ENV = Object.freeze(["GH_TOKEN", "GITHUB_TOKEN"]);
+
 /** Every credential name. A step that is not granted one gets it blank (see stepEnv). Any AZURE_* name counts too. */
-export const CREDENTIAL_ENV = Object.freeze(["GPG_PASSPHRASE", ...UPDATE_KEY_ENV, ...SIGNING_REQUIRED_VARIABLES]);
+export const CREDENTIAL_ENV = Object.freeze(["GPG_PASSPHRASE", ...GITHUB_TOKEN_ENV, ...UPDATE_KEY_ENV, ...SIGNING_REQUIRED_VARIABLES]);
 
 /**
  * The credentials each npm step reads, from the step's script. Config such as GH_REPO, AFTER_PACK_LOC, and

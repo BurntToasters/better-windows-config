@@ -7,6 +7,7 @@ import {
   loadPublicKeys,
   parsePublicKeyText,
 } from "./minisign.js";
+import { unsignedReleaseAllowed } from "../release-policy.js";
 import { matchEmbeddedKey } from "./trusted-keys.js";
 import { validateUrl } from "./url-policy.js";
 import { KNOWN_ARCHES, manifestFileName, validateManifestBuffer } from "./update-manifest.js";
@@ -69,12 +70,21 @@ export function expectedAssetNames(bundle) {
   return [...base, ...base.map((name) => `${name}.asc`)];
 }
 
-export function uploadAssetPaths(bundle) {
+/** The local path of each public file by its asset name, without the detached signatures. */
+function assetPathsByName(bundle) {
   const files = [bundle.manifestPath, bundle.signaturePath, `${bundle.manifestPath}.sig`];
   for (const installer of bundle.installers) {
     files.push(installer.file, `${installer.file}.minisig`, `${installer.file}.sig`);
   }
-  const byName = new Map(files.map((file) => [path.basename(file), path.resolve(file)]));
+  return new Map(files.map((file) => [path.basename(file), path.resolve(file)]));
+}
+
+/**
+ * The files that a release uploads: the manifest and the installers, the .minisig and .sig of each, and the GPG .asc of
+ * every one of those (written by release:sign:gpg). Internal files such as assembly.json are never uploaded.
+ */
+export function uploadAssetPaths(bundle) {
+  const byName = assetPathsByName(bundle);
   return expectedAssetNames(bundle).map((name) => {
     const detached = name.endsWith(".asc");
     const baseName = detached ? name.slice(0, -4) : name;
@@ -92,24 +102,34 @@ export function unexpectedAssets(release, expectedNames) {
 
 const SHA256 = /^[0-9a-f]{64}$/;
 
-function assetPathsByName(bundle) {
-  const files = [bundle.manifestPath, bundle.signaturePath, `${bundle.manifestPath}.sig`];
-  for (const installer of bundle.installers) {
-    files.push(installer.file, `${installer.file}.minisig`, `${installer.file}.sig`);
-  }
-  const paths = new Map();
-  for (const file of files) paths.set(path.basename(file), path.resolve(file));
-  return paths;
-}
-
 function inventoryError(reason, detail) {
   return { ok: false, errors: [{ reason, detail }] };
 }
 
+/**
+ * Why the assembled files must not leave this computer, or null. assembly.json names the commit the installers were built
+ * from and says that they are signed. A beta may be unsigned, but only while signing is switched off in this run too.
+ */
+function assemblySourceProblem(assembly, { channel, commit }) {
+  if (assembly.commit !== commit) {
+    return inventoryError(
+      "assembly-commit-mismatch",
+      `assembly.json is for commit ${assembly.commit ?? "(none)"}, not HEAD ${commit}; build and assemble again at HEAD`,
+    );
+  }
+  if (assembly.signed !== true && !unsignedReleaseAllowed(channel)) {
+    return inventoryError(
+      "assembly-not-signed",
+      "assembly.json does not record signed installers; build with signing on, then assemble again",
+    );
+  }
+  return null;
+}
+
 /** Builds the exact upload inventory from assembly's frozen file list plus every required detached signature. */
-export async function captureUploadInventory(bundle, { version, channel, tag }) {
-  if (!bundle?.artifactDir || !version || !channel || !tag) {
-    return inventoryError("asset-inventory-invalid", "bundle, version, channel, and tag are required");
+export async function captureUploadInventory(bundle, { version, channel, tag, commit }) {
+  if (!bundle?.artifactDir || !version || !channel || !tag || !commit) {
+    return inventoryError("asset-inventory-invalid", "bundle, version, channel, tag, and commit are required");
   }
   const assemblyPath = path.join(bundle.artifactDir, "assembly.json");
   let assembly;
@@ -123,6 +143,8 @@ export async function captureUploadInventory(bundle, { version, channel, tag }) 
   if (assembly.ok !== true || assembly.version !== version || assembly.channel !== channel) {
     return inventoryError("asset-inventory-invalid", "assembly.json does not describe this successful version and channel");
   }
+  const sourceProblem = assemblySourceProblem(assembly, { channel, commit });
+  if (sourceProblem) return sourceProblem;
   const baseNames = expectedBaseAssetNames(bundle).sort();
   if (!Array.isArray(assembly.publicAssets) || assembly.publicAssets.length !== baseNames.length) {
     return inventoryError("asset-inventory-invalid", "assembly.json does not contain the complete public asset list");
@@ -268,50 +290,27 @@ export async function loadReleaseBundle(options) {
   const manifestPath = path.join(artifactDir, manifestFileName(options.channel));
   const signaturePath = `${manifestPath}.minisig`;
 
+  const missing = (reason, detail) => ({
+    ok: false,
+    errors: [{ reason, detail, exitCode: EXIT.MISSING }],
+    checks,
+    artifactDir,
+    manifestPath,
+    signaturePath,
+    manifest: null,
+    installers: [],
+    trustedKeys: [],
+    dryRun: false,
+    testKey: false,
+  });
   if (!fs.existsSync(artifactDir) || !fs.statSync(artifactDir).isDirectory()) {
-    return {
-      ok: false,
-      errors: [{ reason: "missing-artifact", detail: `artifact directory is missing: ${artifactDir}`, exitCode: EXIT.MISSING }],
-      checks,
-      artifactDir,
-      manifestPath,
-      signaturePath,
-      manifest: null,
-      installers: [],
-      trustedKeys: [],
-      dryRun: false,
-      testKey: false,
-    };
+    return missing("missing-artifact", `artifact directory is missing: ${artifactDir}`);
   }
   if (!fs.existsSync(manifestPath) || !fs.statSync(manifestPath).isFile()) {
-    return {
-      ok: false,
-      errors: [{ reason: "missing-artifact", detail: `manifest is missing: ${manifestPath}`, exitCode: EXIT.MISSING }],
-      checks,
-      artifactDir,
-      manifestPath,
-      signaturePath,
-      manifest: null,
-      installers: [],
-      trustedKeys: [],
-      dryRun: false,
-      testKey: false,
-    };
+    return missing("missing-artifact", `manifest is missing: ${manifestPath}`);
   }
   if (!fs.existsSync(signaturePath) || !fs.statSync(signaturePath).isFile()) {
-    return {
-      ok: false,
-      errors: [{ reason: "signature-missing", detail: `manifest signature is missing: ${signaturePath}`, exitCode: EXIT.MISSING }],
-      checks,
-      artifactDir,
-      manifestPath,
-      signaturePath,
-      manifest: null,
-      installers: [],
-      trustedKeys: [],
-      dryRun: false,
-      testKey: false,
-    };
+    return missing("signature-missing", `manifest signature is missing: ${signaturePath}`);
   }
 
   const trustedKeyValues = options.trustedKeys ?? [];

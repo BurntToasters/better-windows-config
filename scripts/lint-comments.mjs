@@ -10,19 +10,21 @@
  * - Prose comments are limited to 12 lines and 120 characters; XML doc
  *   comments are limited to 24 lines. License and tool directives are exempt.
  *
- * The parser skips normal, verbatim, interpolated, and raw string literals plus
- * character literals, so markers inside them are ignored. Comments inside an
- * interpolated string hole are not seen because the whole string is skipped.
- * XML doc comments are parsed as comments, so a marker there does fail.
+ * The shared tokenizer tells comments from strings and character literals, so
+ * markers inside them are ignored. XML doc comments are parsed as comments, so
+ * a marker there does fail.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheckScript } from "./lib/check-script.js";
+import { lineOf, tokenizeCSharp } from "./lib/source-tokens.js";
 
 const SCRIPT = "scripts/lint-comments.mjs";
-const DEFAULT_ROOT = path.dirname(
-  path.dirname(fileURLToPath(import.meta.url)),
-);
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+const DEFAULT_ROOT = path.dirname(path.dirname(SCRIPT_PATH));
 const SOURCE_DIRECTORIES = ["src", "tests"];
 const IGNORED_DIRECTORIES = new Set([
   ".git",
@@ -78,9 +80,8 @@ const STOPWORDS = new Set([
   "with",
 ]);
 
-function printHelp() {
-  console.log(`Usage:
-  node ${SCRIPT} [--root <dir>] [--help]
+const USAGE = `Usage:
+  node ${SCRIPT} [--root <dir>] [--self-test] [--help]
 
 Scans every .cs file under <root>/src and <root>/tests, skipping bin, obj,
 artifacts, publish, TestResults, .git, and node_modules. Untracked source files
@@ -93,48 +94,15 @@ Rejected comment forms:
   prose comments longer than ${MAX_PROSE_LINES} lines or ${MAX_LENGTH} characters
   XML doc comments longer than ${MAX_DOC_LINES} lines
 
-Limits: markers inside string and character literals are ignored. Comments
-inside an interpolated string hole are not scanned. XML doc comments are
-scanned as comments.
+Markers inside string and character literals are ignored. XML doc comments are
+scanned as comments. A tree without a .cs file fails.
 
 Options:
   --root <dir>  Repository root. Defaults to the parent of scripts/.
+  --self-test   Lint a temporary tree with each rejected form and with forms that must pass.
   --help        Show this help.
 
-Exit codes: 0 clean, 1 findings, 2 argument error.`);
-}
-
-function parseArgs(argv) {
-  const options = { root: DEFAULT_ROOT, help: false };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-      continue;
-    }
-    if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("--root requires a directory");
-      }
-      options.root = path.resolve(value);
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--root=")) {
-      const value = arg.slice("--root=".length);
-      if (!value) {
-        throw new Error("--root requires a directory");
-      }
-      options.root = path.resolve(value);
-      continue;
-    }
-    throw new Error(`unrecognized argument: ${arg}`);
-  }
-
-  return options;
-}
+Exit codes: 0 clean, 1 findings, 2 argument error.`;
 
 function collectSourceFiles(root) {
   const files = [];
@@ -162,185 +130,33 @@ function collectSourceFiles(root) {
   return files.sort();
 }
 
-function countNewlines(text) {
-  let count = 0;
-  for (const character of text) {
-    if (character === "\n") count += 1;
-  }
-  return count;
-}
-
-function skipCharLiteral(source, start) {
-  let index = start + 1;
-  while (index < source.length) {
-    const character = source[index];
-    if (character === "\\") {
-      index += 2;
-      continue;
-    }
-    if (character === "'") return index + 1;
-    if (character === "\n") return index;
-    index += 1;
-  }
-  return index;
-}
-
-function skipString(source, start) {
-  let index = start;
-  let verbatim = false;
-
-  while (source[index] === "$" || source[index] === "@") {
-    if (source[index] === "$") {
-      // Interpolated strings are skipped as a whole; holes are not parsed.
-    } else {
-      verbatim = true;
-    }
-    index += 1;
-  }
-
-  if (source[index] !== '"') return start;
-
-  let quoteCount = 0;
-  while (source[index + quoteCount] === '"') quoteCount += 1;
-
-  if (quoteCount >= 3) {
-    let cursor = index + quoteCount;
-    while (cursor < source.length) {
-      if (source[cursor] !== '"') {
-        cursor += 1;
-        continue;
-      }
-      let runLength = 0;
-      while (source[cursor + runLength] === '"') runLength += 1;
-      if (runLength >= quoteCount) return cursor + runLength;
-      cursor += runLength;
-    }
-    return source.length;
-  }
-
-  let cursor = index + 1;
-  while (cursor < source.length) {
-    const character = source[cursor];
-    if (verbatim) {
-      if (character === '"') {
-        if (source[cursor + 1] === '"') {
-          cursor += 2;
-          continue;
-        }
-        return cursor + 1;
-      }
-      cursor += 1;
-      continue;
-    }
-    if (character === "\\") {
-      cursor += 2;
-      continue;
-    }
-    if (character === '"') return cursor + 1;
-    cursor += 1;
-  }
-
-  return cursor;
-}
-
 /**
  * Split a source file into comment lines and a copy with comments blanked out.
  * The code copy keeps strings, so the restatement rule can still see identifiers
  * and literal text.
  */
-function tokenize(source) {
-  const codeCharacters = source.split("");
-  const comments = [];
-  let index = 0;
-  let line = 1;
-
-  function blank(start, end) {
-    for (let position = start; position < end; position += 1) {
-      if (codeCharacters[position] !== "\n" && codeCharacters[position] !== "\r") {
-        codeCharacters[position] = " ";
-      }
+function splitComments(source) {
+  const { withStrings, comments } = tokenizeCSharp(source);
+  const entries = [];
+  for (const { offset, end } of comments) {
+    const startLine = lineOf(source, offset);
+    const raw = source.slice(offset, end);
+    if (raw.startsWith("//")) {
+      const isDoc = raw.startsWith("///");
+      entries.push({ startLine, endLine: startLine, text: raw.slice(isDoc ? 3 : 2).trim(), isDoc, kind: "line" });
+      continue;
     }
-  }
-
-  function consume(nextIndex) {
-    line += countNewlines(source.slice(index, nextIndex));
-    index = nextIndex;
-  }
-
-  while (index < source.length) {
-    const character = source[index];
-
-    if (character === "/" && source[index + 1] === "/") {
-      const isDoc = source.startsWith("///", index);
-      const newline = source.indexOf("\n", index);
-      const end = newline === -1 ? source.length : newline;
-      const textStart = index + (isDoc ? 3 : 2);
-      comments.push({
-        startLine: line,
-        endLine: line,
-        text: source.slice(textStart, end).trim(),
-        isDoc,
-        kind: "line",
+    raw.slice(2).replace(/\*\/$/, "").split(/\r?\n/).forEach((text, index) => {
+      entries.push({
+        startLine: startLine + index,
+        endLine: startLine + index,
+        text: text.replace(index === 0 ? /^\*+!?\s?/ : /^\s*\*?\s?/, "").trim(),
+        isDoc: raw.startsWith("/**"),
+        kind: "block",
       });
-      blank(index, end);
-      index = end;
-      continue;
-    }
-
-    if (character === "/" && source[index + 1] === "*") {
-      const close = source.indexOf("*/", index + 2);
-      const end = close === -1 ? source.length : close + 2;
-      const raw = source.slice(index, end);
-      let body = raw.slice(2);
-      if (body.endsWith("*/")) body = body.slice(0, -2);
-
-      const rawLines = body.split("\n");
-      for (let offset = 0; offset < rawLines.length; offset += 1) {
-        let text = rawLines[offset].replace(/\r$/, "");
-        if (offset === 0) {
-          text = text.replace(/^\*+!?\s?/, "");
-        } else {
-          text = text.replace(/^\s*\*?\s?/, "");
-        }
-        comments.push({
-          startLine: line + offset,
-          endLine: line + offset,
-          text: text.trim(),
-          isDoc: raw.startsWith("/**"),
-          kind: "block",
-        });
-      }
-
-      blank(index, end);
-      consume(end);
-      continue;
-    }
-
-    if (character === "'") {
-      consume(Math.max(skipCharLiteral(source, index), index + 1));
-      continue;
-    }
-
-    if (character === '"' || character === "@" || character === "$") {
-      const next = skipString(source, index);
-      if (next > index) {
-        consume(next);
-        continue;
-      }
-      index += 1;
-      continue;
-    }
-
-    if (character === "\n") {
-      line += 1;
-    }
-    index += 1;
+    });
   }
-
-  return {
-    comments,
-    codeLines: codeCharacters.join("").split(/\r?\n/),
-  };
+  return { comments: entries, codeLines: withStrings.split(/\r?\n/) };
 }
 
 function normalizeWords(text) {
@@ -379,7 +195,7 @@ function buildGroups(comments) {
 }
 
 function lintSource(source) {
-  const { comments, codeLines } = tokenize(source);
+  const { comments, codeLines } = splitComments(source);
   const findings = [];
 
   for (const entry of comments) {
@@ -451,31 +267,93 @@ function lintSource(source) {
   return findings;
 }
 
-function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseArgs(argv);
-  } catch (error) {
-    console.error(
-      `lint-comments: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    console.error(`Try: node ${SCRIPT} --help`);
-    return 2;
-  }
+function runSelfTest() {
+  const files = {
+    "src/Fail.cs": [
+      "class Fail",
+      "{",
+      "    // TODO finish this",
+      "    int first;",
+      "    /* a block",
+      "     * FIXME here */",
+      "    int second;",
+      "    /// <summary>XXX in a doc comment</summary>",
+      "    int third;",
+      "    // Helpers",
+      "    int fourth;",
+      "    // count the open windows",
+      "    int openWindows = Count(windows, open);",
+      `    // ${"long text ".repeat(13)}`,
+      "    int fifth;",
+      "    #region The user's part",
+      "    // HACK after a directive with an apostrophe",
+      "    #endregion",
+      '    string text = $"{Join("a" /* TODO in a hole */)}";',
+      "    int gap;",
+      ...Array.from({ length: 13 }, (_, index) => `    // reason number ${index} of the long comment`),
+      "    int sixth;",
+      "}",
+    ],
+    "tests/Pass.cs": [
+      "class Pass",
+      "{",
+      '    string plain = "// TODO in a string";',
+      '    string verbatim = @"C:\\// FIXME";',
+      '    string raw = """',
+      '        // XXX in a "raw" string',
+      '        """;',
+      '    string hole = $"{Pick(ok ? "// HACK" : "b")} // TODO";',
+      "    char slash = '/'; char quote = '\"';",
+      `    // See https://example.test/${"a".repeat(120)} for the format.`,
+      "    // This todo list is lower case, so it is prose.",
+      "    int value;",
+      "}",
+    ],
+    "src/Generated.cs": ["// <auto-generated/>", "// TODO from the generator"],
+  };
+  const expected = [3, 6, 8, 10, 12, 14, 17, 19, 21].map((line) => `src/Fail.cs:${line}: `);
 
-  if (options.help) {
-    printHelp();
-    return 0;
-  }
+  const run = (tree) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-lint-comments-"));
+    try {
+      for (const [file, lines] of Object.entries(tree)) {
+        const filePath = path.join(root, file);
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, lines.join("\n"), "utf8");
+      }
+      const result = spawnSync(process.execPath, [SCRIPT_PATH, "--root", root], { encoding: "utf8", windowsHide: true });
+      return { status: result.status, output: `${result.stdout}${result.stderr}` };
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
 
-  if (!fs.existsSync(options.root) || !fs.statSync(options.root).isDirectory()) {
-    console.error(`lint-comments: root is not a directory: ${options.root}`);
+  const problems = [];
+  const scan = run(files);
+  const found = scan.output.match(/^\S+\.cs:\d+: /gm) ?? [];
+  if (scan.status !== 1 || found.join("|") !== expected.join("|")) {
+    problems.push(`exit ${scan.status}, expected 1 with ${expected.join("|")}\n${scan.output}`);
+  }
+  const clean = run({ "tests/Pass.cs": files["tests/Pass.cs"], "src/Generated.cs": files["src/Generated.cs"] });
+  if (clean.status !== 0) {
+    problems.push(`the files that must pass: exit ${clean.status}\n${clean.output}`);
+  }
+  const empty = run({ "src/readme.txt": ["no C# here"] });
+  if (empty.status !== 1 || !empty.output.includes("no .cs file")) {
+    problems.push(`a tree without a C# file: exit ${empty.status}, expected 1\n${empty.output}`);
+  }
+  if (problems.length > 0) {
+    throw new Error(problems.join("\n"));
+  }
+  console.log(`lint-comments self-test: ${expected.length} rejected comments found, the allowed forms passed, and an empty tree failed.`);
+}
+
+function lintTree(options) {
+  const files = collectSourceFiles(options.root);
+  if (files.length === 0) {
+    console.error(`lint-comments: no .cs file under src/ or tests/ in ${options.root}, so the check would prove nothing.`);
     return 1;
   }
-
-  const files = collectSourceFiles(options.root);
   let findingCount = 0;
 
   for (const filePath of files) {
@@ -517,4 +395,10 @@ function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-process.exitCode = main();
+process.exitCode = runCheckScript({
+  name: "lint-comments",
+  usage: USAGE,
+  defaultRoot: DEFAULT_ROOT,
+  selfTest: runSelfTest,
+  run: lintTree,
+});

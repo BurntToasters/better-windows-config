@@ -16,8 +16,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { isDirectExecutionOf } from "./direct-execution.mjs";
-import { EXIT, describeError, parseArguments, printRefusals, repoRootFrom, writeJson } from "./lib/cli.js";
+import { EXIT, describeError, parseOptionsOnly, printRefusals, repoRootFrom, runScript, writeJson } from "./lib/cli.js";
 import { resolveRepo } from "./lib/github-release.js";
+import { windowsPowerShell } from "./lib/run-restricted.js";
 import { channelForVersion, tryParseSemVer } from "./lib/semver.js";
 import { manifestFileName } from "./lib/update-manifest.js";
 import { isLoopbackUrl } from "./lib/url-policy.js";
@@ -232,11 +233,6 @@ export function runClient(exe, args, timeoutMs = CLIENT_TIMEOUT_MS) {
       finish(() => resolve(run));
     });
   });
-}
-
-function windowsPowerShell() {
-  const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
-  return path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
 /** The last stdout line that is a JSON object with a boolean ok. Progress lines carry no ok, so they never count. */
@@ -461,32 +457,13 @@ Options:
 Exit codes: 0 passed, 1 refused, 2 usage, 3 binary missing, 4 network, timeout, or write failure.`);
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  let parsed;
-  try {
-    parsed = parseArguments(argv, {
-      values: ["rid", "url-base", "expect-version", "repo"],
-      flags: ["help"],
-    });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
-  if (parsed.positionals.length > 0) {
-    console.error(`${SCRIPT}: unexpected argument: ${parsed.positionals[0]}`);
-    return EXIT.USAGE;
-  }
+async function run(options) {
   const outcome = await runClientRehearsal({
-    rid: parsed.get("rid"),
-    urlBase: parsed.get("url-base"),
-    expectVersion: parsed.get("expect-version"),
-    repo: parsed.get("repo"),
-    env,
+    rid: options.get("rid"),
+    urlBase: options.get("url-base"),
+    expectVersion: options.get("expect-version"),
+    repo: options.get("repo"),
+    env: process.env,
     root: REPO_ROOT,
   });
   if (!outcome.ok) {
@@ -501,5 +478,6 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  const parse = (argv) => parseOptionsOnly(argv, { values: ["rid", "url-base", "expect-version", "repo"], flags: ["help"] });
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse, help: printHelp, run });
 }

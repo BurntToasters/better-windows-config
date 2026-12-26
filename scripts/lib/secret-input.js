@@ -3,11 +3,20 @@
 // name the caller passes with --password-env, or a hidden interactive prompt on a terminal.
 import readline from "node:readline";
 
-const PASSWORD_ARGUMENT = /^--password(?:=|$)/;
+import { EXIT } from "./cli.js";
+
+const PASSWORD_OPTION = /^--password(?:=|$)/;
+
+/** The refusal for a --password option (see refuse in cli.js). */
+export const PASSWORD_ARGUMENT = Object.freeze({
+  reason: "password-argument",
+  detail: "passwords are never command-line arguments; use --password-env <NAME>",
+  exitCode: EXIT.USAGE,
+});
 
 /** True when argv carries a --password option, which this tooling refuses on purpose. */
 export function passwordArgumentGiven(argv) {
-  return argv.some((arg) => PASSWORD_ARGUMENT.test(arg));
+  return argv.some((arg) => PASSWORD_OPTION.test(arg));
 }
 
 /** Reads a password from the named environment variable. Returns { ok, password | reason, detail }. */

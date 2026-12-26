@@ -71,7 +71,3 @@ export function compareSemVer(left, right) {
   }
   return 0;
 }
-
-export function versionIsNewer(offered, current) {
-  return compareSemVer(offered, current) > 0;
-}

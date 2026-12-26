@@ -11,10 +11,10 @@ import path from "node:path";
 import { isDirectExecutionOf } from "./direct-execution.mjs";
 import {
   EXIT,
-  describeError,
   exitCodeForErrors,
-  parseArguments,
+  parseOptionsOnly,
   printRefusals,
+  runScript,
   writeJson,
 } from "./lib/cli.js";
 import { isPlaceholderKeyText, loadPublicKeys, parsePublicKeyText } from "./lib/minisign.js";
@@ -83,72 +83,57 @@ function numericOption(value, name) {
   return number;
 }
 
-function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    const parsed = parseArguments(argv, {
-      values: [
-        "manifest",
-        "signature",
-        { name: "trusted-key", multi: true },
-        "channel",
-        "version",
-        { name: "require-arch", multi: true },
-        "current-version",
-        "max-age-hours",
-        { name: "installer", multi: true },
-        "report",
-      ],
-      flags: ["structure-only", "json", "help"],
-    });
-    if (parsed.has("help")) {
-      printHelp();
-      return EXIT.OK;
-    }
-    if (!parsed.get("manifest")) {
-      throw new Error("--manifest is required");
-    }
-    if (parsed.positionals.length > 0) {
-      throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-    }
-    const channel = parsed.get("channel");
-    if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-      throw new Error("--channel must be stable or beta");
-    }
-    const version = parsed.get("version");
-    if (version !== undefined && !tryParseSemVer(version)) {
-      throw new Error("--version must be SemVer");
-    }
-    const currentVersion = parsed.get("current-version");
-    if (currentVersion !== undefined && !tryParseSemVer(currentVersion)) {
-      throw new Error("--current-version must be SemVer");
-    }
-    for (const architecture of parsed.all("require-arch")) {
-      if (architecture !== "win-x64" && architecture !== "win-arm64") {
-        throw new Error(`--require-arch must be win-x64 or win-arm64; received ${architecture}`);
-      }
-    }
-    options = {
-      manifest: path.resolve(parsed.get("manifest")),
-      signatureValue: parsed.get("signature"),
-      trustedKeyValues: parsed.all("trusted-key"),
-      channel,
-      version,
-      requireArches: parsed.all("require-arch"),
-      currentVersion,
-      maxAgeHours: numericOption(parsed.get("max-age-hours"), "max-age-hours"),
-      installers: parseInstallerValues(parsed.all("installer")),
-      structureOnly: parsed.has("structure-only"),
-      json: parsed.has("json"),
-      report: parsed.get("report") ? path.resolve(parsed.get("report")) : null,
-    };
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
+function parseOptions(argv) {
+  const parsed = parseOptionsOnly(argv, {
+    values: [
+      "manifest",
+      "signature",
+      { name: "trusted-key", multi: true },
+      "channel",
+      "version",
+      { name: "require-arch", multi: true },
+      "current-version",
+      "max-age-hours",
+      { name: "installer", multi: true },
+      "report",
+    ],
+    flags: ["structure-only", "json", "help"],
+  });
+  if (parsed.help) return parsed;
+  if (!parsed.get("manifest")) {
+    throw new Error("--manifest is required");
   }
-
-  return run(options);
+  const channel = parsed.get("channel");
+  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
+    throw new Error("--channel must be stable or beta");
+  }
+  const version = parsed.get("version");
+  if (version !== undefined && !tryParseSemVer(version)) {
+    throw new Error("--version must be SemVer");
+  }
+  const currentVersion = parsed.get("current-version");
+  if (currentVersion !== undefined && !tryParseSemVer(currentVersion)) {
+    throw new Error("--current-version must be SemVer");
+  }
+  for (const architecture of parsed.all("require-arch")) {
+    if (architecture !== "win-x64" && architecture !== "win-arm64") {
+      throw new Error(`--require-arch must be win-x64 or win-arm64; received ${architecture}`);
+    }
+  }
+  return {
+    manifest: path.resolve(parsed.get("manifest")),
+    signatureValue: parsed.get("signature"),
+    trustedKeyValues: parsed.all("trusted-key"),
+    channel,
+    version,
+    requireArches: parsed.all("require-arch"),
+    currentVersion,
+    maxAgeHours: numericOption(parsed.get("max-age-hours"), "max-age-hours"),
+    installers: parseInstallerValues(parsed.all("installer")),
+    structureOnly: parsed.has("structure-only"),
+    json: parsed.has("json"),
+    report: parsed.get("report") ? path.resolve(parsed.get("report")) : null,
+  };
 }
 
 async function run(options) {
@@ -283,5 +268,5 @@ async function run(options) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse: parseOptions, help: printHelp, run });
 }
