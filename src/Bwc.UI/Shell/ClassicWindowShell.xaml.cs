@@ -54,7 +54,7 @@ public sealed partial class ClassicWindowShell : UserControl
     private double _treePaneWidth = DenseMetrics.TreePaneWidth;
     private ClassicMenuKeyboard? _menuKeyboard;
     private nint _topHwnd;
-    private bool _metricsSubscribed;
+    private bool _subscribed;
     private XamlRoot? _observedRoot;
     private double _observedScale;
     private bool _keyboardSplitMode;
@@ -70,9 +70,6 @@ public sealed partial class ClassicWindowShell : UserControl
     private Pane _lastPane = Pane.Tree;
     private Pane _paneBeforeSplit = Pane.Tree;
     private double _widthBeforeSplit = DenseMetrics.TreePaneWidth;
-
-    // Menu items whose visibility is already watched for a popup width. Each item is watched once.
-    private readonly HashSet<FrameworkElement> _observedEntries = [];
 
     /// <summary>The panes in the classic Tab order. The address bar joins the cycle only while it is visible.</summary>
     private enum Pane
@@ -332,10 +329,7 @@ public sealed partial class ClassicWindowShell : UserControl
     /// <summary>True while the address bar row is showing.</summary>
     public bool IsAddressBarVisible { get; private set; } = true;
 
-    /// <summary>Raised after the address bar is shown or hidden.</summary>
-    public event EventHandler? AddressBarVisibilityChanged;
-
-    /// <summary>Shows or hides the address bar and raises AddressBarVisibilityChanged.</summary>
+    /// <summary>Shows or hides the address bar.</summary>
     public void ToggleAddressBar()
     {
         SetAddressBarVisible(!IsAddressBarVisible);
@@ -398,10 +392,12 @@ public sealed partial class ClassicWindowShell : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!_metricsSubscribed)
+        if (!_subscribed)
         {
+            // Loaded can be raised twice without an Unloaded between them.
             DenseMetrics.Changed += OnMetricsChanged;
-            _metricsSubscribed = true;
+            BwcTheme.Changed += OnThemeChanged;
+            _subscribed = true;
         }
 
         if (XamlRoot is { } root && !ReferenceEquals(_observedRoot, root))
@@ -416,7 +412,6 @@ public sealed partial class ClassicWindowShell : UserControl
             root.Changed += OnXamlRootChanged;
         }
 
-        BwcTheme.Changed += OnThemeChanged;
         RootGrid.RequestedTheme = BwcTheme.ElementThemeFor(BwcTheme.Current);
         ClassicMenuBrushes.Refresh();
         ApplyMetrics();
@@ -430,13 +425,13 @@ public sealed partial class ClassicWindowShell : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (_metricsSubscribed)
+        if (_subscribed)
         {
             DenseMetrics.Changed -= OnMetricsChanged;
-            _metricsSubscribed = false;
+            BwcTheme.Changed -= OnThemeChanged;
+            _subscribed = false;
         }
 
-        BwcTheme.Changed -= OnThemeChanged;
         if (_observedRoot is not null)
         {
             _observedRoot.Changed -= OnXamlRootChanged;
@@ -541,105 +536,8 @@ public sealed partial class ClassicWindowShell : UserControl
         SetTreeWidth(_treePaneWidth);
     }
 
-    private void ApplyMenuMetrics()
-    {
-        MenuBarRoot.Height = DenseMetrics.MenuBarHeight;
-        MenuBarRoot.FontSize = DenseMetrics.FontSize;
-        MenuBarRoot.FontFamily = DenseMetrics.FontFamily;
-
-        // Top-level widths come from the GDI label width at the window scale, so they match the oracle.
-        double scale = XamlRoot?.RasterizationScale ?? 1.0;
-        foreach (var item in MenuBarRoot.Items.OfType<MenuBarItem>())
-        {
-            item.Height = DenseMetrics.MenuBarHeight;
-            ClassicMenuMetrics.FitBarItemContent(item);
-            item.FontSize = DenseMetrics.FontSize;
-            item.FontFamily = DenseMetrics.FontFamily;
-            double width = ClassicMenuMetrics.BarItemWidthDip(item.Title, scale);
-            if (width > 0)
-            {
-                item.Width = width;
-            }
-        }
-
-        ApplyPopupWidths(MenuBarRoot.Items.OfType<MenuBarItem>(), scale);
-    }
-
-    /// <summary>
-    /// Sizes every popup the way Win32 sizes a menu: as wide as its widest visible item. Every leaf and submenu
-    /// item of a popup takes that width as its MinWidth, so the flyout presenter takes it too. A collapsed item
-    /// does not count, as in the classic menu, and a change of its visibility sizes the popup again.
-    /// </summary>
-    private void ApplyPopupWidths(IEnumerable<MenuBarItem> tops, double scale)
-    {
-        foreach (var top in tops)
-        {
-            ApplyFlyoutWidth(top.Items, scale);
-        }
-    }
-
-    /// <summary>Sizes the popups again from the current visibility of their items.</summary>
-    private void RefreshPopupWidths()
-    {
-        double scale = XamlRoot?.RasterizationScale ?? 1.0;
-        ApplyPopupWidths(MenuBarRoot.Items.OfType<MenuBarItem>(), scale);
-    }
-
-    private void ApplyFlyoutWidth(IList<MenuFlyoutItemBase> items, double scale)
-    {
-        var labels = new List<string>();
-        var accelerators = new List<string>();
-        foreach (var entry in items)
-        {
-            if (entry is not (MenuFlyoutItem or MenuFlyoutSubItem) || ((FrameworkElement)entry).Visibility != Visibility.Visible)
-            {
-                continue;
-            }
-
-            if (entry is MenuFlyoutItem leaf)
-            {
-                labels.Add(leaf.Text ?? string.Empty);
-                accelerators.Add(leaf.KeyboardAcceleratorTextOverride ?? string.Empty);
-            }
-            else if (entry is MenuFlyoutSubItem sub)
-            {
-                labels.Add(sub.Text ?? string.Empty);
-                accelerators.Add(string.Empty);
-            }
-        }
-
-        double width = ClassicMenuMetrics.PopupItemWidthDip(labels, accelerators, scale);
-        foreach (var entry in items)
-        {
-            if (entry is MenuFlyoutItem or MenuFlyoutSubItem)
-            {
-                var element = (FrameworkElement)entry;
-                if (width > 0)
-                {
-                    element.MinWidth = width;
-                    ObserveEntryVisibility(element);
-                }
-
-                ClassicMenuMetrics.ApplyPopupItemHeight(element, scale);
-            }
-        }
-
-        foreach (var sub in items.OfType<MenuFlyoutSubItem>())
-        {
-            ApplyFlyoutWidth(sub.Items, scale);
-        }
-    }
-
-    /// <summary>Watches an item's visibility once, so a value item that appears or hides resizes its popup.</summary>
-    private void ObserveEntryVisibility(FrameworkElement entry)
-    {
-        if (!_observedEntries.Add(entry))
-        {
-            return;
-        }
-
-        _ = entry.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => RefreshPopupWidths());
-    }
+    private void ApplyMenuMetrics() =>
+        ClassicMenuMetrics.SizeBar(MenuBarRoot, DenseMetrics.MenuBarHeight, XamlRoot?.RasterizationScale ?? 1.0);
 
     private void SetAddressBarVisible(bool visible)
     {
@@ -657,7 +555,6 @@ public sealed partial class ClassicWindowShell : UserControl
         }
 
         SyncAddressBarCheck();
-        AddressBarVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Shows the address bar when it is hidden, then puts keyboard focus in it with its text selected.</summary>
@@ -713,28 +610,12 @@ public sealed partial class ClassicWindowShell : UserControl
         }
 
         var items = MenuBarRoot.Items.OfType<MenuBarItem>().ToArray();
-        ConfigureMenuArrowRing(items);
+        ClassicMenuMetrics.LinkArrowRing(items);
         _menuKeyboard = new ClassicMenuKeyboard(_topHwnd, items);
 
         // The island child HWNDs can appear after the first Loaded pass. Hook again once layout
         // has settled so the subclass sees keyboard messages from those windows.
         _ = DispatcherQueue.TryEnqueue(() => _menuKeyboard?.HookTree(_topHwnd));
-    }
-
-    /// <summary>
-    /// Left and Right wrap through XYFocus. Up and Down point at the item itself so XAML does not
-    /// move focus away; Down is handled by ClassicMenuKeyboard through HandleKeyFromXaml.
-    /// </summary>
-    private static void ConfigureMenuArrowRing(IReadOnlyList<MenuBarItem> items)
-    {
-        for (var i = 0; i < items.Count; i++)
-        {
-            var item = items[i];
-            item.XYFocusLeft = items[(i + items.Count - 1) % items.Count];
-            item.XYFocusRight = items[(i + 1) % items.Count];
-            item.XYFocusUp = item;
-            item.XYFocusDown = item;
-        }
     }
 
     private void OnMenuPreviewKeyDown(object sender, KeyRoutedEventArgs e)

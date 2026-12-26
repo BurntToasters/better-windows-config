@@ -394,23 +394,14 @@ internal sealed class ShellRun : IDisposable
     /// <summary>Presses the left button at a point and moves it in steps, leaving the button down.</summary>
     internal static void DragStart(Point start, int dx)
     {
-        MoveCursor(start);
-        Thread.Sleep(150);
-        Mouse.Down(MouseButton.Left);
-        Thread.Sleep(150);
+        RealMouse.Press(start);
         DragMove(start, dx);
     }
 
     /// <summary>Moves the cursor by dx from the start point in steps, with the button already down.</summary>
     internal static void DragMove(Point start, int dx)
     {
-        const int steps = 12;
-        for (int i = 1; i <= steps; i++)
-        {
-            MoveCursor(new Point(start.X + (dx * i / steps), start.Y));
-            Thread.Sleep(40);
-        }
-
+        RealMouse.Glide(start, new Point(start.X + dx, start.Y));
         Thread.Sleep(250);
     }
 
@@ -418,17 +409,6 @@ internal sealed class ShellRun : IDisposable
     {
         Mouse.Up(MouseButton.Left);
         Thread.Sleep(300);
-    }
-
-    private static void MoveCursor(Point target)
-    {
-        int left = GetSystemMetrics(SmXVirtualScreen);
-        int top = GetSystemMetrics(SmYVirtualScreen);
-        int width = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen) - 1);
-        int height = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen) - 1);
-        double x = Math.Clamp((target.X - left) * 65535.0 / width, 0, 65535);
-        double y = Math.Clamp((target.Y - top) * 65535.0 / height, 0, 65535);
-        mouse_event(MouseEventfMove | MouseEventfAbsolute | MouseEventfVirtualDesk, (uint)Math.Round(x), (uint)Math.Round(y), 0, UIntPtr.Zero);
     }
 
     // ---- window placement -------------------------------------------------------------------------
@@ -565,22 +545,12 @@ internal sealed class ShellRun : IDisposable
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
     [DllImport("user32.dll")]
-    private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-
-    [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int index);
 #pragma warning restore SYSLIB1054
 
-    private const uint MouseEventfMove = 0x0001;
-    private const uint MouseEventfAbsolute = 0x8000;
-    private const uint MouseEventfVirtualDesk = 0x4000;
     private const uint SwpNoZOrder = 0x0004;
     private const uint SwpNoActivate = 0x0010;
     private const int SmCxScreen = 0;
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
 }
 
 /// <summary>Records the checks of one test under a common id prefix and asserts them at the end.</summary>

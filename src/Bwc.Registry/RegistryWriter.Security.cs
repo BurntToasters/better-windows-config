@@ -55,6 +55,7 @@ public sealed partial class RegistryWriter
         cancellationToken.ThrowIfCancellationRequested();
 
         const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
+        path = StoredPath(path);
         Authorize(path, RegistryWriteOperation.SetKeySecurity);
         ValidateSecurityArguments(information, securityDescriptor);
 
@@ -79,8 +80,7 @@ public sealed partial class RegistryWriter
         if (_policy.RejectsSymbolicLinks)
         {
             // Refuse before the first key changes, so a refused propagation leaves every key as it was.
-            using SafeRegistryKeyHandle root = OpenKey(path, REG_SAM_FLAGS.KEY_READ, Operation, path);
-            EnsureSubtreeHasNoSymbolicLinks(root, path.ToAbbreviatedString(), Operation, path, depth: 0);
+            EnsureSubtreeHasNoSymbolicLinks(path, Operation);
         }
 
         // The subkey names are listed before the root changes. The new DACL may deny the current user
@@ -90,14 +90,29 @@ public sealed partial class RegistryWriter
             ? null
             : TryListSubkeyNames(path, Operation);
 
+        var walk = new SecurityWalk(progress, cancellationToken);
         SetKeySecurity(path, information, descriptor);
-        int changed = 1;
-        progress?.Report(new KeySecurityProgress(path, changed));
+        walk.Report(path);
 
-        if (childInformation == RegistrySecurityInformation.None)
+        if (childInformation != RegistrySecurityInformation.None)
         {
-            return;
+            ReplaceSubkeyEntries(path, rootNames, childInformation, walk);
         }
+
+        walk.ThrowIfAnyFailed();
+    }
+
+    /// <summary>
+    /// Replaces the security of every key below <paramref name="path"/>, which has its new descriptor already.
+    /// <paramref name="names"/> are its subkeys, or null when they could not be listed before the change.
+    /// </summary>
+    private void ReplaceSubkeyEntries(
+        RegistryPath path,
+        IReadOnlyList<string>? names,
+        RegistrySecurityInformation childInformation,
+        SecurityWalk walk)
+    {
+        const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
 
         // The children inherit from the key as it now stands, so the parent is read back after the write.
         byte[] parentEffective;
@@ -106,13 +121,7 @@ public sealed partial class RegistryWriter
             parentEffective = ReadSecurityDescriptor(handle, (RegistrySecurityInformation)OwnerAndGroupAndDacl, Operation, path);
         }
 
-        rootNames ??= ListSubkeyNames(path, Operation);
-        var failures = new List<RegistryOperationException>();
-        PropagateToChildren(path, parentEffective, rootNames, childInformation, progress, cancellationToken, ref changed, failures, depth: 0);
-        if (failures.Count > 0)
-        {
-            throw new RegistrySecurityWalkException(failures);
-        }
+        PropagateToChildren(path, parentEffective, names ?? ListSubkeyNames(path, Operation), childInformation, walk, depth: 0);
     }
 
     /// <summary>
@@ -132,99 +141,102 @@ public sealed partial class RegistryWriter
         cancellationToken.ThrowIfCancellationRequested();
 
         const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
+        path = StoredPath(path);
         Authorize(path, RegistryWriteOperation.SetKeySecurity);
         ValidateSecurityArguments(RegistrySecurityInformation.Owner, securityDescriptor);
+
+        if (_policy.RejectsSymbolicLinks)
+        {
+            EnsureSubtreeHasNoSymbolicLinks(path, Operation);
+        }
+
+        var walk = new SecurityWalk(progress, cancellationToken);
+        WriteOwnerTree(path, securityDescriptor.ToArray(), walk);
+        walk.ThrowIfAnyFailed();
+    }
+
+    /// <summary>
+    /// The key that a security change is about. The walks take the listed subkeys for children of this key and read its
+    /// parent, so they never run on a path of the merged HKEY_CLASSES_ROOT (permissions.md section 49).
+    /// </summary>
+    private RegistryPath StoredPath(RegistryPath path) => _roots.IsRemote ? path : ClassesRootView.StoredPath(path);
+
+    private void WriteOwnerTree(RegistryPath path, byte[] descriptor, SecurityWalk walk)
+    {
+        const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
 
         // SeTakeOwnershipPrivilege, when the token holds it, is on for the whole walk and put back after.
         using OptionalPrivilegeScope privileges = OptionalPrivilegeScope.Enable(OptionalPrivilegeScope.TakeOwnershipPrivilege);
 
-        byte[] descriptor = securityDescriptor.ToArray();
-        if (_policy.RejectsSymbolicLinks)
-        {
-            using SafeRegistryKeyHandle root = OpenKey(path, REG_SAM_FLAGS.KEY_READ, Operation, path);
-            EnsureSubtreeHasNoSymbolicLinks(root, path.ToAbbreviatedString(), Operation, path, depth: 0);
-        }
-
-        IReadOnlyList<string>? rootNames = TryListSubkeyNames(path, Operation);
+        IReadOnlyList<string>? names = TryListSubkeyNames(path, Operation);
         SetKeySecurity(path, RegistrySecurityInformation.Owner, descriptor);
-        int changed = 1;
-        progress?.Report(new KeySecurityProgress(path, changed));
+        walk.Report(path);
 
-        rootNames ??= ListSubkeyNames(path, Operation);
-        var failures = new List<RegistryOperationException>();
-        OwnerWalk(path, rootNames, descriptor, progress, cancellationToken, failures, ref changed, depth: 0);
-        if (failures.Count > 0)
-        {
-            throw new RegistrySecurityWalkException(failures);
-        }
+        OwnerWalk(path, names ?? ListSubkeyNames(path, Operation), descriptor, walk, depth: 0);
     }
 
     private void OwnerWalk(
         RegistryPath path,
         IReadOnlyList<string> names,
         byte[] descriptor,
-        IProgress<KeySecurityProgress>? progress,
-        CancellationToken cancellationToken,
-        List<RegistryOperationException> failures,
-        ref int changed,
+        SecurityWalk walk,
         int depth)
     {
         const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
 
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (depth >= MaxSubtreeDepth)
-        {
-            throw new RegistryOperationException(
-                Operation,
-                path,
-                ErrorAccessDenied,
-                $"The owner walk stops at '{path.ToAbbreviatedString()}' because it is nested {MaxSubtreeDepth} levels deep.");
-        }
+        walk.CancellationToken.ThrowIfCancellationRequested();
+        EnsureWalkDepth(path, depth, Operation);
 
         foreach (string name in names)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            walk.CancellationToken.ThrowIfCancellationRequested();
 
             // The names come from the registry, which allows "." and "..", so the safe append is used (writer section K).
-            RegistryPath? childPath = TryAppendChild(path, name, Operation, failures);
+            RegistryPath? childPath = TryAppendChild(path, name, Operation, walk.Failures);
             if (childPath is null)
             {
                 continue;
             }
 
             RegistryPath child = childPath;
-            IReadOnlyList<string>? childNames = null;
+            IReadOnlyList<string>? childNames;
             try
             {
                 Authorize(child, RegistryWriteOperation.SetKeySecurity);
-                childNames = TryListSubkeyNames(child, Operation);
-                using (SafeRegistryKeyHandle handle = OpenKey(child, (REG_SAM_FLAGS)WriteOwnerStandardRight, Operation, child))
-                {
-                    WriteSecurityDescriptor(handle, RegistrySecurityInformation.Owner, descriptor, Operation, child);
-                }
+                childNames = TryListSubkeyNames(child, Operation, asNode: true);
 
-                changed += 1;
-                progress?.Report(new KeySecurityProgress(child, changed));
+                // When this fails, the owner of this key is unchanged. The keys below it are still walked, because
+                // their owners do not depend on this key's security.
+                WriteChildOwner(child, descriptor, walk);
+                childNames ??= ListSubkeyNames(child, Operation, asNode: true);
             }
             catch (RegistryOperationException error)
             {
-                // The owner of this key is unchanged. The keys below it are still walked, because their owners
-                // do not depend on this key's security.
-                failures.Add(error);
-            }
-
-            try
-            {
-                childNames ??= ListSubkeyNames(child, Operation);
-            }
-            catch (RegistryOperationException error)
-            {
-                failures.Add(error);
+                walk.Failures.Add(error);
                 continue;
             }
 
-            OwnerWalk(child, childNames, descriptor, progress, cancellationToken, failures, ref changed, depth + 1);
+            OwnerWalk(child, childNames, descriptor, walk, depth + 1);
+        }
+    }
+
+    /// <summary>Writes the owner of one key below the selected one. A refusal is recorded.</summary>
+    private void WriteChildOwner(RegistryPath child, byte[] descriptor, SecurityWalk walk)
+    {
+        const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
+
+        try
+        {
+            using (SafeRegistryKeyHandle handle = OpenKey(child, (REG_SAM_FLAGS)WriteOwnerStandardRight, Operation, child, asNode: true))
+            {
+                WriteSecurityDescriptor(handle, RegistrySecurityInformation.Owner, descriptor, Operation, child);
+            }
+
+            walk.Report(child);
+        }
+        catch (RegistryOperationException error)
+        {
+            walk.Failures.Add(error);
         }
     }
 
@@ -282,31 +294,20 @@ public sealed partial class RegistryWriter
         byte[] parentEffective,
         IReadOnlyList<string> names,
         RegistrySecurityInformation childInformation,
-        IProgress<KeySecurityProgress>? progress,
-        CancellationToken cancellationToken,
-        ref int changed,
-        List<RegistryOperationException> failures,
+        SecurityWalk walk,
         int depth)
     {
         const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
 
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (depth >= MaxSubtreeDepth)
-        {
-            throw new RegistryOperationException(
-                Operation,
-                path,
-                ErrorAccessDenied,
-                $"The permission propagation stops at '{path.ToAbbreviatedString()}' because it is nested {MaxSubtreeDepth} levels deep.");
-        }
+        walk.CancellationToken.ThrowIfCancellationRequested();
+        EnsureWalkDepth(path, depth, Operation);
 
         foreach (string name in names)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            walk.CancellationToken.ThrowIfCancellationRequested();
 
             // The names come from the registry, which allows "." and "..", so the safe append is used (writer section K).
-            RegistryPath? childPath = TryAppendChild(path, name, Operation, failures);
+            RegistryPath? childPath = TryAppendChild(path, name, Operation, walk.Failures);
             if (childPath is null)
             {
                 continue;
@@ -314,31 +315,32 @@ public sealed partial class RegistryWriter
 
             RegistryPath child = childPath;
             byte[] childEffective;
-            IReadOnlyList<string>? childNames;
+            IReadOnlyList<string>? childNames = null;
             try
             {
                 Authorize(child, RegistryWriteOperation.SetKeySecurity);
+                WriteOwnerFirst(child, walk);
 
                 // The child's own subkeys are listed before the child's DACL changes. The new DACL may deny the
                 // owner KEY_ENUMERATE_SUB_KEYS, which would stop the walk below the child.
-                childNames = TryListSubkeyNames(child, Operation);
+                childNames = TryListSubkeyNames(child, Operation, asNode: true);
 
                 childEffective = ReplaceWithInheritedEntries(child, parentEffective, childInformation);
 
-                changed += 1;
-                progress?.Report(new KeySecurityProgress(child, changed));
+                walk.Report(child);
 
-                childNames ??= ListSubkeyNames(child, Operation);
+                childNames ??= ListSubkeyNames(child, Operation, asNode: true);
             }
             catch (RegistryOperationException error)
             {
                 // The walk continues with the next sibling. The keys below this one keep their entries, because
                 // their inherited entries cannot be computed from this key's new DACL.
-                failures.Add(error);
+                walk.Failures.Add(error);
+                WriteOwnersBelow(child, childNames, walk, depth + 1);
                 continue;
             }
 
-            PropagateToChildren(child, childEffective, childNames, childInformation, progress, cancellationToken, ref changed, failures, depth + 1);
+            PropagateToChildren(child, childEffective, childNames, childInformation, walk, depth + 1);
         }
     }
 
@@ -346,11 +348,11 @@ public sealed partial class RegistryWriter
     /// Lists the names of the subkeys of <paramref name="path"/>. Returns null when the current access does
     /// not allow the listing, so the caller can list the key after its DACL changes.
     /// </summary>
-    private IReadOnlyList<string>? TryListSubkeyNames(RegistryPath path, string operation)
+    private IReadOnlyList<string>? TryListSubkeyNames(RegistryPath path, string operation, bool asNode = false)
     {
         try
         {
-            return ListSubkeyNames(path, operation);
+            return ListSubkeyNames(path, operation, asNode);
         }
         catch (RegistryOperationException error) when (error.Win32Error == ErrorAccessDenied)
         {
@@ -385,12 +387,13 @@ public sealed partial class RegistryWriter
 
     /// <summary>
     /// Lists the names of the subkeys of <paramref name="path"/>. The names are listed before the walk
-    /// descends, so a child that is changed does not alter the list.
+    /// descends, so a child that is changed does not alter the list. The walks pass <paramref name="asNode"/> for every
+    /// key below the named one, so a symbolic link is a key without subkeys and is not followed.
     /// </summary>
-    private IReadOnlyList<string> ListSubkeyNames(RegistryPath path, string operation)
+    private IReadOnlyList<string> ListSubkeyNames(RegistryPath path, string operation, bool asNode = false)
     {
         var names = new List<string>();
-        using SafeRegistryKeyHandle handle = OpenKey(path, REG_SAM_FLAGS.KEY_READ, operation, path);
+        using SafeRegistryKeyHandle handle = OpenKey(path, REG_SAM_FLAGS.KEY_READ, operation, path, asNode);
         for (uint index = 0; ; index += 1)
         {
             WIN32_ERROR error = NativeLinkGuard.TryEnumerateSubKey(handle, index, out string? name);
@@ -441,7 +444,7 @@ public sealed partial class RegistryWriter
             setInformation |= RegistrySecurityInformation.UnprotectedDacl;
         }
 
-        using SafeRegistryKeyHandle handle = OpenKey(child, access, Operation, child);
+        using SafeRegistryKeyHandle handle = OpenKey(child, access, Operation, child, asNode: true);
 
         byte[] current = ReadSecurityDescriptor(
             handle,

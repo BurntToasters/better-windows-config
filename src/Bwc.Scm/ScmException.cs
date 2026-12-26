@@ -13,4 +13,7 @@ public sealed class ScmException : Exception
     public string Operation { get; }
 
     public int NativeErrorCode { get; }
+
+    /// <summary>Set only when the service ended by itself during the operation.</summary>
+    public ServiceExit? Exit { get; init; }
 }

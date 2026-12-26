@@ -130,7 +130,8 @@ policy; a row object reused after the node changed; 3,403 rows read the state at
   (policy rows get " setting"). The state of each policy is read from the Registry.pol of the node's side with
   `PolicyStateReader.Read` (a class Both policy is read from the document of the node's side). The comment is
   `CmtxDocument.GetComment(policy.Namespace, policy.Name)`: any non-empty text is "Yes". An unreadable pol shows `Unknown`
-  in State and a `GpeditPolicyFileIssueNotice` names the affected side and file; an unreadable cmtx still shows "No".
+  in State and a `GpeditPolicyFileIssueNotice` names the affected side and file. An unreadable cmtx shows "No", because no
+  comment is known, and the same notice names the comment file; an unreadable `gpt.ini` is named there too (section 16).
   All Settings lists every policy of the side (`AllSettings.List`) sorted by display name, with the
   same three columns (the Path column and the filter belong to G5).
 - Rows are rebuilt from the model on every selection; no row object is shared between nodes. The policy-state reader caches
@@ -159,7 +160,7 @@ category text shows for a policy; the pane keeps the text of the previous select
   title and explain text, no link. Nothing selected: the selected tree node's category (title, explain text) or, for other
   nodes, the classic hint for navigation nodes (the gpedit.dll descriptions 251 to 256 and admtmpl.dll 236) or "Select an item
   to view its description." The Edit link, Enter and double click on a policy row raise `PolicyEditRequested` with the policy and
-  the side; piece G3a handles it. Until then nothing subscribes and the event is a no-op.
+  the side, and the view opens the setting dialog for it.
 - Detector: `Gpedit_List_ExtendedPane` selects a policy with help text, one without, a folder row and a category and compares
   the pane's UIA text; it invokes the link and reads the event counter in the E2E readout.
 
@@ -279,3 +280,19 @@ Tests are in `tests/Bwc.E2E/Gpedit/Blind/GpeditTreeListBlindTests.cs` (`Gpedit_T
   scaled twice). Detectors: `Gpedit_ListBlind_DefaultColumnWidthsInDip` and `Gpedit_ListBlind_PersistedColumnWidthIsDip`. The
   test process must be per monitor DPI aware (`ControlTestSupport.PrepareDpi`), or UI Automation rectangles come back
   virtualized at half size on a 192 DPI machine and a correct product looks like Name 90 DIP.
+
+## 16. A damaged comment or version file, and the first row of a node (0.4.2)
+
+This section was written before the change.
+
+- **A damaged `comment.cmtx` or `gpt.ini` is not named.** The model records the problem, but the window shows nothing. The Comment
+  column says "No" for every setting, and the first word about a damaged `gpt.ini` is the refusal of a save. Expected:
+  `GpeditPolicyFileIssueNotice` has one line for each damaged file, with its side: the comments of the side are unknown
+  (`Machine\comment.cmtx`), or no setting can be saved (`gpt.ini`). The states of the side are still shown, and the other side is
+  not named. Detectors: `Gpedit_Integrity_DamagedCommentFile` and `Gpedit_Integrity_DamagedVersionFile`.
+- **The notice is old after a save.** A save reads the files again. A file that another program repaired or damaged meanwhile
+  leaves a notice that is wrong until Refresh. Expected: the notice follows the files that the last save read.
+  Detector: `Gpedit_Integrity_DamagedCommentFile` repairs the file while the window is open and saves a setting.
+- **Another node opens in the middle of its list.** The list keeps the scroll position of the node before, so the first policies
+  are out of sight. Expected: another node starts at its first row, and the same node (Refresh, a changed filter, a save) keeps its
+  position. Detector: `Gpedit_List_NewNodeStartsAtTheTop` (`tests/Bwc.E2E/Console/ConsoleListRowTests.cs`).

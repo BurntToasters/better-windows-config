@@ -1,4 +1,5 @@
 #if BWC_E2E
+using System.Security.AccessControl;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Microsoft.Win32;
@@ -172,7 +173,7 @@ public sealed class RegistryStoreTests
             store.SetString(copyChild, "Nested", "nested");
 
             store.CreateKey(copyTarget);
-            store.CopyTree(copySource, copyTarget);
+            store.Writer.CopyTree(copySource, copyTarget);
 
             AssertValue(store.GetValue(copyTarget, "CopiedText"), "CopiedText", RegistryValueType.String, Encoding.Unicode.GetBytes("copied\0"));
             AssertValue(store.GetValue(copyTarget, string.Empty), string.Empty, RegistryValueType.Dword, new byte[] { 7, 0, 0, 0 });
@@ -299,6 +300,103 @@ public sealed class RegistryStoreTests
         {
             DeleteRunRoot(runId);
         }
+    }
+
+    [TestMethod]
+    public void RenameValueRefusesATargetThatOnlyDotNetFolds()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        const string FinalSigma = "\u03C2";
+        const string CapitalSigma = "\u03A3";
+
+        try
+        {
+            var store = new RegistryStore(new SandboxWritePolicy(runRoot));
+            store.CreateKey(runRoot);
+            store.SetString(runRoot, FinalSigma, "source");
+            store.SetString(runRoot, CapitalSigma, "target");
+
+            RegistryOperationException error = Assert.ThrowsExactly<RegistryOperationException>(
+                () => store.RenameValue(runRoot, FinalSigma, CapitalSigma));
+
+            Assert.AreEqual(183, error.Win32Error);
+            AssertValue(store.GetValue(runRoot, FinalSigma), FinalSigma, RegistryValueType.String, Encoding.Unicode.GetBytes("source\0"));
+            AssertValue(store.GetValue(runRoot, CapitalSigma), CapitalSigma, RegistryValueType.String, Encoding.Unicode.GetBytes("target\0"));
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    [TestMethod]
+    public void TryCreateKeyReportsATakenName()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+        RegistryPath closed = runRoot.Append("Closed");
+
+        try
+        {
+            var store = new RegistryStore(new SandboxWritePolicy(runRoot));
+            Assert.IsTrue(store.TryCreateKey(runRoot));
+            Assert.IsTrue(store.TryCreateKey(closed));
+            Assert.IsFalse(store.TryCreateKey(closed), "The key exists.");
+
+            // No entry gives a right, and OWNER RIGHTS takes the implicit rights of the owner away but for the delete.
+            store.SetKeySecurity(
+                closed,
+                RegistrySecurityInformation.Dacl | RegistrySecurityInformation.ProtectedDacl,
+                Descriptor("D:P(A;;SDWD;;;OW)"));
+            Assert.ThrowsExactly<RegistryOperationException>(() => store.Reader.KeyExists(closed));
+            Assert.IsFalse(store.TryCreateKey(closed), "The key exists and cannot be read.");
+        }
+        finally
+        {
+            // The closed key needs its access back first.
+            SandboxRunCleanup.RemoveRunTree(runId);
+        }
+    }
+
+    [TestMethod]
+    public void TryCreateKeyThrowsWhenTheParentRefuses()
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+
+        try
+        {
+            var store = new RegistryStore(new SandboxWritePolicy(runRoot));
+            store.CreateKey(runRoot);
+
+            RegistryOperationException missing = Assert.ThrowsExactly<RegistryOperationException>(
+                () => store.TryCreateKey(runRoot.Append("Missing").Append("New")));
+            Assert.AreEqual(2, missing.Win32Error, "The parent does not exist.");
+
+            RegistryPath parent = runRoot.Append("Parent");
+            store.CreateKey(parent);
+            store.SetKeySecurity(
+                parent,
+                RegistrySecurityInformation.Dacl | RegistrySecurityInformation.ProtectedDacl,
+                Descriptor("D:P(A;;KRSDWD;;;WD)"));
+
+            RegistryOperationException refused = Assert.ThrowsExactly<RegistryOperationException>(
+                () => store.TryCreateKey(parent.Append("New")));
+            Assert.AreEqual(5, refused.Win32Error);
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    private static byte[] Descriptor(string sddl)
+    {
+        var descriptor = new RawSecurityDescriptor(sddl);
+        byte[] binary = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(binary, 0);
+        return binary;
     }
 
     [TestMethod]

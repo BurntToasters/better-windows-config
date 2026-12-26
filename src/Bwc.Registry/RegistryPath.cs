@@ -11,7 +11,10 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
 {
     internal const int MaxComponentLength = 255;
 
-    private static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
+    // Microsoft documents 255, but the registry also creates and opens a key with 256 characters. 257 fails with 87.
+    internal const int MaxEnumeratedNameLength = 256;
+
+    private static readonly RegistryNameComparer Comparer = RegistryNameComparer.Instance;
     private static readonly ReadOnlyCollection<string> EmptyComponents = Array.AsReadOnly(Array.Empty<string>());
 
     private readonly string[] _components;
@@ -46,7 +49,7 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
     {
         ArgumentNullException.ThrowIfNull(path);
 
-        if (!TryParseCore(path, out RegistryPath? result))
+        if (!TryParse(path, out RegistryPath? result))
         {
             throw new FormatException($"The registry path '{path}' is not a valid absolute registry path.");
         }
@@ -54,6 +57,11 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
         return result;
     }
 
+    /// <summary>
+    /// Parses a typed or stored path: a root name or its short form, with an optional first part for the computer. That
+    /// part is "Computer", or any word when a full root name follows. Classic Registry Editor writes the word of the
+    /// display language there, for example <c>Equipo\HKEY_CURRENT_USER</c>.
+    /// </summary>
     public static bool TryParse(string? path, [NotNullWhen(true)] out RegistryPath? result)
     {
         if (path is null)
@@ -62,7 +70,7 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
             return false;
         }
 
-        return TryParseCore(path, out result);
+        return TryParseCore(WithoutLocalizedComputer(path), IsValidComponent, out result);
     }
 
     public RegistryPath Append(string component)
@@ -88,10 +96,10 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
     {
         ArgumentNullException.ThrowIfNull(component);
 
-        if (component is not ("." or "..") && !IsValidComponent(component))
+        if (!IsValidEnumeratedName(component))
         {
             throw new ArgumentException(
-                "A registry key name must be non-empty, at most 255 characters, and must not contain a separator or NUL.",
+                "A registry key name must be non-empty, at most 256 characters, and must not contain a separator or NUL.",
                 nameof(component));
         }
 
@@ -189,30 +197,47 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
 
     public override int GetHashCode() => _hashCode;
 
-    internal static bool IsValidComponent(string? component)
+    internal static bool IsValidComponent(string? component) =>
+        component is not ("." or "..")
+        && component?.Length <= MaxComponentLength
+        && IsValidEnumeratedName(component);
+
+    /// <summary>Whether <see cref="AppendEnumeratedName"/> accepts the name.</summary>
+    internal static bool IsValidEnumeratedName(string? name) =>
+        !string.IsNullOrEmpty(name)
+        && name.Length <= MaxEnumeratedNameLength
+        && name.AsSpan().IndexOfAny('\\', '\0') < 0;
+
+    /// <summary>
+    /// Parses a path whose parts are stored key names, not typed text, so it accepts what
+    /// <see cref="AppendEnumeratedName"/> accepts.
+    /// </summary>
+    internal static bool TryParseEnumerated(string path, [NotNullWhen(true)] out RegistryPath? result) =>
+        TryParseCore(path, IsValidEnumeratedName, out result);
+
+    private static string WithoutLocalizedComputer(string path)
     {
-        if (string.IsNullOrEmpty(component) || component.Length > MaxComponentLength)
+        int first = path.IndexOf('\\');
+        if (first <= 0 || TryParseRoot(path[..first], out _) || IsComputer(path[..first]))
         {
-            return false;
+            return path;
         }
 
-        if (component is "." or "..")
-        {
-            return false;
-        }
+        int second = path.IndexOf('\\', first + 1);
+        string root = second < 0 ? path[(first + 1)..] : path[(first + 1)..second];
 
-        foreach (char character in component)
-        {
-            if (character is '\\' or '\0')
-            {
-                return false;
-            }
-        }
-
-        return true;
+        // Only a full name. A short one such as HKCU can be the name of any key.
+        return root.StartsWith("HKEY_", StringComparison.OrdinalIgnoreCase) && TryParseRoot(root, out _)
+            ? path[(first + 1)..]
+            : path;
     }
 
-    private static bool TryParseCore(string path, [NotNullWhen(true)] out RegistryPath? result)
+    private static bool IsComputer(string segment) => segment.Equals("Computer", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryParseCore(
+        string path,
+        Func<string, bool> isValidName,
+        [NotNullWhen(true)] out RegistryPath? result)
     {
         result = null;
 
@@ -224,7 +249,7 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
         string[] segments = path.Split('\\');
         int index = 0;
 
-        if (segments[0].Equals("Computer", StringComparison.OrdinalIgnoreCase))
+        if (IsComputer(segments[0]))
         {
             index = 1;
             if (index >= segments.Length)
@@ -245,7 +270,7 @@ public sealed class RegistryPath : IEquatable<RegistryPath>
         for (int componentIndex = 0; componentIndex < componentCount; componentIndex += 1)
         {
             string component = segments[index + componentIndex];
-            if (!IsValidComponent(component))
+            if (!isValidName(component))
             {
                 return false;
             }

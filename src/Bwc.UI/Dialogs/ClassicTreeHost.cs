@@ -1,7 +1,6 @@
 using Bwc.UI.Theme;
 using Bwc.UI.Tree;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
 namespace Bwc.UI.Dialogs;

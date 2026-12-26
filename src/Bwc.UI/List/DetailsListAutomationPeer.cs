@@ -1,4 +1,3 @@
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -10,8 +9,9 @@ namespace Bwc.UI.List;
 /// is the number of columns, and GetColumnHeaders returns the header items in column order. The Grid
 /// pattern is the same object, so a client that reads only Grid sees the same counts. Rows are not
 /// realized until they scroll into view, so GetItem returns null for a distant row, as the grid contract wants.
+/// The Selection pattern names every selected row, also one that is scrolled away.
 /// </summary>
-internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer, ITableProvider, IGridProvider
+internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer, ITableProvider, IGridProvider, ISelectionProvider
 {
     private readonly DetailsList _list;
 
@@ -27,6 +27,16 @@ internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer
 
     public RowOrColumnMajor RowOrColumnMajor => RowOrColumnMajor.RowMajor;
 
+    public bool CanSelectMultiple => true;
+
+    public bool IsSelectionRequired => false;
+
+    public IRawElementProviderSimple[] GetSelection() =>
+        [.. _list.SelectedIndexes.Take(RowPeers.MaxSelection).Select(index => ProviderFromPeer(
+            _list.RealizedRow(index) is { } element && RowPeers.For(element) is { } peer
+                ? peer
+                : new OffscreenRowAutomationPeer(this, new OffscreenRow(_list, _list.RowAt(index)))))];
+
     /// <summary>
     /// The cell at a grid position. A realized row gives its cell text (Name, Type, or Data for the column), so the
     /// name cell carries the value name and the data cell carries the data. A row that is not realized, or a column
@@ -34,34 +44,22 @@ internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer
     /// </summary>
     public IRawElementProviderSimple GetItem(int row, int column)
     {
-        DetailsRowElement? element = _list.RealizedRow(row);
-        if (element is null || column < 0 || column >= ColumnCount)
+        if (_list.RealizedRow(row)?.Row is not { } details || column < 0 || column >= ColumnCount)
         {
             return null!;
         }
 
-        return ProviderFromPeer(new DetailsCellAutomationPeer(this, row, column, CellText(element.Row, column)));
+        return ProviderFromPeer(new ListCellAutomationPeer(this, "DetailsListCell", row, column, details.CellText(column)));
     }
-
-    /// <summary>The Grid provider of this list, for the ContainingGrid of a cell.</summary>
-    internal IRawElementProviderSimple GridProvider() => ProviderFromPeer(this);
-
-    private static string CellText(DetailsRow? row, int column) => row is null
-        ? string.Empty
-        : column switch
-        {
-            0 => row.Name,
-            1 => row.Type,
-            _ => row.Data,
-        };
 
     public IRawElementProviderSimple[] GetColumnHeaders()
     {
         var headers = new IRawElementProviderSimple[ColumnCount];
         for (var column = 0; column < headers.Length; column++)
         {
-            HeaderTitle? title = _list.HeaderTitleAt(column);
-            headers[column] = title is null ? ProviderFromPeer(this) : ProviderFor(title);
+            // The header is built with the list. The list stands in for a title that has no peer.
+            headers[column] = ProviderFromPeer(
+                _list.HeaderTitleAt(column) is { } title && RowPeers.For(title) is { } peer ? peer : this);
         }
 
         return headers;
@@ -83,66 +81,32 @@ internal sealed class DetailsListAutomationPeer : FrameworkElementAutomationPeer
         {
             PatternInterface.Table => this,
             PatternInterface.Grid => this,
+            PatternInterface.Selection => this,
             _ => base.GetPatternCore(patternInterface),
         };
     }
 
-    /// <summary>The element's peer as a provider. Falls back to the list when the element has no peer.</summary>
-    private IRawElementProviderSimple ProviderFor(FrameworkElement element)
+    /// <summary>A selected value while its row is scrolled away.</summary>
+    private sealed class OffscreenRow(DetailsList list, DetailsRow row) : IOffscreenRow
     {
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(element)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(element);
-        return peer is null ? ProviderFromPeer(this) : ProviderFromPeer(peer);
+        public string ClassName => DetailsRowAutomationPeer.RowClassName;
+
+        public AutomationControlType ControlType => AutomationControlType.DataItem;
+
+        public string Name => row.Name;
+
+        public string AutomationId => DetailsRowAutomationPeer.IdFor(Index);
+
+        public bool IsSelected => list.IsRowSelected(Index);
+
+        private int Index => list.DisplayIndexOf(row);
+
+        public void Select() => list.SelectRow(Index, focus: true);
+
+        public void AddToSelection() => list.AddRowToSelection(Index);
+
+        public void RemoveFromSelection() => list.RemoveRowFromSelection(Index);
+
+        public void Reveal() => list.RevealIndex(Index);
     }
-}
-
-/// <summary>
-/// UIA peer for one cell of a details row. A cell is a DataItem with the Value and GridItem patterns: its Name and
-/// Value are the cell text, and Row and Column are its grid position. The cell is not in the visual tree and is
-/// read only.
-/// </summary>
-internal sealed class DetailsCellAutomationPeer : AutomationPeer, IValueProvider, IGridItemProvider
-{
-    private readonly DetailsListAutomationPeer _grid;
-    private readonly string _text;
-
-    public DetailsCellAutomationPeer(DetailsListAutomationPeer grid, int row, int column, string text)
-    {
-        _grid = grid;
-        _text = text;
-        Row = row;
-        Column = column;
-    }
-
-    public string Value => _text;
-
-    public bool IsReadOnly => true;
-
-    public int Row { get; }
-
-    public int Column { get; }
-
-    public int RowSpan => 1;
-
-    public int ColumnSpan => 1;
-
-    public IRawElementProviderSimple ContainingGrid => _grid.GridProvider();
-
-    /// <summary>A details cell is read only, so the value cannot be set through UI Automation.</summary>
-    public void SetValue(string value)
-    {
-    }
-
-    protected override string GetClassNameCore() => "DetailsListCell";
-
-    protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.DataItem;
-
-    protected override string GetNameCore() => _text;
-
-    protected override object? GetPatternCore(PatternInterface patternInterface) => patternInterface switch
-    {
-        PatternInterface.Value => this,
-        PatternInterface.GridItem => this,
-        _ => null,
-    };
 }

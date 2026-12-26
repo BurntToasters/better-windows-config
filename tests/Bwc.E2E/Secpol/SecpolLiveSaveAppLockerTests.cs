@@ -70,6 +70,7 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
     private const string RemoveButton = "SecpolAppLockerRemoveRule";
     private const string ConfirmRemoveButton = "SecpolAppLockerConfirmRemove";
     private const string ConfirmRemoveText = "SecpolAppLockerConfirmRemoveText";
+    private const string FirstRuleQuestion = "SecpolAppLockerFirstRuleText";
     private const string AppliedStatus = "AppLocker rule applied and verified";
     private const string ConfirmSentence = "Remove this AppLocker rule from local policy?";
     private const string RegistryKeyPath = @"SOFTWARE\Policies\Microsoft\Windows\SrpV2";
@@ -360,12 +361,18 @@ internal sealed class AppLockerAllowAllScriptRuleLiveCase
         bool applyEnabled = run.DialogButtonEnabled(ApplyButton);
         bool clicked = applyEnabled && run.ClickDialogButton(ApplyButton);
         _applyInvoked = clicked;
-        bool applied = clicked && run.WaitForAppLockerDialogStatus(AppliedStatus, ApplyTimeout);
+
+        // The rule is the first one of its collection, so the sheet offers the default rules. No keeps the plan of this
+        // case, which is one new record.
+        bool answered = clicked && run.WaitForDialog(FirstRuleQuestion, DialogTimeout) &&
+            run.ClickDialogButton("DialogSecondary");
+        bool applied = answered && run.WaitForAppLockerDialogStatus(AppliedStatus, ApplyTimeout);
         status = run.AppLockerDialogStatus;
         Record(
             "app.rule-applied",
             applied,
-            $"Apply enabled after the draft was staged={applyEnabled}; Apply invoked={clicked}; status='{status}' " +
+            $"Apply enabled after the draft was staged={applyEnabled}; Apply invoked={clicked}; default rules offered and " +
+            $"declined={answered}; status='{status}' " +
             $"(must contain '{AppliedStatus}').");
         if (!applied)
         {

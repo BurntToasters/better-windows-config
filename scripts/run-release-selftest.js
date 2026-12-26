@@ -671,6 +671,15 @@ check("env table: a step not in the table gets no credential", () => {
   for (const key of CREDENTIAL_ENV) assertEqual(env[key], "", `unknown step ${key}`);
 });
 
+check("env table: a GitHub token in the shell or .env reaches no step", () => {
+  const source = { ...cleanEnv(), GH_TOKEN: "sentinel-gh", GITHUB_TOKEN: "sentinel-github" };
+  for (const name of STEP_NAMES) {
+    if (RUNNER_STEPS.includes(name)) continue;
+    const env = stepEnv(name, source);
+    assertEqual([env.GH_TOKEN, env.GITHUB_TOKEN], ["", ""], `${name} tokens`);
+  }
+});
+
 check("env table: runner steps keep the full environment", () => {
   const env = stepEnv("release:win:continue", SOURCE_ENV);
   for (const key of CREDENTIAL_ENV) assertEqual(env[key], SENTINEL[key], `runner ${key}`);
@@ -822,6 +831,14 @@ check("release:cleanup is a plain node script, with no npm_package_version or @{
   }
 });
 
+check("build:win:e2e builds both architectures of the E2E flavor", () => {
+  const expand = (name) => pkgScripts[name].replace(/npm run ([\w:-]+)/g, (_, inner) => expand(inner));
+  const line = expand("build:win:e2e");
+  for (const rid of ["win-x64", "win-arm64"]) {
+    if (!line.includes(`dotnet-build.js --rid ${rid} --flavor e2e`)) throw new Error(`${rid} is not built: ${line}`);
+  }
+});
+
 // ---- release:cleanup, run against temporary git repositories (no network, no BWC remote) -----
 
 const CLEANUP_SCRIPT = path.join(ROOT, "scripts", "release-cleanup.js");
@@ -930,6 +947,17 @@ try {
     assertEqual(result.status, EXIT.REFUSED, "exit");
     if (!result.stderr.includes("[dirty-tree]")) throw new Error(`stderr: ${result.stderr}`);
     if (!fs.existsSync(path.join(work, "scratch.txt"))) throw new Error("untracked file removed");
+  });
+
+  check("cleanup: an untracked file is found although status.showUntrackedFiles is no", () => {
+    const base = freshBase();
+    const { work } = cleanupFixture(base);
+    gitIn(work, ["config", "status.showUntrackedFiles", "no"]);
+    writeIn(work, "notes.txt", "keep me\n");
+    const result = runCleanup(work);
+    if (!fs.existsSync(path.join(work, "notes.txt"))) throw new Error("the untracked file was deleted without a word");
+    assertEqual(result.status, EXIT.REFUSED, "exit");
+    if (!result.stderr.includes("[dirty-tree]")) throw new Error(`stderr: ${result.stderr}`);
   });
 
   check("cleanup: no publish record refuses with not-published", () => {

@@ -32,13 +32,9 @@
   <data name="PublicKey.AutoEnrollmentPropertiesBalloonNotifications" xml:space="preserve"><value>Display user notifications for expiring certificates in user and machine MY store</value></data>
   <data name="PublicKey.AutoEnrollmentPropertiesOk" xml:space="preserve"><value>OK</value></data>
   <data name="PublicKey.AutoEnrollmentPropertiesCancel" xml:space="preserve"><value>Cancel</value></data>
-  <data name="PublicKey.EfsNoAgentsWarning" xml:space="preserve"><value>Warning. No Encrypting File System Policies Defined. This group policy has no Encrypting File System policies defined directly on it. To define a policy you can click on the Encrypting File System node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
-  <data name="PublicKey.DataProtectionNoAgentsWarning" xml:space="preserve"><value>Warning. No Data Protection Policies Defined. This group policy has no Data Protection policies defined directly on it. To define a policy you can click on the Data Protection node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
-  <data name="PublicKey.BitLockerNoAgentsWarning" xml:space="preserve"><value>Warning. No BitLocker Drive Encryption Data Recovery Agents Defined. This group policy has no BitLocker Drive Encryption Data Recovery Agents defined directly on it. To define Data Recovery Agents you can click on the BitLocker Drive Encryption node and select Add Data Recovery Agent from the All Tasks menu. </value></data>
   <data name="PublicKey.RecoveryAgentsCaption" xml:space="preserve"><value>Encrypting File System Recovery Agents</value></data>
   <data name="PublicKey.RecoveryAgentsConfigured" xml:space="preserve"><value>Configured Local GPO recovery agents</value></data>
   <data name="PublicKey.RecoveryAgentsEffective" xml:space="preserve"><value>Effective recovery agents</value></data>
-  <data name="PublicKey.RecoveryAgentsEmpty" xml:space="preserve"><value>No recovery agents are configured.</value></data>
   <data name="PublicKey.RecoveryAgentAdd" xml:space="preserve"><value>Add Data Recovery Agent</value></data>
   <data name="PublicKey.RecoveryAgentRemove" xml:space="preserve"><value>Remove</value></data>
   <data name="PublicKey.RecoveryAgentUndoLabel" xml:space="preserve"><value>Undo</value></data>
@@ -68,6 +64,8 @@
   <data name="PublicKey.RecoveryAgentWizardCertificateAdded" xml:space="preserve"><value>The public certificate was added to this wizard.</value></data>
   <data name="PublicKey.RecoveryAgentWizardOpenFailed" xml:space="preserve"><value>The certificate Open dialog could not be shown.</value></data>
   <data name="PublicKey.RecoveryAgentWizardFileUnavailable" xml:space="preserve"><value>The selected certificate file could not be read.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardFileIsLink" xml:space="preserve"><value>The selected file is a link to another file. Select the certificate file itself.</value></data>
+  <data name="PublicKey.RecoveryAgentWizardFileSize" xml:space="preserve"><value>The selected file is empty or larger than 1 MB, so it is not a certificate file.</value></data>
   <data name="PublicKey.RecoveryAgentWizardCompletionHeading" xml:space="preserve"><value>Completing the Add Recovery Agent Wizard</value></data>
   <data name="PublicKey.RecoveryAgentWizardCompletionSuccess" xml:space="preserve"><value>You have successfully completed the Add Recovery Agent wizard.</value></data>
   <data name="PublicKey.RecoveryAgentWizardCompletionAgents" xml:space="preserve"><value>The following users have been designated as recovery agents:</value></data>
@@ -87,11 +85,10 @@
   <data name="PublicKey.RecoveryAgentOverrideRemovalStaged" xml:space="preserve"><value>The Local GPO recovery-agent override is staged for removal.</value></data>
   <data name="PublicKey.RecoveryAgentInvalidCertificate" xml:space="preserve"><value>The selected certificate is not a valid EFS recovery agent.</value></data>
   <data name="PublicKey.RecoveryAgentApplied" xml:space="preserve"><value>Applied and verified.</value></data>
-  <data name="PublicKey.RecoveryAgentApplyCancelled" xml:space="preserve"><value>The Local GPO update was canceled.</value></data>
   <data name="PublicKey.RecoveryAgentApplyFailed" xml:space="preserve"><value>The EFS recovery-agent policy could not be applied.</value></data>
-  <data name="PublicKey.RecoveryAgentReadbackFailed" xml:space="preserve"><value>The Local GPO was written, but its independent readback could not be completed.</value></data>
+  <data name="PublicKey.RecoveryAgentReadbackFailed" xml:space="preserve"><value>The change was written to the local policy, but it could not be read again to check it.</value></data>
   <data name="PublicKey.RecoveryAgentStale" xml:space="preserve"><value>The local policy changed since it was read. Review the refreshed value before applying.</value></data>
   <data name="PublicKey.RecoveryAgentAccessDenied" xml:space="preserve"><value>Access was denied while saving the Local GPO policy.</value></data>
-  <data name="PublicKey.RecoveryAgentPartial" xml:space="preserve"><value>The EFS policy was written, but refresh or independent readback did not complete.</value></data>
+  <data name="PublicKey.RecoveryAgentPartial" xml:space="preserve"><value>The change was written, but Windows could not refresh its policy or the result could not be checked.</value></data>
   <data name="PublicKey.RecoveryAgentRemoveLast" xml:space="preserve"><value>Removing the last recovery agent removes the EFS policy override.</value></data>
 </root>

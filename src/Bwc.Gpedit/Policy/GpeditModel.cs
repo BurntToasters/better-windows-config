@@ -106,15 +106,21 @@ internal sealed class GpeditModel
     public bool IsReadOnly => Access.IsReadOnly || StorePolicy is null;
 
     /// <summary>
-    /// The same model over the files as a save left them. The templates, the problems of the load and the access stay; the
-    /// states and comments the list shows come from the new snapshot.
+    /// The same model over the files as a save left them. The templates, their problems and the access stay; the states and
+    /// comments the list shows and the problems of the files come from the new snapshot.
     /// </summary>
     /// <param name="snapshot">The policy object as read after the save.</param>
-    public GpeditModel WithSnapshot(GpoSnapshot snapshot) =>
-        new(Templates, snapshot, Problems, LoadTime, StoreDescription, StorePolicy, Access);
+    public GpeditModel WithSnapshot(GpoSnapshot snapshot)
+    {
+        List<GpeditProblem> problems = [.. Problems];
+        if (StorePolicy is { } policy)
+        {
+            _ = problems.RemoveAll(p => p.Kind is GpeditProblemKind.PolicyFile or GpeditProblemKind.CommentFile or GpeditProblemKind.VersionFile);
+            AddFileProblems(snapshot, policy.GpoRoot, problems);
+        }
 
-    /// <summary>An empty model with no problem, for a view that has not loaded yet.</summary>
-    public static GpeditModel Empty { get; } = new(TemplateSet.Empty, null, [], TimeSpan.Zero, string.Empty);
+        return new(Templates, snapshot, problems, LoadTime, StoreDescription, StorePolicy, Access);
+    }
 
     /// <summary>Loads the templates and opens the policy object. Only cancellation is thrown.</summary>
     public static GpeditModel Load(CancellationToken cancellationToken = default)
@@ -341,28 +347,7 @@ internal sealed class GpeditModel
         try
         {
             GpoSnapshot snapshot = new GpoStore(choice.Policy).Open(cancellationToken);
-            foreach (GpoSide side in new[] { GpoSide.Machine, GpoSide.User })
-            {
-                GpoSideSnapshot one = snapshot.Side(side);
-                if (one.Pol is null)
-                {
-                    string path = GpoFileNames.PolPath(choice.Policy.GpoRoot, side);
-                    problems.Add(new GpeditProblem(GpeditProblemKind.PolicyFile, path, one.PolFailure?.GetType().Name ?? "Unreadable"));
-                }
-
-                if (one.Comments is null)
-                {
-                    string path = GpoFileNames.CmtxPath(choice.Policy.GpoRoot, side);
-                    problems.Add(new GpeditProblem(GpeditProblemKind.CommentFile, path, one.CommentsFailure?.GetType().Name ?? "Unreadable"));
-                }
-            }
-
-            if (snapshot.GptIni is null)
-            {
-                string path = GpoFileNames.GptIniPath(choice.Policy.GpoRoot);
-                problems.Add(new GpeditProblem(GpeditProblemKind.VersionFile, path, snapshot.GptIniFailure?.GetType().Name ?? "Unreadable"));
-            }
-
+            AddFileProblems(snapshot, choice.Policy.GpoRoot, problems);
             return snapshot;
         }
         catch (OperationCanceledException)
@@ -374,6 +359,32 @@ internal sealed class GpeditModel
             problems.Add(new GpeditProblem(GpeditProblemKind.LoadException, choice.Policy.GpoRoot, "Open: " + ex.GetType().Name));
             Log.Warn("The policy object could not be opened: " + ex.Message);
             return null;
+        }
+    }
+
+    /// <summary>Adds one problem for each file of the policy object that the snapshot could not read.</summary>
+    private static void AddFileProblems(GpoSnapshot snapshot, string gpoRoot, List<GpeditProblem> problems)
+    {
+        void Add(GpeditProblemKind kind, string path, Exception? failure) =>
+            problems.Add(new GpeditProblem(kind, path, failure?.GetType().Name ?? "Unreadable"));
+
+        foreach (GpoSide side in new[] { GpoSide.Machine, GpoSide.User })
+        {
+            GpoSideSnapshot one = snapshot.Side(side);
+            if (one.Pol is null)
+            {
+                Add(GpeditProblemKind.PolicyFile, GpoFileNames.PolPath(gpoRoot, side), one.PolFailure);
+            }
+
+            if (one.Comments is null)
+            {
+                Add(GpeditProblemKind.CommentFile, GpoFileNames.CmtxPath(gpoRoot, side), one.CommentsFailure);
+            }
+        }
+
+        if (snapshot.GptIni is null)
+        {
+            Add(GpeditProblemKind.VersionFile, GpoFileNames.GptIniPath(gpoRoot), snapshot.GptIniFailure);
         }
     }
 

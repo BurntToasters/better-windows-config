@@ -108,7 +108,10 @@ internal sealed class NumberField : OptionField
     private readonly TextBox _box;
     private readonly ulong _min;
     private readonly ulong _max;
-    private ulong _last;
+    private readonly bool _required;
+
+    // The number an empty box stands for: the one it held before the edit.
+    private ulong _kept;
 
     internal NumberField(OptionsContext context, PresentationControl control, DecimalElement element)
         : base(context, control)
@@ -116,7 +119,8 @@ internal sealed class NumberField : OptionField
         ulong ceiling = element.Kind == PolicyElementKind.Decimal ? uint.MaxValue : ulong.MaxValue;
         _min = element.MinValue ?? 0;
         _max = Math.Max(_min, Math.Min(element.MaxValue ?? ceiling, ceiling));
-        _last = _min;
+        _required = element.Required;
+        _kept = _min;
 
         _label = MakeLabel();
         if (control.Spin != false)
@@ -140,13 +144,13 @@ internal sealed class NumberField : OptionField
             var spin = (ClassicSpinBox)Context.Create(definition);
             _control = spin;
             _box = spin.TextBox;
-            spin.TextChanged += OnTextChanged;
+            spin.TextChanged += (_, _) => NotifyChanged();
         }
         else
         {
             _box = (TextBox)Create(ClassicControlKind.Edit, IdFor("textBox"), Label);
             _control = _box;
-            _box.TextChanged += (_, _) => OnTextChanged(_box, EventArgs.Empty);
+            _box.TextChanged += (_, _) => NotifyChanged();
         }
 
         _box.IsTabStop = true;
@@ -158,40 +162,51 @@ internal sealed class NumberField : OptionField
 
     internal override (FrameworkElement Owner, FrameworkElement Target)? TabStop => (_control, _box);
 
-    /// <summary>The number the control holds now (the last valid number while the text is empty).</summary>
-    internal ulong Entered => ulong.TryParse(_box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out ulong value) ? value : _last;
+    /// <summary>The number the control stands for: the one in the box, or the one from before the edit while it is
+    /// empty.</summary>
+    internal ulong Entered => Typed ?? _kept;
 
-    internal override void Load(ElementValue? stored)
+    private ulong? Typed => ulong.TryParse(_box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out ulong value) ? value : null;
+
+    internal override void Load(ElementValue? stored) => Show(stored is NumberValue number ? number.Number : _min);
+
+    /// <summary>The number, or null for the empty box of a required number, which classic refuses.</summary>
+    internal override ElementValue? Read() => _required && Typed is null ? null : new NumberValue(Entered);
+
+    internal override void Rebase(ElementValue? stored)
     {
-        ulong value = stored is NumberValue number ? number.Number : _min;
-        _last = value;
-        _box.Text = value.ToString(CultureInfo.InvariantCulture);
-    }
+        if (stored is not NumberValue number)
+        {
+            return;
+        }
 
-    internal override ElementValue? Read() => new NumberValue(Entered);
+        if (Typed is null)
+        {
+            Show(number.Number);
+        }
+        else
+        {
+            _kept = number.Number;
+        }
+    }
 
     /// <summary>Puts a number in the box (the reset to a limit after a validation message).</summary>
     internal void Reset(ulong value)
     {
-        _last = value;
-        _box.Text = value.ToString(CultureInfo.InvariantCulture);
+        Show(value);
         _box.SelectAll();
+    }
+
+    private void Show(ulong value)
+    {
+        _kept = value;
+        _box.Text = value.ToString(CultureInfo.InvariantCulture);
     }
 
     internal override void SetEnabled(bool enabled) => _control.IsEnabled = enabled;
 
     internal override double Layout(double top, double availableWidth) =>
         LayoutInline(_label, _control, OptionsMetrics.SpinWidth, OptionsMetrics.EditHeight, OptionsMetrics.LabelHeight, OptionsMetrics.InlineRowHeight, top, availableWidth);
-
-    private void OnTextChanged(object? sender, EventArgs e)
-    {
-        if (ulong.TryParse(_box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out ulong value))
-        {
-            _last = value;
-        }
-
-        NotifyChanged();
-    }
 
     /// <summary>Digits only: a letter, a sign or a separator is refused as it is typed or pasted.</summary>
     private static void OnBeforeTextChanging(TextBox sender, TextBoxBeforeTextChangingEventArgs args)
@@ -210,6 +225,7 @@ internal sealed class TextBoxField : OptionField
 {
     private readonly TextBlock? _label;
     private readonly TextBox _box;
+    private readonly ClassicEditText _text;
 
     internal TextBoxField(OptionsContext context, PresentationControl control, TextElement element)
         : base(context, control)
@@ -218,6 +234,7 @@ internal sealed class TextBoxField : OptionField
         _box = (TextBox)Create(ClassicControlKind.Edit, IdFor("textBox"), Label);
         _box.IsTabStop = true;
         _box.MaxLength = (int)Math.Clamp(element.MaxLength ?? OptionsMetrics.DefaultTextMaxLength, 1UL, (ulong)int.MaxValue);
+        _text = new ClassicEditText(_box);
         _box.TextChanged += (_, _) => NotifyChanged();
         Parts = _label is null ? [_box] : [_label, _box];
     }
@@ -226,14 +243,17 @@ internal sealed class TextBoxField : OptionField
 
     internal override (FrameworkElement Owner, FrameworkElement Target)? TabStop => (_box, _box);
 
-    internal override void Load(ElementValue? stored) => _box.Text = stored is TextValue text ? text.Text : string.Empty;
+    internal override void Load(ElementValue? stored) => _text.Load(stored is TextValue text ? text.Text : string.Empty);
 
-    internal override ElementValue? Read() => new TextValue(_box.Text ?? string.Empty);
+    internal override ElementValue? Read() => new TextValue(_text.Text);
 
     internal override void SetEnabled(bool enabled) => _box.IsEnabled = enabled;
 
     internal override double Layout(double top, double availableWidth) =>
-        LayoutStacked(_label, _box, OptionsMetrics.EditWidth, OptionsMetrics.EditHeight, top, availableWidth);
+        LayoutStacked(_label, _box, OptionsMetrics.EditWidth, BoxHeight, top, availableWidth);
+
+    // A stored text with a line break is shown in a box of three lines.
+    private double BoxHeight => _box.AcceptsReturn ? OptionsMetrics.MultiHeight(3) : OptionsMetrics.EditHeight;
 }
 
 /// <summary>A text element shown as an editable combo box with suggestions.</summary>
@@ -244,6 +264,7 @@ internal sealed class ComboField : OptionField
     private readonly List<string> _items;
     private readonly int _maxLength;
     private TextBox? _inner;
+    private ClassicEditText? _edit;
     private string _text = string.Empty;
 
     internal ComboField(OptionsContext context, PresentationControl control, TextElement element)
@@ -288,13 +309,10 @@ internal sealed class ComboField : OptionField
     {
         _text = stored is TextValue text ? text.Text : string.Empty;
         _combo.Text = _text;
-        if (_inner is not null)
-        {
-            _inner.Text = _text;
-        }
+        _edit?.Load(_text);
     }
 
-    internal override ElementValue? Read() => new TextValue(_inner?.Text ?? _combo.Text ?? _text);
+    internal override ElementValue? Read() => new TextValue(_edit?.Text ?? _text);
 
     internal override void SetEnabled(bool enabled) => _combo.IsEnabled = enabled;
 
@@ -314,11 +332,9 @@ internal sealed class ComboField : OptionField
         if (_inner is not null)
         {
             _inner.MaxLength = _maxLength;
+            _edit = new ClassicEditText(_inner);
+            _edit.Load(_text);
             _inner.TextChanged += (_, _) => NotifyChanged();
-            if (_inner.Text != _text && _text.Length > 0)
-            {
-                _inner.Text = _text;
-            }
         }
     }
 
@@ -348,7 +364,9 @@ internal sealed class MultiField : OptionField
 {
     private readonly TextBlock? _label;
     private readonly TextBox _box;
+    private readonly ClassicEditText _text;
     private readonly double _height;
+    private IReadOnlyList<string> _stored = [];
 
     internal MultiField(OptionsContext context, PresentationControl control)
         : base(context, control)
@@ -369,9 +387,9 @@ internal sealed class MultiField : OptionField
         };
         _box = (TextBox)Context.Create(definition);
         _box.IsTabStop = true;
+        _text = new ClassicEditText(_box);
         _box.TextChanged += (_, _) => NotifyChanged();
-        double lines = Math.Clamp(control.DefaultHeight ?? 3UL, 1UL, 20UL);
-        _height = (lines * OptionsMetrics.LineHeight) + OptionsMetrics.MultiFrame;
+        _height = OptionsMetrics.MultiHeight(Math.Clamp(control.DefaultHeight ?? 3UL, 1UL, 20UL));
         Parts = _label is null ? [_box] : [_label, _box];
     }
 
@@ -379,11 +397,21 @@ internal sealed class MultiField : OptionField
 
     internal override (FrameworkElement Owner, FrameworkElement Target)? TabStop => (_box, _box);
 
-    internal override void Load(ElementValue? stored) =>
-        _box.Text = stored is MultiTextValue multi ? string.Join('\r', multi.Lines) : string.Empty;
+    internal override void Load(ElementValue? stored)
+    {
+        _stored = stored is MultiTextValue multi ? multi.Lines : [];
+        _text.Load(string.Join("\r\n", _stored));
+    }
 
+    /// <summary>The stored lines until the user edits them (a stored line can hold a line break itself), then the lines the
+    /// box shows.</summary>
     internal override ElementValue? Read()
     {
+        if (!_text.IsChanged)
+        {
+            return new MultiTextValue(_stored);
+        }
+
         string text = _box.Text ?? string.Empty;
         string[] lines = text.Length == 0 ? [] : text.Replace("\r\n", "\r", StringComparison.Ordinal).Replace('\n', '\r').Split('\r');
         return new MultiTextValue(lines);

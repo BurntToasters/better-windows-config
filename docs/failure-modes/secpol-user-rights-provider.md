@@ -64,9 +64,10 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   Direct LSA enumeration remains an independent effective observation; do not infer how an
   explicit empty template line affects the security database after policy refresh until that
   behavior is verified during supervised restoration.
-- **F15. A stale editor overwrites a newer GPO or LSA observation.** Include the security
-  template revision and all effective lists/error codes in the provider revision. Re-read
-  before Apply and honor the store's under-lock stale check.
+- **F15. A stale editor overwrites a newer GPO observation.** Include the security template
+  revision and all effective lists/error codes in the provider revision, as two separate parts.
+  Re-read before Apply, compare only the template part (AC21 in `secpol-account-policies.md`), and
+  honor the store's under-lock stale check. A right that is not defined has one more check (F36).
 - **F16. Cancellation or refresh/readback failure is reported as complete.** Check
   cancellation between independent native queries and before store writes. Preserve completed
   store steps and independently reread changed configured values after a save.
@@ -125,7 +126,7 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   owner is a test failure, never “picker unavailable.”
 
 - **F29. The picker does not preselect groups, so a typed group name reports "Name Not Found".**
-  The User Rights Add picker (`SecpolUserRightsDirectoryObjectPicker.Scopes()`) must preselect users, groups, and
+  The User Rights Add picker (`SecpolAccountPicker.Scopes()`) must preselect users, groups, and
   service accounts, like the classic "Select Users, Service Accounts, or Groups" picker. Every scope sets
   `DSOP_SCOPE_FLAG_DEFAULT_FILTER_USERS` (0x40), `_GROUPS` (0x80), and `_SERVICE_ACCOUNTS` (0x400) next to the starting
   scope flag. Without a default filter the picker preselects only users and well-known principals, and a valid group
@@ -178,8 +179,8 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
 - Cancel the native picker. Require the same sheet HWND to remain open and enabled, the main
   window to remain modal until Properties closes, the staged principal rows and Apply state to
   remain unchanged, and the sandbox template hash to match its pre-open value.
-- If the platform reports native picker unavailable, preserve the existing explicit unavailable
-  outcome; a visible picker with an unexpected owner is a failure, not an unavailable result.
+- A picker that does not open fails the test, and so does a visible picker with an unexpected owner. The first was
+  accepted before 0.4.2, so the test proved nothing on such a computer.
 - While the native picker is open, use only the captured HWND and Win32 observations; do not
   rediscover the marker through UIA.
 
@@ -190,3 +191,36 @@ and [MS-GPSB Privilege Rights syntax](https://learn.microsoft.com/en-us/openspec
   here. The Secpol UI passes SIDs from the principal picker, which are already canonical, and the E2E write boundary
   refuses writes without the generic fixture, which does not run this provider. Containment: the principal write in
   `UserRightsPolicyProvider.cs` only.
+
+### Accounts that hold a right now
+
+- **F33. A right without a local override opens as an empty list.** The configured value alone cannot say who holds
+  the right now, so a sheet that starts from it writes a list with only the new account, and Windows then takes the
+  right from everybody else. The provider now has one call that gives a sheet both facts: whether the right is
+  defined, and the accounts to start from. A right that is not defined starts from the effective list. When that
+  list is denied or unknown, the call says so and gives no list, and the sheet must ask before the first save. An
+  empty effective list is a known empty list, not a missing one. Test:
+  `SecpolProvider_UserRightTellsDefinedEmptyFromNotDefined`.
+- **F34. "Defined with no accounts" is mixed up with "not defined".** `SeXxx =` in the template is a real policy that
+  gives the right to nobody. The call returns the definition state on its own, so an empty list never stands for "not
+  defined". A definition that could not be read is a third state. Test: the same.
+- **F35. Configured accounts are shown as raw SIDs.** Only the effective list looked up account names. Both lists now
+  use the same lookup, and one read looks up each SID once. A SID that no longer resolves keeps the SID and gets no
+  name, a name in the template stays as typed, and a failed lookup never fails the row. The save still writes SIDs only.
+  Test: `SecpolProvider_ConfiguredUserRightsHaveAccountNames`.
+- **F36. The holders of a right that is not defined change between the read of the page and the save.** An installer
+  gives the right to a service account while the page is open. The template stays the same, so the check of F15 finds
+  nothing. The sheet sends the old holders and the added account, and at the next policy refresh the service account
+  loses the right. The change now carries what was in force when the editor started (`StartedFrom`). For a right that is
+  not defined, Apply compares it with the holders that it has just read. When they differ, it writes nothing and returns
+  `StaleRevision` with the new snapshot. Ways to get this wrong:
+  - The check also runs for a right that is defined. Its list starts from the template, so a policy refresh would refuse
+    the edit again (AC21).
+  - Holders of another right change, and this edit is refused. Only the changed row is compared.
+  - The same holders in another order, a SID in another case or a new account name is taken for a change.
+  - Holders that were unknown are known now, and the save does not see it. That is a change, because the sheet can now
+    show them. Unknown and denied are the same: both mean that nobody knows the holders.
+  - The snapshot of the refusal holds the old holders, so the next save is refused again.
+  - A caller sends no start. The value then does not come from the one in force, and nothing is compared.
+  There is no lock on the rights of Windows. A change in the moment between the last read and the write is not seen.
+  Tests: `SecpolProvider_NewHolderOfUndefinedRightRefusesSave`, `SecpolProvider_UndefinedRightComparesHoldersByAccount`.

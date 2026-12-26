@@ -14,7 +14,7 @@ namespace Bwc.UI.Theme;
 /// metrics (tree indent and pane width) do not scale. Font sizes handed to XAML are not scaled by the
 /// text scale, because XAML scales the glyphs itself.
 ///
-/// The x:Double keys in Themes/Dense.xaml mirror the defaults below. State changes are raised on
+/// Themes/Dense.xaml mirrors the default font size and menu bar height. State changes are raised on
 /// the thread that calls <see cref="ApplyFont"/>, or on the UI thread when the text scale changes;
 /// call it on the UI thread.
 /// </summary>
@@ -62,12 +62,12 @@ public static class DenseMetrics
     public static double AddressBarHeight => MenuBarHeight;
 
     /// <summary>Tree indentation per level in DIPs. Defaults to 16.</summary>
-    public static double TreeIndent { get; private set; } = 16;
+    public static double TreeIndent => 16;
 
     /// <summary>Tree pane width in DIPs. Defaults to 216.</summary>
-    public static double TreePaneWidth { get; private set; } = 216;
+    public static double TreePaneWidth => 216;
 
-    /// <summary>Raised after <see cref="ApplyFont"/>, <see cref="Reset"/>, or a text scale change.</summary>
+    /// <summary>Raised after <see cref="ApplyFont(double)"/> or a text scale change.</summary>
     public static event EventHandler? Changed;
 
     static DenseMetrics()
@@ -106,24 +106,6 @@ public static class DenseMetrics
         Italic = italic;
         FontSize = fontSize;
         ApplyScale(fontSize, BwcTextScale.Factor);
-        Changed?.Invoke(null, EventArgs.Empty);
-    }
-
-    /// <summary>Returns every metric to the 12 DIP oracle defaults.</summary>
-    public static void Reset()
-    {
-        FontSize = BaseFontSize;
-        if (!string.Equals(FaceName, FontFamilyName, StringComparison.Ordinal))
-        {
-            FaceName = FontFamilyName;
-            FontFamily = new FontFamily(FontFamilyName);
-        }
-
-        Weight = 400;
-        Italic = false;
-        ApplyScale(BaseFontSize, BwcTextScale.Factor);
-        TreeIndent = 16;
-        TreePaneWidth = 216;
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

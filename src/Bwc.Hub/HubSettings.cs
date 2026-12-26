@@ -1,8 +1,9 @@
 using System.Text.Json.Serialization;
+using Bwc.UI.Shell;
 
 namespace Bwc.Hub;
 
-public sealed class HubSettings
+public sealed class HubSettings : IWindowPlacementSettings
 {
     /// <summary>The settings version this build writes. Files below it are migrated once on load.</summary>
     public const int CurrentSettingsVersion = 2;
@@ -18,6 +19,17 @@ public sealed class HubSettings
 
     /// <summary>True when the window was maximized at close. The start maximizes it again.</summary>
     public bool WindowMaximized { get; set; }
+
+    // The file keeps the rectangle as one object. The shared window helper reads and writes its parts.
+    int? IWindowPlacementSettings.WindowX { get => WindowBounds?.X; set => SavedBounds.X = value ?? 0; }
+
+    int? IWindowPlacementSettings.WindowY { get => WindowBounds?.Y; set => SavedBounds.Y = value ?? 0; }
+
+    int? IWindowPlacementSettings.WindowWidth { get => WindowBounds?.Width; set => SavedBounds.Width = value ?? 0; }
+
+    int? IWindowPlacementSettings.WindowHeight { get => WindowBounds?.Height; set => SavedBounds.Height = value ?? 0; }
+
+    private WindowBounds SavedBounds => WindowBounds ??= new WindowBounds();
 
     /// <summary>"stable" or "beta". Null and unknown values mean stable.</summary>
     public string? UpdateChannel { get; set; }

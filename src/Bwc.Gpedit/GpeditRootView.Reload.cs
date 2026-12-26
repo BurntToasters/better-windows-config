@@ -349,28 +349,44 @@ public sealed partial class GpeditRootView
         ReadOnlyNotice.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
     }
 
-    /// <summary>Shows which side has an unreadable Registry.pol; the other side remains usable.</summary>
+    /// <summary>
+    /// Names each file of the policy object that could not be read, and what is unknown or locked because of it. The other
+    /// side remains usable.
+    /// </summary>
     private void UpdatePolicyFileIssueNotice(GpeditModel model)
     {
-        string text = string.Join(
-            Environment.NewLine,
-            model.Problems
-                .Where(problem => problem.Kind == GpeditProblemKind.PolicyFile)
-                .Select(problem =>
-                {
-                    string side = Path.GetFileName(Path.GetDirectoryName(problem.Path) ?? string.Empty);
-                    string sideName = side.Equals("User", StringComparison.OrdinalIgnoreCase)
-                        ? GpeditStrings.Tree("GpeditNodeUserConfiguration")
-                        : GpeditStrings.Tree("GpeditNodeComputerConfiguration");
-                    string file = side.Length == 0 ? Path.GetFileName(problem.Path) : side + "\\" + Path.GetFileName(problem.Path);
-                    return string.Format(CultureInfo.CurrentCulture, GpeditStrings.Tree("GpeditPolicyFileIssueNotice"), sideName, file);
-                }));
-
+        string text = string.Join(Environment.NewLine, model.Problems.Select(DescribeFileProblem).Where(line => line is not null));
         PolicyFileIssueNotice.Text = text;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(PolicyFileIssueNotice, text);
         PolicyFileIssueNotice.Visibility = string.IsNullOrEmpty(text)
             ? Microsoft.UI.Xaml.Visibility.Collapsed
             : Microsoft.UI.Xaml.Visibility.Visible;
+    }
+
+    /// <summary>One line for a file that could not be read; null for a problem of the templates.</summary>
+    private static string? DescribeFileProblem(GpeditProblem problem)
+    {
+        string file = Path.GetFileName(problem.Path);
+        string format;
+        switch (problem.Kind)
+        {
+            case GpeditProblemKind.PolicyFile:
+                format = GpeditStrings.Tree("GpeditPolicyFileIssueNotice");
+                break;
+            case GpeditProblemKind.CommentFile:
+                format = GpeditStrings.Tree("GpeditCommentFileIssueNotice");
+                break;
+            case GpeditProblemKind.VersionFile:
+                return string.Format(CultureInfo.CurrentCulture, GpeditStrings.Tree("GpeditVersionFileIssueNotice"), file);
+            default:
+                return null;
+        }
+
+        string side = Path.GetFileName(Path.GetDirectoryName(problem.Path) ?? string.Empty);
+        string sideName = side.Equals("User", StringComparison.OrdinalIgnoreCase)
+            ? GpeditStrings.Tree("GpeditNodeUserConfiguration")
+            : GpeditStrings.Tree("GpeditNodeComputerConfiguration");
+        return string.Format(CultureInfo.CurrentCulture, format, sideName, side.Length == 0 ? file : side + "\\" + file);
     }
 
     // ---- what a reload keeps ------------------------------------------------------------------------

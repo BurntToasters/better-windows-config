@@ -65,6 +65,11 @@ function resourceDump() {
           stringEntry(24, "Elif wrong alternative literal"),
           stringEntry(26, "Computer picker literal"),
           stringEntry(27, "Negated guard E2E literal"),
+          stringEntry(30, "Unused resource literal"),
+          stringEntry(31, "Commented resource literal"),
+          stringEntry(32, "Joined resource literal"),
+          stringEntry(33, "Prefixed resource literal"),
+          stringEntry(34, "Unused resource, used literal"),
         ] }],
       },
       {
@@ -85,12 +90,25 @@ function data(name, value, comment = "") {
 
 function setup() {
   fs.mkdirSync(path.join(REPO, "scripts"), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, "scripts", "check-regedit-strings.js"), path.join(REPO, "scripts", "check-regedit-strings.js"));
+  for (const file of ["check-regedit-strings.js", "lib/source-tokens.js"]) {
+    fs.mkdirSync(path.dirname(path.join(REPO, "scripts", file)), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, "scripts", file), path.join(REPO, "scripts", file));
+  }
 
   const servicesDump = write("docs/parity/oracle/services/services-resources.json", JSON.stringify(resourceDump()));
   const servicesOut = path.join(REPO, "docs/parity/oracle/services/string-parity.json");
 
-  write("src/Bwc.Services/Strings/en-US/Resources.resw", xml(data("Changed", "Service new text", "Oracle alpha.dll.mui:14")));
+  const servicesResw = write("src/Bwc.Services/Strings/en-US/Resources.resw", servicesResources("Service new text"));
+  write("src/Bwc.Services/Keys.cs", `
+// NamedInComment
+const string changed = "Changed";
+const string joined = "Joined" + id + "Text";
+const string KeyPrefix = "Prefixed";
+const string literal = "Unused resource, used literal";
+#if BWC_E2E
+const string unused = "NamedNowhere";
+#endif
+`);
   write("src/Bwc.Services/MixedShipping.cs", `
 #if !BWC_E2E
 const string shipping = "Service shipping literal";
@@ -146,8 +164,10 @@ const string nestedUnknown = "Unknown else literal";
 #endif
 #endif
 `);
-  write("src/Bwc.UI/Console/SharedShipping.cs", `const string consoleText = "Console shipping literal";\n`);
+  write("src/Bwc.UI/Console/SharedShipping.cs",
+    `const string consoleText = "Console shipping literal";\nconst string key = "SyntheticConsole";\n`);
   for (const file of [
+    "CancelProgressDialog.cs",
     "ClassicControlFactory.cs",
     "ClassicDialog.cs",
     "ClassicDialogDefinition.cs",
@@ -161,6 +181,7 @@ const string nestedUnknown = "Unknown else literal";
     "CommonFileDialogs.cs",
     "ComputerPicker.cs",
     "ErrorDialog.cs",
+    "TextInputDialog.cs",
     "TextPromptDialog.cs",
     "Win32Dialog.cs",
   ]) {
@@ -175,7 +196,8 @@ const string nestedUnknown = "Unknown else literal";
   ));
   write("src/Bwc.Regedit/Unrelated.cs", `const string unrelated = "Unrelated resource literal";\n`);
 
-  write("src/Bwc.Regedit/Strings/en-US/Resources.resw", xml());
+  const regeditResw = write("src/Bwc.Regedit/Strings/en-US/Resources.resw", regeditResources("Collapse"));
+  write("src/Bwc.Regedit/Keys.cs", `string[] keys = ["Collapse", "FilterReg", "FilterAll"];\n`);
   write("src/Bwc.UI/Dialogs/E2EDialogHost.cs", `
 #if BWC_E2E
 const string warning = "Warning";
@@ -189,18 +211,73 @@ const string shipping = "Regedit shipping literal";
 #endif
 `);
   write("docs/parity/oracle/regedit-resources.json", JSON.stringify({
-    modules: [{ stringTables: [{ strings: [stringEntry(111, "Warning"), stringEntry(112, "Regedit shipping literal")] }] }],
+    modules: [{ stringTables: [{ strings: [
+      stringEntry(25, "Collapse"),
+      stringEntry(111, "Warning"),
+      stringEntry(112, "Regedit shipping literal"),
+      stringEntry(180, "All Files#*.*#"),
+      stringEntry(302, "Registration Files (*.reg)#*.reg#All Files#*.*#"),
+    ] }] }],
   }));
 
-  return { servicesDump, servicesOut };
+  write("artifacts/oracle/secpol/resources/secpol-resources.json", JSON.stringify({
+    modules: [
+      { module: "wsecedit.dll", stringTables: [{ strings: [stringEntry(5, "Password Policy")] }] },
+      { module: "wsecedit.dll.mui", stringTables: [{ strings: [stringEntry(5, "Password Policy"), stringEntry(6, "Not ours")] }] },
+    ],
+  }));
+  write("src/Bwc.Secpol/Strings/en-US/Tree/Resources.resw", xml(data("PasswordPolicy", "Password Policy")));
+  write("src/Bwc.Secpol/Tree.cs", `const string key = "PasswordPolicy";\n`);
+
+  return { servicesDump, servicesOut, servicesResw, regeditResw };
+}
+
+function servicesResources(changed) {
+  return xml(
+    data("Changed", changed, "Oracle alpha.dll.mui:14") +
+    data("NamedNowhere", "Unused resource literal", "Oracle alpha.dll.mui:30") +
+    data("NamedInComment", "Commented resource literal") +
+    data("JoinedServiceText", "Joined resource literal") +
+    data("PrefixedServiceText", "Prefixed resource literal") +
+    data("NamedNowhereEither", "Unused resource, used literal"),
+  );
+}
+
+function regeditResources(collapse, allFiles = "All Files") {
+  return xml(
+    data("Collapse", collapse, "Oracle 25") +
+    data("FilterReg", "Registration Files (*.reg)", "Oracle 302") +
+    data("FilterAll", allFiles, "Oracle 180. The last filter of every list."),
+  );
+}
+
+// Every file of the synthetic repository with its content, to prove that a run changes nothing.
+function snapshot() {
+  return fs.readdirSync(REPO, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name))
+    .sort()
+    .map((file) => [path.relative(REPO, file), fs.readFileSync(file, "utf8")]);
+}
+
+function checkOnly(...args) {
+  const before = snapshot();
+  const result = runCli(...args);
+  assert.deepEqual(snapshot(), before, "a run without --write must not change a file");
+  return { ...result, output: `${result.stdout}${result.stderr}` };
 }
 
 function run() {
-  const { servicesDump, servicesOut } = setup();
+  const { servicesDump, servicesOut, servicesResw, regeditResw } = setup();
 
-  const allToolsRun = runCli();
-  assert.equal(allToolsRun.status, 0, `default all-tools CLI failed: ${allToolsRun.stderr}`);
-  assert.equal((allToolsRun.stdout.match(/string-parity: [^:]+: \d+ ids:/g) ?? []).length, 2);
+  const noFileRun = checkOnly();
+  assert.equal(noFileRun.status, 1, "a missing tracked file must fail");
+  assert.match(noFileRun.output, /docs\/parity\/oracle\/string-parity\.json is missing.*--write/);
+  recordCheck("a missing tracked file fails, and the run writes nothing");
+
+  const allToolsRun = runCli("--write");
+  assert.equal(allToolsRun.status, 0, `--write failed: ${allToolsRun.stderr}`);
+  assert.equal((allToolsRun.stdout.match(/string-parity: [^:]+: \d+ ids:/g) ?? []).length, 3);
   assert.match(allToolsRun.stdout, /skipped/);
   recordCheck("default CLI invokes all available tools and skips the absent tool dump");
 
@@ -234,26 +311,54 @@ function run() {
   assert.equal(byId.get("alpha.dll.mui:24"), "absent");
   assert.equal(byId.get("alpha.dll.mui:26"), "equal");
   assert.equal(byId.get("alpha.dll.mui:27"), "absent");
+  assert.equal(byId.get("alpha.dll.mui:30"), "unused");
+  assert.equal(byId.get("alpha.dll.mui:31"), "unused");
+  assert.equal(byId.get("alpha.dll.mui:32"), "equal");
+  assert.equal(byId.get("alpha.dll.mui:33"), "equal");
+  assert.equal(byId.get("alpha.dll.mui:34"), "equal");
+  assert.equal(report.counts.unused, 2);
+  assert.match(allToolsRun.stdout, /NamedInComment, NamedNowhere\b/);
   assert.deepEqual(Object.keys(report.strings[0]), ["id", "status"]);
   recordCheck("qualified ids, scoped sources, release symbol branches, nested elif/else, and text-free output");
 
-  const secondRun = runCli();
-  assert.equal(secondRun.status, 0, `repeat all-tools CLI failed: ${secondRun.stderr}`);
-  assert.equal(fs.readFileSync(servicesOut, "utf8"), servicesFirst);
-  recordCheck("repeat all-tools run produces identical tracked-style output");
+  const citedRun = checkOnly();
+  assert.equal(citedRun.status, 1, "a cited string with another text must fail, also when the tracked file has it");
+  assert.match(citedRun.output, /alpha\.dll\.mui:14\b/);
+  fs.writeFileSync(servicesResw, servicesResources("Service old text"), "utf8");
+  const correctedRun = checkOnly();
+  assert.equal(correctedRun.status, 1, "a tracked file that is out of date must fail");
+  assert.match(correctedRun.output, /alpha\.dll\.mui:14 was differs, is equal/);
+  assert.equal(runCli("--write", "--tool", "services").status, 0);
+  const servicesFixed = fs.readFileSync(servicesOut, "utf8");
+  const cleanRun = checkOnly();
+  assert.equal(cleanRun.status, 0, `the check of an unchanged tree failed: ${cleanRun.output}`);
+  recordCheck("a cited string with another text fails, and an unchanged tree passes");
+
+  fs.writeFileSync(regeditResw, regeditResources("Collapse All"), "utf8");
+  const changedRun = checkOnly();
+  assert.equal(changedRun.status, 1, "a changed string must fail");
+  assert.match(changedRun.output, /regedit: 25 was equal, is differs/);
+  fs.writeFileSync(regeditResw, regeditResources("Collapse", "All files"), "utf8");
+  const filterRun = checkOnly();
+  assert.equal(filterRun.status, 1, "a changed label of a file filter must fail");
+  assert.match(filterRun.output, /180 was equal, is differs/);
+  assert.match(filterRun.output, /302 was equal, is differs/);
+  fs.writeFileSync(regeditResw, regeditResources("Collapse"), "utf8");
+  assert.equal(checkOnly().status, 0);
+  recordCheck("one changed string fails with its id, also as one label of a file filter");
 
   for (const invalid of ["{", JSON.stringify({ modules: [] }), JSON.stringify({ modules: [{ module: "empty.dll", stringTables: [] }] })]) {
     fs.writeFileSync(servicesDump, invalid, "utf8");
-    const invalidRun = runCli("--tool", "services");
+    const invalidRun = runCli("--write", "--tool", "services");
     assert.notEqual(invalidRun.status, 0, "malformed or empty Services dump must fail");
-    assert.equal(fs.readFileSync(servicesOut, "utf8"), servicesFirst, "failed dump must preserve prior output");
+    assert.equal(fs.readFileSync(servicesOut, "utf8"), servicesFixed, "failed dump must preserve prior output");
   }
   recordCheck("malformed and empty dumps fail without replacing prior output");
 
   fs.writeFileSync(servicesDump, JSON.stringify(resourceDump()), "utf8");
   fs.writeFileSync(servicesOut, "prior report sentinel\n", "utf8");
   fs.rmSync(servicesDump);
-  const absentRun = runCli();
+  const absentRun = checkOnly();
   assert.equal(absentRun.status, 0, `absent dump skip failed: ${absentRun.stderr}`);
   assert.match(absentRun.stdout, /skipped/);
   assert.equal(fs.readFileSync(servicesOut, "utf8"), "prior report sentinel\n");
@@ -264,6 +369,13 @@ function run() {
   assert.equal(regeditById.get(111), "absent");
   assert.equal(regeditById.get(112), "equal");
   recordCheck("default CLI excludes the E2E-only Regedit literal and retains shipping #else literals");
+
+  const secpolReport = JSON.parse(fs.readFileSync(path.join(REPO, "docs/parity/oracle/secpol/string-parity.json"), "utf8"));
+  assert.deepEqual(secpolReport.strings, [
+    { id: "wsecedit.dll.mui:5", status: "equal" },
+    { id: "wsecedit.dll.mui:6", status: "absent" },
+  ]);
+  recordCheck("Local Security Policy is compared, once for each text");
 }
 
 try {

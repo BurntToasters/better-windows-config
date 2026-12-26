@@ -19,7 +19,7 @@ namespace Bwc.UI.Dialogs;
 /// the file named by <c>BWC_E2E_DIALOG_HOST_REPORT</c> when the dialog closes or fails
 /// (docs/failure-modes/classic-dialog.md, section 14.20). Nothing here is compiled into the ship flavor.
 /// </summary>
-internal static class E2EDialogHost
+internal static partial class E2EDialogHost
 {
     internal const string ScenarioVariable = "BWC_E2E_DIALOG_HOST";
     internal const string ReportVariable = "BWC_E2E_DIALOG_HOST_REPORT";
@@ -106,7 +106,10 @@ internal static class E2EDialogHost
         "sheet-apply-throws" => new SheetDialog(CreateSheetDefinition(), throwsOnApply: true),
         "sheet-duplicate-id" => new SheetDialog(CreateSheetDefinition(duplicatePageAutomationId: true)),
         "sheet-mnemonic-collision" => new SheetDialog(CreateSheetDefinition(frameMnemonicCollision: true)),
-        _ => throw new ArgumentException("Unknown dialog host scenario '" + scenario + "'."),
+        "sheet-slow" => new SheetDialog(CreateSheetDefinition(), applyDelayMs: 1000),
+        "sheet-slow-refuses" => new SheetDialog(CreateSheetDefinition(), applyDelayMs: 1000, refusesApply: true),
+        _ => CreateInputScenario(scenario) ??
+            throw new ArgumentException("Unknown dialog host scenario '" + scenario + "'."),
     };
 
     private static void WriteFailure(string state, string message, string? exceptionType = null) =>
@@ -610,15 +613,35 @@ internal static class E2EDialogHost
         private int _okCount;
         private readonly bool _disablesOnApply;
         private readonly bool _throwsOnApply;
+        private readonly int _applyDelayMs;
+        private readonly bool _refusesApply;
 
-        internal SheetDialog(ClassicPropertySheetDefinition definition, bool disablesOnApply = false, bool throwsOnApply = false)
+        internal SheetDialog(
+            ClassicPropertySheetDefinition definition,
+            bool disablesOnApply = false,
+            bool throwsOnApply = false,
+            int applyDelayMs = 0,
+            bool refusesApply = false)
             : base(definition)
         {
             _disablesOnApply = disablesOnApply;
             _throwsOnApply = throwsOnApply;
+            _applyDelayMs = applyDelayMs;
+            _refusesApply = refusesApply;
             RequireControl<TextBox>("PageOneEdit").TextChanged += (_, _) => SetPageDirty(0);
             RequireControl<TextBox>("PageTwoEdit").TextChanged += (_, _) => SetPageDirty(1);
             Closed += OnSheetClosed;
+        }
+
+        protected override async Task<bool> OnApplyPageAsync(int pageIndex)
+        {
+            if (_applyDelayMs > 0)
+            {
+                // A real page writes on another thread, so the sheet is held for a while.
+                await Task.Delay(_applyDelayMs);
+            }
+
+            return await base.OnApplyPageAsync(pageIndex) && !_refusesApply;
         }
 
         protected override bool OnApplyPage(int pageIndex)

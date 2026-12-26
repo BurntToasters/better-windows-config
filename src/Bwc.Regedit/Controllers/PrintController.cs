@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bwc.Core;
 using Bwc.Regedit.Printing;
 using Bwc.Registry;
@@ -13,6 +14,11 @@ namespace Bwc.Regedit.Controllers;
 /// </summary>
 internal sealed class PrintController
 {
+    // The Win32 codes of a failed allocation.
+    private const int ErrorNotEnoughMemory = 8;
+    private const int ErrorOutOfMemory = 14;
+    private const int ErrorCommitmentLimit = 1455;
+
     private readonly RegeditContext _context;
 
     public PrintController(RegeditContext context)
@@ -130,10 +136,10 @@ internal sealed class PrintController
         {
             result = await _context.RunRegistryAsync(() => job(cancellation.Token));
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex)
         {
             Log.Warn("Registry Editor print job failed: " + ex.Message);
-            result = PrintResult.Failed(0, ex.Message);
+            result = PrintResult.Failed(ex is OutOfMemoryException ? ErrorNotEnoughMemory : 0, ex.Message);
         }
         finally
         {
@@ -151,7 +157,17 @@ internal sealed class PrintController
     {
         if (result.Status == PrintStatus.Printed)
         {
-            Log.Info($"Registry Editor printed '{target.Name}'.");
+            if (result.KeysSkipped == 0)
+            {
+                Log.Info($"Registry Editor printed '{target.Name}'.");
+                return;
+            }
+
+            Log.Warn($"Registry Editor print of '{target.Name}' is not complete: {result.KeysSkipped} key(s) could not be read.");
+            _ = await _context.ShowDialogAsync(ErrorDialog.ForMessage(
+                Get("MsgCaptionRegistryEditor"),
+                string.Format(CultureInfo.CurrentCulture, Get("MsgPrintKeysSkipped"), result.KeysSkipped),
+                ClassicMessageIcon.Warning));
             return;
         }
 
@@ -163,9 +179,12 @@ internal sealed class PrintController
         // The engine detail stays in the log. The dialog shows the classic print text.
         Log.Warn(
             $"Registry Editor print of '{target.Name}' failed: code {result.ErrorCode}: {result.Message}");
-        await _context.ShowErrorAsync(new ClassicMessage(
-            Get("DialogErrorTitle"),
-            Get("MsgPrintFailed")).ToErrorDialog());
+        string message = result.RegistryReadFailed
+            ? "MsgPrintReadFailed"
+            : result.ErrorCode is ErrorNotEnoughMemory or ErrorOutOfMemory or ErrorCommitmentLimit
+                ? "MsgPrintMemory"
+                : "MsgPrintFailed";
+        await _context.ShowErrorAsync(new ClassicMessage(Get("DialogErrorTitle"), Get(message)).ToErrorDialog());
     }
 
     private void FocusAfterPrint(bool listHadFocus)
@@ -186,7 +205,6 @@ internal sealed class PrintController
         }
     }
 
-    /// <summary>The key or whole registry that a print reads, and the name the log uses for it.</summary>
     /// <summary>
     /// The key or whole registry that a print reads, the name the log uses, and how each Key Name line is written.
     /// A remote key writes the classic \\computer\HKEY_... form; a local key and Computer write the local form.
@@ -276,9 +294,10 @@ internal sealed class PrintController
         try
         {
             using var text = new StringWriter();
-            RegistryPrinter.WriteReport(target.Reader, target.StartKey, text, CancellationToken.None, null, target.KeyDisplay);
+            RegistryExportSummary summary =
+                RegistryPrinter.WriteReport(target.Reader, target.StartKey, text, CancellationToken.None, null, target.KeyDisplay);
             File.WriteAllText(reportPath, text.ToString(), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            return PrintResult.Printed();
+            return PrintResult.Printed(summary.KeysSkipped);
         }
         catch (Exception ex)
         {

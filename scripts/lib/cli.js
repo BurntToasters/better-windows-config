@@ -11,18 +11,6 @@ export const EXIT = Object.freeze({
   EXTERNAL: 4,
 });
 
-export const RELEASE_SCRIPTS = Object.freeze([
-  "scripts/sign-update-manifest.js",
-  "scripts/validate-updater-manifest.js",
-  "scripts/release-dry-run.js",
-  "scripts/release-preflight.js",
-  "scripts/release-session.js",
-  "scripts/release-draft.js",
-  "scripts/release-verify.js",
-  "scripts/release-publish.js",
-  "scripts/release-selftest.js",
-]);
-
 export function repoRootFrom(moduleUrl) {
   return path.dirname(path.dirname(fileURLToPath(moduleUrl)));
 }
@@ -114,17 +102,32 @@ export function parseArguments(argv, spec = {}) {
   };
 }
 
+/** The parse step of a script that takes options only. The result has the parsed options, and help as a boolean. */
+export function parseOptionsOnly(argv, spec) {
+  const parsed = parseArguments(argv, spec);
+  const help = parsed.has("help");
+  if (!help && parsed.positionals.length > 0) throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
+  return Object.assign(parsed, { help });
+}
+
 export function writeJson(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
-export function readJson(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, "utf8"));
-}
-
+/** The SHA-256 of a file, read in parts, so a setup EXE is never held in memory as a whole. */
 export function sha256File(filePath) {
-  return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+  const hash = createHash("sha256");
+  const descriptor = fs.openSync(filePath, "r");
+  const buffer = Buffer.allocUnsafe(1 << 20);
+  try {
+    for (let bytesRead = fs.readSync(descriptor, buffer); bytesRead > 0; bytesRead = fs.readSync(descriptor, buffer)) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  return hash.digest("hex");
 }
 
 export async function sha256FileStream(filePath) {
@@ -135,27 +138,9 @@ export async function sha256FileStream(filePath) {
   return hash.digest("hex");
 }
 
-export function sha256Text(text) {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
-
 export function relativeTo(root, filePath) {
   const relative = path.relative(root, filePath).split(path.sep).join("/");
   return relative && !relative.startsWith("..") ? relative : filePath;
-}
-
-export function isPathInside(root, filePath) {
-  const relative = path.relative(root, filePath);
-  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
-}
-
-export function formatRidList(rids) {
-  return rids.length === 0 ? "(none)" : rids.join(", ");
-}
-
-export function ensureDirectory(directory) {
-  fs.mkdirSync(directory, { recursive: true });
-  return directory;
 }
 
 export function describeError(error) {
@@ -175,6 +160,29 @@ export function quoteForDisplay(value) {
 
 export function formatCommand(program, args) {
   return [program, ...args].map(quoteForDisplay).join(" ");
+}
+
+/** Prints one refusal of a script and returns the exit code to use. */
+export function refuse(script, { reason, detail, exitCode = EXIT.REFUSED }) {
+  console.error(`${script}: REFUSED [${reason}]: ${detail}`);
+  return exitCode;
+}
+
+/** The frame of a release script: parses argv, prints the help or a usage error, or runs the script. */
+export async function runScript({ script, argv, parse, help, run }) {
+  let options;
+  try {
+    options = parse(argv);
+  } catch (error) {
+    console.error(`${script}: ${describeError(error)}`);
+    console.error(`Try: node ${script} --help`);
+    return EXIT.USAGE;
+  }
+  if (options.help) {
+    help();
+    return EXIT.OK;
+  }
+  return run(options);
 }
 
 export function exitCodeForErrors(errors) {

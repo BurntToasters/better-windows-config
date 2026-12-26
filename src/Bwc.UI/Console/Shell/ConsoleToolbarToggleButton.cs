@@ -1,6 +1,5 @@
 using Bwc.UI.Theme;
 using Microsoft.UI;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
@@ -32,6 +31,12 @@ internal sealed class ConsoleToolbarToggleButton : Button
 
             _toggled = value;
             UpdateFrame();
+
+            // Tells a listening screen reader about the change. Without a peer nothing listens.
+            if (FrameworkElementAutomationPeer.FromElement(this) is TogglePeer peer)
+            {
+                peer.RaisePropertyChangedEvent(TogglePatternIdentifiers.ToggleStateProperty, StateOf(!value), StateOf(value));
+            }
         }
     }
 
@@ -42,6 +47,8 @@ internal sealed class ConsoleToolbarToggleButton : Button
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new TogglePeer(this);
+
+    private static ToggleState StateOf(bool toggled) => toggled ? ToggleState.On : ToggleState.Off;
 
     /// <summary>The frame of the button template: sunken while toggled, flat otherwise.</summary>
     private void UpdateFrame()
@@ -65,7 +72,7 @@ internal sealed class ConsoleToolbarToggleButton : Button
             _owner = owner;
         }
 
-        public ToggleState ToggleState => _owner.IsToggled ? ToggleState.On : ToggleState.Off;
+        public ToggleState ToggleState => StateOf(_owner.IsToggled);
 
         public void Toggle() => Invoke();
 

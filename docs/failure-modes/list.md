@@ -143,12 +143,18 @@ E2E: `type-ahead prefix and cycling` types `a` repeatedly and reads the selected
   `DoubleTapped`, and it marks the event handled so the drag path does not run.
 - Auto-size measures only a bounded sample (200 rows plus the realized rows) so a large list does
   not stall input. A new width below the minimum is clamped.
+- Auto-size adds a fixed margin to the text and forgets where the row puts it. The name starts at 18 DIP and
+  every cell keeps 4 DIP free at its right edge, so a width of the text plus 8 cut the longest name off with
+  an ellipsis. The width is the text plus the left inset of the column (18 for Name, 4 for the others), plus
+  the 4 at the right, plus 1 for the rounding of the layout, rounded up. The insets come from the row element, so the two cannot drift apart.
 - A divider double-click after the last column resize changes the wrong column. The column index is
   bound when the grip is built.
 
 E2E: `divider drag resizes` drags the Name divider by 60 DIP and checks that the Name header title
 grew by the same amount. `divider double-click auto-sizes` narrows the Name column, double-clicks
-the divider, and checks that the width grew to fit the longest seeded name.
+the divider, and checks that the width holds the text of the longest seeded name plus the two insets. The
+text width is measured in the test with the same font. (The check was "at least 140 DIP" until 0.4.2, which the
+cut off name passed.)
 
 ## 6. UI Automation
 
@@ -240,7 +246,8 @@ Refresh and selection restore use raw names. The background sort maps rows by re
 
 E2E: `List_LiteralDefaultRowsKeepTheirIdentity` (in `tests/Bwc.E2E/List/LiteralDefaultRowTests.cs`)
 selects the literal row and the synthetic row in turn, edits the literal row, and checks the registry
-value of each. `ValueDisplay_ListMatchesClassicForLiteralDefault` compares both rows with classic.
+value of each. `ValueDisplay_ListMatchesClassicForLiteralDefaultWithDefault` and
+`ValueDisplay_ListMatchesClassicForLiteralDefaultWithoutDefault` compare the rows with classic.
 
 ## 8a. Commands on the (Default) rows (0.1.2)
 
@@ -391,3 +398,65 @@ Failure mode: `DetailsListAutomationPeer.GetItem` returned the list itself for a
 realized or for a column out of range. The grid contract wants null when no item is found, so a client
 read the list as a cell. It returns null now. UI Automation is the only caller, and no C# code calls it.
 Test: none.
+
+## 13. The place of a row at a display scale that is not a whole number (0.4.2)
+
+Failure mode: the list computed the place of row i as i times 18 DIP. The layout puts the height of a row on whole device
+pixels, so at 125 percent (22.5 px, laid out as 23), at 175 percent (31.5, laid out as 32) and at 150 percent with a larger
+text size (27 DIP is 40.5 px, laid out as 41) the place of a far row was wrong: Down selected a row that is out of view, the
+rename box sat on another row and the keyboard menu opened at another row. The tree has the same fault at 150 percent, and
+`tree.md` holds the rule (`ArrangedRowHeight`).
+
+Check: `List_SelectedRowStaysInViewWhenRowsHaveNoWholePixels` runs with the E2E text scale 1.5, which gives a row of 40.5 px
+at 150 percent and 27 px at 100 percent (there the check passes either way), and compares the rectangles of the selected row,
+the list, the rename box and the menu.
+
+## 14. The rename box: unchanged names and its own menu (0.4.2)
+
+The list uses the same box as the tree (`InlineRenameBox`), so the rules and failure modes in `tree.md` ("Rename box: what
+counts as a change") hold here. A value name can hold a line break too: `a`, line break, `b` must keep its name after F2 and
+Enter and after F2 and a click on another row.
+
+Checks: `List_RenameBoxLeavesAnUnchangedNameAlone`, `List_RenameBoxStaysOpenWhileItsMenuIsOpen`.
+
+## 15. The width of the last column (0.4.2)
+
+The Data column takes the width the other columns leave. Failure mode: it did so at every size change, so a width the user
+gave it was lost at the next resize of the window or move of the splitter. A Name column wider than the list made it 40 DIP.
+The saved width was overwritten at the first layout of the next start.
+
+Rule: the last column takes the remaining width until a column width is set: by a drag of a divider, by a double click on it
+or by the host from the saved settings. After that no size change moves a column, as in the classic list view.
+`DetailsList.HasSetColumnWidths` tells the host whether there is a width worth saving.
+
+Failure modes of the rule:
+
+- Settings of older versions always hold a width for Data: the one it was filled to. Taken as a choice of the user, the
+  column would stop following the window after the update. A saved Data width that fills the list at the first layout, with the
+  default widths for Name and Type, is not a choice.
+- The remaining width is rounded up and is wider than the list by a part of a DIP, so a horizontal scroll bar appears. It is
+  rounded down.
+- A click on a divider with no move counts as a set width. Only a changed width counts.
+
+Check: `List_ColumnWidthsStayAfterTheUserSetOne`.
+
+## 16. Alt with an arrow key (0.4.2)
+
+Failure mode: Alt+Down, Alt+Left and Alt+Right reach the list when the window does not use them, and Alt+Down moved the
+selection. The rule is the one of the tree: arrows with Alt are ignored and not marked handled.
+
+Check: `List_AltWithAnArrowKeyChangesNothing`.
+
+## 17. Focus rectangle (0.4.2)
+
+Failure mode: the focus rectangle and the selection border got a fixed width in measure. A list wider than its columns is
+measured without a bound, so the width was the sum of the columns, and the layout put the narrower rectangle in the middle of
+the row. The console list showed it (`console-list.md` section 23). The overlays have no fixed size now: they take the size
+they are arranged in.
+
+Failure mode of the change: the dashes fall between device pixels and blend to a grey line. The overlay keeps the inset of
+half a device pixel and the dash offset of `BwcFocusRect`. Check: the pixel checks of the focus rectangle in the visual tests.
+
+## 18. Selection events for screen readers (0.4.2)
+
+See `accessibility.md` section 2.3.

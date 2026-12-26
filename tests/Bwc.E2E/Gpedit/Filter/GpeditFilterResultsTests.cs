@@ -317,6 +317,28 @@ public sealed class GpeditFilterResultsTests
     [TestMethod]
     [TestCategory("Gpedit")]
     [TestCategory("E2EOnly")]
+    public void Gpedit_Filter_CommentOfSpaces()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new GpeditChecks("filter", "commentspaces");
+        GpeditSandbox sandbox = GpeditSandbox.Create("gpedit-filter-commentspaces");
+        sandbox.SeedStandard();
+        sandbox.SeedComment(Bwc.Gpo.Store.GpoSide.Machine, "Pol_Class_Both", "   ");
+        using GpeditRun run = GpeditRun.Open("gpedit-filter-commentspaces", sandbox);
+        run.GoTo(BasicsPath);
+
+        string[] commented = [.. run.Rows().Where(r => r.Cells.ElementAtOrDefault(2) == "Yes").Select(r => r.Name)];
+        string[] expected = FilterNames.Rows(MachineFlagName, BothFlagName);
+        checks.Record("column", commented.Length == 2 && !commented.Except(expected).Any(), $"the Comment column says Yes for {string.Join("|", commented)}.");
+        checks.Record("yes", run.ApplyFilter(new FilterValues { Commented = "Yes" }) && run.WaitRowsAsSet(commented).Length == 2 && run.WaitStatusNumbers(2, 12), $"Commented Yes shows {string.Join("|", run.RowNames())}.");
+        checks.Record("no", run.ApplyFilter(new FilterValues { Commented = "No" }) && run.WaitStatusNumbers(10, 12) && !run.RowNames().Intersect(commented).Any(), $"Commented No shows {string.Join("|", run.RowNames())}.");
+        run.WriteArtifacts("gpedit-filter-commentspaces.png");
+        checks.AssertAllPassed();
+    }
+
+    [TestMethod]
+    [TestCategory("Gpedit")]
+    [TestCategory("E2EOnly")]
     public void Gpedit_Filter_RequirementsByPlatform()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);

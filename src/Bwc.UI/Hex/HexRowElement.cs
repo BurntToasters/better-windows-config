@@ -47,6 +47,8 @@ internal sealed class HexRowElement : Panel
             Children.Add(asciiCell);
         }
 
+        // XAML finds nothing under the pointer without a background, and a click on a byte would be lost.
+        Background = DenseTheme.Transparent;
         PointerPressed += OnPointerPressed;
     }
 
@@ -236,7 +238,9 @@ internal sealed class HexRowElement : Panel
 
         bool shift = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down)
             == CoreVirtualKeyStates.Down;
-        Owner.HandleBytePressed(_index, byteInRow, shift, ascii: x >= Owner.AsciiLeft);
+        HexEditor owner = Owner;
+        owner.HandleBytePressed(_index, byteInRow, shift, ascii: x >= owner.AsciiLeft);
+        owner.BeginDrag(e);
         e.Handled = true;
     }
 }

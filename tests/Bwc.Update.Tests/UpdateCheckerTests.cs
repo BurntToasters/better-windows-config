@@ -251,6 +251,47 @@ public sealed class UpdateCheckerTests
         Assert.AreEqual(0, StagingEntries(s));
     }
 
+    // IN21: the installer arrives in small parts, and a write in the middle fails with a real Windows error.
+    [TestMethod]
+    public async Task Failed_Write_Reports_Io_And_Leaves_No_Files()
+    {
+        await using var s = new Scenario();
+        var payload = s.AddInstaller(Architectures.X64, size: 600_000);
+        s.Publish();
+        s.Server.Map("/bwc/win-x64.exe", new Route(Body: payload.Bytes, Piece: 30_000));
+        using var failing = new FailingFileHandle(s.Dir.Sub("locked"));
+        var swapped = false;
+        var progress = new SynchronousProgress(value =>
+        {
+            if (!swapped && value.Received >= 200_000)
+            {
+                swapped = true;
+                failing.TakeTheHandleOf(Directory.GetFiles(s.StagingRoot, "installer.exe", SearchOption.AllDirectories).Single());
+            }
+        });
+
+        var outcome = await new UpdateChecker(s.Options()).DownloadAsync(s.Request(), CancellationToken.None, progress);
+
+        Assert.IsTrue(swapped, "the download ended before the write could fail");
+        Expect.Fails(outcome, UpdateFailure.Io);
+        Assert.AreEqual(0, StagingEntries(s), "the partial installer must be removed");
+    }
+
+    // IN22: whatever ends the download, the partial folder goes, and the caller sees the exception.
+    [TestMethod]
+    public async Task Unexpected_Exception_Leaves_No_Files()
+    {
+        await using var s = new Scenario();
+        s.AddInstaller(Architectures.X64);
+        s.Publish();
+        var progress = new SynchronousProgress(_ => throw new InvalidOperationException("test"));
+
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => new UpdateChecker(s.Options()).DownloadAsync(s.Request(), CancellationToken.None, progress));
+
+        Assert.AreEqual(0, StagingEntries(s), "the partial installer must be removed");
+    }
+
     [TestMethod]
     public async Task Receipt_Only_After_Verification()
     {

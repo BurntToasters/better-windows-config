@@ -1,10 +1,7 @@
 using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.SoftwareRestriction;
-using Bwc.UI.Console.Shell;
-using Bwc.UI.Dialogs;
 using Bwc.UI.Tree;
-using Microsoft.UI.Xaml;
 
 namespace Bwc.Secpol;
 
@@ -14,48 +11,22 @@ public sealed partial class SecpolRootView
     private const int SoftwareRestrictionNewPathCommandId = 161;
     private const int SoftwareRestrictionNewHashCommandId = 162;
     private const int SoftwareRestrictionNewZoneCommandId = 163;
-    private bool _softwareRestrictionCommandsRegistered;
 
     private void UpdateSoftwareRestrictionCommandState()
     {
-        if (!_softwareRestrictionCommandsRegistered && _currentSnapshot?.Family == SecurityPolicyFamily.SoftwareRestriction)
-        {
-            Shell.Toolbar.AddExtensionButton(SoftwareRestrictionCreateCommandId, SoftwareRestrictionStrings.Get("CreatePolicies"), "",
-                toolTip: SoftwareRestrictionStrings.Get("CreatePolicies"), idText: "SecpolSoftwareRestrictionCreate", toggle: false);
-            Shell.Toolbar.AddExtensionButton(SoftwareRestrictionNewPathCommandId, SoftwareRestrictionStrings.Get("NewPathRule"), "",
-                toolTip: SoftwareRestrictionStrings.Get("NewPathRule"), idText: "SecpolSoftwareRestrictionNewPathRule", toggle: false);
-            Shell.Toolbar.AddExtensionButton(SoftwareRestrictionNewHashCommandId, SoftwareRestrictionStrings.Get("NewHashRule"), "",
-                toolTip: SoftwareRestrictionStrings.Get("NewHashRule"), idText: "SecpolSoftwareRestrictionNewHashRule", toggle: false);
-            Shell.Toolbar.AddExtensionButton(SoftwareRestrictionNewZoneCommandId, SoftwareRestrictionStrings.Get("NewZoneRule"), "",
-                toolTip: SoftwareRestrictionStrings.Get("NewZoneRule"), idText: "SecpolSoftwareRestrictionNewZoneRule", toggle: false);
-            foreach (int commandId in new[] { SoftwareRestrictionCreateCommandId, SoftwareRestrictionNewPathCommandId,
-                         SoftwareRestrictionNewHashCommandId, SoftwareRestrictionNewZoneCommandId })
-            {
-                Shell.Toolbar.SetButtonVisible(commandId, false);
-            }
-
-            Shell.ToolbarCommandInvoked += OnSoftwareRestrictionToolbarCommand;
-            _softwareRestrictionCommandsRegistered = true;
-        }
-
-        if (!_softwareRestrictionCommandsRegistered) return;
-
         bool policyPage = _currentSnapshot?.Family == SecurityPolicyFamily.SoftwareRestriction &&
-            _currentNode?.Tag is SecpolTreeNodeInfo { PathLabel: "Security Settings > Software Restriction Policies" };
+            _currentNode?.Tag is SecpolTreeNodeInfo { Page: SecpolPage.SoftwareRestriction };
         SoftwareRestrictionPolicyProvider? provider = _currentProvider as SoftwareRestrictionPolicyProvider;
         bool localPolicyKnown = provider is not null && _currentSnapshot is not null && provider.IsLocalPolicyKnown(_currentSnapshot);
         bool localPolicyDefined = provider is not null && _currentSnapshot is not null && provider.IsLocalPolicyDefined(_currentSnapshot);
         bool canCreate = provider?.CanCreateFromKnownDefaults == true;
         bool canWrite = provider is not null && localPolicyKnown;
-        Shell.Toolbar.SetButtonVisible(SoftwareRestrictionCreateCommandId,
-            policyPage && canWrite && !localPolicyDefined);
-        Shell.Toolbar.SetButtonEnabled(SoftwareRestrictionCreateCommandId,
-            policyPage && canWrite && !localPolicyDefined && canCreate && !_modalSlot.IsReserved);
+        bool free = !_modalSlot.IsReserved;
+        SetPageCommand(SoftwareRestrictionCreateCommandId, policyPage && canWrite && !localPolicyDefined, canCreate && free);
         foreach (int commandId in new[] { SoftwareRestrictionNewPathCommandId, SoftwareRestrictionNewHashCommandId,
                      SoftwareRestrictionNewZoneCommandId })
         {
-            Shell.Toolbar.SetButtonVisible(commandId, policyPage && canWrite);
-            Shell.Toolbar.SetButtonEnabled(commandId, policyPage && canWrite && localPolicyDefined && !_modalSlot.IsReserved);
+            SetPageCommand(commandId, policyPage && canWrite, localPolicyDefined && free);
         }
 
         if (policyPage)
@@ -65,25 +36,6 @@ public sealed partial class SecpolRootView
                 : !localPolicyDefined
                     ? SoftwareRestrictionStrings.Get(canCreate ? "NoPolicySandboxStatus" : "NoPolicyCreateDisabled")
                     : SoftwareRestrictionStrings.Get("DeprecatedReadOnlyEffective");
-        }
-    }
-
-    private void OnSoftwareRestrictionToolbarCommand(object? sender, ConsoleToolbarEventArgs args)
-    {
-        switch (args.Id)
-        {
-            case SoftwareRestrictionCreateCommandId:
-                _ = CreateSoftwareRestrictionPoliciesAsync();
-                break;
-            case SoftwareRestrictionNewPathCommandId:
-                _ = OpenSoftwareRestrictionNewRuleAsync(SoftwareRestrictionRuleKind.Path);
-                break;
-            case SoftwareRestrictionNewHashCommandId:
-                _ = OpenSoftwareRestrictionNewRuleAsync(SoftwareRestrictionRuleKind.Hash);
-                break;
-            case SoftwareRestrictionNewZoneCommandId:
-                _ = OpenSoftwareRestrictionNewRuleAsync(SoftwareRestrictionRuleKind.Zone);
-                break;
         }
     }
 
@@ -101,24 +53,27 @@ public sealed partial class SecpolRootView
         }
 
         string? statusAfterCreate = null;
-        UpdateSoftwareRestrictionCommandState();
+        UpdateFrameDialogCommands();
         try
         {
-            SecurityPolicyApplyResult result = await provider.CreateKnownDefaultsAsync(snapshot, CancellationToken.None);
+            SecurityPolicyApplyResult result = await HoldCloseAsync(() => provider.CreateKnownDefaultsAsync(snapshot, CancellationToken.None));
             SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.FirstOrDefault();
             if (refreshed is not null)
             {
-                ApplySoftwareRestrictionSnapshot(pageNode, provider, refreshed);
+                ShowUpdatedSnapshot(pageNode, provider, refreshed);
             }
 
-            if (result.Status == SecurityPolicyApplyStatus.Complete)
+            if (result.Status != SecurityPolicyApplyStatus.Complete)
             {
-                statusAfterCreate = SoftwareRestrictionStrings.Get("SandboxCreateComplete");
+                Log.Warn($"Software Restriction Policies creation ended with {result.Status}: {result.Error?.Message}");
             }
-            else
+
+            statusAfterCreate = result.Status switch
             {
-                statusAfterCreate = result.Error?.Message ?? SoftwareRestrictionStrings.Get("CreateNotCompleted");
-            }
+                SecurityPolicyApplyStatus.Complete => SoftwareRestrictionStrings.Get("SandboxCreateComplete"),
+                SecurityPolicyApplyStatus.AccessDenied when !result.Wrote => SecpolStrings.Get("SaveAccessDeniedStatus"),
+                _ => SoftwareRestrictionStrings.Get("CreateNotCompleted"),
+            };
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -128,7 +83,7 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdateSoftwareRestrictionCommandState();
+            UpdateFrameDialogCommands();
             if (!_closed && ReferenceEquals(_currentNode, pageNode) && statusAfterCreate is not null)
             {
                 _pageStatus.Text = statusAfterCreate;
@@ -148,16 +103,16 @@ public sealed partial class SecpolRootView
             outcome?.Entry is null || !SoftwareRestrictionPolicyProvider.IsPolicyEntry(entryId) ||
             !softwareProvider.IsLocalPolicyKnown(snapshot) || !softwareProvider.IsLocalPolicyDefined(snapshot) ||
             !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, softwareProvider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, softwareProvider)))
         {
             return;
         }
 
-        UpdateSoftwareRestrictionCommandState();
+        UpdateFrameDialogCommands();
         bool reloadPage = false;
         try
         {
-            Action<SecurityPolicyFamilySnapshot> update = refreshed => ApplySoftwareRestrictionSnapshot(pageNode, softwareProvider, refreshed);
+            Action<SecurityPolicyFamilySnapshot> update = refreshed => ShowUpdatedSnapshot(pageNode, softwareProvider, refreshed);
             if (outcome.Entry.Configured.Value is SoftwareRestrictionPolicyRuleValue rule)
             {
                 var sheet = new SoftwareRestrictionRulePropertiesSheet(softwareProvider, snapshot, outcome, rule.Kind, update);
@@ -179,10 +134,10 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdateSoftwareRestrictionCommandState();
+            UpdateFrameDialogCommands();
         }
 
-        if (reloadPage && !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, softwareProvider))
+        if (reloadPage && IsPageOpen(pageNode, softwareProvider))
         {
             await DisplayNodeAsync(pageNode);
         }
@@ -194,19 +149,19 @@ public sealed partial class SecpolRootView
         SecurityPolicyFamilySnapshot? snapshot = _currentSnapshot;
         TreeNode? pageNode = _currentNode;
         if (_closed || provider is not SoftwareRestrictionPolicyProvider softwareProvider || snapshot is null || snapshot.Family != SecurityPolicyFamily.SoftwareRestriction ||
-            pageNode?.Tag is not SecpolTreeNodeInfo { PathLabel: "Security Settings > Software Restriction Policies" } ||
+            pageNode?.Tag is not SecpolTreeNodeInfo { Page: SecpolPage.SoftwareRestriction } ||
             !softwareProvider.IsLocalPolicyKnown(snapshot) || !softwareProvider.IsLocalPolicyDefined(snapshot) ||
             !TryGetOwnerHandle(this, out nint owner) ||
-            !_modalSlot.TryReserve(() => !_closed && ReferenceEquals(_currentNode, pageNode) && ReferenceEquals(_currentProvider, softwareProvider)))
+            !_modalSlot.TryReserve(() => IsPageOpen(pageNode, softwareProvider)))
         {
             return;
         }
 
-        UpdateSoftwareRestrictionCommandState();
+        UpdateFrameDialogCommands();
         try
         {
             var sheet = new SoftwareRestrictionRulePropertiesSheet(softwareProvider, snapshot, outcome: null, kind,
-                refreshed => ApplySoftwareRestrictionSnapshot(pageNode, softwareProvider, refreshed));
+                refreshed => ShowUpdatedSnapshot(pageNode, softwareProvider, refreshed));
             _ = await sheet.ShowAsync(owner);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -217,17 +172,7 @@ public sealed partial class SecpolRootView
         finally
         {
             _ = _modalSlot.Release();
-            UpdateSoftwareRestrictionCommandState();
+            UpdateFrameDialogCommands();
         }
-    }
-
-    private void ApplySoftwareRestrictionSnapshot(
-        TreeNode pageNode,
-        ISecurityPolicyProvider provider,
-        SecurityPolicyFamilySnapshot snapshot)
-    {
-        if (_closed || !ReferenceEquals(_currentNode, pageNode) || !ReferenceEquals(_currentProvider, provider)) return;
-        _currentSnapshot = snapshot;
-        RenderSnapshotForNode(pageNode, snapshot);
     }
 }

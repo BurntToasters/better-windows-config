@@ -1,7 +1,6 @@
 #if BWC_E2E
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security;
 using System.Text.Json;
 using Bwc.Core;
 using Bwc.Gpo.Store;
@@ -111,17 +110,28 @@ internal static class E2ESecpolSecurityOptionsFixtureProvider
     private sealed class EffectiveReader : ISecurityOptionsEffectiveReaderForE2E
     {
         private readonly string _path;
-        private readonly FixtureDocument _document;
+        private DateTime _readAt;
+        private FixtureDocument _document;
 
         public EffectiveReader(string path)
         {
             _path = path;
+            _readAt = File.GetLastWriteTimeUtc(path);
             _document = ReadDocument(path);
         }
 
         public SecurityOptionsEffectiveObservation Read(SecurityOptionsSetting setting, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            // A test changes the file to act as another program that changes a value of Windows.
+            DateTime changedAt = File.GetLastWriteTimeUtc(_path);
+            if (changedAt != _readAt)
+            {
+                _document = ReadDocument(_path);
+                _readAt = changedAt;
+            }
+
             if (_document.Errors.TryGetValue(setting.EntryId, out JsonElement error))
             {
                 string operation = ReadString(error, "operation") ?? "ReadEffectiveFixture";

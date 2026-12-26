@@ -4,7 +4,7 @@ Scope: piece S1a of release 0.2.0. The new tool `gpedit` (display name "Local Gr
 `BwcGpedit.exe`, assembly `BwcGpedit`, AUMID `BetterWindowsConfig.Gpedit`): the projects `src/Bwc.Gpo`,
 `src/Bwc.Policy`, `src/Bwc.Gpedit.Editor`, `src/Bwc.Gpedit`, `src/Bwc.Gpedit.App`, the test projects
 `tests/Bwc.Gpo.Tests` and `tests/Bwc.Policy.Tests`, the catalog row, the build and flavor scripts, the E2E harness
-constants, and the two E2E tests `Gpedit_Smoke_WindowOpens` and `Hub_ListsBothToolsInCatalogOrder`. No feature code.
+constants, and the two E2E tests `Gpedit_Smoke_WindowOpens` and `Hub_ListsFourToolsInCatalogOrder`. No feature code.
 Installer, updater, signing and license scripts are piece S1b and are not covered here.
 
 The mechanics reused from the Registry Editor are described in `build-scripts.md`, `e2e-harness.md` (sections 3, 31 and
@@ -75,10 +75,9 @@ post-publish check reads the manifest embedded in the exe and fails an e2e publi
 ### Stale apphost and merged manifest after a flavor switch
 
 The SDK does not rebuild the apphost or the merged manifest in `obj` when only the manifest selection changes, so an
-e2e build could leave `asInvoker` in a ship exe (or the reverse). The head carries the same
-`BwcDropFlavorManifestOutputs` target as the Registry Editor head: it stamps the flavor in
-`obj/.../bwc-flavor.txt` and removes `Manifests` and `apphost.exe` when the stamp changes. The embedded manifest check
-in `flavor-metadata.js` is the detector.
+e2e build could leave `asInvoker` in a ship exe (or the reverse). Each flavor has its own `obj` and output folder
+(`Directory.Build.props`), so no build reuses these files of the other flavor. The embedded manifest check in
+`flavor-metadata.js` is the detector.
 
 ### Missing AUMID
 
@@ -128,10 +127,10 @@ Persisted window placement is not part of this piece.
 
 ### Shared saved placement value
 
-The head and the view pass the saved window rectangle through `ConsoleSavedPlacement`. If a field is dropped, renamed, or
-changes from physical pixels, or the maximized flag is lost, the window opens at a different size or position. The record
-keeps the same X, Y, Width, Height and Maximized values; `GpeditSettings` keeps the same JSON property names and the head
-still applies placement before the first show. `Gpedit_Window_PlacementBeforeShow` and `Gpedit_Persistence_Restart` remain
+`GpeditSettings` holds the saved window rectangle through `IWindowPlacementSettings`, and `ToolWindow` in the head reads and
+writes it. If a field is dropped, renamed, or changes from physical pixels, or the maximized flag is lost, the window opens
+at a different size or position. `GpeditSettings` keeps the same JSON property names, and the head still applies the place
+before the first show. `Gpedit_Window_PlacementBeforeShow` and `Gpedit_Persistence_Restart` remain
 the detectors.
 
 ## Icon

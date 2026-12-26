@@ -8,16 +8,16 @@ comment.cmtx, save sequence, write policy and E2E seams, read-only detection). T
 inside `src/Bwc.Gpo` the only file that may write is `Store/GpoFileWriter.cs`, and the only file that may name
 `RefreshPolicyEx` is `Refresh/PolicyRefresh.cs`. Everything else here builds bytes in memory and hands them to the writer.
 
-Items marked *verify against oracle* are assumptions until the classic capture (groups A, C, G) arrives. Each one lives in
-one named place so the correction touches one spot:
+The captures of the classic editor (groups A to K) settled the choices below. Each one lives in one named place so a
+correction touches one spot:
 
 | Choice | Place | Current value |
 | --- | --- | --- |
 | Where a missing key is inserted into `gpt.ini` | `GptIniRules.InsertionIndex` | After the last non-blank line of the General section, so a new file holds the lines in the order they are first written (capture `A/User_Enabled`, `A/User_Then_Machine`, `A/Machine_Then_User`; settled, D2). Only the saved side's extension line is added. |
 | Extension pair add: group order and tool order inside a group | `GptIniRules.AddPair` | A new `[{CSE}{tool}]` group is inserted in ordinal GUID order; a tool GUID joins an existing group in ordinal order. Existing text is never reordered. |
-| When a side holds no setting after a save | `GptIniRules.EmptiedSideBlanksPairLine` | An existing extension line of that side keeps its key and its value becomes its kept tail plus one space; a missing line is not added (capture `K/KeyTrailingBackslash_Enable` step 2 and `C/GptIni_PairRemoval`, settled, D4; `A/Machine_CommentOnly`, D11; the tail is shown by `E/Decimal_EdgeValues` steps 2 and 4). |
-| Version at 16-bit overflow | `GptIniRules.Bump` | The half wraps to 0 and the other half is left alone (no carry). Not observable in practice (65536 saves). |
-| Does a comment-only change bump the version | `GptIniRules.CommentOnlyChangeBumpsVersion` | True. A comment-only first save writes `comment.cmtx`, the empty 8-byte `Registry.pol` and `gpt.ini` with the version raised (capture `A/Machine_CommentOnly`, `A/User_CommentOnly`, settled, D3, D10). |
+| When a side holds no setting after a save | `GptIni.BlankExtensionPair`, called by `GpoStore` | An existing extension line of that side keeps its key and its value becomes its kept tail plus one space; a missing line is not added (capture `K/KeyTrailingBackslash_Enable` step 2 and `C/GptIni_PairRemoval`, settled, D4; `A/Machine_CommentOnly`, D11; the tail is shown by `E/Decimal_EdgeValues` steps 2 and 4). |
+| Version at 16-bit overflow | `GptIniRules.Bump` | The half goes from 65535 to 1 and the other half is left alone (no carry), as in the captures of C4 and C18. |
+| Does a comment-only change bump the version | `GpoStore.SaveLocked` | Yes. A comment-only first save writes `comment.cmtx`, the empty 8-byte `Registry.pol` and `gpt.ini` with the version raised (capture `A/Machine_CommentOnly`, `A/User_CommentOnly`, settled, D3, D10). |
 | Shape of a comment entry | `CmtxFormat.WriteComment` | `<comment policyRef="ns0:Name" commentText="$(resource.ns0_Name)"></comment>` under `admTemplate`, and `<string id="ns0_Name">text</string>` in `stringTable`. |
 | The first-save rewrite of the namespace list | `CmtxDocument.RestrictNamespacesTo` | The store does not call it. `PolicySave.Save` calls it inside its edit when something changed, so the first save writes one `using` line (capture `A/Machine_Enabled`, `A/User_Enabled`, settled, D5). |
 | Refresh call and flags | `PolicyRefresh.cs`, `UserenvPolicyRefresher` | `RefreshPolicyEx(machine, RP_FORCE)` after every save that wrote `Registry.pol` (including the first comment-only save that creates the 8-byte empty `Registry.pol`), for the saved side only. Classic omits `RP_FORCE` (settled by group G `*_Disabled` captures); BWC keeps `RP_FORCE` so a version collision never skips applying. |
@@ -32,6 +32,7 @@ one named place so the correction touches one spot:
 | `Store/IGpoStorePolicy.cs`, `SystemGpoStorePolicy.cs`, `SandboxGpoStorePolicy.cs`, `GpoPathChecks.cs` | GPO root, backup root, lock file path, refresher, and the path check every write passes. |
 | `Store/GptIni.cs`, `GptIniRules.cs` | gpt.ini model. In-memory only. |
 | `Store/GpoStore.cs` and its snapshot, session and result types | Open, and the save sequence under the write lock file. |
+| `Store/GpoFilePairStore.cs`, `GpoFilePairTransaction.cs` | The save sequence and the rollback of a store with one setting file plus gpt.ini: `SecurityTemplates/SecurityTemplateStore.cs` and `AuditPolicies/AdvancedAuditPolicyStore.cs`. |
 | `Store/GpoAccess.cs` | Read-only detection. Reads a DACL, writes nothing. |
 | `Comments/CmtxDocument.cs`, `CmtxFormat.cs` | comment.cmtx model, parser and the classic serializer. In-memory only. |
 | `Refresh/PolicyRefresh.cs` | `IPolicyRefresher`, the real one, and the recorder for the sandbox. |
@@ -43,7 +44,7 @@ one named place so the correction touches one spot:
 | A1 | The process dies or the machine loses power after the temp file is written and before the replace | The target is untouched (old bytes). A temp file named `<target>.bwc-<hex>.tmp` remains. The next write in that folder deletes every `*.bwc-*.tmp` first (it holds the lock, so no live writer owns one). |
 | A2 | The temp file cannot be created (disk full, folder not writable) | Typed failure with path, operation `CreateTemp`, Win32 code. Nothing else changes. |
 | A3 | The write or flush fails half way | The temp file is deleted (best effort), the target is untouched, typed failure `Io`. |
-| A4 | The replace fails because gpsvc, classic MMC, or an antivirus holds the target open (sharing violation 32, lock violation 33) | Retry a bounded number of times (default 5, 50 ms apart), then typed failure `InUse` with the path. The temp file is deleted. The target is untouched. |
+| A4 | The replace fails because gpsvc, classic MMC, or an antivirus holds the target open (sharing violation 32, lock violation 33, or 1175, "unable to remove the file to be replaced", which leaves both files as they were) | Retry a bounded number of times (default 5, 50 ms apart), then typed failure `InUse` with the path. The temp file is deleted. The target is untouched. |
 | A5 | The target has the read-only attribute | Refuse with `ReadOnlyTarget` before the replace. The attribute is never cleared. The temp file is deleted. A failure in step 3 of the save sequence stops the sequence, so `gpt.ini` is not bumped for a `Registry.pol` that was not written. |
 | A6 | The target is hidden or system | Those attributes (and not-content-indexed) are copied to the temp file before the replace, so the new file has the same attributes. Archive is set by the replace as usual. |
 | A7 | The target has an explicit ACL | `File.Replace` keeps the replaced file's DACL, so the new file gets the old file's ACL, not the folder default. A new file (no target yet) inherits from the folder. |
@@ -64,8 +65,8 @@ one named place so the correction touches one spot:
 | B3 | Later saves in the same session | No new backup. A session is one `GpoStore` instance. A save that wrote nothing does not count as the first write and makes no backup. |
 | B4 | Two backups in the same millisecond | The folder name gets `-1`, `-2`... so no folder is reused. |
 | B5 | The backup copy fails (disk full, backup root not writable, source locked) | The save stops before any GPO file is written: typed failure `BackupFailed`. A partial backup folder is left (it is named, so it is visible) and counts toward the 10. The session is not marked as backed up, so the next save retries. |
-| B6 | More than 10 backup folders | After a successful backup the writer deletes the oldest folders so that 10 remain. Only folders whose name matches the timestamp pattern are considered; foreign folders and files in the backup root are never touched. |
-| B7 | Pruning fails (a file is open, access denied) | The save continues. The failure is reported in `GpoSaveResult.PruneFailure` (path and Win32 code) and never thrown. Backups are an aid; a prune failure must not block policy changes. |
+| B6 | More than 10 backup folders | After a successful backup the writer deletes the oldest folders so that 10 remain. Only folders whose name matches the timestamp pattern are considered; foreign folders and files in the backup root are never touched. A folder whose `-n` suffix does not fit a number is foreign too: BWC cannot have made it, and it must not stop the save. |
+| B7 | Pruning fails (a file is open, access denied, the backup root cannot be listed) | The save continues. The failure is reported in `GpoSaveResult.PruneFailure` (path and Win32 code) and never thrown. Backups are an aid; a prune failure must not block policy changes. The two exceptions are security refusals and are thrown: a backup folder chain that is no longer protected (K7), and a write policy that refuses the removal (G1). |
 | B8 | A backup folder that is a reparse point | Delete only the link (non-recursive), never its target. |
 | B9 | Backup root missing | Created by the writer through the write policy. |
 | B10 | Backup root inside the GPO root, or the reverse | The sandbox policy refuses a backup root inside the GPO root (the folder must hold only what classic writes). The system policy cannot overlap. |
@@ -101,13 +102,13 @@ one named place so the correction touches one spot:
 | --- | --- | --- |
 | D1 | The probe file shape | Serializing a parsed probe file gives the same bytes: UTF-8 BOM, `<?xml version='1.0' encoding='utf-8'?>`, CRLF, two-space indent, empty elements as open plus close tags, attributes in file order, no final newline (the real files on this machine end at `</policyComments>`). |
 | D2 | Foreign content (elements, attributes, comments, processing instructions, other namespaces) | Kept in the tree and written back in the same place. Layout is normalized to the classic shape. |
-| D3 | A comment on a policy with a namespace not yet listed | A `using` is added with the next free prefix `nsN` (N one past the highest existing number, so no existing reference changes). |
+| D3 | A comment on a policy with a namespace not yet listed | A `using` is added with the next free prefix `nsN` (N one past the highest existing number, so no existing reference changes). A prefix whose number does not fit a 32-bit integer is not counted, and a number that is already taken is skipped. |
 | D4 | Comment text | Stored in the string table as `<string id="nsN_Policy">text</string>`, referenced by the `comment` entry. Setting the same text changes nothing. Empty or null text removes the entry and the string. |
-| D5 | Text with `<`, `&`, quotes, newlines, `>` | Escaped. `\r` is written raw, not as `&#xD;` (`C/Comment_MultiLine` step 1). An XML reader returns a CR LF pair as a line feed, so `PolicySave` compares a stored and a typed comment with line ends normalised and does not see a change where only the line ends differ. Characters that are not valid in XML 1.0 are refused with `ArgumentException` before the model changes. A lone surrogate (a high surrogate not followed by a low one, or a low one on its own) is such a character (CMTX-1): it used to pass and be replaced silently on encode, so a comment, namespace or policy name that holds one is refused the same way. A valid surrogate pair (an emoji) is kept. |
+| D5 | Text with `<`, `&`, quotes, newlines, `>` | Escaped. `\r` is written raw, not as `&#xD;` (`C/Comment_MultiLine` step 1). An XML reader returns a CR LF pair as a line feed, so `PolicySave` compares a stored and a typed comment with line ends normalised and does not see a change where only the line ends differ. Characters that are not valid in XML 1.0 are refused with `ArgumentException` before the model changes. A lone surrogate (a high surrogate not followed by a low one, or a low one on its own) is such a character (CMTX-1): it used to pass and be replaced silently on encode, so a comment, namespace or policy name that holds one is refused the same way. A valid surrogate pair (an emoji) is kept. `CmtxDocument.CanStoreText` is the same check as a question, so the editor can name the comment as the cause before it saves. |
 | D6 | A comment entry whose string is missing from the table | Read as no comment. Kept on disk until the entry is edited. |
 | D7 | Two entries for the same policy | The first wins for reading and editing; the rest stay as foreign content. |
 | D8 | An entry for a policy whose prefix is not declared | Kept as foreign content and never matched. |
-| D9 | The file is not well formed XML, has a DTD, is not `policyComments`, or is over the size cap (4 MiB) | `CmtxFormatException`. DTD processing is prohibited and no resolver is set, so an entity can never read a file. The store treats the file as unreadable: a save that needs to change it is refused (`Malformed`); a save that does not need it leaves the file alone. |
+| D9 | The file is not well formed XML, has a DTD, is not `policyComments`, or is over the size cap (4 MiB) | `CmtxFormatException`. DTD processing is prohibited and no resolver is set, so an entity can never read a file. The store treats the file as unreadable: an edit that reads `GpoEditSession.Comments` is refused (`Malformed`), and an edit that does not read it saves and leaves the file as it is. `GpoEditSession.CommentsFailure` tells the edit about it without an exception. The namespace rewrite of D12 needs the file too, so an edit that only changes the state must skip the rewrite when `CommentsFailure` is set. |
 | D10 | No BOM, or a UTF-16 file | Parsed by the XML decoder; written back as UTF-8 with BOM (the classic shape). A UTF-16 file is therefore converted on the first write. |
 | D11 | Edit that is undone | `HasChanges` compares bytes with the baseline, so no write. |
 | D12 | The first-save namespace-list rewrite seen in the probe | See the table above: `RestrictNamespacesTo(uri)` keeps the namespace of the edited policy and any namespace that a comment still uses. Not called by the store. |
@@ -178,7 +179,7 @@ holder is free), so no process can lose a lock to a delete.
 | G6 | An environment variable steers the policy | None is read in `Bwc.Gpo`. The tool picks the policy. |
 | G7 | The tool passes no policy | There is no default. A writer without a policy cannot be built. |
 | G8 | Deny-all (E2E root unset) | Implemented by the tool as an `IGpoStorePolicy` whose `EnsureWriteAllowed` always throws. The writer's first action is that call, so no file operation precedes it. |
-| G9 | The system policy points at the wrong folder | `SystemGpoStorePolicy` builds `<SystemDirectory>\GroupPolicy` and `<CommonApplicationData>\BetterWindowsConfig\gpedit\backup` and the lock file `write.lock` in that backup folder, and nothing else. Tests assert only the shape of the strings; they never write there. |
+| G9 | The system policy points at the wrong folder | `SystemGpoStorePolicy` builds `<SystemDirectory>\GroupPolicy` and `<ProgramData>\BetterWindowsConfig\gpedit\backup` (K10) and the lock file `write.lock` in that backup folder, and nothing else. Tests assert only the shape of the strings; they never write there. |
 | G10 | A test touches the real folder | No test writes there. One invariant test reads it (inconclusive when absent): it loads `gpt.ini` and both `comment.cmtx` files and requires byte-identical serialization. Tests never call `UserenvPolicyRefresher`. |
 
 ## H. Refresh
@@ -186,7 +187,7 @@ holder is free), so no process can lose a lock to a delete.
 | ID | Case | Intended behavior |
 | --- | --- | --- |
 | H1 | `RefreshPolicyEx` returns false | The save has already succeeded on disk. The result carries `RefreshFailure` (Win32 code, side) and the save is not rolled back. The policy is applied at the next background refresh. |
-| H2 | The call blocks | It cannot be cancelled once started. It runs inside the save, after the lock is released, so another BWC instance is not held up. |
+| H2 | The call blocks | It cannot be cancelled once started. It runs inside the save, after the lock is released, so another BWC instance is not held up. This is also the rule for the refresh after a rollback in the security template and advanced audit stores. |
 | H3 | Home edition (no `userenv` policy engine for local GPO) | The tool is read-only there, so no save and no refresh occur. If a refresh were called anyway the failure is H1. |
 | H4 | User side refresh from an elevated process | `RefreshPolicyEx(false, ...)` refreshes the calling user's policy. That is the elevated admin's token, which for a split-token admin is the same user. Documented, as classic. |
 | H5 | Wrong flag | `RP_FORCE` (1) forces a refresh even if the version did not change. Settled against group G: classic omits `RP_FORCE` (proven by the 2026-11-21 group G capture where `*_Disabled` step 1 wrote `v=1` right after `*_Ok` left `gpsvc` cached at `v=1` and classic skipped applying it); BWC intentionally keeps `RP_FORCE` so a version collision cannot silently skip applying a policy. |
@@ -231,6 +232,8 @@ nothing is created through it. The refusal message names the folder (`GpoStoreEx
 | K8 | The root cannot be created (not elevated, owner not allowed) | A typed `GpoStoreException` with the Win32 code. Nothing is left behind. |
 | K9 | The sandbox and E2E policies | They keep their own checks (`SandboxGpoStorePolicy` refuses a link between the run data root and its roots). The lock file of the sandbox policy is in its own backup root, never in the real data root (F7). `ProtectedDataRoot` is used by `SystemGpoStorePolicy` and the template store, with `ProtectedAcl.ForCurrentUser()` in tests. |
 
+| K10 | A user variable `SystemDrive`, `ProgramData` or `ALLUSERSPROFILE` moves the data root of the elevated editor. Windows builds the common application data folder from these variables, and a user variable reaches an elevated process of the same user. The editor would then keep its backups, its lock and the imported templates in a folder that the user chose | The path is built without the environment: the machine value `ProgramData` of the Windows profile list, with `%SystemDrive%` replaced by the drive of the real system folder. A value that is missing, that holds another variable, or that is not a full path on a local drive gives `<system drive>\ProgramData`. The rule is in `SystemFolders` of `Bwc.Update`, which `Bwc.Gpo` compiles too, and `ProtectedDataRoot.DefaultPath` uses it. |
+
 ## J. Tests
 
 Everything runs in a temp sandbox under the test's own temp folder, through `SandboxGpoStorePolicy`. No test writes the
@@ -240,13 +243,14 @@ folders holds no literal, so `scripts/check-policy-writer.js` passes without an 
 
 | Test class | Covers |
 | --- | --- |
+| `GpoFilePairStoreTests` | H2, and the save order, rollback and refresh cases of the two stores that write one setting file plus `gpt.ini` (security template and advanced audit). |
 | `GptIniTests` | Probe file byte for byte; versions; bump halves; wrap; unknown content; pair add and duplicates; BOM; line endings; malformed. |
 | `CmtxTests` | Probe file byte for byte; add, edit, remove; namespaces; foreign content; escaping; hostile input. |
 | `CmtxSafetyTests` | D14 (10,000 levels refused, the cap boundary parses), D15 (a taken id is never overwritten, shared ids), D5 (lone surrogates refused, pairs kept). |
 | `GpoSaveTests` | Write order, no write on no change, re-read under lock, atomic replace and temp sweep, backup once and pruned to 10, user vs machine half, read-only mode, failure paths, partial save names the written files (E15). |
 | `GpoWriteLockTests` | F1, F2, F3, F8 to F12: a second store waits and times out while the first holds the lock file, a leftover lock file is free, a lock path or backup root that is a junction or a file symlink is refused and nothing is written through it, the system policy refuses an unprotected chain before any lock file exists. |
 | `GpoStoreOpenTests` | Missing files, malformed files, snapshot. |
-| `ProtectedDataRootTests` | K1 to K8 against sandbox roots with the current user rules: missing root created protected, junction root, write entry for another trustee, owner rule through a crafted descriptor, junction on `gpedit` and `backup`, the system policy backup path. |
+| `ProtectedDataRootTests` | K10, and K1 to K8 against sandbox roots with the current user rules: missing root created protected, junction root, write entry for another trustee, owner rule through a crafted descriptor, junction on `gpedit` and `backup`, the system policy backup path. |
 | `SandboxGpoStorePolicyTests` | Refusals: outside, `..`, prefix sibling, reparse point, backup inside root, run data root itself. |
 | `GpoAccessTests` | Reasons, aggregation, the real access check against a temp folder and a system folder. |
 | `PolicyRefreshTests` | Recorder lines. |
@@ -270,11 +274,12 @@ and no console tree). The store must refuse them as it refuses any malformed fil
 
 ## M. Advanced audit CSV (`audit.csv`)
 
-The file is the MS-GPAC UTF-8 CSV (`AdvancedAuditPolicyDocument`). Its first column is the machine name, which is
+The file is the MS-GPAC CSV (`AdvancedAuditPolicyDocument`); its values, languages and encodings are in
+secpol-advanced-audit-store.md (F3, F5b, F6a). Its first column is the machine name, which is
 copied from the file on every row edit.
 
 | ID | Case | Intended behavior |
 | --- | --- | --- |
 | M1 | The machine name holds a non-ASCII letter (for example `Zoé`) and an advanced-audit row is changed | The name is written as the same UTF-8 text and reads back unchanged. The reader accepts any character of 0x20 or more, so the writer refuses only control characters (`char.IsControl`). Before this, `FormatField` refused every character above 0x7E, which blocked every advanced-audit change. Test: `AdvancedAuditPolicyDocumentTests.SetSystem_KeepsANonAsciiMachineName`. |
 | M2 | The machine name starts with `#` or `;`, so an unquoted row would be read as a comment and dropped from the key index | The field is quoted, so the row is read as data and the key stays editable. Test: `AdvancedAuditPolicyDocumentTests.SetSystem_QuotesAMachineNameThatStartsWithACommentCharacter`. |
-| M3 | The file is not UTF-8 (UTF-16, or malformed bytes) | Refused on read (`AdvancedAuditPolicyFormatException`), as before. The writer never converts the encoding. |
+| M3 | The file is not UTF-8 | UTF-16 (little endian, with a byte order mark) is read and written back as UTF-16, because classic writes it. Every other encoding and malformed text is refused on read (`AdvancedAuditPolicyFormatException`). The writer never converts the encoding. |

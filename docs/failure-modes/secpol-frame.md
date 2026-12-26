@@ -7,9 +7,9 @@ reads the two Account Policy families and the Firewall and Connection Security f
 `Bwc.SecurityPolicy`. The capture contains failures and is partial. These labels are a navigation
 seed, not evidence that the Windows console inventory is complete. The app never loads the
 artifact at runtime. The Account Policy provider uses typed local-template overrides only for
-approved mappings; unproven values stay unknown or read-only. Firewall profile edits go through
-the provider; rule rows are read-only. E2E
-builds can inject a file-backed fixture under the run data root; fixture injection and files are
+approved mappings; unproven values stay unknown or read-only. Edits of firewall profiles and
+firewall rules go through the provider, and [secpol-firewall.md](secpol-firewall.md) has the rules
+for them. E2E builds can inject a file-backed fixture under the run data root; fixture injection and files are
 absent from shipping builds. The view never writes native security state during navigation or
 requests elevation.
 
@@ -25,9 +25,9 @@ per-run outcome artifact.
   moving a child to a guessed location.
 - **A2. Runtime behavior depends on the capture artifact.** Compile the copied path labels
   with the product. Do not open a repo artifact or search the machine for a capture at startup.
-- **A3. The partial capture is presented as full Windows scope.** Keep the root status clear
-  that the current tree is a captured navigation snapshot and may omit Windows nodes. Do not
-  claim an absent candidate is unavailable in Windows or infer completeness from 38 entries.
+- **A3. The partial capture is presented as full Windows scope.** The start page says that Windows
+  can have more policy areas than this window. It says it in plain words, without the capture (F102).
+  Do not claim an absent candidate is unavailable in Windows or infer completeness from 38 entries.
 - **A4. A folder list differs from its tree children.** Selecting a folder shows its direct
   children in captured order. Activating a child navigates to that same node and synchronizes
   the tree selection. Never synthesize a folder child to fill an empty list.
@@ -208,8 +208,9 @@ firewall rules are diagnostic only and never populate the configured rule list.
   outbound rule appears only in Outbound Rules. An unknown or failed direction remains an
   explicit row error and is never guessed into either direction.
 - **F5. A rule row invents fields absent from the provider snapshot.** Show the provider's
-  display name, stable identity, direction, and available configured rule values. Do not claim
-  unsupported `Enabled`, `Action`, address, program or port fields. The stable identity is
+  display name, stable identity, and the configured enabled state and action. A state or action that
+  was not read is `Unknown` and never a guess. The page title already names the direction, so the list
+  has no column for it. The stable identity is
   displayed in a non-reversible short form and is also retained as the row's identity.
 - **F6. An empty list masks a provider failure.** Show a credible empty state only when the
   corresponding enumeration outcome is `Read` with a value of zero and no rule identities are
@@ -220,9 +221,11 @@ firewall rules are diagnostic only and never populate the configured rule list.
 - **F8. A configured rule is represented as an effective rule.** Rule effective values remain
   `Unknown` when the provider reports no ActiveStore rule mapping. Keep that status visible in the
   list; do not correlate by display name or substitute a similarly named ActiveStore rule.
-- **F9. A rule row exposes profile mutation commands.** Rule entries are read-only. Only the
-  three profile value kinds accepted by `FirewallPolicyProvider` are editable; reset uses
-  `SecurityPolicyRemoveValueChange` and is offered only for a configured profile override.
+- **F9. A rule row exposes profile mutation commands.** A rule has its own editor and its own
+  commands, and none of them can reset a profile value. Of the profile values, only the
+  three kinds accepted by `FirewallPolicyProvider` are editable; reset uses
+  `SecurityPolicyRemoveValueChange` and is offered only for a configured profile override. (Until
+  0.4.2 this entry said that rules are read-only. They can be created, edited, switched and deleted.)
 - **F10. Reset changes effective state or writes on navigation.** Reset only removes the local
   profile override on explicit Apply or OK. The provider readback must show configured
   `NotConfigured`; the effective value remains whatever the provider reports. Cancel and all
@@ -247,7 +250,7 @@ Additional E2E cases:
   removal in the isolated E2E fixture.
 - **E16. Inbound and outbound rules are mixed or identified only by display name.** UIA opens
   both leaves against an E2E-only fixture with one sample in each direction, checks the visible
-  display names, stable short identities, direction cells and read-only effective state.
+  display names, stable short identities, enabled and action cells and read-only effective state.
 - **E17. No configured rules is reported as a read failure or hidden rules are imported.** UIA
   opens empty fixture leaves and verifies their explicit empty state; no ActiveStore-only row is
   rendered.
@@ -341,3 +344,57 @@ Additional E2E cases:
   (`SecpolCaptionFallbackTests`) adds a password policy entry with no caption to the fixture (the list shows it as
   `Unavailable`) and checks that the
   Properties title is the fallback text and does not contain the raw ID.
+
+## H. Frame commands, page ids and closing
+
+- **F102. A page speaks to its developers.** The start page said "This view shows captured policy paths",
+  and other pages named the provider, the snapshot or the enumeration. Page texts say what the user sees and
+  what can be done here. Detection: `SecpolFrame_StartPageSpeaksToTheUser` reads the start page.
+- **F103. F5 does nothing, or does too much.** F5 reads the shown page again, like the Refresh button. A key
+  that is held down reads once. F5 does nothing while a menu or a dialog of this window is open, so a list
+  never changes behind an editor. Detection: `SecpolFrame_RefreshKeyReadsThePageAgain` changes the fixture and
+  presses F5.
+- **F104. A read replaces the columns of a rule page and loses their widths.** While a page loads, the list
+  showed the columns of the policy pages, and the rule columns came back with their default widths. The loading
+  list has the columns that its rows will get. `ConsoleList.SetColumns` keeps the widths and the order when the
+  definition is the same, so the network list page needs nothing more. Detection:
+  `SecpolFrame_RefreshKeepsTheColumnWidths` makes a rule column wider and refreshes.
+- **F105. A frame command is always disabled.** Help Topics, the web site entry, About, Add/Remove Columns and
+  the Help button of the toolbar work as in the Services window, and F1 is Help. Options and Customize View stay
+  disabled: both belong to the extended view and to console files, which this window does not have. They are
+  listed in `docs/parity/secpol-audit.md`. Detection: `SecpolFrame_HelpCommandsAreAvailable`.
+- **F106. Help or the web site opens a browser in a test, or fails without a word.** E2E builds only write the
+  request in the status bar. Shipping builds open the fixed https address with the shell, and an address that
+  cannot be opened gives an error box. The address never has data of this computer in it.
+- **F107. Add/Remove Columns changes the wrong list or is lost by the next read.** The command works on the list
+  that had the focus last, like Export List. The choice is one for the window, as in the other consoles, and every
+  `SetColumns` of a list is followed by the choice. The first column stays. The choice is saved with the window
+  settings. Detection: `SecpolFrame_HiddenColumnStaysHiddenAfterRefresh`.
+- **F108. There is no context menu, or it offers what the page cannot do.** A right click, Shift+F10 and the menu key
+  open a menu in the tree and in each list. The entries call the same methods as the toolbar and take their enabled
+  state from the same place. A right click on a tree node that is not selected would run a command of the shown page
+  for another node, so the tree menu first selects the node. It opens after the page is read, or after one and a half
+  seconds of a slow read, when a command of the page can still be missing. A click on an empty part of a list has no
+  Properties.
+  Detection: `SecpolFrame_ContextMenusCarryThePageCommands`.
+- **F109. The menu opens twice or in the wrong list.** The shell reports a key in the result pane, and the list
+  reports it again after `RaiseContextAtFocus`. Only the list that has the focus opens its menu.
+- **F110. A page is found by the text that is shown.** The code compared paths such as "Security Settings > Local
+  Policies". A renamed or translated label would have switched off its commands without an error. Each page has a
+  `SecpolPage` id. The table in `SecpolTreeCatalog` is the only place with the labels, and a row with an unknown parent
+  fails while the window opens. Detection: the existing tree and page tests, which find every page by its label.
+- **F111. The window closes in the middle of a write.** Rule commands and the creation of Software Restriction
+  Policies write while no dialog is open. The process ended with its background write half done. The window waits:
+  a close during such a write runs when the write has ended, also after an error. Detection:
+  `SecpolFirewall_CloseDuringARuleCommandWaitsForTheWrite` closes the window during a slow write of the fixture.
+- **F112. The hold is never released.** A write that ends with an exception would keep the window open for ever. The
+  counter goes down in a `finally`, and the event is raised on the UI thread after the counter changed.
+- **F113. An error box fails inside a catch block.** Export List showed its error box from the catch, and a second
+  exception left the command as an unobserved task. The box has its own guard, and the modal slot is released in every case.
+- **F114. A late error message appears on another page.** The rule editor of AppLocker wrote its error in the status bar
+  after the user had left the page or closed the window. Every message checks the page first.
+- **F115. "New Rule" stays off after the About box or the box about a failed Help command.** The page was read while the
+  box was open. The page commands ask if a dialog is open, so they went off, and closing the box did not ask again. Every place
+  that frees the dialog slot now updates the commands, also the place where the About box could not be started. Detection:
+  `SecpolFrame_PageCommandsComeBackAfterAbout` opens About during a slow page read. The error box of Help exists only in
+  shipping builds, so its case has no test.

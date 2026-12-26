@@ -9,6 +9,7 @@ using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Secpol.SecpolDialogControls;
 
 namespace Bwc.Secpol;
 
@@ -96,32 +97,23 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
             SecurityPolicyTarget.LocalMachine,
             _snapshot.Revision,
             ImmutableArray.Create(change));
-        using var cancellation = new CancellationTokenSource();
         SecurityPolicyApplyResult result;
         try
         {
-            result = await _provider.ApplyAsync(changes, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus(PublicKeyStrings.Get("RecoveryAgentApplyCancelled"));
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", error.NativeErrorCode?.Code ?? error.Operation));
-            return false;
+            result = await _provider.ApplyAsync(changes, CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Log.Warn($"EFS recovery-agent apply failed ({error.GetType().Name}).");
-            SetStatus(PublicKeyStrings.Get("RecoveryAgentApplyFailed"));
+            SetStatus(SecpolSaveText.WithCode(
+                PublicKeyStrings.Get("RecoveryAgentApplyFailed"),
+                (error as SecurityPolicyException)?.NativeErrorCode));
             return false;
         }
 
         if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
         {
-            SecurityPolicyFamilySnapshot? latest = GetRefreshed(result) ?? await TryReadLatestAsync(cancellation.Token);
+            SecurityPolicyFamilySnapshot? latest = GetRefreshed(result) ?? await TryReadLatestAsync();
             if (latest is not null)
             {
                 _snapshot = latest;
@@ -149,11 +141,11 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
                 ? PublicKeyStrings.Get("RecoveryAgentAccessDenied")
                 : result.Wrote
                     ? PublicKeyStrings.Get("RecoveryAgentPartial")
-                    : PublicKeyStrings.Get("RecoveryAgentApplyFailed"));
+                    : SecpolSaveText.WithCode(PublicKeyStrings.Get("RecoveryAgentApplyFailed"), result.Error?.NativeErrorCode));
             return false;
         }
 
-        SecurityPolicyFamilySnapshot? refreshed = GetRefreshed(result) ?? await TryReadLatestAsync(cancellation.Token);
+        SecurityPolicyFamilySnapshot? refreshed = GetRefreshed(result) ?? await TryReadLatestAsync();
         if (refreshed is null)
         {
             SetStatus(PublicKeyStrings.Get("RecoveryAgentReadbackFailed"));
@@ -287,12 +279,7 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
             _agents.Items.Clear();
             foreach (SecurityPolicyCertificateReference agent in _stagedAgents)
             {
-                string subject = string.IsNullOrWhiteSpace(agent.DisplayName) ? agent.CertificateId : agent.DisplayName;
-                string label = $"{subject}  ({agent.CertificateId})";
-                var item = new ListBoxItem { Content = label, Tag = agent };
-                AutomationProperties.SetAutomationId(item, "SecpolPublicKeyRecoveryAgent_" + agent.CertificateId);
-                AutomationProperties.SetName(item, label);
-                _agents.Items.Add(item);
+                _agents.Items.Add(AgentItem(agent, "SecpolPublicKeyRecoveryAgent_"));
             }
         }
         finally
@@ -301,6 +288,17 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
         }
 
         UpdateCommandState();
+    }
+
+    /// <summary>One row for a certificate, with its subject and its id.</summary>
+    internal static ListBoxItem AgentItem(SecurityPolicyCertificateReference agent, string idPrefix)
+    {
+        string subject = string.IsNullOrWhiteSpace(agent.DisplayName) ? agent.CertificateId : agent.DisplayName;
+        string label = $"{subject}  ({agent.CertificateId})";
+        var item = new ListBoxItem { Content = label, Tag = agent };
+        AutomationProperties.SetAutomationId(item, idPrefix + agent.CertificateId);
+        AutomationProperties.SetName(item, label);
+        return item;
     }
 
     private void MarkDirtyIfChanged()
@@ -323,13 +321,13 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
 
     private void SetStatus(string text) => SetStaticText(_status, text);
 
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync(CancellationToken cancellationToken)
+    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync()
     {
         try
         {
             return await _provider.ReadAsync(
                 new SecurityPolicyReadRequest(SecurityPolicyFamily.PublicKey, SecurityPolicyTarget.LocalMachine),
-                cancellationToken);
+                CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -384,9 +382,9 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
         var controls = new List<ClassicControlDefinition>
         {
             Label(6501, "SecpolPublicKeyConfiguredLabel", PublicKeyStrings.Get("RecoveryAgentsConfigured"), 7, 8, 138, 10),
-            Edit(6502, "SecpolPublicKeyConfiguredValue", PublicKeyStrings.Get("RecoveryAgentsConfigured"), 148, 6, 270, 16),
+            Edit(6502, "SecpolPublicKeyConfiguredValue", PublicKeyStrings.Get("RecoveryAgentsConfigured"), 148, 6, 270, 16, readOnly: true),
             Label(6503, "SecpolPublicKeyEffectiveLabel", PublicKeyStrings.Get("RecoveryAgentsEffective"), 7, 28, 138, 10),
-            Edit(6504, "SecpolPublicKeyEffectiveValue", PublicKeyStrings.Get("RecoveryAgentsEffective"), 148, 26, 270, 16),
+            Edit(6504, "SecpolPublicKeyEffectiveValue", PublicKeyStrings.Get("RecoveryAgentsEffective"), 148, 26, 270, 16, readOnly: true),
             Label(6505, "SecpolPublicKeyRecoveryAgentsLabel", PublicKeyStrings.Get("RecoveryAgentsConfigured"), 7, 48, 260, 10),
             new(ClassicControlKind.ListBox, 6506, "SecpolPublicKeyRecoveryAgents", PublicKeyStrings.Get("RecoveryAgentsConfigured"), 7, 62, 300, 155)
             {
@@ -407,28 +405,6 @@ internal sealed class SecpolPublicKeyRecoveryPropertiesSheet : ClassicPropertySh
         return new ClassicPropertySheetDefinition(frame,
             [new ClassicPropertySheetPageDefinition(PublicKeyStrings.Get("PropertiesTab"), page, 7, 24)]);
     }
-
-    private static ClassicControlDefinition Button(
-        int id, string automationId, string text, int x, int y, int width,
-        bool isDefault = false, bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14)
-        {
-            IsDefault = isDefault,
-            Disabled = disabled,
-            TabStop = true,
-        };
-
-    private static ClassicControlDefinition Label(
-        int id, string automationId, string text, int x, int y, int width, int height, bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height) { WrapText = wrap };
-
-    private static ClassicControlDefinition Edit(
-        int id, string automationId, string name, int x, int y, int width, int height) =>
-        new(ClassicControlKind.Edit, id, automationId, name, x, y, width, height)
-        {
-            ReadOnly = true,
-            TabStop = false,
-        };
 
     private sealed class CertificateIdentityComparer : IEqualityComparer<SecurityPolicyCertificateReference>
     {
@@ -467,7 +443,6 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
     private readonly Button _back;
     private readonly Button _next;
     private readonly Button _finish;
-    private readonly Button _cancel;
     private readonly List<SecurityPolicyCertificateReference> _references = [];
     private WizardPage _page;
 
@@ -493,7 +468,6 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
         _back = RequireControl<Button>("SecpolPublicKeyWizardBack");
         _next = RequireControl<Button>("SecpolPublicKeyWizardNext");
         _finish = RequireControl<Button>("SecpolPublicKeyWizardFinish");
-        _cancel = RequireControl<Button>("SecpolPublicKeyWizardCancel");
         SetStaticText(_directoryUnavailable, DirectoryUnavailableText());
         ShowPage(WizardPage.Welcome);
     }
@@ -547,7 +521,7 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
                 ShowPage(WizardPage.Select);
                 return;
             case NextButtonId when _page == WizardPage.Select && _references.Count > 0:
-                PopulateCompletionAgents();
+                PopulateAgents(_completionAgents, "SecpolPublicKeyWizardCompletionAgent_");
                 ShowPage(WizardPage.Completion);
                 return;
             case NextButtonId:
@@ -598,7 +572,7 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
             }
 
             _references.Add(reference);
-            PopulateSelectAgents();
+            PopulateAgents(_selectAgents, "SecpolPublicKeyWizardAgent_");
             _next.IsEnabled = true;
             SetWizardStatus(PublicKeyStrings.Get("RecoveryAgentWizardCertificateAdded"));
         }
@@ -610,12 +584,10 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
                 ? PublicKeyStrings.Get("RecoveryAgentInvalidCertificate")
                 : PublicKeyStrings.Get("RecoveryAgentWizardFileUnavailable"));
         }
-        catch (RecoveryCertificateValidityException error)
+        catch (RecoveryCertificateRefusedException error)
         {
-            Log.Info($"The selected EFS recovery-agent certificate was outside its validity period (notYetValid={error.NotYetValid}).");
-            SetWizardStatus(PublicKeyStrings.Get(error.NotYetValid
-                ? "RecoveryAgentWizardCertificateNotYetValid"
-                : "RecoveryAgentWizardCertificateExpired"));
+            Log.Info($"The selected EFS recovery-agent file was refused ({error.ReasonKey}).");
+            SetWizardStatus(PublicKeyStrings.Get(error.ReasonKey));
         }
     }
 
@@ -629,13 +601,13 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
         FileAttributes attributes = File.GetAttributes(path);
         if ((attributes & FileAttributes.ReparsePoint) != 0)
         {
-            throw new InvalidDataException("The selected certificate file is a reparse point.");
+            throw new RecoveryCertificateRefusedException("RecoveryAgentWizardFileIsLink");
         }
 
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (stream.Length is <= 0 or > MaximumCertificateFileBytes)
         {
-            throw new InvalidDataException("The selected certificate file has an invalid size.");
+            throw new RecoveryCertificateRefusedException("RecoveryAgentWizardFileSize");
         }
 
         using var buffer = new MemoryStream(checked((int)stream.Length));
@@ -644,47 +616,29 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
         DateTime utcNow = DateTime.UtcNow;
         if (certificate.NotBefore.ToUniversalTime() > utcNow)
         {
-            throw new RecoveryCertificateValidityException(notYetValid: true);
+            throw new RecoveryCertificateRefusedException("RecoveryAgentWizardCertificateNotYetValid");
         }
 
         if (certificate.NotAfter.ToUniversalTime() < utcNow)
         {
-            throw new RecoveryCertificateValidityException(notYetValid: false);
+            throw new RecoveryCertificateRefusedException("RecoveryAgentWizardCertificateExpired");
         }
 
         return SecpolPublicKeyRecoveryPropertiesSheet.ToReference(certificate);
     }
 
-    private sealed class RecoveryCertificateValidityException(bool notYetValid) : Exception
+    /// <summary>The file or its certificate is refused. The key names the sentence for the user.</summary>
+    private sealed class RecoveryCertificateRefusedException(string reasonKey) : Exception
     {
-        internal bool NotYetValid { get; } = notYetValid;
+        internal string ReasonKey { get; } = reasonKey;
     }
 
-    private void PopulateSelectAgents()
+    private void PopulateAgents(ListBox list, string idPrefix)
     {
-        _selectAgents.Items.Clear();
+        list.Items.Clear();
         foreach (SecurityPolicyCertificateReference reference in _references)
         {
-            string subject = string.IsNullOrWhiteSpace(reference.DisplayName) ? reference.CertificateId : reference.DisplayName;
-            string label = $"{subject}  ({reference.CertificateId})";
-            var item = new ListBoxItem { Content = label, Tag = reference };
-            AutomationProperties.SetAutomationId(item, "SecpolPublicKeyWizardAgent_" + reference.CertificateId);
-            AutomationProperties.SetName(item, label);
-            _selectAgents.Items.Add(item);
-        }
-    }
-
-    private void PopulateCompletionAgents()
-    {
-        _completionAgents.Items.Clear();
-        foreach (SecurityPolicyCertificateReference reference in _references)
-        {
-            string subject = string.IsNullOrWhiteSpace(reference.DisplayName) ? reference.CertificateId : reference.DisplayName;
-            string label = $"{subject}  ({reference.CertificateId})";
-            var item = new ListBoxItem { Content = label, Tag = reference };
-            AutomationProperties.SetAutomationId(item, "SecpolPublicKeyWizardCompletionAgent_" + reference.CertificateId);
-            AutomationProperties.SetName(item, label);
-            _completionAgents.Items.Add(item);
+            list.Items.Add(SecpolPublicKeyRecoveryPropertiesSheet.AgentItem(reference, idPrefix));
         }
     }
 
@@ -707,7 +661,15 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
         _next.IsEnabled = page != WizardPage.Select || _references.Count > 0;
         _finish.Visibility = page == WizardPage.Completion ? Visibility.Visible : Visibility.Collapsed;
         _finish.IsEnabled = page == WizardPage.Completion && _references.Count > 0;
-        _cancel.Visibility = Visibility.Visible;
+
+        // Enter presses the default button, and Next is hidden on the last page.
+        SetDefaultButton(page == WizardPage.Completion ? "SecpolPublicKeyWizardFinish" : "SecpolPublicKeyWizardNext");
+        if (page == WizardPage.Completion)
+        {
+            // The control that had the focus is hidden now, and the focus went to Back. Enter would go back a page there.
+            _ = _finish.Focus(FocusState.Programmatic);
+        }
+
         if (page == WizardPage.Select && string.IsNullOrEmpty(_status.Text))
         {
             SetWizardStatus(string.Empty);
@@ -782,20 +744,6 @@ internal sealed class PublicKeyRecoveryAgentWizard : ClassicDialog
             FontPointSize = 8,
         };
     }
-
-    private static ClassicControlDefinition Button(
-        int id, string automationId, string text, int x, int y, int width,
-        bool isDefault = false, bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14)
-        {
-            IsDefault = isDefault,
-            Disabled = disabled,
-            TabStop = true,
-        };
-
-    private static ClassicControlDefinition Label(
-        int id, string automationId, string text, int x, int y, int width, int height, bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height) { WrapText = wrap };
 
     private enum WizardPage { Welcome, Select, Completion }
 }

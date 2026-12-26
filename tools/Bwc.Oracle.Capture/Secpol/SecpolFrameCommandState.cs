@@ -7,7 +7,6 @@ namespace Bwc.Oracle.Capture.Secpol;
 // Passively reads the already attached frame menu and visible UIA toolbars. It never opens a menu or invokes a command.
 internal static class SecpolFrameCommandState
 {
-    private const uint MenuDisabled = 0x0002;
     private const uint MenuDisabledMask = 0x0003;
     private const uint MenuChecked = 0x0008;
     private const uint MenuSeparator = 0x0800;

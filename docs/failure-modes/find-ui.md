@@ -59,8 +59,8 @@ change.
 
 A new search starts after the current selection, matching BEH-039. When the value list has at least
 one selected row, the cursor is `RegistryFindCursor.FromValueSelection` with the selected key's
-display path and the raw registry value name recovered from
-`RegistryValueSource.RawNamesByName`. The raw name is required because the list shows `(Default)`
+display path and the raw registry value name of the row
+(`DetailsRow.RawName`). The raw name is required because the list shows `(Default)`
 for the empty name. When no value is selected, the cursor is `RegistryFindCursor.FromKeySelection`
 for the selected tree key. The virtual `Computer` node has no registry path, so a search started
 there uses no cursor and begins at the configured roots.
@@ -182,9 +182,7 @@ subtree, but classic itself did not persist it.
 BWC therefore does not write that DWORD. The dialog text and flags live only in BWC's own settings,
 and the in-memory F3 query state is built from those settings. This avoids claiming a registry
 side effect classic does not have and avoids guessing whether a future Windows build changes the
-classic behavior. `RegistryFindFlagsCodec` remains available to the engine, but the Find UI does
-not call it. This decision is recorded here because an earlier contract note said BWC writes the
-DWORD; that note predates the capture evidence.
+classic behavior. The Find UI does not call `RegistryFindFlagsCodec`, which knows the classic bits.
 
 ## 13. Access denied and missing keys
 

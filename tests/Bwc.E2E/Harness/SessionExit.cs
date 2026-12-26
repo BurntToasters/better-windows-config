@@ -6,7 +6,8 @@ namespace Bwc.E2E.Harness;
 /// <summary>
 /// Judges how an application process ended, and keeps the evidence of each end. An exit code of 0xC0000000 or above
 /// (read as unsigned) is a crash. A process that had already exited before the harness asked it to close is a problem
-/// too, unless the test ended it on purpose. An expected end records nothing. Each ended session writes one small JSON
+/// too, unless the test ended it on purpose. An expected end records nothing. A process that the harness had to kill,
+/// because it did not close, is a failed check of its own. Each ended session writes one small JSON
 /// file to artifacts/e2e/exits/&lt;runId&gt;, and a failed session also copies its product logs beside it.
 /// </summary>
 internal static class SessionExit
@@ -15,6 +16,7 @@ internal static class SessionExit
     internal const uint CrashThreshold = 0xC0000000;
 
     private const string CheckPrefix = "session.exit.";
+    private const string CloseCheckPrefix = "session.close.";
     private const string EvidenceCheckId = "session.exit.evidence";
 
     internal enum Verdict
@@ -29,7 +31,10 @@ internal static class SessionExit
         Fail,
     }
 
-    /// <summary>What the harness observed about one ended session.</summary>
+    /// <summary>
+    /// What the harness observed about one ended session. <c>Expected</c> means that the app was to end by itself.
+    /// <c>ExpectedKill</c> is the reason why the test wants a kill, and does not excuse anything else.
+    /// </summary>
     internal sealed record EndedSession(
         string Exe,
         int Pid,
@@ -38,10 +43,15 @@ internal static class SessionExit
         bool Expected,
         double? SecondsAlive,
         string Test,
-        string DataRoot);
+        string DataRoot,
+        KilledAtClose? Killed = null,
+        string? ExpectedKill = null);
 
     /// <summary>The check id for an application: <c>session.exit.</c> and the exe name without its extension.</summary>
     internal static string CheckId(string exeName) => CheckPrefix + Path.GetFileNameWithoutExtension(exeName);
+
+    /// <summary>The check id for a kill at close: <c>session.close.</c> and the exe name without its extension.</summary>
+    internal static string CloseCheckId(string exeName) => CloseCheckPrefix + Path.GetFileNameWithoutExtension(exeName);
 
     /// <summary>
     /// The decision for one ended session. An expected end is silent. A crash code fails. An early exit fails with any
@@ -70,10 +80,18 @@ internal static class SessionExit
 
     /// <summary>
     /// Records the verdict for one ended session and writes its evidence. A failure to write the evidence is a note
-    /// and never fails the test that ended the session.
+    /// and never fails the test that ended the session. <paramref name="record"/> takes the failed check, by default
+    /// the results of this run.
     /// </summary>
-    internal static void Finish(E2EConfig? config, EndedSession ended)
+    internal static void Finish(E2EConfig? config, EndedSession ended, Func<string, bool, string, bool>? record = null)
     {
+        record ??= E2EResults.Record;
+        if (ended.Killed is { } killed)
+        {
+            FinishKilled(config, ended, killed, record);
+            return;
+        }
+
         string checkId = CheckId(ended.Exe);
         if (ended.ExitCode is not uint exitCode)
         {
@@ -95,12 +113,31 @@ internal static class SessionExit
         switch (verdict)
         {
             case Verdict.Fail:
-                E2EResults.Record(checkId, false, text);
+                _ = record(checkId, false, text);
                 break;
             case Verdict.Note:
                 E2EResults.Note(checkId, text);
                 break;
         }
+    }
+
+    // The exit code of a kill says nothing about the app, so only the kill is judged.
+    private static void FinishKilled(E2EConfig? config, EndedSession ended, KilledAtClose killed, Func<string, bool, string, bool> record)
+    {
+        string checkId = CloseCheckId(ended.Exe);
+        Verdict verdict = ended.ExpectedKill is null ? Verdict.Fail : Verdict.Note;
+        string evidence = WriteEvidence(config, ended, verdict, checkId);
+        string windows = killed.Windows.Count == 0 ? "none" : string.Join(", ", killed.Windows);
+        string text = $"{ended.Exe} (pid {ended.Pid}, test {ended.Test}) did not close within " +
+            $"{FormatSeconds(killed.WaitedSeconds)} s and was killed. {killed.Cause} Open windows: {windows}. " +
+            $"Picture: {killed.Picture}. Evidence: {evidence}";
+        if (ended.ExpectedKill is { } reason)
+        {
+            E2EResults.Note(checkId, $"Expected: {reason}. {text}");
+            return;
+        }
+
+        _ = record(checkId, false, text);
     }
 
     /// <summary>
@@ -130,6 +167,14 @@ internal static class SessionExit
                 secondsAlive = ended.SecondsAlive,
                 expected = ended.Expected,
                 exitedBeforeClose = ended.ExitedBeforeClose,
+                killed = ended.Killed is not { } killed ? null : new
+                {
+                    expected = ended.ExpectedKill,
+                    waitedSeconds = killed.WaitedSeconds,
+                    cause = killed.Cause,
+                    windows = killed.Windows,
+                    picture = killed.Picture,
+                },
                 verdict = verdict.ToString(),
                 test = ended.Test,
                 runId = config.RunId,

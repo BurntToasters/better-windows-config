@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/normalize-icons.js",
+  "icons": [
+    {
+      "icon": "resources/bwc.ico",
+      "iconSha256": "53e4ce967bb092c6a605cac570c8a1de079e765b5a5a0f623e52d7ea35371fbd",
+      "source": "resources/bwc.png",
+      "sourceSha256": "099bd9c20857068c700f95a4fc8f75573d3cbff128f90c65de61897f7994c96d"
+    },
+    {
+      "icon": "resources/bwc-regedit.ico",
+      "iconSha256": "6c018e70c1a1aaf4d3be2f7e62e61ee84b8e2d540827df1d05099366f11165e0",
+      "source": "resources/bwc-regedit.png",
+      "sourceSha256": "c0a9ed2258c061a18bdb7441776719cd97f142fbb3702e730361db0307f7a784"
+    },
+    {
+      "icon": "resources/bwc-gpo.ico",
+      "iconSha256": "e4ecd4bc2de18459500c359cb823856e837321d86e2cb17e54f98df4e69e3096",
+      "source": "resources/bwc-gpo.png",
+      "sourceSha256": "ecdd8e43160519e9dbf5965580ff77972a95f2f57c823ecf734bf0206a42f348"
+    },
+    {
+      "icon": "resources/bwc-services.ico",
+      "iconSha256": "fca5cb0574621351c91f2938c68321521e037583cbfb6d1c9ceb627f7f6ae32f",
+      "source": "resources/bwc-services.png",
+      "sourceSha256": "6fe5cffa9152b6c4b9dacedb58be2a2a84cfcc9706e805bb78e9825f57bb7c55"
+    },
+    {
+      "icon": "resources/bwc-secpol.ico",
+      "iconSha256": "f341457cab377b3be61552ead266c32a541c274c61b4561603103c64c043786b",
+      "source": "resources/bwc-secpol.png",
+      "sourceSha256": "2a5550d54e9df482c8ae5c501ac68a12fb70cc43f5cb1fe54ec01c1229a97c08"
+    }
+  ]
+}

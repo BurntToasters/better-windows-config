@@ -195,27 +195,22 @@ internal sealed class RegeditProcess : IDisposable
         return foreground && exited;
     }
 
-    /// <summary>Closes the window the way a user does, so the settings are saved on close.</summary>
+    /// <summary>True when the process ended within the time.</summary>
+    public bool WaitForExit(TimeSpan timeout) => _process.WaitForExit(timeout);
+
+    /// <summary>
+    /// Closes the window the way a user does, so the settings are saved on close. A process that does not close is a failed
+    /// check, and it is killed so that the test can go on.
+    /// </summary>
     public void Close()
     {
-        if (_process.HasExited)
+        if (AppClose.CloseOrKill(_process, MainHwnd, TimeSpan.FromSeconds(15), () => "not taken") is { } killed)
         {
-            return;
-        }
-
-        try
-        {
-            _ = _process.CloseMainWindow();
-        }
-        catch (InvalidOperationException)
-        {
-            return;
-        }
-
-        if (!_process.WaitForExit(TimeSpan.FromSeconds(15)))
-        {
-            AppServicesSupport.Kill(_process);
-            _ = _process.WaitForExit(TimeSpan.FromSeconds(5));
+            string exe = E2EConfig.RegeditExeName;
+            E2EResults.Record(
+                SessionExit.CloseCheckId(exe),
+                false,
+                $"{exe} did not close within {killed.WaitedSeconds:0} s and was killed. {killed.Cause} Open windows: {string.Join(", ", killed.Windows)}.");
         }
     }
 
@@ -284,13 +279,6 @@ internal static class AppServicesSupport
     private const uint SpiGetWorkArea = 0x0030;
     private const uint MouseEventLeftDown = 0x0002;
     private const uint MouseEventLeftUp = 0x0004;
-    private const uint MouseEventfMove = 0x0001;
-    private const uint MouseEventfAbsolute = 0x8000;
-    private const uint MouseEventfVirtualDesk = 0x4000;
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
     private const uint GaRoot = 2;
     private static readonly TimeSpan ForegroundWait = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ButtonReadyWait = TimeSpan.FromSeconds(5);
@@ -692,7 +680,7 @@ internal static class AppServicesSupport
         element is null ? "nothing" : $"{element.ControlType} '{element.Name}'";
 
     /// <summary>The top-level window that owns the window at a screen point, or zero.</summary>
-    private static IntPtr RootWindowAt(System.Drawing.Point point)
+    internal static IntPtr RootWindowAt(System.Drawing.Point point)
     {
         IntPtr hit = WindowFromPoint(new POINT { X = point.X, Y = point.Y });
         return hit == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hit, GaRoot);
@@ -711,40 +699,6 @@ internal static class AppServicesSupport
         app.WindowOf(dialog)
             .FindAllDescendants(cf => cf.ByControlType(ControlType.Button))
             .FirstOrDefault(b => string.Equals((b.Name ?? string.Empty).Replace("&", string.Empty), name, StringComparison.Ordinal));
-
-    /// <summary>
-    /// A real left button drag from one screen point to another. The moves are absolute mouse_event moves on the
-    /// virtual desktop. A SetCursorPos move with the button held does not reach the splitter or a column divider
-    /// here, so the drag reads as a press and a release with no movement.
-    /// </summary>
-    internal static void Drag(int fromX, int fromY, int toX, int toY)
-    {
-        MoveCursor(fromX, fromY);
-        Thread.Sleep(150);
-        mouse_event(MouseEventLeftDown, 0, 0, 0, UIntPtr.Zero);
-        Thread.Sleep(150);
-        const int steps = 12;
-        for (int step = 1; step <= steps; step++)
-        {
-            MoveCursor(fromX + ((toX - fromX) * step / steps), fromY + ((toY - fromY) * step / steps));
-            Thread.Sleep(40);
-        }
-
-        Thread.Sleep(200);
-        mouse_event(MouseEventLeftUp, 0, 0, 0, UIntPtr.Zero);
-    }
-
-    /// <summary>Moves the cursor with an absolute mouse_event, which sends move messages during a held drag.</summary>
-    private static void MoveCursor(int x, int y)
-    {
-        int left = GetSystemMetrics(SmXVirtualScreen);
-        int top = GetSystemMetrics(SmYVirtualScreen);
-        int width = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen) - 1);
-        int height = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen) - 1);
-        double nx = Math.Clamp((x - left) * 65535.0 / width, 0, 65535);
-        double ny = Math.Clamp((y - top) * 65535.0 / height, 0, 65535);
-        mouse_event(MouseEventfMove | MouseEventfAbsolute | MouseEventfVirtualDesk, (uint)Math.Round(nx), (uint)Math.Round(ny), 0, UIntPtr.Zero);
-    }
 
     /// <summary>The center point of a window rectangle.</summary>
     internal static (int X, int Y) CenterOf(IntPtr hwnd)

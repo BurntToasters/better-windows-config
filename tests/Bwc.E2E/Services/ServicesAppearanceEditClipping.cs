@@ -215,7 +215,7 @@ internal static class ServicesAppearanceEditClipping
         Rectangle inner = Rectangle.Inflate(bounds, -2, -1);
         int backgroundLeft = bounds.Left + (bounds.Width * 7 / 8);
         var backgroundArea = Rectangle.FromLTRB(backgroundLeft, inner.Top, inner.Right, inner.Bottom);
-        double background = AverageLuminance(image, backgroundArea);
+        double background = MedianLuminance(image, backgroundArea);
         int visibleInk = 0;
         int firstInkY = -1;
         int lastInkY = -1;
@@ -274,6 +274,22 @@ internal static class ServicesAppearanceEditClipping
         }
 
         return total / (bounds.Width * bounds.Height);
+    }
+
+    /// <summary>The luminance of the background, also when a long text reaches into the area.</summary>
+    private static double MedianLuminance(Bitmap image, Rectangle bounds)
+    {
+        var values = new List<double>();
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
+        {
+            for (int x = bounds.Left; x < bounds.Right; x++)
+            {
+                values.Add(Luminance(image.GetPixel(x, y)));
+            }
+        }
+
+        values.Sort();
+        return values.Count == 0 ? 0 : values[values.Count / 2];
     }
 
     private static double Luminance(Color color) => (0.299 * color.R) + (0.587 * color.G) + (0.114 * color.B);

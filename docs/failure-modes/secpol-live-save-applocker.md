@@ -207,6 +207,11 @@ every rule the case does not create.
     passes in runs 3 and 4, and the status line appears only after the refresh. Containment: staleness of a local
     edit is decided by the local GPO revision alone (failure mode AL12a), so the removal applies after the refresh.
 
+34. **The editor asks about the default rules.** The Script collection has no rule on this computer, so the sheet asks
+    before the first rule is saved (failure mode AL33), and nothing is written until the question is answered.
+    Detection: the case waits for the question and answers No; without the question it fails as `app.rule-applied`.
+    Containment: No saves the staged rule alone, which is what case 12 expects.
+
 ## Acceptance artifact
 
 The case writes `artifacts/e2e/secpol-live-save/<run-id>/applocker-script-rule.json` through `LiveCaseEvidence` in

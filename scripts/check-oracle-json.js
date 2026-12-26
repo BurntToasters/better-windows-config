@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runCheckScript } from "./lib/check-script.js";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(scriptPath), "..");
@@ -45,28 +46,6 @@ Options:
 
 Exit codes: 0 every file parses, 1 a parse failure or a failed self-test, 2 usage error.
 `;
-
-function parseArgs(argv) {
-  const options = { root: repoRoot, selfTest: false, help: false };
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--help" || arg === "-h") {
-      options.help = true;
-    } else if (arg === "--self-test") {
-      options.selfTest = true;
-    } else if (arg === "--root") {
-      const value = argv[index + 1];
-      if (value === undefined || value.startsWith("--")) {
-        throw new Error("Missing value for --root.");
-      }
-      options.root = path.resolve(value);
-      index += 1;
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return options;
-}
 
 function isOracleJson(relative) {
   return relative.startsWith(ORACLE_ROOT) && relative.toLowerCase().endsWith(".json");
@@ -360,44 +339,14 @@ function runSelfTest() {
   }
 }
 
-function main() {
-  let options;
-  try {
-    options = parseArgs(process.argv.slice(2));
-  } catch (error) {
-    console.error(error.message);
-    console.error(usage);
-    return 2;
-  }
-
-  if (options.help) {
-    console.log(usage);
-    return 0;
-  }
-
-  if (options.selfTest) {
-    try {
-      return runSelfTest();
-    } catch (error) {
-      console.error(`check-oracle-json self-test failed: ${error.message}`);
-      return 1;
-    }
-  }
-
-  let result;
-  let capture;
-  try {
-    const relatives = trackedOracleJson(options.root);
-    if (relatives.length === 0) {
-      console.error("check-oracle-json: no tracked *.json file under docs/parity; the check would prove nothing.");
-      return 1;
-    }
-    result = checkFiles(options.root, relatives);
-    capture = untrackedCaptureFolders(options.root);
-  } catch (error) {
-    console.error(`check-oracle-json: ${error.message}`);
+function run(options) {
+  const relatives = trackedOracleJson(options.root);
+  if (relatives.length === 0) {
+    console.error("check-oracle-json: no tracked *.json file under docs/parity; the check would prove nothing.");
     return 1;
   }
+  const result = checkFiles(options.root, relatives);
+  const capture = untrackedCaptureFolders(options.root);
 
   let failed = false;
   if (result.failures.length > 0) {
@@ -426,4 +375,10 @@ function main() {
   return 0;
 }
 
-process.exitCode = main();
+process.exitCode = runCheckScript({
+  name: "check-oracle-json",
+  usage,
+  defaultRoot: repoRoot,
+  selfTest: runSelfTest,
+  run,
+});

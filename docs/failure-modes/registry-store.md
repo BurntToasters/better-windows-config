@@ -23,6 +23,15 @@ missing ancestors. Creating a key that already exists succeeds and leaves its va
 subkeys untouched, which matches `RegCreateKeyEx` with `REG_OPTION_NON_VOLATILE`. The write
 policy is consulted before native code, so a denied path creates nothing.
 
+`TryCreateKey` is the call for a new key with a name that is still free, such as `New Key #1`. A search with
+`KeyExists` and a `CreateKey` after it can fail in three ways:
+
+| Way it could fail | Expected behavior | Test |
+| --- | --- | --- |
+| Another program creates the key between the search and the create, and BWC takes that key as its own and renames it | The create reports whether it made the key. False means that the name is taken | `TryCreateKeyReportsATakenName` |
+| A key with that name refuses to be read, so the search fails and no key can be created | The name is taken: false, and the caller goes on with the next name | `TryCreateKeyReportsATakenName` |
+| Access denied on the parent is read as "the name is taken", and the search goes through all names | A name that does not exist is not taken, so the access error is thrown | `TryCreateKeyThrowsWhenTheParentRefuses` |
+
 A failure after an ancestor was created by a separate call is not undone. Callers that create a
 deep tree should be prepared to delete the highest key they own when a later step fails.
 
@@ -39,8 +48,8 @@ never stages deleted data.
 
 ## 4. CopyTree
 
-`CopyTree` maps to `RegCopyTree` and requires the destination key to exist; the store does not
-create it. The destination handle needs read, write, and `WRITE_DAC` access because the native
+`RegistryWriter.CopyTree`, reached through `RegistryStore.Writer`, maps to `RegCopyTree` and requires the destination key
+to exist; it does not create it. The destination handle needs read, write, and `WRITE_DAC` access because the native
 call copies the source key security descriptor. A destination whose ACL denies `WRITE_DAC`
 fails with access denied even when value and subkey writes alone would have been allowed.
 
@@ -89,7 +98,9 @@ exists" message. The existing target value is not read, written, or deleted. Tes
 
 ## 8. RenameValue with the same name
 
-Registry value names compare case-insensitively. Renaming to the identical spelling returns
+Registry value names compare case-insensitively, with the rules of the registry (`registry-writer.md` A16).
+`ς` and `Σ` are two values, so a rename from one to the other is refused when both exist. Test:
+`RenameValueRefusesATargetThatOnlyDotNetFolds`. Renaming to the identical spelling returns
 without a native call. A case-only rename (`Old` to `OLD`) names the same value, so it is not an
 "already exists" case. It is done as delete then recreate: the old value is read, the write policy
 checks the new spelling (section 20), the old name is deleted, and the value is written under the new
@@ -236,6 +247,23 @@ every save. `EncodeMultiString(values, original)` keeps the odd trailing byte of
 after the encoded strings, so a value round-trips byte for byte when its strings are unchanged. The
 editor caller in `ValueCommands` must pass the original bytes to keep the byte on save. Test:
 `OddLengthMultiStringKeepsItsTrailingByteOnSave`.
+
+## Unpaired surrogates on save
+
+Failure mode: registry text is a run of 16-bit units, and a unit can be half of a surrogate pair. A
+decoder and an encoder that check the pairs replace such a unit with U+FFFD, so an edit of another
+character of the text changes that unit too. The reader copies the units. `EncodeString` and
+`EncodeMultiString` copy them as well, so each unit the user did not edit is written back as it was.
+The same holds for a value name and a key name, which are passed on as UTF-16 text and are not encoded.
+Test: `UnpairedSurrogatesAreEncodedAsTheyAre`.
+
+## Bytes behind unterminated string data
+
+Failure mode: `RegSetValueExW` reads the 16-bit unit behind the data when string data has an even length
+and no terminator. When that unit is zero it is stored too, so the same data was stored with or without a
+terminator, depending on the memory behind the caller's buffer. The writer passes such data in a buffer of
+its own with a zero unit behind it. The result is always the terminated form, which is what classic Registry
+Editor stores for the same `.reg` line. Test: `UnterminatedStringDataDoesNotDependOnTheMemoryBehindIt`.
 
 ## 20. Case-only rename refused by policy before the delete
 

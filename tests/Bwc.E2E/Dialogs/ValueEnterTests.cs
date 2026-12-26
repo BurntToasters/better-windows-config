@@ -72,6 +72,8 @@ public sealed class ValueEnterTests
             bool rowListed = navigated && ControlTestSupport.WaitUntil(
                 () => ClassicDialogTests.RowExists(session, ValueName),
                 TimeSpan.FromSeconds(10));
+            // Without the row nothing about Enter is tested, so the test must not pass without a check.
+            Record("valueenter.row-listed", rowListed, $"list rows=[{string.Join(",", ControlTestSupport.ListRowNames(session))}].");
             AutomationElement? row = rowListed
                 ? ClassicDialogTests.OpenValueRow(session, sandbox, ValueName, "valueenter.row")
                 : null;
@@ -166,6 +168,8 @@ public sealed class ValueEnterTests
             bool rowListed = navigated && ControlTestSupport.WaitUntil(
                 () => ClassicDialogTests.RowExists(session, ValueName),
                 TimeSpan.FromSeconds(10));
+            // Without the row nothing about Enter is tested, so the test must not pass without a check.
+            Record("valueenter.held.row-listed", rowListed, $"list rows=[{string.Join(",", ControlTestSupport.ListRowNames(session))}].");
             AutomationElement? row = rowListed
                 ? ClassicDialogTests.OpenValueRow(session, sandbox, ValueName, "valueenter.held.row")
                 : null;

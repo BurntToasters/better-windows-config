@@ -91,6 +91,8 @@
 
 Unicode true
 SetCompressor /SOLID lzma
+; A file that cannot be written ends the setup. With the default, a silent run would skip it and go on with the old file.
+AllowSkipFiles off
 ManifestDPIAware true
 ; Ship asks for elevation. The E2E flavor never does, so no test or dev build can show a prompt.
 ; scripts/build-installer.js checks the manifest of the built EXE against the flavor.
@@ -171,9 +173,9 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) Better Windows Config contributo
 ; Initialization
 ; ---------------------------------------------------------------------------
 
-; Order: mode (registry view, shell context, elevated token), raw /D=, target folder, host checks, folder rules, newer
-; version. Everything here runs before any file or registry value changes. There is no directory page, so the folder is
-; always checked here.
+; Order: mode (registry view, shell context, system folders, elevated token), raw /D=, target folder, host checks, folder
+; rules, newer version. Everything here runs before any file or registry value changes. There is no directory page, so the
+; folder is always checked here.
 Function .onInit
   Call BwcInitMode
   Call BwcCheckRawDir
@@ -182,6 +184,7 @@ Function .onInit
   Call BwcNoteRawDir
   BwcInit_target:
   Call BwcTrimInstDir
+  StrCpy $BwcRelaunchReady "1"
   Call BwcAcquireTargetLock
   Call BwcTestWaitAfterTargetLock
   Call BwcCheckHost
@@ -191,6 +194,7 @@ Function .onInit
   StrCmp $BwcMachine "1" 0 +2
   Call BwcRefusePendingUninstall
   Call BwcCheckShortcutPathDirectories
+  Call BwcFindInterrupted
   Call BwcCheckInstDir
   Call BwcRefuseNewer
   Call BwcReadParentPid
@@ -209,6 +213,7 @@ Function un.onInit
   Call un.BwcClearRuntimeEnvironment
   Call un.BwcApplyContext
   StrCmp $BwcMachine "1" 0 BwcUnInit_done
+  Call un.BwcSetSystemFolders
   Call un.BwcRequireElevated
   Call un.BwcCheckInstallLocation
   BwcUnInit_done:
@@ -236,7 +241,7 @@ Function BwcReadParentPid
   BwcPid_none:
   Return
   BwcPid_bad:
-  Abort "/PARENTPID must be the numeric process id of the updater. Nothing was changed."
+  !insertmacro BWC_DIR_REFUSE "/PARENTPID must be the numeric process id of the updater. Nothing was changed."
 FunctionEnd
 
 ; Starts the Hub through BwcUpdate.exe --launch-hub, never directly: an elevated setup that started the Hub itself would
@@ -274,17 +279,12 @@ Function .onInstSuccess
   Call BwcReleaseTargetLock
 FunctionEnd
 
-; A failed install removes its staging folder. After the swap has started, BwcRollback owns the
-; cleanup, so the folders are left alone here. The staging folder is removed only when this run
-; confirmed it is ours (BwcStageOwned). With /RELAUNCH the installed Hub starts again and is
-; told the update failed. It is skipped when the Hub is missing (a rollback that did not finish).
-Function .onInstFailed
-  StrCmp $BwcCommitStarted "1" BwcFailed_relaunch 0
-  StrCmp $BwcStageOwned "1" 0 BwcFailed_relaunch
-  ; SetOutPath made the staging folder the working directory, and Windows cannot remove that folder.
-  SetOutPath "$WINDIR"
-  RMDir /r "$INSTDIR${BWC_STAGE_SUFFIX}"
-  BwcFailed_relaunch:
+; With /RELAUNCH the installed Hub starts again and is told that the update failed. The updater closed it for this setup, so
+; every way to fail ends here: a refusal in .onInit (BWC_DIR_REFUSE) and .onInstFailed. It runs once, and only when the
+; install folder is known. It is skipped when the Hub is missing (a rollback that did not finish).
+Function BwcRelaunchAfterFailure
+  StrCmp $BwcRelaunchReady "1" 0 BwcFailed_done
+  StrCpy $BwcRelaunchReady ""
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/RELAUNCH" $R1
@@ -292,6 +292,24 @@ Function .onInstFailed
   StrCpy $R5 "--update-result InstallerFailed"
   Call BwcLaunchHub
   BwcFailed_done:
+FunctionEnd
+
+; A failed install removes its staging folder. After the swap has started, BwcRollback owns the
+; cleanup, so the folders are left alone here. The staging folder is removed only when this run
+; confirmed it is ours (BwcStageOwned).
+Function .onInstFailed
+  StrCmp $BwcCommitStarted "1" BwcFailed_relaunch 0
+  StrCmp $BwcStageOwned "1" 0 BwcFailed_relaunch
+  ; SetOutPath made the staging folder the working directory, and Windows cannot remove that folder.
+  SetOutPath "$WINDIR"
+  ; Windows cannot remove the manifest either while it is open.
+  StrCmp $BwcStageManifest "" BwcFailed_manifestClosed 0
+  FileClose $BwcStageManifest
+  StrCpy $BwcStageManifest ""
+  BwcFailed_manifestClosed:
+  Call BwcRemoveStage
+  BwcFailed_relaunch:
+  Call BwcRelaunchAfterFailure
   Call BwcReleaseTargetLock
 FunctionEnd
 
@@ -323,8 +341,10 @@ Function un.BwcCloseRunningApps
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
-; Upgrade swap. The new version is staged in <install folder>.new (step 2), then moved in (step 3).
+; Upgrade swap. The new version is staged in <install folder>.new (step 2), then moved in (step 4).
 ; The old version's listed files go to <install folder>.old first, so a failure can put them back.
+; A cut can end the setup between any two moves. BwcFindInterrupted reads the state from the manifests, so their order is
+; fixed: out first, in after every other file, back last.
 ; ---------------------------------------------------------------------------
 
 ; Moves the new payload into the install folder. Any failed move jumps to BwcCommit_rollback.
@@ -332,9 +352,15 @@ Function BwcCommit
   StrCpy $BwcCommitStarted "1"
   StrCpy $BwcMovedIn "0"
   CreateDirectory "$INSTDIR"
-  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}"
-  !insertmacro BWC_MOVE_OUT_LISTED_BODY "commit"
+  ClearErrors
+  CreateDirectory "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}"
+  IfErrors BwcCommit_rollback 0
+  IfFileExists "$INSTDIR\${BWC_MANIFEST}" 0 BwcCommit_noOldVersion
+  Rename "$INSTDIR\${BWC_MANIFEST}" "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}"
+  IfErrors BwcCommit_rollback 0
+  !insertmacro BWC_WALK_LISTED "commit" "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BWC_MOVE_OUT_ONE $BwcOutFailed
   StrCmp $BwcOutFailed "1" BwcCommit_rollback 0
+  BwcCommit_noOldVersion:
   IfFileExists "$INSTDIR\${BWC_UNINSTALLER}" BwcCommit_moveUninst BwcCommit_noUninst
   BwcCommit_moveUninst:
   ClearErrors
@@ -343,6 +369,7 @@ Function BwcCommit
   BwcCommit_noUninst:
   StrCpy $BwcMovedIn "1"
   !insertmacro BWC_PAYLOAD_MOVE_IN
+  !insertmacro BWC_TEST_CUT "swap"
   Delete "$INSTDIR\LICENSE"
   ClearErrors
   Rename "$INSTDIR${BWC_STAGE_SUFFIX}\LICENSE" "$INSTDIR\LICENSE"
@@ -364,6 +391,32 @@ Function BwcCommit
   Call BwcRollback
 FunctionEnd
 
+; Moves the previous version back from <install folder>.old: the listed files, the uninstaller, and the manifest last, so
+; a cut or a failure on the way leaves a state that the next run repairs. Sets $BwcRestoreFailed. A shortcut or registry
+; value that could not be restored (BwcShellRestoreFailed) counts as a failure, which keeps the saved copies.
+Function BwcRestoreBackup
+  StrCpy $BwcRestoreFailed "0"
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" 0 BwcRestore_filesBack
+  !insertmacro BWC_WALK_LISTED "restore" "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BWC_RESTORE_ONE $BwcRestoreFailed
+  StrCmp $BwcRestoreFailed "1" BwcRestore_done 0
+  BwcRestore_filesBack:
+  StrCmp $BwcShellRestoreFailed "1" BwcRestore_failed 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_UNINSTALLER}" 0 BwcRestore_manifest
+  Delete "$INSTDIR\${BWC_UNINSTALLER}"
+  ClearErrors
+  Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_UNINSTALLER}" "$INSTDIR\${BWC_UNINSTALLER}"
+  IfErrors BwcRestore_failed 0
+  BwcRestore_manifest:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" 0 BwcRestore_done
+  Delete "$INSTDIR\${BWC_MANIFEST}"
+  ClearErrors
+  Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" "$INSTDIR\${BWC_MANIFEST}"
+  IfErrors 0 BwcRestore_done
+  BwcRestore_failed:
+  StrCpy $BwcRestoreFailed "1"
+  BwcRestore_done:
+FunctionEnd
+
 ; Puts the previous version back and removes what this run added. It always ends in Abort. The
 ; staging and backup folders are removed only when every file is back in place. BWC_PAYLOAD_MOVE_IN creates the payload
 ; folders, so after the file deletes the empty ones are removed too (RMDir without /r: a folder with anything else stays).
@@ -374,31 +427,22 @@ Function BwcRollback
   SetOutPath "$WINDIR"
   StrCmp $BwcMovedIn "1" BwcRb_removeNew BwcRb_restore
   BwcRb_removeNew:
+  ; The new manifest goes back to the staging folder before any new file is deleted: in the install folder it says that the
+  ; new version is complete, and in the staging folder it names the new files if this run is cut off now.
+  IfFileExists "$INSTDIR\${BWC_MANIFEST}" 0 BwcRb_deleteNew
+  Rename "$INSTDIR\${BWC_MANIFEST}" "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}"
+  BwcRb_deleteNew:
   !insertmacro BWC_PAYLOAD_DELETE
+  !insertmacro BWC_TEST_CUT "rollback"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD-PARTY-NOTICES.txt"
   Delete "$INSTDIR\${BWC_MANIFEST}"
   Delete "$INSTDIR\${BWC_UNINSTALLER}"
   !insertmacro BWC_PAYLOAD_RMDIRS
   BwcRb_restore:
-  !insertmacro BWC_RESTORE_LISTED_BODY "rollback"
+  Call BwcRestoreBackup
   StrCmp $BwcRestoreFailed "1" BwcRb_keep 0
-  StrCmp $BwcShellRestoreFailed "1" BwcRb_keep 0
-  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" BwcRb_manifest BwcRb_noManifest
-  BwcRb_manifest:
-  Delete "$INSTDIR\${BWC_MANIFEST}"
-  ClearErrors
-  Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" "$INSTDIR\${BWC_MANIFEST}"
-  IfErrors BwcRb_keep 0
-  BwcRb_noManifest:
-  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_UNINSTALLER}" BwcRb_uninst BwcRb_noUninst
-  BwcRb_uninst:
-  Delete "$INSTDIR\${BWC_UNINSTALLER}"
-  ClearErrors
-  Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_UNINSTALLER}" "$INSTDIR\${BWC_UNINSTALLER}"
-  IfErrors BwcRb_keep 0
-  BwcRb_noUninst:
-  RMDir /r "$INSTDIR${BWC_STAGE_SUFFIX}"
+  Call BwcRemoveStage
   RMDir /r "$INSTDIR${BWC_BACKUP_SUFFIX}"
   IfFileExists "$INSTDIR\${BWC_MANIFEST}" BwcRb_wasUpgrade 0
   RMDir "$INSTDIR"
@@ -406,7 +450,60 @@ Function BwcRollback
   BwcRb_wasUpgrade:
   Abort "The upgrade was rolled back. The previous version is still installed. Nothing else was changed."
   BwcRb_keep:
-  Abort "The upgrade failed and the rollback did not finish. The previous files are in $INSTDIR${BWC_BACKUP_SUFFIX}. Restore them by hand, see docs/installer.md, then run the installer again."
+  Abort "The upgrade failed and the rollback did not finish. The previous files are in $INSTDIR${BWC_BACKUP_SUFFIX}. Close the programs that use files there or in $INSTDIR, then run the installer again. It puts them back first."
+FunctionEnd
+
+; Repairs the state that BwcFindInterrupted found. It runs before the staging folder is cleared, because that folder's
+; manifest names the new files. Shortcuts and the uninstall entry are left as they are: this run writes them again.
+Function BwcRecoverInterrupted
+  Call BwcFindInterrupted
+  StrCmp $BwcInterrupted "restore" BwcRecover_restore 0
+  StrCmp $BwcInterrupted "finish" BwcRecover_finish 0
+  Return
+
+  BwcRecover_restore:
+  DetailPrint "An earlier setup was cut off. Putting the previous files back first."
+  CreateDirectory "$INSTDIR"
+  ; The new files that are already in the install folder join the old manifest. An old file replaces the one of the same
+  ; name, and the swap of this run, or an uninstall, removes the others.
+  IfFileExists "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" 0 BwcRecover_listed
+  ClearErrors
+  FileOpen $R9 "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_MANIFEST}" a
+  IfErrors BwcRecover_failed 0
+  FileSeek $R9 0 END
+  FileWrite $R9 "$\r$\n"
+  !insertmacro BWC_WALK_LISTED "recover" "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" BWC_LIST_MOVED_IN_ONE $BwcRestoreFailed
+  FileClose $R9
+  StrCmp $BwcRestoreFailed "1" BwcRecover_failed 0
+  BwcRecover_listed:
+  Call BwcRestoreBackup
+  StrCmp $BwcRestoreFailed "1" BwcRecover_failed 0
+  RMDir /r "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_ROLLBACK_STATE}"
+  StrCpy $R7 "$INSTDIR${BWC_BACKUP_SUFFIX}"
+  StrCpy $R6 ""
+  Call BwcTreeHasNoFiles
+  StrCmp $R0 "1" BwcRecover_mark 0
+  Abort "The previous version was put back, but $INSTDIR${BWC_BACKUP_SUFFIX} holds other files too. Check that folder, move it, then run the installer again."
+
+  BwcRecover_finish:
+  DetailPrint "An earlier setup was cut off after it had moved its files in. Removing its backup first."
+  CreateDirectory "$INSTDIR"
+  IfFileExists "$INSTDIR\${BWC_UNINSTALLER}" BwcRecover_mark 0
+  ClearErrors
+  Rename "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_UNINSTALLER}" "$INSTDIR\${BWC_UNINSTALLER}"
+  IfErrors 0 BwcRecover_mark
+  Rename "$INSTDIR${BWC_BACKUP_SUFFIX}\${BWC_UNINSTALLER}" "$INSTDIR\${BWC_UNINSTALLER}"
+
+  ; Nothing in the backup is needed any more. The marker lets BwcClearFinishedBackup remove it.
+  BwcRecover_mark:
+  ClearErrors
+  FileOpen $R8 "$INSTDIR\${BWC_CLEANUP_MARKER}" w
+  IfErrors BwcRecover_failed 0
+  FileClose $R8
+  Return
+
+  BwcRecover_failed:
+  Abort "An earlier setup was cut off, and its state could not be repaired, probably because a file is in use. The previous files are in $INSTDIR${BWC_BACKUP_SUFFIX}. Close the programs that use files there or in $INSTDIR, then run the installer again."
 FunctionEnd
 
 ; A shortcut or the uninstall entry could not be written. Restore the saved registry key and shortcut files before the
@@ -473,12 +570,13 @@ Section "Better Windows Config" SecMain
   StrCmp $BwcHintNote "" +2 0
   DetailPrint "$BwcHintNote"
 
-  ; 0. Abort before any change when <install folder>.new is a file or a folder that is not a staging folder.
-  ;    A per-machine run first removes what a crashed update left in <install folder>.upd (only 32-hex folders, never
-  ;    through a link, never the folder this setup runs from).
+  ; 0. A per-machine run removes what a crashed update left in <install folder>.upd (only 32-hex folders, never through a
+  ;    link, never the folder this setup runs from). Then the state of a setup that was cut off is repaired. Abort when
+  ;    <install folder>.new is a file or a folder that is not a staging folder.
   StrCmp $BwcMachine "1" 0 BwcSec_noUpd
   Call BwcClearStaleProtected
   BwcSec_noUpd:
+  Call BwcRecoverInterrupted
   Call BwcCheckStageFree
   StrCpy $BwcStageOwned "1"
 
@@ -488,17 +586,21 @@ Section "Better Windows Config" SecMain
 
   ; 2. Stage the new version in <install folder>.new. The install folder is not touched in this step.
   ;    Step 0 confirmed the folder is absent, empty, or this product's staging folder.
-  RMDir /r "$INSTDIR${BWC_STAGE_SUFFIX}"
+  Call BwcRemoveStage
+  StrCmp $R0 "1" BwcSec_stageGone 0
+  Abort "Stopped: $INSTDIR${BWC_STAGE_SUFFIX} could not be removed, probably because a file in it is in use. Close that program, then run the installer again. The installed files were not changed."
+  BwcSec_stageGone:
   CreateDirectory "$INSTDIR${BWC_STAGE_SUFFIX}"
-  FileOpen $R9 "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" w
+  FileOpen $BwcStageManifest "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_MANIFEST}" w
   !insertmacro BWC_PAYLOAD_FILES "$INSTDIR${BWC_STAGE_SUFFIX}"
 
   SetOutPath "$INSTDIR${BWC_STAGE_SUFFIX}"
-  FileWrite $R9 "LICENSE$\r$\n"
+  FileWrite $BwcStageManifest "LICENSE$\r$\n"
   File "/oname=LICENSE" "${BWC_LICENSE}"
-  FileWrite $R9 "THIRD-PARTY-NOTICES.txt$\r$\n"
+  FileWrite $BwcStageManifest "THIRD-PARTY-NOTICES.txt$\r$\n"
   File "/oname=THIRD-PARTY-NOTICES.txt" "${BWC_NOTICES}"
-  FileClose $R9
+  FileClose $BwcStageManifest
+  StrCpy $BwcStageManifest ""
   WriteUninstaller "$INSTDIR${BWC_STAGE_SUFFIX}\${BWC_UNINSTALLER}"
 
   ; 3. Stop BWC processes that run from the install folder, using the staged BwcUpdate.exe. Abort
@@ -698,4 +800,11 @@ Section "Uninstall"
     DeleteRegKey /ifempty SHCTX "${BWC_E2E_ROOT}\$BwcRunId"
   !endif
   BwcUn_keyDone:
+
+  ; An uninstaller that ran in place leaves itself for the next restart, and a new install refuses until then (M51). So say
+  ; it here, where the user can still plan it.
+  IfRebootFlag 0 BwcUn_noReboot
+  DetailPrint "Windows removes the last files at the next restart."
+  MessageBox MB_OK|MB_ICONINFORMATION "${BWC_PRODUCT} is uninstalled. Windows removes the last files at the next restart. To install it again, restart Windows first." /SD IDOK
+  BwcUn_noReboot:
 SectionEnd

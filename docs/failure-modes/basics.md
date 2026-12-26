@@ -42,7 +42,7 @@ shows the classic read error instead of an editor with stale data.
 ### Failure: Modify is disabled for REG_BINARY
 
 The context menu enabled Modify only for typed values, so binary values showed a disabled Modify.
-Known gap `contextmenu.value.modify` (RF1).
+Check: `contextmenu.value.modify`.
 
 Rule: Modify is enabled for every single selected value, and it dispatches by type as above. A
 REG_BINARY value opens the hex editor from Modify. Modify is disabled for zero or more than one
@@ -209,7 +209,7 @@ Classic regedit lists `(Default)` for every key, with data `(value not set)` whe
 (BEH-038, oracle string 27).
 
 Rule: the value source adds one synthetic row, first in the list, named `(Default)`, type `REG_SZ`,
-data `(value not set)`, not renameable. It is not in the raw name map, so the commands treat it as
+data `(value not set)`, not renameable. The row is marked as synthetic (`DetailsRow.IsSynthetic`), so the commands treat it as
 having no registry value. Rename, Delete, Modify Binary Data, and Display Binary Data do not act on
 it. Enter and Modify open Edit String, and accepting it writes the default value.
 
@@ -246,7 +246,7 @@ and the list.
 ### Failure: View > Refresh is disabled
 
 The item was built without an enabled state and without an action, so it was disabled.
-Known gap for `view.refresh` in `ShellTests` (RF1).
+Check: `view.refresh` in `ShellTests`.
 
 Rule: View > Refresh is enabled and runs the same refresh as F5.
 
@@ -347,8 +347,8 @@ and a refresh read a half-deleted tree.
 Rule: one gate is checked by every command dispatch. While a registry write runs, the command is
 ignored and logged, and the owner window is disabled, so no input reaches it. When the write ends the
 window is enabled again and the view is refreshed by the write's own command. Closing the window
-during a write waits for the write to finish, then closes. The write is not cancelled, because a
-recursive delete has no safe cancellation point.
+during a write waits for the write to finish and for the message about its result, then closes. The write is not cancelled,
+because a recursive delete has no safe cancellation point.
 
 Check: `RobustnessTests.Robustness_BusyGateDisablesWindowDuringRecursiveDelete` seeds a key with 4000
 subkeys, deletes it, and checks that the owner window is disabled while the delete runs. It then
@@ -362,11 +362,11 @@ Connect Network Registry passed the duplicate check before the connect, and the 
 the gate. Two connects to the same name both passed, and the second connection was kept without a
 tree node for it.
 
-Rule: Connect runs under the write gate. After the connect succeeds, the duplicate check runs again.
-A connection that is a duplicate is disposed and the duplicate message is shown.
+Rule: Connect runs under the write gate for its first half second, and after that behind a window with Cancel, which keeps
+other commands out as every dialog does (`remote-registry.md`, section 17.4). After the connect succeeds, the duplicate check
+runs again. A connection that is a duplicate is disposed and the duplicate message is shown.
 
-Check: no automated check. A second connect needs a reachable remote computer, which the E2E
-environment does not have.
+Check: no automated check of the second connect.
 
 ## Tree context menu targets
 
@@ -391,11 +391,8 @@ and the restore path also trimmed the names, so a key named `Name ` with a trail
 searched as `Name` and could not be restored or refreshed.
 
 Rule: the tree lists every child key, including `.` and `..`, with its display path built from the
-parent. Those nodes have no children and no values, because `RegistryPath` cannot name them, so they
-show without a value list. Display paths are not trimmed. Trailing spaces stay in the names.
-
-Known gap: opening, renaming, or deleting a key named `.` or `..` needs `RegistryPath` to accept
-those components. That type lives in `src/Bwc.Registry`, which this change does not own.
+parent (`RegistryPath.TryParseEnumerated`), and their values are listed. Display paths are not trimmed. Trailing spaces stay
+in the names. Check: `Editing_DotNamedKeyShowsItsValue`.
 
 ## Testing
 

@@ -238,38 +238,32 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         return $"software-restriction.rule.{RuleToken(kind)}.{levelId:X8}.{ruleGuid:D}".ToLowerInvariant();
     }
 
-    public static string GetDisplayName(string entryId, SecurityPolicyEntrySnapshot? entry = null)
+    /// <summary>The English name of a security level (the SAFER_LEVELID values of WinSafer.h).</summary>
+    public static string GetLevelDisplayName(uint levelId) => levelId switch
     {
-        if (entryId == DefaultLevelEntryId) return "Default security level";
-        if (entryId == LevelsEntryId) return "Available security levels";
-        if (entryId == TransparentEnforcementEntryId) return "Transparent enforcement";
-        if (entryId == PolicyScopeEntryId) return "Policy scope";
-        if (entryId == AuthenticodeEntryId) return "Authenticode rules";
-        if (entryId == DesignatedFileTypesEntryId) return "Designated file types";
-        if (entryId == EvaluateUserScopeEntryId) return "Evaluate user scope";
-        if (entryId == ScopeFlagsEntryId) return "Scope flags";
-        if (entryId == DefaultLevelFlagsEntryId) return "Default security level flags";
-        if (entry?.Configured.Value is SoftwareRestrictionPolicyRuleValue rule)
-        {
-            if (!string.IsNullOrWhiteSpace(rule.Description)) return rule.Description;
-            return rule.Kind switch
-            {
-                SoftwareRestrictionRuleKind.Path => $"Path rule {ShortRuleId(rule.RuleGuid)}",
-                SoftwareRestrictionRuleKind.Hash => $"Hash rule {ShortRuleId(rule.RuleGuid)}",
-                SoftwareRestrictionRuleKind.Zone => $"Internet zone rule {ShortRuleId(rule.RuleGuid)}",
-                SoftwareRestrictionRuleKind.Certificate => $"{rule.CertificateStore} certificate {rule.CertificateThumbprint[..Math.Min(8, rule.CertificateThumbprint.Length)]}",
-                _ => $"Unsupported software restriction rule {ShortRuleId(rule.RuleGuid)}",
-            };
-        }
+        0 => "Disallowed",
+        0x1000 => "Untrusted",
+        0x10000 => "Constrained",
+        0x20000 => "Basic User",
+        0x40000 => "Unrestricted",
+        _ => $"Unknown level (0x{levelId:X})",
+    };
 
-        if (TryParseRuleEntryId(entryId, out SoftwareRestrictionRuleKind kind, out _, out Guid guid))
-        {
-            return $"{RuleToken(kind)} rule {ShortRuleId(guid)}";
-        }
+    /// <summary>The English name of an Internet zone.</summary>
+    public static string GetZoneDisplayName(uint zoneId) => zoneId switch
+    {
+        0 => "My Computer",
+        1 => "Local intranet",
+        2 => "Trusted sites",
+        3 => "Internet",
+        4 => "Restricted sites",
+        _ => zoneId.ToString(CultureInfo.InvariantCulture),
+    };
 
-        throw new KeyNotFoundException($"No Software Restriction Policy row maps entry ID '{entryId}'.");
-    }
-
+    /// <summary>
+    /// The English text of a value. The text of a rule holds its security level, because a rule that allows a program and
+    /// a rule that blocks it are the same without it.
+    /// </summary>
     public static string GetValueDisplayName(string entryId, SecurityPolicyValue value)
     {
         if (value is SoftwareRestrictionPolicyRuleValue rule)
@@ -284,11 +278,16 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
             };
             string data = rule.Kind switch
             {
-                SoftwareRestrictionRuleKind.Hash => rule.ItemData,
+                SoftwareRestrictionRuleKind.Zone when rule.ZoneId is { } zone => GetZoneDisplayName(zone),
                 SoftwareRestrictionRuleKind.Certificate => rule.CertificateThumbprint,
                 _ => rule.ItemData,
             };
-            return string.IsNullOrWhiteSpace(data) ? kind : $"{kind}: {data}";
+            string text = string.IsNullOrWhiteSpace(data) ? kind : $"{kind}: {data}";
+
+            // The store of a certificate rule is its level.
+            return rule.Kind is SoftwareRestrictionRuleKind.Path or SoftwareRestrictionRuleKind.Hash or SoftwareRestrictionRuleKind.Zone
+                ? $"{text} ({GetLevelDisplayName(rule.LevelId)})"
+                : text;
         }
 
         if (value is SecurityPolicyEnumValue choice)
@@ -774,7 +773,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
             catch (OperationCanceledException) { throw; }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                return FailedNative("E2EFixtureRead", "EffectiveFixtureReadFailed");
+                return SoftwareRestrictionNativeReader.Failed("E2EFixtureRead", "EffectiveFixtureReadFailed");
             }
         }
 #endif
@@ -795,7 +794,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         }
 
         SecurityPolicyFamilySnapshot current = ReadSnapshot(cancellationToken);
-        if (!string.Equals(changes.ExpectedRevision, current.Revision, StringComparison.Ordinal))
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, current.Revision))
         {
             return new SecurityPolicyApplyResult(Family, changes.Target, SecurityPolicyApplyStatus.StaleRevision, false,
                 RefreshedSnapshots: ImmutableArray.Create(current));
@@ -852,7 +851,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
 
         // The readback uses no token so that a cancel after the finished write cannot hide its result.
         SecurityPolicyFamilySnapshot refreshed = ReadSnapshot(CancellationToken.None);
-        bool verified = ChangesMatch(changes, refreshed);
+        bool verified = ChangesMatch(changes, current, refreshed);
         SecurityPolicyApplyStatus status = !saved.Wrote ? SecurityPolicyApplyStatus.NoOp :
             saved.RefreshFailure is not null || !verified ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.Complete;
         SecurityPolicyException? applyError = saved.RefreshFailure is not null
@@ -933,9 +932,18 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         PolicyScopeEntryId => value is SecurityPolicyEnumValue { ValueId: "all-users" or "skip-administrators" },
         AuthenticodeEntryId => value is SecurityPolicyBooleanValue,
         DesignatedFileTypesEntryId => value is SecurityPolicyStringListValue strings && strings.Values.Length <= 4096 &&
-            strings.Values.All(item => item.Length is > 0 and <= 64 && item[0] == '.' && !item.Any(char.IsControl)),
+            FileTypes(strings) is var types && types.All(IsFileType) &&
+            types.Distinct(StringComparer.OrdinalIgnoreCase).Count() == types.Length,
         _ => false,
     };
+
+    /// <summary>The list as Windows stores it. Windows compares "EXE" and does not find ".EXE".</summary>
+    private static ImmutableArray<string> FileTypes(SecurityPolicyStringListValue list) =>
+        [.. list.Values.Select(item => item.StartsWith('.') ? item[1..] : item)];
+
+    private static bool IsFileType(string item) =>
+        item.Length is > 0 and <= 64 && !item.Contains('.') && !item.Any(char.IsWhiteSpace) &&
+        item.IndexOfAny(Path.GetInvalidFileNameChars()) < 0;
 
     private static bool ValidRule(SoftwareRestrictionPolicyRuleValue rule) => rule switch
     {
@@ -972,11 +980,17 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         {
             ApplySetting(pol, change.EntryId, value);
         }
-        else if (value is SoftwareRestrictionPolicyRuleValue rule)
+        else if (value is SoftwareRestrictionPolicyRuleValue rule && !IsUnchanged(rule, FindRule(snapshot, change.EntryId)))
         {
             ApplyRule(pol, rule);
         }
     }
+
+    private static SoftwareRestrictionPolicyRuleValue? FindRule(SecurityPolicyFamilySnapshot snapshot, string entryId) =>
+        snapshot.Entries.FirstOrDefault(item => item.EntryId == entryId)?.Entry?.Configured.Value as SoftwareRestrictionPolicyRuleValue;
+
+    private static bool IsUnchanged(SoftwareRestrictionPolicyRuleValue rule, SoftwareRestrictionPolicyRuleValue? stored) =>
+        stored is not null && SameRule(stored, rule);
 
     private static bool CanRemoveRule(SoftwareRestrictionRuleKind kind, string key, PolDocument pol)
     {
@@ -1011,7 +1025,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
                 SetDword(pol, SaferKey, name, enabled.Value ? 1u : 0u);
                 break;
             case DesignatedFileTypesEntryId when value is SecurityPolicyStringListValue extensions:
-                pol.SetValue(SaferKey, name, PolValueType.MultiString, EncodeMultiString(extensions.Values));
+                pol.SetValue(SaferKey, name, PolValueType.MultiString, EncodeMultiString(FileTypes(extensions)));
                 break;
         }
     }
@@ -1025,8 +1039,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
         {
             case SoftwareRestrictionRuleKind.Path:
                 pol.SetValue(key, "Description", PolValueType.String, EncodeString(rule.Description));
-                pol.SetValue(key, "ItemData", (PolValueType)rule.ItemDataType, EncodeString(rule.ItemData));
-                EnsureRuleMetadata(pol, key);
+                pol.SetValue(key, "ItemData", (PolValueType)PathType(rule.ItemData), EncodeString(rule.ItemData));
                 break;
             case SoftwareRestrictionRuleKind.Hash:
                 pol.SetValue(key, "Description", PolValueType.String, EncodeString(rule.Description));
@@ -1034,62 +1047,55 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
                 pol.SetValue(key, "ItemData", PolValueType.Binary, Convert.FromHexString(rule.ItemData));
                 pol.SetValue(key, "ItemSize", PolValueType.QWord, BitConverter.GetBytes(rule.ItemSize));
                 SetDword(pol, key, "HashAlg", rule.HashAlgorithm);
-                EnsureRuleMetadata(pol, key);
                 break;
             case SoftwareRestrictionRuleKind.Zone:
                 pol.SetValue(key, "Description", PolValueType.String, EncodeString(rule.Description));
                 SetDword(pol, key, "ItemData", rule.ZoneId!.Value);
-                EnsureRuleMetadata(pol, key);
                 break;
         }
-    }
 
-    private static void EnsureRuleMetadata(PolDocument pol, string key)
-    {
+        // Windows sets the time on every change of a rule, and keeps the flags.
         if (pol.GetValue(key, "SaferFlags") is null) SetDword(pol, key, "SaferFlags", 0);
-        if (pol.GetValue(key, "LastModified") is null)
-        {
-            long fileTime = DateTime.UtcNow.ToFileTimeUtc();
-            pol.SetValue(key, "LastModified", PolValueType.QWord, BitConverter.GetBytes(fileTime));
-        }
+        pol.SetValue(key, "LastModified", PolValueType.QWord, BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()));
     }
 
-    private static bool ChangesMatch(SecurityPolicyChangeSet changes, SecurityPolicyFamilySnapshot snapshot)
+    /// <summary>Windows expands the variables of a path only when the type says so.</summary>
+    private static uint PathType(string path) => (uint)(path.Contains('%') ? PolValueType.ExpandString : PolValueType.String);
+
+    private static bool ChangesMatch(SecurityPolicyChangeSet changes, SecurityPolicyFamilySnapshot before, SecurityPolicyFamilySnapshot after)
     {
         foreach (SecurityPolicyEntryChange change in changes.Changes)
         {
-            SecurityPolicyEntryReadOutcome? outcome = snapshot.Entries.FirstOrDefault(item => item.EntryId == change.EntryId);
-            if (change is SecurityPolicyRemoveValueChange)
+            SecurityPolicyConfiguredValue? actual = after.Entries.FirstOrDefault(item => item.EntryId == change.EntryId)?.Entry?.Configured;
+            bool matches = change switch
             {
-                if (outcome?.Entry?.Configured.Status == SecurityPolicyConfiguredValueStatus.Configured) return false;
-            }
-            else if (change is SecurityPolicySetValueChange set)
-            {
-                if (outcome?.Entry?.Configured.Value is not { } actual || !Equivalent(actual, set.Value)) return false;
-            }
+                SecurityPolicyRemoveValueChange => actual?.Status != SecurityPolicyConfiguredValueStatus.Configured,
+                SecurityPolicySetValueChange { Value: SoftwareRestrictionPolicyRuleValue rule } =>
+                    actual?.Value is SoftwareRestrictionPolicyRuleValue stored && SameRule(stored, rule) &&
+                    (rule.Kind != SoftwareRestrictionRuleKind.Path || stored.ItemDataType == PathType(rule.ItemData) ||
+                        IsUnchanged(rule, FindRule(before, change.EntryId))),
+                SecurityPolicySetValueChange { Value: SecurityPolicyStringListValue types } =>
+                    actual?.Value is SecurityPolicyStringListValue stored && stored.Values.SequenceEqual(FileTypes(types)),
+                SecurityPolicySetValueChange set => Equals(actual?.Value, set.Value),
+                _ => false,
+            };
+            if (!matches) return false;
         }
 
         return true;
     }
 
-    private static bool Equivalent(SecurityPolicyValue left, SecurityPolicyValue right)
-    {
-        if (left is SoftwareRestrictionPolicyRuleValue a && right is SoftwareRestrictionPolicyRuleValue b)
-        {
-            return a.Kind == b.Kind && (string.IsNullOrWhiteSpace(a.NativeKey) || string.IsNullOrWhiteSpace(b.NativeKey) ||
-                a.NativeKey.Equals(b.NativeKey, StringComparison.OrdinalIgnoreCase)) &&
-                a.LevelId == b.LevelId && a.RuleGuid == b.RuleGuid && a.Description == b.Description &&
-                a.ItemData == b.ItemData && a.ItemDataType == b.ItemDataType && a.FriendlyName == b.FriendlyName &&
-                a.ItemSize == b.ItemSize && a.HashAlgorithm == b.HashAlgorithm && a.ZoneId == b.ZoneId;
-        }
-
-        return Equals(left, right);
-    }
+    /// <summary>Compares what a rule says. The registry type of a path follows its text, so it is not compared.</summary>
+    private static bool SameRule(SoftwareRestrictionPolicyRuleValue a, SoftwareRestrictionPolicyRuleValue b) =>
+        a.Kind == b.Kind && (string.IsNullOrWhiteSpace(a.NativeKey) || string.IsNullOrWhiteSpace(b.NativeKey) ||
+            a.NativeKey.Equals(b.NativeKey, StringComparison.OrdinalIgnoreCase)) &&
+        a.LevelId == b.LevelId && a.RuleGuid == b.RuleGuid && a.Description == b.Description &&
+        a.ItemData == b.ItemData && a.FriendlyName == b.FriendlyName &&
+        a.ItemSize == b.ItemSize && a.HashAlgorithm == b.HashAlgorithm && a.ZoneId == b.ZoneId;
 
     private static string ComputeRevision(byte[] localBytes, bool localReadable, SoftwareRestrictionPolicyNativeSnapshot native)
     {
         var source = new StringBuilder();
-        source.Append(localReadable ? '1' : '0').Append('|').Append(Convert.ToHexString(SHA256.HashData(localBytes))).Append('|');
         source.Append(native.Levels is { } levels ? string.Join(',', levels) : "?").Append('|')
             .Append(native.TransparentEnforcement?.ToString() ?? "?").Append('|')
             .Append(native.DefaultLevel?.ToString(CultureInfo.InvariantCulture) ?? "?").Append('|')
@@ -1102,7 +1108,7 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
             source.Append('|').Append(key).Append(':').Append(failure.Win32ErrorCode?.ToString(CultureInfo.InvariantCulture) ?? failure.ProviderCode);
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.ToString()))).ToLowerInvariant();
+        return SecurityPolicyRevision.Combine((localReadable ? "1|" : "0|") + Convert.ToHexString(SHA256.HashData(localBytes)), source.ToString());
     }
 
     private string LocalRevision(SecurityPolicyFamilySnapshot current)
@@ -1165,8 +1171,6 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
 
     private static string UnsupportedRuleEntryId(string key) =>
         "software-restriction.rule.unsupported." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToUpperInvariant()))).ToLowerInvariant()[..16];
-
-    private static string ShortRuleId(Guid guid) => guid == Guid.Empty ? "unknown" : guid.ToString("N")[..8];
 
     private static SecurityPolicyValue LevelValue(uint level) => level switch
     {
@@ -1271,26 +1275,6 @@ public sealed class SoftwareRestrictionPolicyProvider : ISecurityPolicyProvider
 
     private static void SetDword(PolDocument pol, string key, string valueName, uint value) =>
         pol.SetValue(key, valueName, PolValueType.DWord, BitConverter.GetBytes(value));
-
-    private static bool TryParseRuleKey(string key, out string[] parts)
-    {
-        string prefix = SaferKey + "\\";
-        parts = key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            ? key[prefix.Length..].Split('\\', StringSplitOptions.None)
-            : [];
-        return parts.Length == 3;
-    }
-
-    private static SoftwareRestrictionPolicyNativeSnapshot FailedNative(string operation, string code) => new(
-        null, null, null, null, null, null, null,
-        ImmutableDictionary<string, SoftwareRestrictionPolicyNativeFailure>.Empty.WithComparers(StringComparer.Ordinal)
-            .Add("Levels", new(operation, null, code))
-            .Add("TransparentEnforcement", new(operation, null, code))
-            .Add("DefaultLevel", new(operation, null, code))
-            .Add("EvaluateUserScope", new(operation, null, code))
-            .Add("ScopeFlags", new(operation, null, code))
-            .Add("DefaultLevelFlags", new(operation, null, code))
-            .Add("AuthenticodeEnabled", new(operation, null, code)));
 
     /// <summary>
     /// A cancel caught after the save began. The store does not report which files it wrote, so the local revision
@@ -1424,7 +1408,7 @@ internal static class SoftwareRestrictionNativeReader
         if (value.Values is null) failures[field] = new("SaferGetPolicyInformation", value.Win32Error, value.ProviderCode);
     }
 
-    private static SoftwareRestrictionPolicyNativeSnapshot Failed(string operation, string code) => new(
+    internal static SoftwareRestrictionPolicyNativeSnapshot Failed(string operation, string code) => new(
         null, null, null, null, null, null, null,
         ImmutableDictionary<string, SoftwareRestrictionPolicyNativeFailure>.Empty.WithComparers(StringComparer.Ordinal)
             .Add("Levels", new(operation, null, code))

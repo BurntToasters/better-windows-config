@@ -44,7 +44,6 @@ public sealed class AppServicesTests
     private const int DialogOkId = 1;
     private const int ClassicTreePaneWidthDip = 216;
     private const double DefaultListRowDip = 18;
-    private const double DefaultTreeRowDip = 17;
     private const double RestoredNameDip = 150;
     private const string TreeSplitDeltaPixels = "60";
     private static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(15);
@@ -302,7 +301,7 @@ public sealed class AppServicesTests
             var center = CenterOf(splitter.BoundingRectangle);
             app.Focus();
             int delta = int.Parse(TreeSplitDeltaPixels, System.Globalization.CultureInfo.InvariantCulture);
-            AppServicesSupport.Drag(center.X, center.Y, center.X + delta, center.Y);
+            RealMouse.Drag(new System.Drawing.Point(center.X, center.Y), new System.Drawing.Point(center.X + delta, center.Y));
             expectedTree = ClassicTreePaneWidthDip + (delta * 96.0 / AppServicesSupport.DpiOf(app.MainHwnd));
             Thread.Sleep(400);
 
@@ -321,18 +320,18 @@ public sealed class AppServicesTests
                 Math.Abs(savedTree - expectedTree) <= 3,
                 $"saved tree pane width={savedTree:0.#} DIP, expected about {expectedTree:0.#} DIP after the drag.");
 
+            // No divider was dragged in this run. A width that the user did not set must not be saved, because a saved
+            // width stops the Data column from filling the list.
             JsonObject columns = saved["ListColumnWidths"] as JsonObject ?? new JsonObject();
-            bool columnsSaved = columns.ContainsKey("Name") && columns.ContainsKey("Type") && columns.ContainsKey("Data")
-                && GetDouble(columns, "Name") > 0 && GetDouble(columns, "Type") > 0 && GetDouble(columns, "Data") > 0;
             E2EResults.Record(
-                "appsvc.columns.saved",
-                columnsSaved,
-                $"saved column widths Name={Get(columns, "Name")} Type={Get(columns, "Type")} Data={Get(columns, "Data")}.");
+                "appsvc.columns.untouched",
+                columns.Count == 0,
+                $"saved column widths without a drag: {columns.ToJsonString()}.");
 
-            // Edit the saved Name width, then restart: the header must take the saved width. The value is 150 DIP, which
+            // Put a Name width in the file, then restart: the header must take the saved width. The value is 150 DIP, which
             // differs from the 120 DIP default and fits beside the tree pane at the test's window size. A header wider
             // than the list pane is clipped, so the check reads the visible width.
-            columns["Name"] = RestoredNameDip;
+            saved["ListColumnWidths"] = new JsonObject { ["Name"] = RestoredNameDip, ["Type"] = 120, ["Data"] = 300 };
             File.WriteAllText(settingsPath, saved.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         }
 
@@ -369,6 +368,16 @@ public sealed class AppServicesTests
                 header is not null && typeHeader is not null && Math.Abs(nameWidth - expectedHeader) <= Math.Max(4, dpi / 96.0 * 2),
                 $"Name column width={nameWidth:0.#} px (Type title minus Name title), expected about {expectedHeader:0.#} px from the saved {RestoredNameDip} DIP.");
             app.Close();
+
+            // Widths that the user has set stay in the file at the next close.
+            JsonObject columns = ReadSettings(settingsPath)["ListColumnWidths"] as JsonObject ?? new JsonObject();
+            bool columnsSaved = columns.ContainsKey("Name") && columns.ContainsKey("Type") && columns.ContainsKey("Data")
+                && Math.Abs(GetDouble(columns, "Name") - RestoredNameDip) <= 1
+                && GetDouble(columns, "Type") > 0 && GetDouble(columns, "Data") > 0;
+            E2EResults.Record(
+                "appsvc.columns.saved",
+                columnsSaved,
+                $"saved column widths Name={Get(columns, "Name")} Type={Get(columns, "Type")} Data={Get(columns, "Data")}.");
         }
 
         FailIfNeeded(checkStart);
@@ -495,7 +504,6 @@ public sealed class AppServicesTests
     [TestCategory("Mutating")]
     public void AppServices_RegFileArgumentAsksBeforeImport_AnsweredNo()
     {
-        int checkStart = E2EResults.CheckCount;
         RegFileImport(answerYes: false, checkPrefix: "appsvc.reg.no");
     }
 
@@ -504,7 +512,6 @@ public sealed class AppServicesTests
     [TestCategory("Mutating")]
     public void AppServices_RegFileArgumentAsksBeforeImport_AnsweredYes()
     {
-        int checkStart = E2EResults.CheckCount;
         RegFileImport(answerYes: true, checkPrefix: "appsvc.reg.yes");
     }
 

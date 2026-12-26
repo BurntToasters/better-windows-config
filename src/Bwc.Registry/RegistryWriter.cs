@@ -2,7 +2,6 @@ using Bwc.Registry.Privileges;
 using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
 using Windows.Win32.Foundation;
-using Windows.Win32.Security;
 using Windows.Win32.System.Registry;
 
 namespace Bwc.Registry;
@@ -46,6 +45,32 @@ public sealed partial class RegistryWriter
     }
 
     public void CreateKey(RegistryPath path) => _ = CreateKey(path, className: null);
+
+    /// <summary>
+    /// Creates a key that must be new, such as "New Key #1". Returns false when the name is taken, also by a key that
+    /// the user cannot open. Every other failure throws, so a caller can try the next name after a false.
+    /// </summary>
+    public bool TryCreateKey(RegistryPath path)
+    {
+        try
+        {
+            return CreateKey(path, className: null);
+        }
+        catch (RegistryOperationException error) when (error.Win32Error == ErrorAccessDenied && ExistsWithoutAccess(path))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True when the key exists and refuses the read. A missing key reports that it is missing, whatever its parent allows.
+    /// </summary>
+    private bool ExistsWithoutAccess(RegistryPath path)
+    {
+        WIN32_ERROR error = TryOpenKey(path, REG_SAM_FLAGS.KEY_READ, out SafeRegistryKeyHandle? handle, asNode: true);
+        handle?.Dispose();
+        return error is WIN32_ERROR.ERROR_SUCCESS or WIN32_ERROR.ERROR_ACCESS_DENIED;
+    }
 
     /// <summary>Creates the key with <paramref name="className"/> as its class, or with no class when it is empty.</summary>
     private bool CreateKey(RegistryPath path, string? className)
@@ -169,7 +194,9 @@ public sealed partial class RegistryWriter
 
     /// <summary>
     /// Writes the data. An empty span would pass a null data pointer, which a remote key's RPC stub rejects with
-    /// error 1780, so a zero-length value passes a pointer to a spare byte and a length of zero.
+    /// error 1780, so a zero-length value passes a pointer to a spare byte and a length of zero. For string data
+    /// without a terminator, RegSetValueEx reads the 16-bit unit behind the data and stores it when it is zero. Such
+    /// data is passed with a zero unit behind it, so the result does not depend on the memory after the caller's buffer.
     /// </summary>
     private static unsafe WIN32_ERROR SetValueData(
         SafeRegistryKeyHandle handle,
@@ -179,6 +206,13 @@ public sealed partial class RegistryWriter
     {
         if (!data.IsEmpty)
         {
+            if (IsUnterminatedString(type, data))
+            {
+                byte[] terminated = new byte[data.Length + 2];
+                data.CopyTo(terminated);
+                data = terminated.AsSpan(0, data.Length);
+            }
+
             return PInvoke.RegSetValueEx(handle, valueName, (REG_VALUE_TYPE)type, data);
         }
 
@@ -189,6 +223,11 @@ public sealed partial class RegistryWriter
             return PInvoke.RegSetValueEx(key, name, 0, (REG_VALUE_TYPE)type, &spare, 0);
         }
     }
+
+    private static bool IsUnterminatedString(uint type, ReadOnlySpan<byte> data) =>
+        (REG_VALUE_TYPE)type is REG_VALUE_TYPE.REG_SZ or REG_VALUE_TYPE.REG_EXPAND_SZ or REG_VALUE_TYPE.REG_MULTI_SZ
+        && data.Length % 2 == 0
+        && (data[^1] | data[^2]) != 0;
 
     public void DeleteValue(RegistryPath path, string valueName)
     {
@@ -227,6 +266,10 @@ public sealed partial class RegistryWriter
         {
             EnsureChildIsNotLink(parent, path.Parent!.ToAbbreviatedString(), leaf, recursive, Operation, path);
         }
+        else if (DeleteLinkNodes(parent, path, recursive, Operation))
+        {
+            return;
+        }
 
         WIN32_ERROR error = recursive
             ? PInvoke.RegDeleteTree(parent, leaf)
@@ -254,6 +297,10 @@ public sealed partial class RegistryWriter
             if (_policy.RejectsSymbolicLinks)
             {
                 EnsureChildIsNotLink(parent, path.Parent!.ToAbbreviatedString(), path.Components[^1], recursive: false, Operation, path);
+            }
+            else
+            {
+                RefuseIfLinkNode(path, Operation);
             }
 
             error = PInvoke.RegRenameKey(parent, path.Components[^1], newName);
@@ -309,6 +356,12 @@ public sealed partial class RegistryWriter
                 path,
                 ErrorFileExists,
                 $"A key named '{newName}' already exists.");
+        }
+
+        if (!_policy.RejectsSymbolicLinks)
+        {
+            // The copy would follow a link and turn its target into an ordinary key.
+            RefuseIfLinkBelow(path, Operation);
         }
 
         // The destination takes the source's class name, so the renamed key keeps it (writer section J4).
@@ -443,11 +496,19 @@ public sealed partial class RegistryWriter
     public void SetKeySecurity(
         RegistryPath path,
         RegistrySecurityInformation information,
+        ReadOnlySpan<byte> securityDescriptor) =>
+        _ = WriteKeySecurity(path, information, securityDescriptor);
+
+    /// <summary>Writes the security of the named key only, and returns the descriptor that was stored.</summary>
+    private byte[] WriteKeySecurity(
+        RegistryPath path,
+        RegistrySecurityInformation information,
         ReadOnlySpan<byte> securityDescriptor)
     {
         ArgumentNullException.ThrowIfNull(path);
 
         const string Operation = nameof(RegistryWriteOperation.SetKeySecurity);
+        path = StoredPath(path);
         Authorize(path, RegistryWriteOperation.SetKeySecurity);
 
         ValidateSecurityArguments(information, securityDescriptor);
@@ -460,9 +521,31 @@ public sealed partial class RegistryWriter
             merged = MergeParentEntries(path, parentPath, securityDescriptor, Operation);
         }
 
-        // The open asks for exactly the right each part of the descriptor needs: WRITE_OWNER for the owner and the
-        // primary group, WRITE_DAC for the DACL and its protection, ACCESS_SYSTEM_SECURITY for the SACL. A key that
-        // grants only WRITE_OWNER must still take an owner change (permissions.md section 42, item D).
+        // A privilege the token already holds is enabled for this one call and put back. Nothing is elevated.
+        using OptionalPrivilegeScope privileges = OptionalPrivilegeScope.Enable(SecurityPrivilegesFor(information));
+
+        // The information bits choose the protected control bit of the stored descriptor, and a merged descriptor
+        // is stored with the auto-inherit bits (section 42, item H).
+        byte[] stored = RegistrySecurityInheritance.WithProtection(
+            information,
+            merged is null ? securityDescriptor : (ReadOnlySpan<byte>)merged);
+
+        using SafeRegistryKeyHandle handle = OpenKey(
+            path,
+            (REG_SAM_FLAGS)SecurityWriteRights(information),
+            Operation,
+            path);
+        WriteSecurityDescriptor(handle, information, stored, Operation, path);
+        return stored;
+    }
+
+    /// <summary>
+    /// Exactly the right each part of the descriptor needs: WRITE_OWNER for the owner and the primary group, WRITE_DAC for
+    /// the DACL and its protection, ACCESS_SYSTEM_SECURITY for the SACL. A key that grants only WRITE_OWNER must still
+    /// take an owner change (permissions.md section 42, item D).
+    /// </summary>
+    private static uint SecurityWriteRights(RegistrySecurityInformation information)
+    {
         uint access = 0;
         if ((information & (RegistrySecurityInformation.Owner | RegistrySecurityInformation.Group)) != 0)
         {
@@ -481,41 +564,7 @@ public sealed partial class RegistryWriter
             access |= AccessSystemSecurityRight;
         }
 
-        if (access == 0)
-        {
-            access = WriteDacStandardRight;
-        }
-
-        // A privilege the token already holds is enabled for this one call and put back. Nothing is elevated.
-        using OptionalPrivilegeScope privileges = OptionalPrivilegeScope.Enable(SecurityPrivilegesFor(information));
-
-        // The information bits choose the protected control bit of the stored descriptor, and a merged descriptor
-        // is stored with the auto-inherit bits (section 42, item H).
-        byte[] stored = RegistrySecurityInheritance.WithProtection(
-            information,
-            merged is null ? securityDescriptor : (ReadOnlySpan<byte>)merged);
-
-        using SafeRegistryKeyHandle handle = OpenKey(
-            path,
-            (REG_SAM_FLAGS)access,
-            Operation,
-            path);
-
-        var requested = (OBJECT_SECURITY_INFORMATION)(uint)information;
-        WIN32_ERROR error;
-
-        unsafe
-        {
-            fixed (byte* pointer = stored)
-            {
-                error = PInvoke.RegSetKeySecurity(
-                    handle,
-                    requested,
-                    new PSECURITY_DESCRIPTOR(pointer));
-            }
-        }
-
-        ThrowIfFailed(error, Operation, path);
+        return access == 0 ? WriteDacStandardRight : access;
     }
 
     /// <summary>The optional privileges of a security write: SeSecurity for the SACL, SeTakeOwnership for the owner.</summary>
@@ -539,14 +588,15 @@ public sealed partial class RegistryWriter
         RegistryPath path,
         REG_SAM_FLAGS access,
         string operation,
-        RegistryPath errorPath)
+        RegistryPath errorPath,
+        bool asNode = false)
     {
         if (_policy.RejectsSymbolicLinks)
         {
             return OpenGuardedKey(path, access, operation, errorPath);
         }
 
-        WIN32_ERROR error = TryOpenKey(path, access, out SafeRegistryKeyHandle? handle);
+        WIN32_ERROR error = TryOpenKey(path, access, out SafeRegistryKeyHandle? handle, asNode);
         if (error != WIN32_ERROR.ERROR_SUCCESS)
         {
             handle?.Dispose();
@@ -559,12 +609,16 @@ public sealed partial class RegistryWriter
     /// <summary>
     /// Opens <paramref name="path"/> under the writer's root. A remote root is pinned for this one open, so a
     /// Dispose of the connection cannot close it while the open runs. A root the remote connection does not serve
-    /// throws before any native call.
+    /// throws before any native call. With <paramref name="asNode"/>, a link at the last component is not followed.
     /// </summary>
-    private WIN32_ERROR TryOpenKey(RegistryPath path, REG_SAM_FLAGS access, out SafeRegistryKeyHandle? handle)
+    private WIN32_ERROR TryOpenKey(
+        RegistryPath path,
+        REG_SAM_FLAGS access,
+        out SafeRegistryKeyHandle? handle,
+        bool asNode = false)
     {
         using SafeRegistryKeyHandle? pin = _roots.Pin(path.Root);
-        return NativeRegistry.TryOpenKey(path, access, pin, out handle);
+        return NativeRegistry.TryOpenKey(path, access, pin, out handle, asNode);
     }
 
     /// <summary>Asks the write policy, passing the computer name (null for the local registry).</summary>

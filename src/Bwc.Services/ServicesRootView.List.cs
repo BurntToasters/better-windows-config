@@ -1,17 +1,18 @@
 using System.ComponentModel;
 using System.Globalization;
+using Bwc.Core;
 using Bwc.Scm;
 using Bwc.UI.Console.Extended;
-using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Menu;
-using Bwc.Core;
-using Microsoft.UI.Xaml;
 
 namespace Bwc.Services;
 
 public sealed partial class ServicesRootView
 {
+    /// <summary>SERVICE_TRIGGER_ACTION_SERVICE_START of the Windows headers.</summary>
+    private const int TriggerActionStart = 1;
+
     private async Task RefreshServicesAsync()
     {
         CancellationTokenSource? previous = _enumerationCancellation;
@@ -23,7 +24,7 @@ public sealed partial class ServicesRootView
         CancellationToken token = cancellation.Token;
         IServiceManager manager = _serviceManager;
         int generation = Interlocked.Increment(ref _refreshGeneration);
-        _loadError.Visibility = Visibility.Collapsed;
+        HideLoadError();
         Shell.StatusText = ServicesStrings.List("ServicesLoading");
 
         try
@@ -62,8 +63,7 @@ public sealed partial class ServicesRootView
             if (IsCurrentEnumeration(cancellation, generation, manager))
             {
                 Log.Warn($"Services refresh failed ({exception.GetType().Name}).");
-                _loadError.Text = ServicesStrings.Get("ServicesEnumerationFailed");
-                _loadError.Visibility = Visibility.Visible;
+                ShowLoadError(ServicesStrings.Get("ServicesEnumerationFailed"));
                 Shell.StatusText = ServicesStrings.List("ServicesEnumerationFailedStatus");
             }
         }
@@ -143,8 +143,8 @@ public sealed partial class ServicesRootView
         state.Record.DisplayName,
         state.Configuration?.Description ?? string.Empty,
         StatusText(state.Status?.State ?? state.Record.State),
-        state.Configuration is null ? string.Empty : StartModeText(state.Configuration.StartMode, state.Configuration.DelayedStart),
-        state.Configuration?.Account ?? string.Empty)
+        StartModeText(state.Configuration),
+        AccountText(state.Configuration))
     {
         Tag = state.Record.ServiceName,
     };
@@ -161,18 +161,48 @@ public sealed partial class ServicesRootView
         _ => "ServicesStateUnknown",
     });
 
-    private static string StartModeText(ServiceStartMode mode, bool delayed) =>
-        mode == ServiceStartMode.Automatic && delayed
-            ? ServicesStrings.List("ServicesStartModeAutomatic") + " (" + ServicesStrings.List("ServicesDelayedStart") + ")"
-            : ServicesStrings.List(mode switch
-            {
-                ServiceStartMode.Boot => "ServicesStartModeBoot",
-                ServiceStartMode.System => "ServicesStartModeSystem",
-                ServiceStartMode.Automatic => "ServicesStartModeAutomatic",
-                ServiceStartMode.Manual => "ServicesStartModeManual",
-                ServiceStartMode.Disabled => "ServicesStartModeDisabled",
-                _ => "ServicesStartModeUnknown",
-            });
+    private static string StartModeText(ServiceConfigurationRecord? configuration)
+    {
+        if (configuration is null)
+        {
+            return string.Empty;
+        }
+
+        string mode = ServicesStrings.List(configuration.StartMode switch
+        {
+            ServiceStartMode.Boot => "ServicesStartModeBoot",
+            ServiceStartMode.System => "ServicesStartModeSystem",
+            ServiceStartMode.Automatic => "ServicesStartModeAutomatic",
+            ServiceStartMode.Manual => "ServicesStartModeManual",
+            ServiceStartMode.Disabled => "ServicesStartModeDisabled",
+            _ => "ServicesStartModeUnknown",
+        });
+        var details = new List<string>(2);
+        if (configuration.StartMode == ServiceStartMode.Automatic && configuration.DelayedStart)
+        {
+            details.Add(ServicesStrings.List("ServicesDelayedStart"));
+        }
+
+        // A disabled service keeps its triggers, but they cannot start it.
+        if (configuration.StartMode is ServiceStartMode.Automatic or ServiceStartMode.Manual
+            && configuration.Triggers.Any(trigger => trigger.Action == TriggerActionStart))
+        {
+            details.Add(ServicesStrings.List("ServicesTriggerStart"));
+        }
+
+        return details.Count == 0 ? mode : $"{mode} ({string.Join(", ", details)})";
+    }
+
+    /// <summary>The names of the built-in accounts as the classic console shows them. Other accounts stay as stored.</summary>
+    private static string AccountText(ServiceConfigurationRecord? configuration) =>
+        configuration?.Account.ToUpperInvariant() switch
+        {
+            null => string.Empty,
+            "LOCALSYSTEM" or @".\LOCALSYSTEM" or @"NT AUTHORITY\SYSTEM" => ServicesStrings.List("ServicesAccountLocalSystem"),
+            @"NT AUTHORITY\LOCALSERVICE" or @"NT AUTHORITY\LOCAL SERVICE" => ServicesStrings.List("ServicesAccountLocalService"),
+            @"NT AUTHORITY\NETWORKSERVICE" or @"NT AUTHORITY\NETWORK SERVICE" => ServicesStrings.List("ServicesAccountNetworkService"),
+            _ => configuration.Account,
+        };
 
     private void OnSelectionChanged(object? sender, EventArgs args)
     {
@@ -260,8 +290,8 @@ public sealed partial class ServicesRootView
             [
                 new ConsoleDescriptionSection("description", ServicesStrings.List("ServicesDescriptionLabel"), description),
                 new ConsoleDescriptionSection("status", ServicesStrings.List("ServicesStateLabel"), StatusText(service.Status?.State ?? service.Record.State)),
-                new ConsoleDescriptionSection("startup", ServicesStrings.List("ServicesStartupLabel"), service.Configuration is null ? string.Empty : StartModeText(service.Configuration.StartMode, service.Configuration.DelayedStart)),
-                new ConsoleDescriptionSection("account", ServicesStrings.List("ServicesAccountLabel"), service.Configuration?.Account ?? string.Empty),
+                new ConsoleDescriptionSection("startup", ServicesStrings.List("ServicesStartupLabel"), StartModeText(service.Configuration)),
+                new ConsoleDescriptionSection("account", ServicesStrings.List("ServicesAccountLabel"), AccountText(service.Configuration)),
             ],
             links);
     }
@@ -279,7 +309,7 @@ public sealed partial class ServicesRootView
         };
         if (command is { } selected)
         {
-            _ = RunServiceCommandAsync(selected);
+            StartServiceCommand(selected);
         }
     }
 

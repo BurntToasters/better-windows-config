@@ -91,6 +91,12 @@ as already tested or observed.
   supported. Never invoke a whole-machine reset to make the UI appear current.
 - **C12. Error detail leaks private data.** Exceptions, resource text, telemetry and outcome
   artifacts omit passwords, private key bytes and secret credential inputs.
+- **C13. Restored files are reported as a saved change.** When the second file of a save cannot be written, the store
+  restores the first one. The result only said "partial failure" and "wrote", so a sheet told the user that the change
+  was written. The result now also says that the old files are back, and only when the store compared them after the
+  restore. A restore that is not exact, a failed policy refresh after it and a normal save do not set this. The status
+  stays a partial failure, so nothing treats it as a success. A sheet can keep the draft and say that the old values
+  were restored. Test: `SecpolProvider_RestoredFilesAreReported`.
 
 ## D. Writer boundary and fixture isolation
 

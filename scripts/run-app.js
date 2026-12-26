@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPublishArg, validatePublishArgs } from "./lib/publish-args.js";
 import { TOOLS } from "./lib/tools.js";
 
 const SCRIPT = "scripts/run-app.js";
@@ -11,8 +12,6 @@ const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
 const APPS = new Map(TOOLS.map((tool) => [tool.id, tool.exe]));
 const APP_ARGUMENTS = [...APPS.keys()].join("|");
-const RIDS = new Set(["win-x64", "win-arm64"]);
-const FLAVORS = new Set(["ship", "e2e"]);
 
 function printHelp() {
   console.log(`Usage:
@@ -59,34 +58,9 @@ function parseArgs(argv) {
       options.elevated = true;
       continue;
     }
-    if (arg === "--rid") {
-      if (index + 1 >= args.length) {
-        throw new Error("--rid requires a value");
-      }
-      options.rid = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--rid=")) {
-      options.rid = arg.slice("--rid=".length);
-      if (!options.rid) {
-        throw new Error("--rid requires a value");
-      }
-      continue;
-    }
-    if (arg === "--flavor") {
-      if (index + 1 >= args.length) {
-        throw new Error("--flavor requires a value");
-      }
-      options.flavor = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--flavor=")) {
-      options.flavor = arg.slice("--flavor=".length);
-      if (!options.flavor) {
-        throw new Error("--flavor requires a value");
-      }
+    const used = readPublishArg(args, index, options);
+    if (used >= 0) {
+      index = used;
       continue;
     }
     if (arg.startsWith("-")) {
@@ -109,16 +83,7 @@ function validate(options) {
   if (options.rid === null) {
     options.rid = defaultRid();
   }
-  if (!RIDS.has(options.rid)) {
-    throw new Error(
-      `--rid must be one of ${[...RIDS].join(", ")}; received ${options.rid}`,
-    );
-  }
-  if (!FLAVORS.has(options.flavor)) {
-    throw new Error(
-      `--flavor must be one of ${[...FLAVORS].join(", ")}; received ${options.flavor}`,
-    );
-  }
+  validatePublishArgs(options);
 }
 
 function publishDirectory(rid, flavor) {

@@ -41,6 +41,10 @@ as well because both flavors compile through those projects.
 
 ## Regression proof
 
+No gate step runs this check, because it publishes both flavors several times. Run it, also with `--concurrent`, after a
+change to the output folders in `Directory.Build.props`, to `scripts/dotnet-build.js` or to a manifest, and before a
+release that has such a change.
+
 The default `node scripts/check-publish-flavor-isolation.js --rid win-x64` run publishes E2E, ship, E2E, then ship
 without deleting pre-existing `obj` or `bin` data. After each publish, it inspects every executable's embedded manifest,
 all managed assembly flavor metadata, and the NativeAOT updater marker. It records the output executable hashes and

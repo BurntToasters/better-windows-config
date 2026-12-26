@@ -336,7 +336,6 @@ public sealed class UpdateChecker
         IProgress<DownloadProgress>? progress,
         CancellationToken ct)
     {
-        var installer = verified.Installer;
         var folderName = request.StagingFolderName ?? Guid.NewGuid().ToString("N");
         var folder = Path.Combine(request.StagingRoot, folderName);
         try
@@ -353,23 +352,39 @@ public sealed class UpdateChecker
             return Outcome<ReadyUpdate>.Fail(UpdateFailure.Io, $"cannot create the staging folder: {ex.GetType().Name}");
         }
 
+        // The folder stays only with a finished update in it. A failure, a cancel, and an exception nobody expected all
+        // remove it: only a later download that succeeds would prune it, and only after a day.
+        var staged = false;
+        try
+        {
+            var ready = await FillStagingAsync(downloader, request, verified, folder, progress, ct);
+            staged = ready.Ok;
+            return ready;
+        }
+        finally
+        {
+            if (!staged)
+            {
+                Discard(folder);
+            }
+        }
+    }
+
+    private async Task<Outcome<ReadyUpdate>> FillStagingAsync(
+        UpdateDownloader downloader,
+        UpdateRequest request,
+        Verified verified,
+        string folder,
+        IProgress<DownloadProgress>? progress,
+        CancellationToken ct)
+    {
+        var installer = verified.Installer;
         var installerPath = Path.Combine(folder, InstallerName);
         var receiptPath = Path.Combine(folder, UpdateReceipt.FileName);
 
-        Outcome<long> download;
-        try
-        {
-            download = await downloader.DownloadToFileAsync(installer.Url, installer.Size, installerPath, ct, progress);
-        }
-        catch (OperationCanceledException)
-        {
-            Discard(folder);
-            throw;
-        }
-
+        var download = await downloader.DownloadToFileAsync(installer.Url, installer.Size, installerPath, ct, progress);
         if (!download.Ok)
         {
-            Discard(folder);
             return Outcome<ReadyUpdate>.Fail(download.Failure, download.Detail);
         }
 
@@ -390,13 +405,11 @@ public sealed class UpdateChecker
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Discard(folder);
             return Outcome<ReadyUpdate>.Fail(UpdateFailure.Io, $"cannot open the downloaded installer: {ex.GetType().Name}");
         }
 
         if (!check.Ok)
         {
-            Discard(folder);
             return Outcome<ReadyUpdate>.Fail(check.Failure, check.Detail);
         }
 
@@ -414,7 +427,6 @@ public sealed class UpdateChecker
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Discard(folder);
             return Outcome<ReadyUpdate>.Fail(UpdateFailure.Io, $"cannot write the receipt: {ex.GetType().Name}");
         }
 

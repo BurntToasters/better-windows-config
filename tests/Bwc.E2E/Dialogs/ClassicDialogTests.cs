@@ -626,7 +626,10 @@ public sealed class ClassicDialogTests
         return FocusedId(automation) == automationId;
     }
 
-    /// <summary>Presses Tab <paramref name="count"/> times and returns the focused automation id after each press.</summary>
+    /// <summary>
+    /// Presses Tab <paramref name="count"/> times and returns the focused automation id after each press. While the focus
+    /// moves, UI Automation can name no element, so an empty id is not taken as the answer before the time is over.
+    /// </summary>
     internal static string TabSequence(UIA3Automation automation, int count)
     {
         var names = new List<string>();
@@ -634,8 +637,9 @@ public sealed class ClassicDialogTests
         {
             string before = FocusedId(automation);
             Keyboard.Type(VirtualKeyShort.TAB);
-            _ = ControlTestSupport.WaitUntil(() => FocusedId(automation) != before, TimeSpan.FromSeconds(1));
-            names.Add(FocusedId(automation));
+            string now = string.Empty;
+            _ = ControlTestSupport.WaitUntil(() => (now = FocusedId(automation)).Length > 0 && now != before, TimeSpan.FromSeconds(1));
+            names.Add(now);
         }
 
         return string.Join(",", names);

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Bwc.Oracle.Capture.Gpedit.Session;
 
 namespace Bwc.Oracle.Capture.Gpedit.Matrix;
@@ -7,13 +6,23 @@ namespace Bwc.Oracle.Capture.Gpedit.Matrix;
 // four BWC-Oracle keys do not exist. Only paths the session already backed up are touched, and a reparse point is never followed.
 internal static class CaseReset
 {
-    internal static void Reset(GpeditPaths paths, StartState start)
+    internal static void Reset(GpeditPaths paths, StartState start, CancellationToken token)
     {
         if (paths.Sandbox)
         {
             throw new InvalidOperationException("the matrix never runs against the sandbox paths");
         }
 
+        Apply(paths, start, token);
+    }
+
+    // The reset itself. The self test calls it with the sandbox paths. It never overlaps a restore, and a cancelled session stops
+    // between two steps, so the control handler does not wait for the whole reset.
+    internal static void Apply(GpeditPaths paths, StartState start, CancellationToken token) =>
+        GpeditRestorer.ChangeLive(paths, token, () => ApplyLocked(paths, start, token));
+
+    private static void ApplyLocked(GpeditPaths paths, StartState start, CancellationToken token)
+    {
         string root = paths.GroupPolicyDir;
         if (!string.Equals(Path.GetFileName(root), "GroupPolicy", StringComparison.OrdinalIgnoreCase))
         {
@@ -26,6 +35,7 @@ internal static class CaseReset
             FileOps.RefuseReparse(info);
             foreach (FileSystemInfo child in info.EnumerateFileSystemInfos().ToList())
             {
+                token.ThrowIfCancellationRequested();
                 if (child is DirectoryInfo sub)
                 {
                     FileOps.DeleteTree(sub.FullName);
@@ -43,6 +53,7 @@ internal static class CaseReset
 
         foreach (StartFile file in start.Files)
         {
+            token.ThrowIfCancellationRequested();
             string target = Path.GetFullPath(Path.Combine(root, file.Name));
             if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             {
@@ -53,6 +64,7 @@ internal static class CaseReset
             FileOps.Retry(() => File.WriteAllBytes(target, file.Bytes));
         }
 
+        token.ThrowIfCancellationRequested();
         if (Directory.Exists(paths.MmcStatePath))
         {
             FileOps.DeleteTree(paths.MmcStatePath);
@@ -117,54 +129,32 @@ internal static class StrayMmc
 {
     // Whether a live process may be closed: the recorded mmc.exe itself, with the same pid and start time (not a reused pid).
     internal static bool MayClose(StartedProcess recorded, string liveName, long liveStartUtcTicks) =>
-        IsUsable(recorded)
-        && string.Equals(recorded.Name, "mmc", StringComparison.OrdinalIgnoreCase)
-        && string.Equals(liveName, "mmc", StringComparison.OrdinalIgnoreCase)
-        && liveStartUtcTicks == recorded.StartUtcTicks;
+        IsMmc(recorded) && StartedProcessCloser.IsSame(recorded, liveName, liveStartUtcTicks);
 
-    // A record identifies a process only with a positive pid and a positive start time.
-    internal static bool IsUsable(StartedProcess recorded) => recorded.Pid > 0 && recorded.StartUtcTicks > 0;
+    private static bool IsMmc(StartedProcess recorded) => string.Equals(recorded.Name, "mmc", StringComparison.OrdinalIgnoreCase);
 
     // Returns how many processes were closed. An entry with no usable id refuses the whole close before any process is looked up.
     internal static int Close(GpeditContext ctx)
     {
         List<StartedProcess> recorded = ctx.StartedProcesses.ToList();
-        if (recorded.Any(entry => !IsUsable(entry)))
+        if (recorded.Any(entry => !StartedProcessCloser.IsUsable(entry)))
         {
             throw new InvalidOperationException("refused: the session manifest holds an mmc.exe with no usable pid or start time, so no process was closed.");
         }
 
         int closed = 0;
-        foreach (StartedProcess entry in recorded)
+        foreach (StartedProcess entry in recorded.Where(IsMmc))
         {
-            Process? process = null;
             try
             {
-                process = Process.GetProcessById(entry.Pid);
-                if (process.HasExited || !MayClose(entry, process.ProcessName, process.StartTime.ToUniversalTime().Ticks))
+                if (StartedProcessCloser.Close(entry, TimeSpan.FromSeconds(3), _ => { }) == CloseOutcome.Closed)
                 {
-                    continue;
+                    closed++;
                 }
-
-                if (!process.CloseMainWindow() || !process.WaitForExit(3000))
-                {
-                    process.Kill(entireProcessTree: true);
-                    process.WaitForExit(5000);
-                }
-
-                closed++;
-            }
-            catch (ArgumentException)
-            {
-                // No process with that id: it already exited.
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
             {
                 // The process ended by itself or cannot be inspected; the next case's start check will say if one is left.
-            }
-            finally
-            {
-                process?.Dispose();
             }
         }
 

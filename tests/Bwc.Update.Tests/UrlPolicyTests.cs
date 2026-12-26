@@ -157,4 +157,24 @@ public sealed class UrlPolicyTests
         Assert.IsTrue(UrlPolicy.ValidateRedirect(from, "/bwc/y.exe", requireHttps: true).Ok);
         Expect.Fails(UrlPolicy.ValidateRedirect(from, "../../etc/y.exe", requireHttps: true), UpdateFailure.UrlRejected);
     }
+
+    // UR18 and UR19: a URL inside the query is not the start of the path.
+    [TestMethod]
+    [DataRow("/a/../b?u=https://h.invalid/x", false)]
+    [DataRow("/a%2Fb?u=https://h.invalid/x", false)]
+    [DataRow("/a/../b#https://h.invalid/x", false)]
+    [DataRow("https://h.invalid/a/../b?u=https://i.invalid/x", false)]
+    [DataRow("/rel?u=https://h.invalid/x/../y", true)]
+    [DataRow("/rel?u=https://h.invalid/x", true)]
+    [DataRow("https://h.invalid?u=/x/../y", true)]
+    public void Redirect_Path_Is_Read_Before_The_Query(string location, bool accepted)
+    {
+        var from = new Uri("https://example.invalid/bwc/x.exe");
+        var outcome = UrlPolicy.ValidateRedirect(from, location, requireHttps: true);
+        Assert.AreEqual(accepted, outcome.Ok, outcome.Detail);
+        if (!accepted)
+        {
+            Expect.Fails(outcome, UpdateFailure.UrlRejected);
+        }
+    }
 }

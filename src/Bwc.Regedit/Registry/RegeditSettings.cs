@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Bwc.UI.Shell;
 
 namespace Bwc.Regedit.Registry;
 
@@ -15,8 +16,8 @@ public enum RegeditFindFlags
     Default = Keys | Values | Data | SearchInSubtree,
 }
 
-/// <summary>Persisted Registry Editor view state. Only written when the window closes.</summary>
-public sealed class RegeditSettings
+/// <summary>Persisted Registry Editor view state, written at the close and shortly after a change settles.</summary>
+public sealed class RegeditSettings : IWindowPlacementSettings
 {
     /// <summary>Display path of the selected key, or <c>Computer</c> for the virtual root.</summary>
     public string LastKey { get; set; } = "Computer";

@@ -1,13 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <root>
   <data name="Title" xml:space="preserve"><value>Local Security Policy</value></data>
-  <data name="RootInventoryStatus" xml:space="preserve"><value>This view shows captured policy paths. Other Windows policy areas may be available.</value></data>
+  <data name="ContextMenuRefresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="ContextMenuExportList" xml:space="preserve"><value>Export List...</value></data>
+  <data name="ContextMenuProperties" xml:space="preserve"><value>Properties</value></data>
+  <data name="ContextMenuHelp" xml:space="preserve"><value>Help</value></data>
+  <data name="HelpUri" xml:space="preserve"><value>https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/security-policy-settings</value></data>
+  <data name="ProjectUri" xml:space="preserve"><value>https://github.com/BurntToasters/better-windows-config</value></data>
+  <data name="HelpOpenFailed" xml:space="preserve"><value>The requested help page could not be opened.</value></data>
+  <data name="AboutVersionFormat" xml:space="preserve"><value>Version {0}</value></data>
+  <data name="AboutUnknownVersion" xml:space="preserve"><value>Unknown version</value></data>
+  <data name="RootInventoryStatus" xml:space="preserve"><value>Select a policy area to view and change its settings. Windows can have more policy areas than this window shows.</value></data>
   <data name="FolderStatusSingularFormat" xml:space="preserve"><value>{0} item. Select a child policy to continue.</value></data>
   <data name="FolderStatusPluralFormat" xml:space="preserve"><value>{0} items. Select a child policy to continue.</value></data>
   <data name="LoadingPolicy" xml:space="preserve"><value>Reading local policy...</value></data>
-  <data name="ReadOnlyPolicyStatus" xml:space="preserve"><value>Read-only snapshot. This build does not apply policy changes.</value></data>
-  <data name="ProviderSnapshotStatus" xml:space="preserve"><value>Values come from the selected provider. Properties show each entry's current state and available actions.</value></data>
-  <data name="UnavailablePolicyStatus" xml:space="preserve"><value>This policy family is not available in this build. Windows settings are unchanged.</value></data>
+  <data name="ProviderSnapshotStatus" xml:space="preserve"><value>These are the current values. Open a policy to see its details and what can be changed.</value></data>
+  <data name="UnavailablePolicyStatus" xml:space="preserve"><value>This policy area cannot be shown here. The settings of Windows are unchanged.</value></data>
   <data name="ReadFailureStatus" xml:space="preserve"><value>Unable to read this policy.</value></data>
   <data name="PartialReadStatus" xml:space="preserve"><value>Some policy rows could not be read. See each row status.</value></data>
   <data name="ErrorCodeSuffix" xml:space="preserve"><value> (error {0})</value></data>
@@ -23,7 +31,6 @@
   <data name="LegacyIpSecurityUnsupportedStatus" xml:space="preserve"><value>The Local Store responded, but its policy output is not supported by this reader.</value></data>
   <data name="LegacyIpSecurityUnknownStatus" xml:space="preserve"><value>The Local Store could not be identified, so no policy list is shown.</value></data>
   <data name="LegacyIpSecurityErrorCodeFormat" xml:space="preserve"><value>{0} Native diagnostic: {1}.</value></data>
-  <data name="TypeColumn" xml:space="preserve"><value>Type</value></data>
   <data name="ConfiguredColumn" xml:space="preserve"><value>Configured</value></data>
   <data name="LocalGpoOverrideColumn" xml:space="preserve"><value>Local GPO override</value></data>
   <data name="EffectiveColumn" xml:space="preserve"><value>Effective</value></data>
@@ -31,7 +38,16 @@
   <data name="StatusColumn" xml:space="preserve"><value>Status</value></data>
   <data name="PolicyArea" xml:space="preserve"><value>Policy area</value></data>
   <data name="FirewallProfileOverview" xml:space="preserve"><value>Firewall profile settings</value></data>
-  <data name="FirewallProfileOverviewStatus" xml:space="preserve"><value>Configured values come from Local Group Policy. Effective values come separately from ActiveStore. Select a profile to view or edit settings.</value></data>
+  <data name="FirewallDomainProfileEnabled" xml:space="preserve"><value>Domain profile enabled</value></data>
+  <data name="FirewallDomainProfileInboundAction" xml:space="preserve"><value>Domain profile default inbound action</value></data>
+  <data name="FirewallDomainProfileOutboundAction" xml:space="preserve"><value>Domain profile default outbound action</value></data>
+  <data name="FirewallPrivateProfileEnabled" xml:space="preserve"><value>Private profile enabled</value></data>
+  <data name="FirewallPrivateProfileInboundAction" xml:space="preserve"><value>Private profile default inbound action</value></data>
+  <data name="FirewallPrivateProfileOutboundAction" xml:space="preserve"><value>Private profile default outbound action</value></data>
+  <data name="FirewallPublicProfileEnabled" xml:space="preserve"><value>Public profile enabled</value></data>
+  <data name="FirewallPublicProfileInboundAction" xml:space="preserve"><value>Public profile default inbound action</value></data>
+  <data name="FirewallPublicProfileOutboundAction" xml:space="preserve"><value>Public profile default outbound action</value></data>
+  <data name="FirewallProfileOverviewStatus" xml:space="preserve"><value>Configured values come from the Local Group Policy Object. Effective values are the ones that Windows uses now (ActiveStore). Select a value to view or change it.</value></data>
   <data name="LoadingFirewallProfiles" xml:space="preserve"><value>Reading Local Group Policy firewall profiles...</value></data>
   <data name="FirewallProfilePartialStatus" xml:space="preserve"><value>{0} profile values could not be read. See each row status.</value></data>
   <data name="IdentityColumn" xml:space="preserve"><value>Identity</value></data>
@@ -48,11 +64,11 @@
   <data name="ConnectionSecurityLocalRulesStatusFormat" xml:space="preserve"><value>Configured Local GPO rules shown. ActiveStore count: {0}. {1} Effective fields are attached only for a unique native identity match.</value></data>
   <data name="ConnectionSecurityActiveStorePageStatusFormat" xml:space="preserve"><value>{0} {1}</value></data>
   <data name="ConnectionSecurityEffectivePairFormat" xml:space="preserve"><value>{0} / {1}</value></data>
-  <data name="RuleEnumerationUnavailable" xml:space="preserve"><value>The rule enumeration outcome is missing. No empty-state result is available.</value></data>
-  <data name="RuleEnumerationMismatchFormat" xml:space="preserve"><value>The provider reported {0} rules but returned {1} rule identities.</value></data>
+  <data name="RuleEnumerationUnavailable" xml:space="preserve"><value>The rules could not be listed, so it is not known if there are any.</value></data>
+  <data name="RuleEnumerationMismatchFormat" xml:space="preserve"><value>Windows reported {0} rules, but {1} could be read.</value></data>
   <data name="FirewallDirectionEmptyFormat" xml:space="preserve"><value>No {0} rules are configured in the Local Group Policy Object.</value></data>
-  <data name="LocalConfiguredRulesStatus" xml:space="preserve"><value>Configured Local Group Policy rules only. Effective rule values are unknown; ActiveStore rules are not shown.</value></data>
-  <data name="FirewallDirectionUnknownFormat" xml:space="preserve"><value>The provider could not determine direction for {0}. {1}</value></data>
+  <data name="LocalConfiguredRulesStatus" xml:space="preserve"><value>These are the rules of the Local Group Policy Object. If Windows uses them now (ActiveStore) is not known.</value></data>
+  <data name="FirewallDirectionUnknownFormat" xml:space="preserve"><value>This page could not determine the direction of {0}. {1}</value></data>
   <data name="FirewallUnclassifiedRuleFormat" xml:space="preserve"><value>{0} (ID {1})</value></data>
   <data name="FirewallUnclassifiedRuleErrorFormat" xml:space="preserve"><value>{0} (ID {1}, error {2})</value></data>
   <data name="UnnamedRuleFormat" xml:space="preserve"><value>Unnamed rule</value></data>
@@ -68,24 +84,48 @@
   <data name="ConnectionSecurityRuleDescriptionUndo" xml:space="preserve"><value>Pending description changes were discarded.</value></data>
   <data name="ConnectionSecurityRuleDescriptionReadOnly" xml:space="preserve"><value>This rule or description does not have a reliable unique local value to edit.</value></data>
   <data name="ConnectionSecurityRuleDescriptionApplied" xml:space="preserve"><value>Description applied and verified.</value></data>
-  <data name="ConnectionSecurityRuleDescriptionStale" xml:space="preserve"><value>This rule changed since it was read. The description was refreshed; review it before editing again.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionAppliedNotRefreshed" xml:space="preserve"><value>The description is saved and verified. Windows could not refresh its policy now and will use the change at the next policy refresh.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionStale" xml:space="preserve"><value>This rule changed since it was read, so nothing was saved. The details show the latest values, and your text is still in the box. Check it and apply again.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionStaleSame" xml:space="preserve"><value>This rule changed since it was read. Its description is now the same as your text, so there is nothing left to save.</value></data>
+  <data name="ConnectionSecurityRuleDescriptionStaleUnread" xml:space="preserve"><value>This rule changed since it was read, so nothing was saved. The latest values could not be read. Close this window and open it again.</value></data>
   <data name="ConnectionSecurityRuleDescriptionAccessDenied" xml:space="preserve"><value>Access was denied. No description change was applied.</value></data>
   <data name="ConnectionSecurityRuleDescriptionPartialRefreshed" xml:space="preserve"><value>The provider reported an uncertain result. The current configured description was refreshed; review it before applying again.</value></data>
   <data name="ConnectionSecurityRuleDescriptionPartialUnavailable" xml:space="preserve"><value>The provider could not confirm the write and a fresh readback failed. The current description is unknown; close and reopen before editing again.</value></data>
   <data name="ConnectionSecurityRuleDescriptionReadbackMismatch" xml:space="preserve"><value>The description did not match the requested value after readback. The current configured value was refreshed.</value></data>
-  <data name="ConnectionSecurityRuleDescriptionCancelled" xml:space="preserve"><value>The description change was cancelled before writing.</value></data>
   <data name="ConnectionSecurityRuleDescriptionReadbackFailed" xml:space="preserve"><value>No change was written, but the rule could not be refreshed.</value></data>
   <data name="ConnectionSecurityRuleDescriptionReadbackFailedAfterWrite" xml:space="preserve"><value>The description was written, but independent readback failed. Review the current rule before retrying.</value></data>
-  <data name="ConnectionSecurityRuleDescriptionFailedFormat" xml:space="preserve"><value>The description was not applied ({0}).</value></data>
   <data name="ConnectionSecurityRuleUndo" xml:space="preserve"><value>Undo</value></data>
   <data name="ConnectionSecurityRuleEffectiveUnknown" xml:space="preserve"><value>Effective rule values are unknown. This view does not substitute ActiveStore data.</value></data>
   <data name="ConnectionSecurityRuleEffectiveMatched" xml:space="preserve"><value>Effective values come from ActiveStore only when the complete native rule identity is unique in both stores.</value></data>
   <data name="ConnectionSecurityRuleEffectiveDenied" xml:space="preserve"><value>ActiveStore rule enumeration was denied. Effective values are unavailable.</value></data>
   <data name="ConnectionSecurityRuleEffectiveFailed" xml:space="preserve"><value>ActiveStore rule enumeration failed. Effective values are unknown.</value></data>
+  <data name="ConnectionSecurityFieldMode" xml:space="preserve"><value>Mode</value></data>
+  <data name="ConnectionSecurityFieldTunnelType" xml:space="preserve"><value>Tunnel Type</value></data>
+  <data name="ConnectionSecurityFieldLocalTunnelEndpoints" xml:space="preserve"><value>Local Tunnel Endpoints</value></data>
+  <data name="ConnectionSecurityFieldRemoteTunnelEndpoints" xml:space="preserve"><value>Remote Tunnel Endpoints</value></data>
+  <data name="ConnectionSecurityFieldRemoteTunnelEndpointDns" xml:space="preserve"><value>Remote tunnel endpoint DNS</value></data>
+  <data name="ConnectionSecurityFieldUsers" xml:space="preserve"><value>Users</value></data>
+  <data name="ConnectionSecurityFieldMachines" xml:space="preserve"><value>Machines</value></data>
+  <data name="ConnectionSecurityFieldRequireAuthorization" xml:space="preserve"><value>Require Authorization</value></data>
+  <data name="ConnectionSecurityFieldBypassTunnelIfEncrypted" xml:space="preserve"><value>Bypass Tunnel If Encrypted</value></data>
+  <data name="ConnectionSecurityFieldAllowSetKey" xml:space="preserve"><value>Allow Set Key</value></data>
+  <data name="ConnectionSecurityFieldAllowWatchKey" xml:space="preserve"><value>Allow Watch Key</value></data>
+  <data name="ConnectionSecurityFieldMaxReturnPathLifetime" xml:space="preserve"><value>Max Return Path Lifetime</value></data>
+  <data name="ConnectionSecurityFieldMainModeCryptoSet" xml:space="preserve"><value>Main mode crypto set</value></data>
+  <data name="ConnectionSecurityFieldQuickModeCryptoSet" xml:space="preserve"><value>Quick mode crypto set</value></data>
+  <data name="ConnectionSecurityFieldPhase1AuthSet" xml:space="preserve"><value>Phase 1 authentication set</value></data>
+  <data name="ConnectionSecurityFieldPhase2AuthSet" xml:space="preserve"><value>Phase 2 authentication set</value></data>
+  <data name="ConnectionSecurityFieldPlatforms" xml:space="preserve"><value>Platforms</value></data>
+  <data name="ConnectionSecurityFieldRuleGroup" xml:space="preserve"><value>Rule Group</value></data>
+  <data name="ConnectionSecurityFieldIdentity" xml:space="preserve"><value>Identity</value></data>
+  <data name="ConnectionSecurityModeTransport" xml:space="preserve"><value>Transport</value></data>
+  <data name="ConnectionSecurityModeTunnel" xml:space="preserve"><value>Tunnel</value></data>
   <data name="FirewallRuleDisplayNameLabel" xml:space="preserve"><value>Name</value></data>
   <data name="FirewallRuleDescriptionLabel" xml:space="preserve"><value>Description</value></data>
   <data name="FirewallRuleActionLabel" xml:space="preserve"><value>Action</value></data>
   <data name="FirewallRuleEnabledLabel" xml:space="preserve"><value>Enabled</value></data>
+  <data name="FirewallRuleEnabledYes" xml:space="preserve"><value>Yes</value></data>
+  <data name="FirewallRuleEnabledNo" xml:space="preserve"><value>No</value></data>
   <data name="FirewallRuleProtocolLabel" xml:space="preserve"><value>Protocol</value></data>
   <data name="FirewallRuleLocalPortsLabel" xml:space="preserve"><value>Local ports</value></data>
   <data name="FirewallRuleRemotePortsLabel" xml:space="preserve"><value>Remote ports</value></data>
@@ -97,6 +137,9 @@
   <data name="FirewallRuleInterfacesLabel" xml:space="preserve"><value>Interfaces</value></data>
   <data name="FirewallRuleInterfaceTypesLabel" xml:space="preserve"><value>Interface types</value></data>
   <data name="FirewallRuleSecurityFiltersLabel" xml:space="preserve"><value>User and machine security conditions</value></data>
+  <data name="FirewallRuleLocalUsersLabel" xml:space="preserve"><value>Local users</value></data>
+  <data name="FirewallRuleRemoteUsersLabel" xml:space="preserve"><value>Remote users</value></data>
+  <data name="FirewallRuleRemoteComputersLabel" xml:space="preserve"><value>Remote machines</value></data>
   <data name="FirewallRuleAuthenticationLabel" xml:space="preserve"><value>Authentication</value></data>
   <data name="FirewallRuleEncryptionLabel" xml:space="preserve"><value>Encryption</value></data>
   <data name="FirewallRuleOverrideBlockRulesLabel" xml:space="preserve"><value>Override block rules</value></data>
@@ -117,10 +160,31 @@
   <data name="FirewallRulePartialDetailsStatus" xml:space="preserve"><value>Some native details could not be read. Unavailable values are left untouched.</value></data>
   <data name="FirewallRuleNoChangesStatus" xml:space="preserve"><value>No rule values changed.</value></data>
   <data name="FirewallRuleApplyCancelledStatus" xml:space="preserve"><value>The rule update was cancelled before completion.</value></data>
-  <data name="FirewallRuleApplyFailedStatusFormat" xml:space="preserve"><value>The rule was not verified. Status or native error: {0}</value></data>
   <data name="FirewallRuleStaleStatus" xml:space="preserve"><value>This rule changed since it was read. The edit was not applied.</value></data>
-  <data name="FirewallRuleReadbackFailedStatus" xml:space="preserve"><value>The local rule was changed, but its verification read failed.</value></data>
+  <data name="FirewallRuleRefusedStatus" xml:space="preserve"><value>The change was not saved, because one of its values is not allowed.</value></data>
+  <data name="SaveAccessDeniedStatus" xml:space="preserve"><value>Access was denied, so nothing was saved.</value></data>
+  <data name="FirewallRuleNotSavedStatus" xml:space="preserve"><value>The change could not be saved. Check the rule before you try again.</value></data>
+  <data name="FirewallRuleNotVerifiedStatus" xml:space="preserve"><value>The change was saved, but the values that were read back are different. Check the rule.</value></data>
+  <data name="FirewallRuleSavedNotRefreshedStatus" xml:space="preserve"><value>The change is saved. Windows did not refresh its policy now and will use the change at its next policy refresh.</value></data>
+  <data name="FirewallRuleErrorCodeFormat" xml:space="preserve"><value>{0} Windows error: {1}.</value></data>
+  <data name="FirewallRuleReadbackFailedStatus" xml:space="preserve"><value>The change was saved, but the rule could not be read again.</value></data>
   <data name="FirewallRuleAppliedStatus" xml:space="preserve"><value>Applied and verified.</value></data>
+  <data name="FirewallRuleProblemFormat" xml:space="preserve"><value>{0}: {1}</value></data>
+  <data name="FirewallRuleProblemItemFormat" xml:space="preserve"><value>{0}: "{1}" is not allowed here. {2}</value></data>
+  <data name="FirewallRuleHelpAnyAlone" xml:space="preserve"><value>Any cannot stand in a list with other values.</value></data>
+  <data name="FirewallRuleHelpPortConflict" xml:space="preserve"><value>Port numbers need the protocol TCP or UDP, and a port name needs its own protocol and direction.</value></data>
+  <data name="FirewallRuleHelpName" xml:space="preserve"><value>A name cannot be All, and it cannot contain | or line breaks.</value></data>
+  <data name="FirewallRuleHelpDescription" xml:space="preserve"><value>A description cannot contain |, and it must have fewer than 10,000 characters.</value></data>
+  <data name="FirewallRuleHelpProtocol" xml:space="preserve"><value>Enter Any, TCP, UDP, ICMPv4, ICMPv6, or a number from 0 to 255.</value></data>
+  <data name="FirewallRuleHelpLocalPorts" xml:space="preserve"><value>Enter Any, or different ports and ranges from 0 to 65535, such as 80, 5000-5010. An inbound rule also takes RPC, RPCEPMap, IPHTTPSIn, Teredo, and PlayToDiscovery.</value></data>
+  <data name="FirewallRuleHelpRemotePorts" xml:space="preserve"><value>Enter Any, or different ports and ranges from 0 to 65535, such as 80, 5000-5010. An outbound rule also takes IPHTTPSOut.</value></data>
+  <data name="FirewallRuleHelpLocalAddresses" xml:space="preserve"><value>Enter Any, or different IP addresses, ranges, and subnets, such as 10.0.0.0/8.</value></data>
+  <data name="FirewallRuleHelpRemoteAddresses" xml:space="preserve"><value>Enter Any, or different IP addresses, ranges, subnets such as 10.0.0.0/8, and names such as LocalSubnet or DNS.</value></data>
+  <data name="FirewallRuleHelpProgram" xml:space="preserve"><value>Enter Any, System, or a full path. The path can start with a variable such as %ProgramFiles%.</value></data>
+  <data name="FirewallRuleHelpService" xml:space="preserve"><value>Enter Any or the short name of a service.</value></data>
+  <data name="FirewallRuleHelpProfiles" xml:space="preserve"><value>Enter Any, or one or more of Domain, Private, and Public.</value></data>
+  <data name="FirewallRuleHelpInterfaceTypes" xml:space="preserve"><value>Enter Any, or one or more of Wired, Wireless, and Remote access.</value></data>
+  <data name="FirewallRuleHelpOther" xml:space="preserve"><value>Enter different values without line breaks.</value></data>
   <data name="FirewallNewRule" xml:space="preserve"><value>New Rule</value></data>
   <data name="FirewallEnableRule" xml:space="preserve"><value>Enable Rule</value></data>
   <data name="FirewallDisableRule" xml:space="preserve"><value>Disable Rule</value></data>
@@ -135,18 +199,17 @@
   <data name="FirewallWizardOutboundCaption" xml:space="preserve"><value>New Outbound Rule</value></data>
   <data name="FirewallWizardIntro" xml:space="preserve"><value>Create a new Local Group Policy firewall rule. Values are staged until Finish.</value></data>
   <data name="FirewallWizardType" xml:space="preserve"><value>Rule type</value></data>
+  <data name="FirewallWizardTypePort" xml:space="preserve"><value>Port</value></data>
+  <data name="FirewallWizardTypeCustom" xml:space="preserve"><value>Custom</value></data>
   <data name="FirewallWizardNext" xml:space="preserve"><value>Next</value></data>
   <data name="WizardFinish" xml:space="preserve"><value>Finish</value></data>
-  <data name="FirewallWizardProtocolInvalid" xml:space="preserve"><value>Enter a supported protocol.</value></data>
-  <data name="FirewallWizardPortInvalid" xml:space="preserve"><value>Enter TCP or UDP and valid ports from 1 to 65535.</value></data>
-  <data name="FirewallWizardProgramInvalid" xml:space="preserve"><value>Enter Any or a fully qualified program path.</value></data>
-  <data name="FirewallWizardAddressInvalid" xml:space="preserve"><value>Enter Any, LocalSubnet, or a valid IP address or network.</value></data>
+  <data name="FirewallWizardClose" xml:space="preserve"><value>Close</value></data>
   <data name="FirewallWizardActionRequired" xml:space="preserve"><value>Select an action.</value></data>
-  <data name="FirewallWizardProfilesInvalid" xml:space="preserve"><value>Select Any or one or more supported profiles.</value></data>
   <data name="FirewallWizardNameRequired" xml:space="preserve"><value>Enter a rule name.</value></data>
   <data name="FirewallWizardCreatedStatus" xml:space="preserve"><value>Created and verified.</value></data>
+  <data name="FirewallWizardCreatedUnverifiedStatus" xml:space="preserve"><value>A rule with this name is in the policy now, but its values could not be confirmed. Close this window and check the rule in the list.</value></data>
+  <data name="FirewallWizardCreatedUnreadStatus" xml:space="preserve"><value>The rule was created, but the policy could not be read again. Close this window and check the rule in the list.</value></data>
   <data name="FirewallWizardPolicyChangedStatus" xml:space="preserve"><value>The policy changed while the wizard was open, so the rule was not created. Press Finish to try again.</value></data>
-  <data name="PolicySetting" xml:space="preserve"><value>Policy setting</value></data>
   <data name="NotConfigured" xml:space="preserve"><value>Not configured</value></data>
   <data name="NoLocalGpoOverride" xml:space="preserve"><value>No local GPO override</value></data>
   <data name="Unknown" xml:space="preserve"><value>Unknown</value></data>
@@ -197,8 +260,6 @@
   <data name="BasicAuditLegacyOverrideWarning" xml:space="preserve"><value>Advanced audit subcategories may supersede legacy category values.</value></data>
   <data name="ErrorCodeFormat" xml:space="preserve"><value>Unable to read this policy (error {0}).</value></data>
   <data name="TreeExpandFailed" xml:space="preserve"><value>The captured policy folder could not be opened.</value></data>
-  <data name="HistoryBack" xml:space="preserve"><value>Previous policy page</value></data>
-  <data name="HistoryForward" xml:space="preserve"><value>Next policy page</value></data>
   <data name="PropertiesCaptionFormat" xml:space="preserve"><value>{0} Properties</value></data>
   <data name="PropertiesTab" xml:space="preserve"><value>Policy</value></data>
   <data name="PropertiesOk" xml:space="preserve"><value>OK</value></data>
@@ -215,41 +276,54 @@
   <data name="BooleanChoiceRequired" xml:space="preserve"><value>Choose True or False before applying this local override.</value></data>
   <data name="IntegerEditorName" xml:space="preserve"><value>Integer value</value></data>
   <data name="DurationEditorName" xml:space="preserve"><value>Duration in seconds</value></data>
+  <data name="DurationEditorNameDays" xml:space="preserve"><value>Duration in days</value></data>
+  <data name="DurationEditorNameMinutes" xml:space="preserve"><value>Duration in minutes</value></data>
   <data name="EnumEditorName" xml:space="preserve"><value>Allowed value</value></data>
   <data name="NoKnownConstraints" xml:space="preserve"><value>Limits are unknown. This value is read-only.</value></data>
-  <data name="ReadOnlyProperties" xml:space="preserve"><value>This policy outcome is read-only in this build.</value></data>
+  <data name="ReadOnlyProperties" xml:space="preserve"><value>This setting cannot be changed here.</value></data>
+  <data name="LocalPolicyUnreadable" xml:space="preserve"><value>The local policy for this setting could not be read, so it cannot be changed.</value></data>
   <data name="PropertiesOpenFailed" xml:space="preserve"><value>Unable to open policy properties.</value></data>
   <data name="ExportListErrorCaption" xml:space="preserve"><value>Export List</value></data>
   <data name="ExportListUnexpectedError" xml:space="preserve"><value>The visible list could not be exported.</value></data>
-  <data name="UnsupportedEditor" xml:space="preserve"><value>This value type does not have an editor in this build.</value></data>
+  <data name="UnsupportedEditor" xml:space="preserve"><value>The app has no editor for this kind of value.</value></data>
   <data name="UnconstrainedDescription" xml:space="preserve"><value>No additional value limits.</value></data>
   <data name="IntegerConstraintFormat" xml:space="preserve"><value>Minimum: {0}; maximum: {1}</value></data>
   <data name="DurationConstraintFormat" xml:space="preserve"><value>Minimum: {0}; maximum: {1}</value></data>
   <data name="DurationSecondsFormat" xml:space="preserve"><value>{0} seconds</value></data>
-  <data name="ForeverAllowed" xml:space="preserve"><value>Forever is allowed.</value></data>
+  <data name="DurationOneDay" xml:space="preserve"><value>1 day</value></data>
+  <data name="DurationDaysFormat" xml:space="preserve"><value>{0} days</value></data>
+  <data name="DurationOneMinute" xml:space="preserve"><value>1 minute</value></data>
+  <data name="DurationMinutesFormat" xml:space="preserve"><value>{0} minutes</value></data>
   <data name="EnumConstraintFormat" xml:space="preserve"><value>Choose one of: {0}</value></data>
   <data name="ValueMustBeInteger" xml:space="preserve"><value>Enter a whole-number value.</value></data>
   <data name="ValueMustBeDuration" xml:space="preserve"><value>Enter a non-negative whole number of seconds.</value></data>
+  <data name="ValueMustBeDays" xml:space="preserve"><value>Enter a whole number of days, 0 or more.</value></data>
+  <data name="ValueMustBeMinutes" xml:space="preserve"><value>Enter a whole number of minutes, 0 or more.</value></data>
   <data name="IntegerRangeErrorFormat" xml:space="preserve"><value>Value must be between {0} and {1}.</value></data>
   <data name="DurationRangeErrorFormat" xml:space="preserve"><value>Duration must be between {0} and {1}.</value></data>
   <data name="EnumSelectionRequired" xml:space="preserve"><value>Choose one of the provider supplied values.</value></data>
   <data name="ApplySuccess" xml:space="preserve"><value>Applied and verified.</value></data>
-  <data name="StaleRevisionStatus" xml:space="preserve"><value>This policy changed since it was read. The dialog refreshed to the latest value; review it before applying again.</value></data>
-  <data name="ApplyValidationRefused" xml:space="preserve"><value>The provider rejected this change.</value></data>
+  <data name="ChangesUndone" xml:space="preserve"><value>The changes were undone.</value></data>
+  <data name="StaleRevisionStatus" xml:space="preserve"><value>This policy changed since it was read. The latest value is shown now. Check it before you apply again.</value></data>
+  <data name="ApplyValidationRefused" xml:space="preserve"><value>This value is not allowed, so nothing was saved.</value></data>
+  <data name="RulePasswordAgeFormat" xml:space="preserve"><value>"{0}" must be less than "{1}", so nothing was saved.</value></data>
+  <data name="RulePasswordLengthFormat" xml:space="preserve"><value>A value above 14 for "{0}" needs "{1}" to be on, so nothing was saved.</value></data>
+  <data name="RuleLockoutDurationFormat" xml:space="preserve"><value>"{0}" cannot be less than "{1}", so nothing was saved.</value></data>
+  <data name="RuleNotCheckedFormat" xml:space="preserve"><value>"{0}" and "{1}" depend on each other, and the value of one of them is not known, so nothing was saved.</value></data>
   <data name="ApplyAccessDenied" xml:space="preserve"><value>Access was denied while applying this policy.</value></data>
-  <data name="ApplyCancelled" xml:space="preserve"><value>The provider cancelled this change.</value></data>
-  <data name="ApplyPartialFailure" xml:space="preserve"><value>The provider reported a partial failure. The displayed values were read back.</value></data>
-  <data name="ApplyPartialFailureWithoutWrite" xml:space="preserve"><value>The provider reported a partial failure and no write was reported. The displayed values were not refreshed. Resolve the error and retry.</value></data>
-  <data name="ApplyReadbackFailedAfterWrite" xml:space="preserve"><value>The policy change was written, but independent readback failed. Refresh this policy to verify its current state before editing again.</value></data>
-  <data name="ApplyReadbackFailedWithoutWrite" xml:space="preserve"><value>No change was written, but the policy could not be refreshed. Refresh this policy before editing again.</value></data>
-  <data name="ApplyUnknownFailure" xml:space="preserve"><value>The provider did not complete this change.</value></data>
+  <data name="ApplyCancelled" xml:space="preserve"><value>The change was cancelled.</value></data>
+  <data name="ApplyPartialFailure" xml:space="preserve"><value>The change was only partly saved. The values shown were read again.</value></data>
+  <data name="ApplyPartialFailureWithoutWrite" xml:space="preserve"><value>Nothing was saved, and the values shown were not read again. Solve the problem and try again.</value></data>
+  <data name="ApplyRolledBack" xml:space="preserve"><value>The change could not be saved. The old values were restored.</value></data>
+  <data name="ApplyChangedElsewhere" xml:space="preserve"><value>This policy was changed elsewhere, so nothing was saved.</value></data>
+  <data name="ApplyReadbackFailedAfterWrite" xml:space="preserve"><value>The change was written, but the new value could not be read. Refresh the list before you change this policy again.</value></data>
+  <data name="ApplyReadbackFailedWithoutWrite" xml:space="preserve"><value>No change was written, and the value could not be read again. Refresh the list before you change this policy again.</value></data>
+  <data name="ApplyUnknownFailure" xml:space="preserve"><value>The change could not be saved.</value></data>
   <data name="ApplyErrorCodeFormat" xml:space="preserve"><value>{0} (error {1})</value></data>
-  <data name="ValidationErrorFormat" xml:space="preserve"><value>{0} ({1})</value></data>
   <data name="IntegerConstraintMinimum" xml:space="preserve"><value>no minimum</value></data>
   <data name="IntegerConstraintMaximum" xml:space="preserve"><value>no maximum</value></data>
   <data name="DurationConstraintMinimum" xml:space="preserve"><value>no minimum</value></data>
   <data name="DurationConstraintMaximum" xml:space="preserve"><value>no maximum</value></data>
-  <data name="AuditUnchanged" xml:space="preserve"><value>Unchanged</value></data>
   <data name="AuditSuccessAndFailure" xml:space="preserve"><value>Success and failure</value></data>
   <data name="AdvancedAuditSourcesStatus" xml:space="preserve"><value>Configured values are local GPO overrides. Effective values come from the native system audit policy.</value></data>
   <data name="AdvancedAuditPartialStatus" xml:space="preserve"><value>Some configured or effective advanced audit values are unavailable. See the row states.</value></data>
@@ -368,26 +442,21 @@
   <data name="UserRights_SeBatchLogonRight" xml:space="preserve"><value>Log on as a batch job</value></data>
   <data name="UserRights_SeServiceLogonRight" xml:space="preserve"><value>Log on as a service</value></data>
   <data name="UserRightsLocalGpoConfiguredValueLabel" xml:space="preserve"><value>Local GPO override</value></data>
-  <data name="UserRightsPrincipalsLabel" xml:space="preserve"><value>Assigned principals</value></data>
-  <data name="UserRightsNoPrincipals" xml:space="preserve"><value>No principals assigned.</value></data>
+  <data name="UserRightsPrincipalsLabel" xml:space="preserve"><value>Accounts with this right</value></data>
+  <data name="UserRightsNoPrincipals" xml:space="preserve"><value>No accounts assigned.</value></data>
   <data name="EmptyList" xml:space="preserve"><value>Empty list</value></data>
   <data name="UserRightsAdd" xml:space="preserve"><value>Add...</value></data>
   <data name="UserRightsRemove" xml:space="preserve"><value>Remove</value></data>
   <data name="UserRightsUndo" xml:space="preserve"><value>Undo</value></data>
   <data name="UserRightsRemoveOverride" xml:space="preserve"><value>Remove local override</value></data>
-  <data name="UserRightsStatusReadOnly" xml:space="preserve"><value>This build is read-only. Windows assignments are unchanged.</value></data>
-  <data name="UserRightsStatusNameUnsupported" xml:space="preserve"><value>This list contains a name-form principal. It is preserved and cannot be edited as a SID list.</value></data>
-  <data name="UserRightsStatusNoSelection" xml:space="preserve"><value>No principals selected.</value></data>
-  <data name="UserRightsStatusEmptyList" xml:space="preserve"><value>A defined empty assignment is saved as a local override. Use Remove local override to delete it.</value></data>
-  <data name="UserRightsStatusApplyCancelled" xml:space="preserve"><value>Apply was cancelled before a change was made.</value></data>
-  <data name="UserRightsStatusPickerUnavailable" xml:space="preserve"><value>The Windows directory object picker is unavailable.</value></data>
-  <data name="UserRightsStatusPickerCanceled" xml:space="preserve"><value>Selection canceled. No changes were staged.</value></data>
-  <data name="UserRightsStatusAddedFormat" xml:space="preserve"><value>Added {0} principal(s); ignored {1} duplicate selection(s).</value></data>
-  <data name="UserRightsStatusRemoved" xml:space="preserve"><value>Selected principal(s) removed from the pending list.</value></data>
-  <data name="UserRightsStatusOverrideRemovalStaged" xml:space="preserve"><value>Removing the local GPO override is staged. Apply to save or Undo to restore it.</value></data>
-  <data name="UserRightsStatusUndo" xml:space="preserve"><value>Pending changes were discarded.</value></data>
-  <data name="UserRightsStatusApplied" xml:space="preserve"><value>Applied and verified.</value></data>
-  <data name="UserRightsStatusStale" xml:space="preserve"><value>The policy changed elsewhere. The latest values are shown; review before editing again.</value></data>
-  <data name="UserRightsStatusApplyFailedFormat" xml:space="preserve"><value>Apply did not complete ({0}). Review the status and try again.</value></data>
-  <data name="UserRightsStatusReadbackFailed" xml:space="preserve"><value>The save started, but independent readback could not verify it.</value></data>
+  <data name="AccountPickerUnavailable" xml:space="preserve"><value>The Windows dialog for accounts could not be opened.</value></data>
+  <data name="AccountPickerCancelled" xml:space="preserve"><value>Selection canceled. No account was added.</value></data>
+  <data name="AccountPickerNoSidFormat" xml:space="preserve"><value>Windows gave no SID for "{0}", so no account was added.</value></data>
+  <data name="AccountPickerAddedFormat" xml:space="preserve"><value>Added {0} account(s), ignored {1} duplicate(s).</value></data>
+  <data name="UserRightsStatusNameUnsupported" xml:space="preserve"><value>This list has an account that is saved by name and not by SID. The list is kept as it is and cannot be changed here.</value></data>
+  <data name="UserRightsStatusHoldersUnknown" xml:space="preserve"><value>The accounts that have this right now are not known. A list that you save here replaces them.</value></data>
+  <data name="UserRightsReplaceQuestion" xml:space="preserve"><value>The accounts that have "{0}" now are not known. An account that is not in your list loses the right. Save the list?</value></data>
+  <data name="UserRightsStatusRemoved" xml:space="preserve"><value>The selected accounts were removed from the list. Apply to save, or Undo to restore them.</value></data>
+  <data name="UserRightsStatusOverrideRemovalStaged" xml:space="preserve"><value>The local override will be removed. Apply to save, or Undo to keep it.</value></data>
+  <data name="UserRightsStatusReadbackFailed" xml:space="preserve"><value>The change was written, but the app could not verify it.</value></data>
 </root>

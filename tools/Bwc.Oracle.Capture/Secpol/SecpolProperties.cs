@@ -1361,8 +1361,6 @@ internal static partial class SecpolProperties
         return !Win32Ext.IsWindow(hwnd) || !Win32.IsWindowVisible(hwnd);
     }
 
-    private static JsonObject NewDialogCachePlaceholder() => new();
-
     private static void Require(bool condition, string stage, string reason, string detail)
     {
         if (!condition) throw Refuse(stage, reason, detail);

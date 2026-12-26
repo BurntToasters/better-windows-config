@@ -1,6 +1,5 @@
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml.Controls;
-using WinRT.Interop;
 
 namespace Bwc.Regedit.Dialogs;
 

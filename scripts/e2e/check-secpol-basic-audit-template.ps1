@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [System.IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if (-not [System.IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
     throw "RepositoryRoot must resolve to the repository containing this check."
@@ -22,7 +23,7 @@ if (-not $resolvedArtifactRoot.Equals($AllowedArtifactRoot, [StringComparison]::
 $ArtifactRoot = $resolvedArtifactRoot
 
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\E2E\x64\Debug\net10.0-windows\Bwc.SecurityPolicy.dll"
+    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\E2E\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll"
 }
 $resolvedAssemblyPath = [System.IO.Path]::GetFullPath($AssemblyPath)
 $repositoryPrefix = $RepositoryRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
@@ -47,6 +48,7 @@ $artifact = [ordered]@{
     runId = $runId
     startedAtUtc = [DateTime]::UtcNow.ToString("O")
     assemblyPath = [System.IO.Path]::GetRelativePath($RepositoryRoot, $AssemblyPath)
+    assembly = Get-TestedAssembly $AssemblyPath
     sandboxRelativeRoot = [System.IO.Path]::GetRelativePath($RepositoryRoot, $runRoot)
     snapshots = @()
     comparisons = @()

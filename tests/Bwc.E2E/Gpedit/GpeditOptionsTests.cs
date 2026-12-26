@@ -34,11 +34,9 @@ public sealed class GpeditOptionsTests
     // The ids of the option controls are the kind prefix of the classic form plus the label of the presentation.
     private const string MinMaxSpin = "numericUpDownNumber from 10 to 500:";
     private const string LongSpin = "numericUpDownLong number:";
-    private const string SoftSpin = "numericUpDownSoft number:";
     private const string PlainBox = "textBoxPlain text:";
     private const string RequiredBox = "textBoxRequired text:";
     private const string ComboBoxId = "comboBoxPick or type a city:";
-    private const string ComboNoSortId = "comboBoxPick or type a size:";
     private const string UnsortedDrop = "dropDownListUnsorted choice:";
     private const string DecimalDrop = "dropDownListNumber choice:";
     private const string ZetaCheck = "checkBoxZeta check";
@@ -382,8 +380,8 @@ public sealed class GpeditOptionsTests
                 _ = dialog.TypeInto(LongText, string.Empty);
                 checks.Record(
                     "longText.blankEditing",
-                    dialog.TextOf(LongText) == string.Empty && Number(dialog, "LongTextNumber") == maximum,
-                    $"blank field retains readout {Number(dialog, "LongTextNumber")}, expected {maximum}.");
+                    dialog.TextOf(LongText) == string.Empty && Number(dialog, "LongTextNumber") == "<none>",
+                    $"the blank box of a required number gives {Number(dialog, "LongTextNumber")}, expected no value.");
 
                 const string Overflow = "18446744073709551616";
                 const string LastValidPrefix = "1844674407370955161";
@@ -424,7 +422,6 @@ public sealed class GpeditOptionsTests
         GpeditSandbox sandbox = GpeditSandbox.Create(name);
         sandbox.DialogEnabled = true;
         sandbox.SeedStandard();
-        sandbox.UseTemplatesWithBadCases();
         AddUnsignedLongDecimalTemplate(sandbox);
         using GpeditRun run = GpeditRun.Open(name, sandbox);
         run.GoTo(Root, Computer, Admin, Oracle, "Elements", "Numbers");
@@ -1191,7 +1188,7 @@ public sealed class GpeditOptionsTests
                 checks.Record("multi.countMessage", message is not null && message.Value.Caption.Trim() == caption.Trim() && message.Value.Text == text, $"message={message?.Caption}|{message?.Text}.");
                 _ = dialog.DismissMessage();
 
-                TypeLines(dialog, Box, "0123456789", "0123456789", "0123456789");
+                TypeLines(dialog, Box, "a", "0123456789012345678901234");
                 _ = dialog.Invoke(GpeditDialog.Apply);
                 message = dialog.WaitMessage();
                 caption = string.Format(CultureInfo.CurrentCulture, ResourceText("Options", "OptionsLengthCaption"), "LimitedLines");
@@ -1199,6 +1196,20 @@ public sealed class GpeditOptionsTests
                 checks.Record("multi.lengthMessage", message is not null && message.Value.Caption.Trim() == caption.Trim() && message.Value.Text == text, $"message={message?.Caption}|{message?.Text}.");
                 _ = dialog.DismissMessage();
                 checks.Record("multi.nothingApplied", CellsOf(run, "Multiple text lines with limits setting").ElementAtOrDefault(1) == "Not configured", $"list cells={string.Join("|", CellsOf(run, "Multiple text lines with limits setting"))}.");
+
+                // The limit of 20 is for one line, so two lines of 15 are saved.
+                TypeLines(dialog, Box, "012345678901234", "012345678901234");
+                _ = dialog.Invoke(GpeditDialog.Apply);
+                message = dialog.WaitMessage(2);
+                checks.Record(
+                    "multi.limitIsPerLine",
+                    message is null && ShellRun.WaitUntil(() => CellsOf(run, "Multiple text lines with limits setting").ElementAtOrDefault(1) == "Enabled", TimeSpan.FromSeconds(5)),
+                    $"message={message?.Caption}|{message?.Text}, list cells={string.Join("|", CellsOf(run, "Multiple text lines with limits setting"))}.");
+                if (message is not null)
+                {
+                    _ = dialog.DismissMessage();
+                }
+
                 Close(dialog);
             }
         }
@@ -1400,56 +1411,32 @@ public sealed class GpeditOptionsTests
 
     private static void AddUnsignedLongDecimalTemplate(GpeditSandbox sandbox)
     {
-        const string policyName = "Pol_LongDecimal_UnsignedRange";
         const string elementId = "WideNumber";
-        const string valueName = "WideNumber";
-        const string key = @"Software\Policies\BWC-Oracle\Elements\Number";
         string minimum = (long.MaxValue + 1UL).ToString(CultureInfo.InvariantCulture);
         string maximum = ulong.MaxValue.ToString(CultureInfo.InvariantCulture);
-
-        string admxPath = Path.Combine(sandbox.TemplateRoot, "BwcOracle.admx");
-        XDocument admx = XDocument.Load(admxPath);
-        XElement admxRoot = admx.Root ?? throw new InvalidOperationException("The copied oracle ADMX has no root element.");
-        XNamespace admxNs = admxRoot.Name.Namespace;
-        XElement policies = admxRoot.Element(admxNs + "policies") ?? throw new InvalidOperationException("The copied oracle ADMX has no policies element.");
-        policies.Add(
-            new XElement(admxNs + "policy",
-                new XAttribute("name", policyName),
-                new XAttribute("class", "Machine"),
-                new XAttribute("displayName", $"$(string.{policyName})"),
-                new XAttribute("explainText", $"$(string.{policyName}_Help)"),
-                new XAttribute("presentation", $"$(presentation.{policyName})"),
-                new XAttribute("key", key),
-                new XElement(admxNs + "parentCategory", new XAttribute("ref", "Numbers")),
-                new XElement(admxNs + "supportedOn", new XAttribute("ref", "bwcbase:SUPPORTED_BwcAny")),
-                new XElement(admxNs + "elements",
-                    new XElement(admxNs + "longDecimal",
-                        new XAttribute("id", elementId),
-                        new XAttribute("valueName", valueName),
-                        new XAttribute("minValue", minimum),
-                        new XAttribute("maxValue", maximum)))));
-        admx.Save(admxPath);
-
-        string admlPath = Path.Combine(sandbox.TemplateRoot, "en-US", "BwcOracle.adml");
-        XDocument adml = XDocument.Load(admlPath);
-        XElement admlRoot = adml.Root ?? throw new InvalidOperationException("The copied oracle ADML has no root element.");
-        XNamespace admlNs = admlRoot.Name.Namespace;
-        XElement resources = admlRoot.Element(admlNs + "resources") ?? throw new InvalidOperationException("The copied oracle ADML has no resources element.");
-        XElement strings = resources.Element(admlNs + "stringTable") ?? throw new InvalidOperationException("The copied oracle ADML has no string table.");
-        strings.Add(
-            new XElement(admlNs + "string", new XAttribute("id", policyName), "Long decimal above signed maximum"),
-            new XElement(admlNs + "string", new XAttribute("id", policyName + "_Help"), "A long decimal from long.MaxValue + 1 through ulong.MaxValue."));
-        XElement presentations = resources.Element(admlNs + "presentationTable") ?? throw new InvalidOperationException("The copied oracle ADML has no presentation table.");
-        presentations.Add(
-            new XElement(admlNs + "presentation",
-                new XAttribute("id", policyName),
-                new XElement(admlNs + "longDecimalTextBox",
+        sandbox.AddPolicy(
+            "Pol_LongDecimal_UnsignedRange",
+            "Long decimal above signed maximum",
+            "Numbers",
+            @"Software\Policies\BWC-Oracle\Elements\Number",
+            valueName: null,
+            [
+                new XElement(
+                    "longDecimal",
+                    new XAttribute("id", elementId),
+                    new XAttribute("valueName", elementId),
+                    new XAttribute("minValue", minimum),
+                    new XAttribute("maxValue", maximum)),
+            ],
+            [
+                new XElement(
+                    "longDecimalTextBox",
                     new XAttribute("refId", elementId),
                     new XAttribute("defaultValue", minimum),
                     new XAttribute("spin", "true"),
                     new XAttribute("spinStep", maximum),
-                    "Wide number:")));
-        adml.Save(admlPath);
+                    "Wide number:"),
+            ]);
     }
 
     private static GpeditRun Start(string name, out GpeditSandbox sandbox)
@@ -1525,7 +1512,7 @@ public sealed class GpeditOptionsTests
             : ["<none>"];
 
     /// <summary>One string of the resource files of the editor library (Strings/en-US/&lt;file&gt;.resw).</summary>
-    private static string ResourceText(string file, string key)
+    internal static string ResourceText(string file, string key)
     {
         string path = Path.Combine(GuiGate.Config.RepoRoot, "src", "Bwc.Gpedit.Editor", "Strings", "en-US", file + ".resw");
         XDocument document = XDocument.Load(path);

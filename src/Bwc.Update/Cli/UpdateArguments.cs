@@ -104,7 +104,6 @@ public sealed class UpdateArguments
     private static readonly HashSet<string> WaitPidRequired = ["--wait-pid"];
 
     private readonly Dictionary<string, List<string>> _values = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _flags = new(StringComparer.Ordinal);
 
     private UpdateArguments(UpdateMode mode, string error)
     {
@@ -122,8 +121,6 @@ public sealed class UpdateArguments
 
     public IReadOnlyList<string> Multiple(string name) =>
         _values.TryGetValue(name, out var list) ? list : [];
-
-    public bool Has(string flag) => _flags.Contains(flag);
 
     public static UpdateArguments Parse(IReadOnlyList<string> args)
     {

@@ -20,3 +20,7 @@ RemoteConnectImportTests.Remote_ImportMixedRootsReportsStringOneThirtyTwo
 PermissionsTests.Permissions_RemoteKeyApplyChangesTheDaclThroughTheConnection
 ComputerListAccessibilityTests.ImportComputerList_IsNamedByItsLabel
 ComputerListAccessibilityTests.RemoteComputerList_IsNamedByItsLabel
+
+# Needs a class key that the user and the computer both have, with a subkey that only the computer has. A new Windows
+# account may have none, and the test makes no key there.
+PermissionsTests.Permissions_ClassesRootKeyShowsTheHiveItInheritsFrom

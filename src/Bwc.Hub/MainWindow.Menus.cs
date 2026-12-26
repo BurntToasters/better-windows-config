@@ -50,7 +50,7 @@ public sealed partial class MainWindow
         HubMenuBar.Items.Add(file);
         HubMenuBar.Items.Add(tools);
         HubMenuBar.Items.Add(help);
-        ConfigureMenuArrowRing(HubMenuBar.Items.OfType<MenuBarItem>().ToArray());
+        ClassicMenuMetrics.LinkArrowRing(HubMenuBar.Items.OfType<MenuBarItem>().ToArray());
         HubMenuBar.PreviewKeyDown += OnMenuPreviewKeyDown;
     }
 
@@ -59,24 +59,8 @@ public sealed partial class MainWindow
     /// label at the window scale plus the classic padding, so the bar matches the oracle metrics. Without
     /// this the WinUI items have no padding and the menu names run together.
     /// </summary>
-    private void ApplyMenuBarMetrics()
-    {
-        double scale = HubRoot.XamlRoot?.RasterizationScale ?? 1.0;
-        // The bar keeps the style height (19 DIP) unless it is set here, so the grown items would overflow it.
-        HubMenuBar.Height = DenseMetrics.MenuBarHeight;
-        foreach (MenuBarItem item in HubMenuBar.Items.OfType<MenuBarItem>())
-        {
-            item.Height = DenseMetrics.MenuBarHeight;
-            ClassicMenuMetrics.FitBarItemContent(item);
-            item.FontSize = DenseMetrics.FontSize;
-            item.FontFamily = DenseMetrics.FontFamily;
-            double width = ClassicMenuMetrics.BarItemWidthDip(item.Title, scale);
-            if (width > 0)
-            {
-                item.Width = width;
-            }
-        }
-    }
+    private void ApplyMenuBarMetrics() =>
+        ClassicMenuMetrics.SizeBar(HubMenuBar, DenseMetrics.MenuBarHeight, HubRoot.XamlRoot?.RasterizationScale ?? 1.0);
 
     /// <summary>
     /// Runs an async menu command. A fire-and-forget task drops its exception, so the failure is
@@ -115,19 +99,6 @@ public sealed partial class MainWindow
         if (_menuKeyboard is not null && _menuKeyboard.HandleKeyFromXaml(e.Key))
         {
             e.Handled = true;
-        }
-    }
-
-    /// <summary>Left and Right wrap through XYFocus; Down is handled by OnMenuPreviewKeyDown.</summary>
-    private static void ConfigureMenuArrowRing(IReadOnlyList<MenuBarItem> items)
-    {
-        for (int i = 0; i < items.Count; i++)
-        {
-            MenuBarItem item = items[i];
-            item.XYFocusLeft = items[(i + items.Count - 1) % items.Count];
-            item.XYFocusRight = items[(i + 1) % items.Count];
-            item.XYFocusUp = item;
-            item.XYFocusDown = item;
         }
     }
 

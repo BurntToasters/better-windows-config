@@ -15,8 +15,6 @@
   <data name="ServicesCommandViewSmallIcons" xml:space="preserve"><value>S&amp;mall Icons</value></data>
   <data name="ServicesCommandViewList" xml:space="preserve"><value>&amp;List</value></data>
   <data name="ServicesCommandViewDetail" xml:space="preserve"><value>&amp;Detail</value></data>
-  <data name="ServicesCommandHelpTopics" xml:space="preserve"><value>Help &amp;Topics</value></data>
-  <data name="ServicesCommandWebSite" xml:space="preserve"><value>Project &amp;Website</value></data>
   <data name="ServicesAboutVersion" xml:space="preserve"><value>Version {0}</value></data>
   <data name="ServicesUnknownVersion" xml:space="preserve"><value>Unknown version</value></data>
   <data name="ServicesHelpUri" xml:space="preserve"><value>https://learn.microsoft.com/en-us/windows/win32/services/about-services</value></data>

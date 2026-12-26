@@ -8,8 +8,7 @@ public static class AllSettings
 {
     /// <summary>
     /// Every policy that applies to the side, once each, in source order. A class Both policy is in the list of each
-    /// side. Sorting is the UI's job. A policy with no category is included
-    /// (<see cref="FilterRules.AllSettingsIncludesUncategorized"/>).
+    /// side. Sorting is the UI's job. A policy with no category is included, although the tree has no place for it.
     /// </summary>
     public static IReadOnlyList<PolicyDefinition> List(TemplateSet set, GpoSide side, CancellationToken cancellationToken = default)
     {
@@ -19,7 +18,7 @@ public static class AllSettings
         {
             cancellationToken.ThrowIfCancellationRequested();
             var applies = side == GpoSide.Machine ? policy.AppliesToMachine : policy.AppliesToUser;
-            if (applies && (policy.Category is not null || FilterRules.AllSettingsIncludesUncategorized))
+            if (applies)
             {
                 result.Add(policy);
             }

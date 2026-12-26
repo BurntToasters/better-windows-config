@@ -5,10 +5,9 @@ using Bwc.Core;
 using Bwc.Hub.Theme;
 using Bwc.Hub.Tools;
 using Bwc.Hub.Updates;
-using Bwc.UI;
 using Bwc.UI.Menu;
+using Bwc.UI.Shell;
 using Bwc.UI.Theme;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -32,8 +31,6 @@ public sealed partial class MainWindow : Window
     private const int MinimumWidth = 420;
     /// <summary>The smallest window height in pixels: 160 at text scale 1.0, times the Windows text size.</summary>
     private static int MinimumHeight => (int)Math.Round(160 * BwcTextScale.Factor, MidpointRounding.AwayFromZero);
-    private const double ListFrameBorderDip = 2;
-    private const double ListHeaderDividerDip = 1;
     private const int MaxSizingAttempts = 20;
     private const double IconDip = 16;
     private const double IconColumnDip = 24;
@@ -45,13 +42,18 @@ public sealed partial class MainWindow : Window
     private readonly UpdateService _updates = new();
     private readonly Dictionary<string, RowParts> _rows = new(StringComparer.Ordinal);
     private readonly nint _hwnd;
-    private readonly IDisposable _caption;
+    private readonly ToolWindow<HubSettings> _toolWindow;
+
+    /// <summary>True when the window opened at a saved place. A saved place that cannot be used does not count.</summary>
+    private readonly bool _restoredPlace;
+
+    /// <summary>True when the settings file could not be read. The store then refuses every save of this run.</summary>
+    private bool _settingsUnread;
     private HubSettings _settings = new();
     private HubVersion _version = new("unknown", null);
     private ClassicMenuKeyboard? _menuKeyboard;
     private bool _initialSizeApplied;
     private bool _startupCheckQueued;
-    private WindowBounds? _normalBounds;
     private XamlRoot? _observedRoot;
     private double _observedScale;
 
@@ -70,10 +72,13 @@ public sealed partial class MainWindow : Window
 
         InitializeComponent();
         _hwnd = WindowNative.GetWindowHandle(this);
-        _caption = BwcCaption.Attach(_hwnd);
-        CrashHandler.SetOwnerWindow(_hwnd);
+        _toolWindow = new ToolWindow<HubSettings>(this, "Hub", _settingsStore, () => _settings);
 
         Title = HubStrings.Get("ProductName");
+        AutomationProperties.SetName(HubRoot, HubStrings.Get("ProductName"));
+        AutomationProperties.SetName(HubMenuBar, HubStrings.Get("MenuBarName"));
+        AutomationProperties.SetName(ToolList, HubStrings.Get("ToolListName"));
+        AutomationProperties.SetName(LaunchButton, HubStrings.Get("LaunchButtonName"));
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "bwc.ico"));
 
         _version = HubVersion.Resolve(typeof(MainWindow).Assembly);
@@ -94,19 +99,20 @@ public sealed partial class MainWindow : Window
         }
 
         BuildMenuBar();
-        RestoreWindowBounds();
+        // The window without a saved place gets its size after the first layout (ApplyDefaultSizeIfNone).
+        _restoredPlace = _toolWindow.Place(_settings, defaultSizeSource: null, MinimumWidth, MinimumHeight);
 
         HubRoot.Loaded += OnHubRootLoaded;
         HubRoot.Unloaded += OnHubRootUnloaded;
         AppWindow.Closing += OnAppWindowClosing;
-        AppWindow.Changed += OnAppWindowChanged;
         Closed += OnClosed;
         ToolList.SelectionChanged += OnSelectionChanged;
         // The item consumes Enter before the list sees it, so this handler also receives handled events.
         ToolList.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnToolListKeyDown), handledEventsToo: true);
         ToolList.DoubleTapped += OnToolListDoubleTapped;
-        LaunchButton.Content = HubStrings.Get("LaunchButton");
-        LaunchButton.AccessKey = "L";
+        (string launchText, string? launchKey) = ParseMnemonic(HubStrings.Get("LaunchButton"));
+        LaunchButton.Content = launchText;
+        LaunchButton.AccessKey = launchKey ?? string.Empty;
         LaunchButton.Click += OnLaunchClicked;
         LaunchButton.IsEnabled = false;
 
@@ -360,7 +366,7 @@ public sealed partial class MainWindow : Window
         ToolCatalog.Tool? tool = SelectedTool();
         if (tool is null)
         {
-            StatusText.Text = HubStrings.Get("StatusSelectTool");
+            SetStatus(HubStrings.Get("StatusSelectTool"));
             return;
         }
 
@@ -376,7 +382,7 @@ public sealed partial class MainWindow : Window
         if (!File.Exists(exe))
         {
             string missing = HubStrings.Format("StatusLaunchMissing", tool.DisplayName, exe);
-            StatusText.Text = missing;
+            SetStatus(missing);
             Log.Warn(missing);
             RefreshStatus(tool);
             return;
@@ -390,21 +396,24 @@ public sealed partial class MainWindow : Window
                 UseShellExecute = true,
                 WorkingDirectory = AppContext.BaseDirectory,
             })?.Dispose();
-            StatusText.Text = HubStrings.Format("StatusLaunched", tool.DisplayName);
+            SetStatus(HubStrings.Format("StatusLaunched", tool.DisplayName));
             Log.Info("Launched " + tool.DisplayName + " from " + exe + ".");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
             // The user canceled the consent prompt of an elevating tool. That is a choice, not a failure.
-            StatusText.Text = HubStrings.Get("StatusLaunchCanceled");
+            SetStatus(HubStrings.Get("StatusLaunchCanceled"));
             Log.Info("Launch of " + tool.DisplayName + " was canceled at the consent prompt.");
         }
         catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
         {
-            StatusText.Text = HubStrings.Format("StatusLaunchFailed", tool.DisplayName, ex.Message);
+            SetStatus(HubStrings.Format("StatusLaunchFailed", tool.DisplayName, ex.Message));
             Log.Exception("Launch failed for " + tool.DisplayName + " (" + exe + ").", ex);
         }
     }
+
+    /// <summary>Shows a text in the status line and tells a screen reader, because the line never has the focus.</summary>
+    private void SetStatus(string text) => LiveText.Set(StatusText, text);
 
     private void RefreshStatus(ToolCatalog.Tool tool)
     {
@@ -479,34 +488,31 @@ public sealed partial class MainWindow : Window
         return dpi == 0 ? 1.0 : dpi / 96.0;
     }
 
-    private const uint WmClose = 0x0010;
-
 #pragma warning disable SYSLIB1054 // A single user32 call does not justify LibraryImport plumbing.
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PostMessageW(nint hwnd, uint message, nuint wParam, nint lParam);
 #pragma warning restore SYSLIB1054
 
     /// <summary>
     /// Sizes a first-run window so the tool list is exactly as tall as its rows, with no empty band
-    /// under the last row. The height the list needs is computed from the dense metrics; the rest of
-    /// the client area (menu bar, Launch row, status line) keeps the height it was laid out with.
+    /// under the last row. Every length is read back from the layout, because the layout puts each line and
+    /// row on whole pixels; a height computed from the metrics is some pixels short at 125 or 150 percent.
     /// A restored window keeps its saved size unless it is too short for the header and every row,
     /// for example one saved at a smaller Windows text size; then only its height grows to fit.
     /// </summary>
     private void ApplyDefaultSizeIfNone(int attempt = 0)
     {
-        bool restored = _settings.WindowBounds is not null;
-        if (restored && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
+        if (_restoredPlace && AppWindow.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
         {
             return;
         }
 
+        // The menu bar has just got its height for this text size. The layout must use it before the heights are read.
+        HubRoot.UpdateLayout();
         double chromeDip = HubRoot.ActualHeight - ListFrame.ActualHeight;
-        if (ListFrame.ActualHeight <= 0 || chromeDip <= 0)
+        double scale = WindowScale();
+        ListViewItem[] rows = [.. ToolList.Items.OfType<ListViewItem>().Where(row => row.ActualHeight > 0).Take(2)];
+        if (ListFrame.ActualHeight <= 0 || chromeDip <= 0 || rows.Length == 0)
         {
             // The first layout pass has not run yet. Try again after it, a few times at most.
             if (attempt < MaxSizingAttempts)
@@ -517,11 +523,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        double listDip = ListFrameBorderDip + DenseMetrics.HeaderHeight + ListHeaderDividerDip +
-            ToolList.Items.Count * DenseMetrics.ListRowHeight;
-        double scale = WindowScale();
+        // A row of 40.5 pixels is placed as 41 pixels, but its ActualHeight stays 40.5. The distance between two rows is the
+        // height that a row really takes. In a very short window only one row may exist yet, so its height is rounded up.
+        double firstRowDip = OffsetInFrame(rows[0]);
+        double rowDip = rows.Length == 2
+            ? OffsetInFrame(rows[1]) - firstRowDip
+            : Math.Ceiling(rows[0].ActualHeight * scale) / scale;
+        double bottomLineDip = ListFrame.ActualHeight - OffsetInFrame(ToolList) - ToolList.ActualHeight;
+        double listDip = firstRowDip + (ToolList.Items.Count * rowDip) + bottomLineDip;
         int neededHeight = (int)Math.Round((chromeDip + listDip) * scale);
-        if (!restored)
+        if (!_restoredPlace)
         {
             AppWindow.ResizeClient(new SizeInt32((int)Math.Round(DefaultWidthDip * scale), neededHeight));
         }
@@ -530,6 +541,9 @@ public sealed partial class MainWindow : Window
             AppWindow.ResizeClient(new SizeInt32(AppWindow.ClientSize.Width, neededHeight));
         }
     }
+
+    /// <summary>The distance from the top of the list frame to the top of an element in it, in DIP.</summary>
+    private double OffsetInFrame(UIElement element) => element.TransformToVisual(ListFrame).TransformPoint(default).Y;
 
     private void ApplyTheme()
     {
@@ -547,13 +561,11 @@ public sealed partial class MainWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         MarkClosedAndCancelUpdateWork();
-        CrashHandler.SetOwnerWindow(0);
         BwcTheme.Changed -= OnThemeChanged;
-        _caption.Dispose();
+        _toolWindow.Dispose();
         _menuKeyboard?.Dispose();
         _menuKeyboard = null;
         AppWindow.Closing -= OnAppWindowClosing;
-        AppWindow.Changed -= OnAppWindowChanged;
         HubRoot.Loaded -= OnHubRootLoaded;
         HubRoot.Unloaded -= OnHubRootUnloaded;
         StopObservingHubRoot();
@@ -570,8 +582,10 @@ public sealed partial class MainWindow : Window
                 // The migration runs once per file: the saved file carries the new version, so a later "off" is kept.
                 try
                 {
-                    _settingsStore.Save(settings);
-                    Log.Info("Hub settings were migrated to version " + HubSettings.CurrentSettingsVersion + ".");
+                    if (_settingsStore.Save(settings))
+                    {
+                        Log.Info("Hub settings were migrated to version " + HubSettings.CurrentSettingsVersion + ".");
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -584,135 +598,28 @@ public sealed partial class MainWindow : Window
         catch (IOException ex)
         {
             Log.Warn("Hub settings could not be loaded: " + ex.Message);
+            _settingsUnread = true;
             return new HubSettings();
         }
     }
 
-    private void SaveSettings()
+    /// <summary>Writes the settings file. Returns null when it was written, or else the reason for the user.</summary>
+    private string? SaveSettings()
     {
         try
         {
-            _settingsStore.Save(_settings);
+            return _settingsStore.Save(_settings)
+                ? null
+                : HubStrings.Get(_settingsUnread ? "SettingsUnread" : "SettingsFolderNotSafe");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Warn("Hub settings could not be saved: " + ex.Message);
-            throw;
+            return ex.Message;
         }
     }
 
-    private void RestoreWindowBounds()
-    {
-        WindowBounds? bounds = _settings.WindowBounds;
-        if (bounds is null)
-        {
-            return;
-        }
+    private void RequestClose() => _toolWindow.RequestClose();
 
-        try
-        {
-            // The display is the one the saved rectangle is on, as Regedit does, not the display the window was created on.
-            var saved = new RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height);
-            DisplayArea display = DisplayArea.GetFromRect(saved, DisplayAreaFallback.Nearest);
-            RectInt32 workArea = display.WorkArea;
-            int width = Math.Min(Math.Max(bounds.Width, MinimumWidth), workArea.Width);
-            int height = Math.Min(Math.Max(bounds.Height, MinimumHeight), workArea.Height);
-            if (width <= 0 || height <= 0)
-            {
-                return;
-            }
-
-            int x = Math.Clamp(bounds.X, workArea.X, workArea.X + Math.Max(0, workArea.Width - width));
-            int y = Math.Clamp(bounds.Y, workArea.Y, workArea.Y + Math.Max(0, workArea.Height - height));
-
-            // One call sets position and size, as Regedit does. Two calls left the top edge at the wrong place.
-            AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
-            _normalBounds = new WindowBounds { X = x, Y = y, Width = width, Height = height };
-            if (_settings.WindowMaximized && AppWindow.Presenter is OverlappedPresenter presenter)
-            {
-                presenter.Maximize();
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or COMException)
-        {
-            Log.Warn("Hub window bounds could not be restored: " + ex.Message);
-        }
-    }
-
-    /// <summary>
-    /// Closes the window the way its close button does: a WM_CLOSE to the window, so AppWindow.Closing runs and saves
-    /// the window settings once. Window.Close skips that event, so a close through it would lose the saved bounds.
-    /// </summary>
-    private void RequestClose()
-    {
-        if (IsClosed)
-        {
-            return;
-        }
-
-        if (HubRoot.XamlRoot?.ContentIslandEnvironment is not { } environment)
-        {
-            Log.Warn("Hub close was requested before the window had a content island.");
-            return;
-        }
-
-        nint target = Win32Interop.GetWindowFromWindowId(environment.AppWindowId);
-        if (!PostMessageW(target, WmClose, 0, 0))
-        {
-            Log.Warn("Hub close request could not be posted to the window.");
-        }
-    }
-
-    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
-    {
-        MarkClosedAndCancelUpdateWork();
-
-        try
-        {
-            if (sender.Presenter is OverlappedPresenter presenter &&
-                presenter.State == OverlappedPresenterState.Minimized)
-            {
-                return;
-            }
-
-            bool maximized = sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
-            if (!maximized)
-            {
-                _normalBounds = CurrentBounds();
-            }
-
-            // A maximized window saves the rectangle it had before it was maximized.
-            if (_normalBounds is not null)
-            {
-                _settings.WindowBounds = _normalBounds;
-            }
-
-            _settings.WindowMaximized = maximized;
-            SaveSettings();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
-            Log.Warn("Hub window bounds could not be saved: " + ex.Message);
-        }
-    }
-
-    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
-    {
-        if (!args.DidPositionChange && !args.DidSizeChange)
-        {
-            return;
-        }
-
-        if (sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Restored })
-        {
-            _normalBounds = CurrentBounds();
-        }
-    }
-
-    private WindowBounds CurrentBounds()
-    {
-        PointInt32 position = AppWindow.Position;
-        SizeInt32 size = AppWindow.Size;
-        return new WindowBounds { X = position.X, Y = position.Y, Width = size.Width, Height = size.Height };
-    }
+    private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args) => MarkClosedAndCancelUpdateWork();
 }

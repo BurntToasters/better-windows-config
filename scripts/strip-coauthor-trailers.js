@@ -22,14 +22,6 @@ export function parseCoauthorEmailLine(line) {
 }
 
 /**
- * @param {string} line
- * @returns {boolean}
- */
-export function isCoauthorEmailLine(line) {
-  return parseCoauthorEmailLine(line) !== null;
-}
-
-/**
  * Agent addresses cannot be kept, even with `!`.
  *
  * @param {string} email
@@ -67,16 +59,6 @@ export function rewriteCoauthorLine(line) {
   if (!parsed) return line;
   if (!parsed.exempt || isForbiddenCoauthorEmail(parsed.email)) return null;
   return unbangCoauthorEmailLine(line);
-}
-
-/**
- * @param {string} message
- * @returns {boolean}
- */
-export function messageHasCoauthorEmail(message) {
-  return String(message || "")
-    .split(/\r?\n/)
-    .some((line) => isCoauthorEmailLine(line));
 }
 
 /**
@@ -131,12 +113,10 @@ export function stripCoauthorTrailersFile(filePath) {
 
 /**
  * @param {string} range
- * @param {{ spawn?: typeof spawnSync }} [options]
- * @returns {string[]}
+ * @returns {{ checked: number, hits: string[] }}
  */
-export function coauthorPolicyViolationsInRange(range, options = {}) {
-  const spawn = options.spawn ?? spawnSync;
-  const result = spawn("git", ["log", "--format=%H%n%B%n==END==", range], {
+function coauthorPolicyViolationsInRange(range) {
+  const result = spawnSync("git", ["log", "--format=%H%n%B%n==END==", range], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
@@ -150,9 +130,11 @@ export function coauthorPolicyViolationsInRange(range, options = {}) {
   }
   const stdout = String(result.stdout || "");
   const hits = [];
+  let checked = 0;
   for (const block of stdout.split("==END==")) {
     const trimmed = block.trim();
     if (!trimmed) continue;
+    checked += 1;
     const newline = trimmed.indexOf("\n");
     const hash = newline === -1 ? trimmed : trimmed.slice(0, newline);
     const body = newline === -1 ? "" : trimmed.slice(newline + 1);
@@ -160,7 +142,7 @@ export function coauthorPolicyViolationsInRange(range, options = {}) {
       hits.push(hash);
     }
   }
-  return hits;
+  return { checked, hits };
 }
 
 /**
@@ -216,13 +198,14 @@ function main(argv = process.argv) {
     stripCoauthorTrailersFile(options.file);
     return 0;
   }
-  const hits = coauthorPolicyViolationsInRange(options.range);
+  const { checked, hits } = coauthorPolicyViolationsInRange(options.range);
   if (hits.length > 0) {
     console.error(
       `Co-authored-by policy violation (${hits.length} commit${hits.length === 1 ? "" : "s"}): leftover <!email> markers or agent emails are not allowed.\n${hits.join("\n")}`,
     );
     return 1;
   }
+  console.log(`strip-coauthor-trailers: ${checked} commit${checked === 1 ? "" : "s"} checked, no co-author policy violation`);
   return 0;
 }
 

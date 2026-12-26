@@ -61,13 +61,11 @@ public sealed class SecpolSecurityOptionsSaveErrorTests
                     && run.WaitForDialog("SecpolPropertyBooleanValue", DialogTimeout);
                 bool staged = opened && run.SetDialogToggle("SecpolPropertyBooleanValue", !run.DialogToggleValue("SecpolPropertyBooleanValue"));
                 applyClicked = staged && run.ClickDialogButton("SecpolPropertiesApply");
-                bool statusShown = applyClicked && run.WaitForDialogStatus("Win32 5", DialogTimeout);
+                bool statusShown = applyClicked && run.WaitForDialogStatus("Access was denied", DialogTimeout);
                 status = run.DialogStatus;
 
-                // The shown text is the store failure message, which carries the native code as "Win32 5", and the
-                // typed code is appended as "(5)". The text must not name the .NET exception type.
-                bool typedText = status.Contains("Win32 5", StringComparison.Ordinal) &&
-                    status.Contains("(5)", StringComparison.Ordinal);
+                // The sentence says what happened and ends with the number of Windows. The message of the store is for the log.
+                bool typedText = status.EndsWith("(error 5)", StringComparison.Ordinal);
                 bool noStoreName = !status.Contains("GpoStoreException", StringComparison.Ordinal);
                 E2EResults.Record(
                     "secpol.security-options.save-access-denied-shows-typed-error",

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -33,12 +34,6 @@ public sealed class LegacyIpSecurityPolicyProvider : ISecurityPolicyProvider
 
     /// <inheritdoc />
     public SecurityPolicyFamily Family => SecurityPolicyFamily.LegacyIpSecurity;
-
-    /// <summary>Gets the stable display name for the local store status row.</summary>
-    public static string GetDisplayName(string entryId) =>
-        string.Equals(entryId, LocalStoreEntryId, StringComparison.Ordinal)
-            ? "Local Store"
-            : throw new KeyNotFoundException("No captured Legacy IP Security caption exists for this entry.");
 
     /// <summary>Gets the resource key for the local store status row.</summary>
     public static string GetDisplayNameResourceKey(string entryId) =>
@@ -145,7 +140,7 @@ public sealed class LegacyIpSecurityPolicyProvider : ISecurityPolicyProvider
                 SecurityPolicyFamily.LegacyIpSecurity,
                 operation,
                 LocalStoreEntryId,
-                new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, error.NativeErrorCode.ToString()),
+                new SecurityPolicyNativeErrorCode(SecurityPolicyNativeErrorKind.Win32, error.NativeErrorCode.ToString(CultureInfo.InvariantCulture)),
                 "The local IPsec query process could not be started.",
                 error));
         }
@@ -338,11 +333,11 @@ public sealed class LegacyIpSecurityPolicyProvider : ISecurityPolicyProvider
     {
         string input = string.Join(
             "|",
-            store.ExitCode?.ToString() ?? "null",
+            store.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "null",
             store.TimedOut,
             Digest(store.Output),
             store.Error?.NativeErrorCode?.Code ?? string.Empty,
-            policies.ExitCode?.ToString() ?? "null",
+            policies.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "null",
             policies.TimedOut,
             Digest(policies.Output),
             policies.Error?.NativeErrorCode?.Code ?? string.Empty,

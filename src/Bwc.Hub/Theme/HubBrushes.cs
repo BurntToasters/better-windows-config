@@ -11,13 +11,9 @@ internal static class HubBrushes
 {
     public static Brush WindowText => Get("BwcWindowTextBrush");
 
-    public static Brush Window => Get("BwcWindowBrush");
-
     public static Brush Face => Get("BwcFaceBrush");
 
     public static Brush Shadow => Get("BwcShadowBrush");
-
-    public static Brush GrayText => Get("BwcGrayTextBrush");
 
     public static Brush Selection => Get("BwcSelectionBrush");
 

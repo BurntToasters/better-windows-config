@@ -38,10 +38,7 @@ public sealed partial class GpeditRootView
     private const double NameColumnWidth = 180;
     private const double MinSavedColumnWidth = ConsoleList.MinColumnWidth;
     private const double MaxSavedColumnWidth = ConsoleList.MaxColumnWidth;
-    private const int PolicyEditSteps = 3;
 
-    private readonly SettingsStore<GpeditSettings> _settingsStore =
-        new(AppPaths.SettingsFile(ToolId), GpeditSettingsContext.Default.GpeditSettings);
 
     private readonly Dictionary<string, double> _columnWidths = new(StringComparer.Ordinal);
     private readonly GpeditPlaceholderPage _placeholder = new();
@@ -53,9 +50,7 @@ public sealed partial class GpeditRootView
     private GpeditListLayout? _layout;
     private ConsoleDescriptionModel _nodeDescription = new(string.Empty);
     private bool _placeholderShown;
-    private DebouncedAction? _settingsSave;
     private AppWindow? _appWindow;
-    private ToolWindowPlacement? _placement;
     private int _editRequests;
     private string _lastEdit = string.Empty;
     private int _linkInvocations;
@@ -71,24 +66,19 @@ public sealed partial class GpeditRootView
     /// </summary>
     public event EventHandler<GpeditPolicyEditEventArgs>? PolicyEditRequested;
 
-    /// <summary>
-    /// The window rectangle saved at the last close, for the head to apply before the first show. Null when none was saved.
-    /// Whether the rectangle is usable is for the head to decide.
-    /// </summary>
-    public ConsoleSavedPlacement? SavedPlacement =>
-        _settings.WindowX is { } x && _settings.WindowY is { } y && _settings.WindowWidth is { } width && _settings.WindowHeight is { } height
-            ? new ConsoleSavedPlacement(x, y, width, height, _settings.WindowMaximized)
-            : null;
+    /// <summary>Raised after a view setting changed. The window saves the settings a short time later.</summary>
+    public event EventHandler? SettingsChanged;
 
-    /// <summary>
-    /// Takes the window placement from the head. The view keeps the rectangle current while the window is loaded and
-    /// saves it at close, through the same placement the head applied.
-    /// </summary>
-    public void AttachPlacement(ToolWindowPlacement placement) => _placement = placement;
+    /// <summary>The settings file, for the window that saves it.</summary>
+    public SettingsStore<GpeditSettings> SettingsStore { get; } =
+        new(AppPaths.SettingsFile(ToolId), GpeditSettingsContext.Default.GpeditSettings);
+
+    /// <summary>The settings read when the view was created. The window takes its saved place from them.</summary>
+    public GpeditSettings SavedSettings => _settings;
 
     private void InitializeEditor()
     {
-        _settings = LoadSettings();
+        _settings = ToolWindow<GpeditSettings>.Load(SettingsStore, "Local Group Policy Editor");
         // A settings file may hold null for a map (hand edited, or from another build): the same as no entry.
         foreach (KeyValuePair<string, double> pair in _settings.ColumnWidths ?? [])
         {
@@ -188,12 +178,15 @@ public sealed partial class GpeditRootView
         {
             ShowList();
             ApplyLayout(content.Layout);
+
+            // The same node again (Refresh, a changed filter) keeps the scroll position. Another node starts at the top.
+            bool sameNode = string.Equals(_sortNodeKey, GpeditTreeSource.IdentityKeyOf(node), StringComparison.Ordinal);
             ApplySortOf(node);
 
             // The policy list is single-select, as classic gpedit's result list is: Ctrl+A does nothing. The shared list
             // keeps multi-select by default for the console frame.
             _list.MultiSelect = false;
-            _list.SetRows(content.Rows);
+            _list.SetRows(content.Rows, keepScroll: sameNode);
         }
 
         _extended.Description = content.Description;
@@ -493,6 +486,7 @@ public sealed partial class GpeditRootView
         if (store.Snapshot is { } snapshot && _model is { } model && !ReferenceEquals(model.Snapshot, snapshot))
         {
             _model = model.WithSnapshot(snapshot);
+            UpdatePolicyFileIssueNotice(_model);
             return true;
         }
 
@@ -542,69 +536,21 @@ public sealed partial class GpeditRootView
 
     // ---- persistence --------------------------------------------------------------------------------
 
-    private GpeditSettings LoadSettings()
-    {
-        try
-        {
-            return _settingsStore.Load();
-        }
-        catch (IOException ex)
-        {
-            Log.Warn("Local Group Policy Editor settings could not be loaded: " + ex.Message);
-            return new GpeditSettings();
-        }
-    }
-
     private static bool IsUsableWidth(double width) =>
         !double.IsNaN(width) && !double.IsInfinity(width) && width >= MinSavedColumnWidth && width <= MaxSavedColumnWidth;
 
     /// <summary>Applies the saved tree width, view mode and tab. A value that is out of range or unknown is ignored.</summary>
     private void ApplySavedView() => ViewStateBinder.ApplySavedView(_settings);
 
-    private GpeditSettings CaptureSettings()
+    /// <summary>The view settings to save. The window adds its place.</summary>
+    public GpeditSettings CaptureSettings()
     {
-        var snapshot = new GpeditSettings
-        {
-            WindowX = _settings.WindowX,
-            WindowY = _settings.WindowY,
-            WindowWidth = _settings.WindowWidth,
-            WindowHeight = _settings.WindowHeight,
-            WindowMaximized = _settings.WindowMaximized,
-        };
+        var snapshot = new GpeditSettings();
         ViewStateBinder.Capture(snapshot, _columnWidths, _sortStacks);
-
-        if (_appWindow is not null && _placement is { } placement)
-        {
-            WindowBounds bounds = placement.Capture(out bool maximized);
-            snapshot.WindowX = bounds.X;
-            snapshot.WindowY = bounds.Y;
-            snapshot.WindowWidth = bounds.Width;
-            snapshot.WindowHeight = bounds.Height;
-            snapshot.WindowMaximized = maximized;
-        }
-
         return snapshot;
     }
 
-    /// <summary>The debounced save. Created on first use, so an early change cannot find it missing.</summary>
-    private DebouncedAction SettingsSave => _settingsSave ??= new DebouncedAction(SaveSettings);
-
-    /// <summary>Saves a short time after the last change, so a drag writes the file once. Closing saves at once.</summary>
-    private void ScheduleSettingsSave() => SettingsSave.Schedule();
-
-    private void SaveSettings()
-    {
-        try
-        {
-            GpeditSettings snapshot = CaptureSettings();
-            _settingsStore.Save(snapshot);
-            _settings = snapshot;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Log.Warn("Local Group Policy Editor settings could not be saved: " + ex.Message);
-        }
-    }
+    private void ScheduleSettingsSave() => SettingsChanged?.Invoke(this, EventArgs.Empty);
 
     private void OnEditorLoaded(object sender, RoutedEventArgs e)
     {
@@ -622,7 +568,6 @@ public sealed partial class GpeditRootView
             }
 
             _appWindow.Closing += OnAppWindowClosing;
-            _placement?.StartTracking();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -632,7 +577,6 @@ public sealed partial class GpeditRootView
 
     private void OnEditorUnloaded(object sender, RoutedEventArgs e)
     {
-        SettingsSave.Cancel();
         CloseLoads();
         DetachWindow();
     }
@@ -642,14 +586,12 @@ public sealed partial class GpeditRootView
         if (_appWindow is { } window)
         {
             window.Closing -= OnAppWindowClosing;
-            _placement?.StopTracking();
             _appWindow = null;
         }
     }
 
     private void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        SettingsSave.Flush();
         CloseLoads();
         DetachWindow();
     }

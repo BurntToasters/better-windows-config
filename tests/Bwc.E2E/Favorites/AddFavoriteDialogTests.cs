@@ -88,6 +88,7 @@ public sealed class AddFavoriteDialogTests
             CheckLayoutAndFocus(driver, automation);
             CheckDuplicateAndEmptyErrors(driver);
             CheckCancelWritesNothing(driver, sandbox);
+            CheckSpaceAtTheEnd(driver, sandbox, targetDisplay);
 
             FailIfNeeded(checkStart);
         }
@@ -187,6 +188,45 @@ public sealed class AddFavoriteDialogTests
             "addfav.cancel",
             cancelled && onlyExisting && stored is not null,
             $"cancelled={cancelled}, existing favorite still stored={stored is not null}, no extra value={onlyExisting}.");
+    }
+
+    /// <summary>
+    /// A space at the end is a part of a name. "existing " is a new name next to "existing", and a second "existing " is a
+    /// duplicate with the classic message.
+    /// </summary>
+    private static void CheckSpaceAtTheEnd(EditingDriver driver, SandboxRegistry sandbox, string targetDisplay)
+    {
+        const string spaced = ExistingName + " ";
+        driver.OpenMenu(MenuFavorites, MenuFavoritesAdd);
+        bool added = driver.WaitForElement("DialogRoot", UiTimeout) is not null &&
+            driver.SetText(NameInput, spaced) &&
+            driver.Invoke(PrimaryId) &&
+            driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
+        string? stored = sandbox.ReadString("Favorites", spaced);
+        E2EResults.Record(
+            "addfav.space.added",
+            added && stored == targetDisplay,
+            $"added={added}, stored under the name with the space='{stored ?? "(missing)"}'.");
+        if (!added)
+        {
+            _ = driver.DismissErrorBox(TimeSpan.FromSeconds(3));
+            _ = driver.Invoke(SecondaryId);
+            _ = driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            return;
+        }
+
+        driver.OpenMenu(MenuFavorites, MenuFavoritesAdd);
+        bool refused = driver.WaitForElement("DialogRoot", UiTimeout) is not null &&
+            driver.SetText(NameInput, spaced) &&
+            driver.Invoke(PrimaryId) &&
+            driver.WaitForElement(ErrorTextId, UiTimeout) is not null;
+        string text = refused ? driver.TextOf(ErrorTextId) : string.Empty;
+        E2EResults.Record(
+            "addfav.space.duplicate",
+            string.Equals(text, ClassicDuplicate, StringComparison.Ordinal),
+            $"text='{text}', expected '{ClassicDuplicate}'.");
+        _ = driver.DismissErrorBox();
+        _ = driver.Invoke(SecondaryId) && driver.WaitForNoDialog(TimeSpan.FromSeconds(10));
     }
 
     private static void FailIfNeeded(int startIndex)

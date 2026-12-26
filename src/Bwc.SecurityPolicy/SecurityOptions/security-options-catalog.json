@@ -578,6 +578,8 @@
       "displayNameResource": "@wsecedit.dll,-59017",
       "displayUnit": "days",
       "displayUnitResourceKey": "Caption_030_Unit",
+      "minimum": 1,
+      "maximum": 999,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -705,6 +707,8 @@
       "displayNameResource": "@wsecedit.dll,-59154",
       "displayUnit": "invalid logon attempts",
       "displayUnitResourceKey": "Caption_036_Unit",
+      "minimum": 0,
+      "maximum": 999,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -722,6 +726,8 @@
       "displayNameResource": "@wsecedit.dll,-59155",
       "displayUnit": "seconds",
       "displayUnitResourceKey": "Caption_037_Unit",
+      "minimum": 0,
+      "maximum": 599940,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -773,6 +779,8 @@
       "displayNameResource": "@wsecedit.dll,-59030",
       "displayUnit": "logons",
       "displayUnitResourceKey": "Caption_040_Unit",
+      "minimum": 0,
+      "maximum": 50,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -790,6 +798,8 @@
       "displayNameResource": "@wsecedit.dll,-59031",
       "displayUnit": "days",
       "displayUnitResourceKey": "Caption_041_Unit",
+      "minimum": 0,
+      "maximum": 999,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -940,6 +950,8 @@
       "displayNameResource": "@wsecedit.dll,-59042",
       "displayUnit": "minutes",
       "displayUnitResourceKey": "Caption_048_Unit",
+      "minimum": 0,
+      "maximum": 99999,
       "choices": [],
       "flags": [],
       "effectiveSource": "RegistryValue"
@@ -1227,6 +1239,7 @@
       "caption": "Network access: Restrict clients allowed to make remote calls to SAM",
       "captionResourceKey": "Caption_063",
       "editorKind": "SecurityDescriptor",
+      "defaultSecurityDescriptor": "O:SYG:SYD:(A;;RC;;;BA)",
       "storageKind": "String",
       "registeredValueType": 1,
       "displayType": 2,

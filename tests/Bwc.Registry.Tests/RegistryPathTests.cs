@@ -103,6 +103,46 @@ public sealed class RegistryPathTests
     }
 
     [TestMethod]
+    public void EqualityFollowsTheRegistryNameRules()
+    {
+        RegistryPath capital = RegistryPath.Parse("HKCU\\\u03A3");
+        RegistryPath small = RegistryPath.Parse("HKCU\\\u03C3");
+        RegistryPath final = RegistryPath.Parse("HKCU\\\u03C2");
+
+        Assert.AreEqual(capital, small);
+        Assert.AreEqual(capital.GetHashCode(), small.GetHashCode());
+        Assert.AreNotEqual(capital, final, "The registry keeps the final sigma as a name of its own.");
+        Assert.IsFalse(final.Append("Child").IsDescendantOf(capital));
+    }
+
+    [TestMethod]
+    public void ParseAcceptsTheComputerWordOfAnotherLanguage()
+    {
+        foreach (string word in new[] { "Equipo", "Ordinateur", "\u041A\u043E\u043C\u043F\u044C\u044E\u0442\u0435\u0440" })
+        {
+            Assert.AreEqual(
+                "Computer\\HKEY_CURRENT_USER\\Software",
+                RegistryPath.Parse(word + "\\HKEY_CURRENT_USER\\Software").ToDisplayString());
+            Assert.AreEqual("HKLM", RegistryPath.Parse(word + "\\hkey_local_machine").ToAbbreviatedString());
+        }
+
+        Assert.AreEqual("HKCU\\HKEY_USERS\\Foo", RegistryPath.Parse("HKCU\\HKEY_USERS\\Foo").ToAbbreviatedString());
+
+        foreach (string refused in new[]
+        {
+            "Vendor\\HKCU",
+            "Vendor\\Equipo\\HKEY_CURRENT_USER",
+            "Computer\\Equipo\\HKEY_CURRENT_USER",
+            "\\HKEY_CURRENT_USER",
+            "\\\\PC\\HKEY_LOCAL_MACHINE",
+            "Equipo",
+        })
+        {
+            Assert.IsFalse(RegistryPath.TryParse(refused, out _), refused);
+        }
+    }
+
+    [TestMethod]
     public void ParseRejectsInvalidInput()
     {
         string[] invalid =

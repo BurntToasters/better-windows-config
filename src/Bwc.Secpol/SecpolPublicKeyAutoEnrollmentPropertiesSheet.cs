@@ -52,7 +52,7 @@ internal sealed class SecpolPublicKeyAutoEnrollmentPropertiesSheet : ClassicDial
         }
     }
 
-    private static ListBoxItem CreateFieldItem(
+    private ListBoxItem CreateFieldItem(
         AutoEnrollmentField field,
         string caption,
         string configured,
@@ -63,7 +63,8 @@ internal sealed class SecpolPublicKeyAutoEnrollmentPropertiesSheet : ClassicDial
             Spacing = 3,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var captionText = new TextBlock { Text = caption, TextWrapping = TextWrapping.Wrap };
+        TextBlock captionText = ClassicListRow.Cell(_values, caption);
+        captionText.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetAutomationId(captionText, "SecpolPublicKeyAutoEnrollmentCaption_" + field.Suffix);
         AutomationProperties.SetName(captionText, caption);
         content.Children.Add(captionText);
@@ -103,9 +104,10 @@ internal sealed class SecpolPublicKeyAutoEnrollmentPropertiesSheet : ClassicDial
         return item;
     }
 
-    private static TextBlock CreateValueText(string automationId, string text)
+    private TextBlock CreateValueText(string automationId, string text)
     {
-        var value = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        TextBlock value = ClassicListRow.Cell(_values, text);
+        value.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetAutomationId(value, automationId);
         AutomationProperties.SetName(value, text);
         return value;

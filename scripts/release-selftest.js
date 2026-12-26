@@ -8,13 +8,33 @@
  *
  * No network, no gh, no gpg, no NSIS. The result is artifacts/release/selftest/result.json.
  */
-import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { EXIT, repoRootFrom, writeJson } from "./lib/cli.js";
+import {
+  commitAll,
+  createRepository,
+  expectCheck,
+  expectPass,
+  expectRefusal,
+  fullGateRids,
+  git,
+  releaseGateStep,
+  reportCases,
+  run,
+  setupBytes,
+  sha256,
+  TAURI_KEY_ENV,
+  TAURI_PASSWORD_ENV,
+  write,
+  writeGate,
+  writeRepository,
+  writeSetupRecord,
+} from "./lib/selftest-support.js";
+import { runReleaseFlowCases } from "./release-flow-cases.js";
 import { assetBytesMatch, discardDraftRelease, ghDeleteReleaseArgs, resolveRepo } from "./lib/github-release.js";
 import {
   assetFilesFromManifest,
@@ -30,6 +50,7 @@ import {
 import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
 import { buildPlan, sshScmReleaseStep } from "./test-all.js";
 import { recordExitCode } from "./elevated-runner/run.js";
+import * as buildInstaller from "./build-installer.js";
 import { copyPublishTreeToStage, publishIsGood, verifyPublishSigningDelta } from "./build-installer.js";
 import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { envelope, generateKeyPair, signFile } from "./lib/minisign.js";
@@ -60,11 +81,11 @@ import {
   verifyUploadInventory,
 } from "./lib/release-bundle.js";
 import { SIGNING_REQUIRED_VARIABLES } from "./release-policy.js";
+import * as releaseDryRun from "./release-dry-run.js";
 import * as releasePublish from "./release-publish.js";
-import { publishedReleaseMismatch } from "./release-publish.js";
+import { releaseMismatch } from "./lib/release-context.js";
 import { probeWritableFolder } from "./release-preflight.js";
 import { runClient, verdictOf } from "./updater-client-live.js";
-import { parsePackageVersion } from "./sync-version-helpers.js";
 
 const SCRIPT = "scripts/release-selftest.js";
 const REPO_ROOT = repoRootFrom(import.meta.url);
@@ -77,72 +98,7 @@ const PAST_EXPIRES = "2020-01-02T00:00:00Z";
 const PASSWORD_ENV = "BWC_SELFTEST_KEY_PASSWORD";
 const PASSWORD = "selftest-only-password";
 const FAKE_COMMIT = "0123456789abcdef0123456789abcdef01234567";
-const TAURI_KEY_ENV = "TAURI_SIGNING_PRIVATE_KEY";
-const TAURI_PASSWORD_ENV = "TAURI_SIGNING_PRIVATE_KEY_PASSWORD";
 const DEFAULT_REPO = "BurntToasters/better-windows-config";
-const RELEASE_ENV_NAMES = [TAURI_KEY_ENV, TAURI_PASSWORD_ENV, "GH_REPO", "GH_REPO_OWNER", "GH_REPO_NAME"];
-
-/**
- * The caller's environment minus the release secrets and repository overrides, so a .env or shell
- * setting cannot change a case. Each case then adds exactly what it sets.
- */
-function childEnv(extra = {}, remove = []) {
-  const env = { ...process.env };
-  for (const name of RELEASE_ENV_NAMES) delete env[name];
-  Object.assign(env, extra);
-  for (const name of remove) delete env[name];
-  return env;
-}
-
-function run(script, args, { cwd = REPO_ROOT, env, remove } = {}) {
-  const result = spawnSync(process.execPath, [path.join(REPO_ROOT, script), ...args], {
-    cwd,
-    encoding: "utf8",
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: childEnv(env, remove),
-  });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-    error: result.error ? String(result.error.message) : null,
-  };
-}
-
-function sha256(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function write(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, value);
-}
-
-function writeText(filePath, value) {
-  write(filePath, value);
-}
-
-// The requestedExecutionLevel element a ship setup EXE carries (checkSetupManifestLevel reads it as text).
-const SHIP_SETUP_MANIFEST = Buffer.from('<requestedExecutionLevel level="requireAdministrator" uiAccess="false" />\n', "latin1");
-
-/** Writes the build record that build-installer.js leaves beside a setup EXE (the same name, .json). */
-function writeSetupRecord(exePath, { rid, version, flavor = "ship", pass = true, sha256Value = null }) {
-  const bytes = fs.readFileSync(exePath);
-  const record = {
-    schema: 1,
-    product: "Better Windows Config",
-    version,
-    rid,
-    flavor,
-    pass,
-    size: bytes.length,
-    sha256: sha256Value ?? sha256(bytes),
-  };
-  const recordPath = exePath.replace(/\.exe$/i, ".json");
-  writeText(recordPath, `${JSON.stringify(record, null, 2)}\n`);
-  return recordPath;
-}
 
 function manifestComment(version, channel, expires) {
   return `version:${version} channel:${channel} expires:${expires}`;
@@ -153,53 +109,13 @@ function expiresAfter(pubDate, hours) {
   return new Date(Date.parse(pubDate) + hours * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function expectRefusal(name, result, reasons, cases) {
-  const matched = reasons.filter((reason) => result.stderr.includes(`[${reason}]`));
-  const pass = result.status !== 0 && matched.length > 0;
-  cases.push({
-    name,
-    pass,
-    exitCode: result.status,
-    expectedReasons: reasons,
-    matchedReasons: matched,
-    detail: result.stderr.split(/\r?\n/).filter(Boolean).slice(0, 4).join(" | "),
-  });
-  return pass;
-}
-
-function expectPass(name, result, cases, detail = "") {
-  const pass = result.status === 0;
-  cases.push({
-    name,
-    pass,
-    exitCode: result.status,
-    detail: pass ? detail : `${result.stderr.split(/\r?\n/).filter(Boolean).slice(0, 4).join(" | ")}`,
-  });
-  return pass;
-}
-
-function expectCheck(name, pass, detail, cases) {
-  cases.push({ name, pass: Boolean(pass), exitCode: null, detail });
-  return Boolean(pass);
-}
-
-/** A C# string literal that holds exactly the given text (the form TrustedKeys.cs uses). */
-function csLiteral(text) {
-  const escaped = text
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\r/g, "\\r")
-    .replace(/\n/g, "\\n");
-  return `"${escaped}"`;
-}
-
 async function buildFixture(temp) {
   const keyA = generateKeyPair({ comment: "untrusted comment: BWC selftest key A" });
   const keyB = generateKeyPair({ comment: "untrusted comment: BWC selftest key B" });
   const keys = path.join(temp, "keys");
-  writeText(path.join(keys, "a.pub"), keyA.publicKeyText);
-  writeText(path.join(keys, "b.pub"), keyB.publicKeyText);
-  writeText(path.join(keys, "placeholder.pub"), "untrusted comment: PLACEHOLDER replace with the release public key\nPLACEHOLDER-NOT-A-KEY\n");
+  write(path.join(keys, "a.pub"), keyA.publicKeyText);
+  write(path.join(keys, "b.pub"), keyB.publicKeyText);
+  write(path.join(keys, "placeholder.pub"), "untrusted comment: PLACEHOLDER replace with the release public key\nPLACEHOLDER-NOT-A-KEY\n");
 
   // The encrypted key is created by the tool's own keygen, with a reduced scrypt cost for speed.
   const encryptedDir = path.join(temp, "keys-encrypted");
@@ -217,14 +133,10 @@ async function buildFixture(temp) {
   }
   const keyEPublic = fs.readFileSync(path.join(encryptedDir, "minisign.pub"), "utf8");
 
-  const installerBytes = Buffer.concat([
-    SHIP_SETUP_MANIFEST,
-    Buffer.from(Array.from({ length: 4096 }, (_, index) => (index * 31 + 7) & 0xff)),
-  ]);
+  const installerBytes = setupBytes();
   const installerName = `BetterWindowsConfig-${VERSION}-win-x64-setup.exe`;
   const installerPath = path.join(temp, "fixtures", installerName);
   write(installerPath, installerBytes);
-  writeSetupRecord(installerPath, { rid: "win-x64", version: VERSION });
   const installerSignature = await signFile(
     installerPath,
     keyA.secretKeyText,
@@ -322,15 +234,15 @@ async function buildFixture(temp) {
 
   const malformed = path.join(temp, "fixtures", "malformed");
   fs.mkdirSync(malformed, { recursive: true });
-  writeText(path.join(malformed, "manifest.json"), "{ this is not json\n");
-  writeText(path.join(malformed, "manifest.json.minisig"), "untrusted comment: not a signature\n");
+  write(path.join(malformed, "manifest.json"), "{ this is not json\n");
+  write(path.join(malformed, "manifest.json.minisig"), "untrusted comment: not a signature\n");
 
   const unsigned = path.join(temp, "fixtures", "unsigned");
   fs.mkdirSync(unsigned, { recursive: true });
   fs.copyFileSync(primary.manifestPath, path.join(unsigned, "manifest.json"));
 
   const signInput = path.join(temp, "signer-input.txt");
-  writeText(signInput, "sign me with the encrypted key\n");
+  write(signInput, "sign me with the encrypted key\n");
 
   return {
     keyA,
@@ -379,7 +291,7 @@ async function runValidatorCases(temp, fixture, cases) {
       const keygenResult = run("scripts/sign-update-manifest.js", ["keygen", "--out", path.join(temp, "keygen"), "--test-key"]);
       if (keygenResult.status !== 0) return keygenResult;
       const input = path.join(temp, "signer-plain.txt");
-      writeText(input, "sign me\n");
+      write(input, "sign me\n");
       const signed = run("scripts/sign-update-manifest.js", [
         "sign",
         input,
@@ -643,7 +555,7 @@ async function runValidatorCases(temp, fixture, cases) {
       );
       if (signed.status !== 0) return signed;
       const writtenKey = path.join(temp, "encrypted-public.pub");
-      writeText(writtenKey, fixture.keyEPublic);
+      write(writtenKey, fixture.keyEPublic);
       return run("scripts/sign-update-manifest.js", [
         "verify",
         fixture.signInput,
@@ -654,108 +566,61 @@ async function runValidatorCases(temp, fixture, cases) {
       ]);
     })(),
     cases,
-    "minisign-layout encrypted key, scrypt and XSalsa20 round trip",
+    "minisign-layout encrypted key, scrypt mask round trip",
   );
 }
 
+/**
+ * A committed repository that embeds one key, and a copy of the fixture installer whose record names that commit. Each
+ * case then runs the assembler with the encrypted key, unless it gives other arguments.
+ */
+function assemblyFixture(temp, name, { fixture, embedded, version = VERSION, bytes = setupBytes(), record = {} }) {
+  const root = path.join(temp, name);
+  const commit = createRepository(root, { version, embedded: [embedded] });
+  const installer = path.join(temp, `${name}-installer`, `BetterWindowsConfig-${version}-win-x64-setup.exe`);
+  write(installer, bytes);
+  writeSetupRecord(installer, { rid: "win-x64", version, commit, ...record });
+  const encryptedKey = ["--secret-key", fixture.encryptedDir, "--password-env", PASSWORD_ENV];
+  const assemble = (out, { pubDate = PUBDATE, extra = [], key = encryptedKey, env = { [PASSWORD_ENV]: PASSWORD } } = {}) =>
+    run(
+      "scripts/assemble-bundle.js",
+      [
+        "--root", root,
+        "--version", version,
+        "--installer-win-x64", installer,
+        ...key,
+        "--pub-date", pubDate,
+        "--out", path.join(temp, out),
+        ...extra,
+      ],
+      { env },
+    );
+  return { root, commit, installer, assemble };
+}
+
 async function runAssembleCases(temp, fixture, cases) {
-  const repoA = path.join(temp, "assemble-repo-a");
-  writeRepository(repoA, { embedded: [fixture.keyA.publicKeyText] });
+  const repoA = assemblyFixture(temp, "assemble-repo-a", { fixture, embedded: fixture.keyA.publicKeyText });
+  const repoE = assemblyFixture(temp, "assemble-repo-e", { fixture, embedded: fixture.keyEPublic });
 
-  const repoE = path.join(temp, "assemble-repo-e");
-  writeRepository(repoE, { embedded: [fixture.keyEPublic] });
-
-  expectRefusal(
-    "bundle signed with a key outside TrustedKeys.cs refused",
-    run("scripts/assemble-bundle.js", [
-      "--root",
-      repoA,
-      "--version",
-      VERSION,
-      "--installer-win-x64",
-      fixture.installerPath,
-      "--secret-key",
-      fixture.encryptedDir,
-      "--password-env",
-      PASSWORD_ENV,
-      "--pub-date",
-      PUBDATE,
-      "--out",
-      path.join(temp, "bundle-refused"),
-    ], { env: { [PASSWORD_ENV]: PASSWORD } }),
-    ["embedded-key-mismatch"],
-    cases,
-  );
-
+  expectRefusal("bundle signed with a key outside TrustedKeys.cs refused", repoA.assemble("bundle-refused"), ["embedded-key-mismatch"], cases);
   expectRefusal(
     "bundle with an expired expiry refused",
-    run("scripts/assemble-bundle.js", [
-      "--root",
-      repoE,
-      "--version",
-      VERSION,
-      "--installer-win-x64",
-      fixture.installerPath,
-      "--secret-key",
-      fixture.encryptedDir,
-      "--password-env",
-      PASSWORD_ENV,
-      "--pub-date",
-      "2020-01-01T00:00:00Z",
-      "--expires-hours",
-      "1",
-      "--out",
-      path.join(temp, "bundle-expired"),
-    ], { env: { [PASSWORD_ENV]: PASSWORD } }),
+    repoE.assemble("bundle-expired", { pubDate: "2020-01-01T00:00:00Z", extra: ["--expires-hours", "1"] }),
     ["expired"],
     cases,
   );
-
   expectRefusal(
     "bundle with a wrong password refused",
-    run("scripts/assemble-bundle.js", [
-      "--root",
-      repoE,
-      "--version",
-      VERSION,
-      "--installer-win-x64",
-      fixture.installerPath,
-      "--secret-key",
-      fixture.encryptedDir,
-      "--password-env",
-      PASSWORD_ENV,
-      "--pub-date",
-      PUBDATE,
-      "--out",
-      path.join(temp, "bundle-wrong-password"),
-    ], { env: { [PASSWORD_ENV]: "wrong" } }),
+    repoE.assemble("bundle-wrong-password", { env: { [PASSWORD_ENV]: "wrong" } }),
     ["wrong-password"],
     cases,
   );
 
   const outDir = path.join(temp, "bundle-ok");
   const hours = 87600;
-  const assembled = run("scripts/assemble-bundle.js", [
-    "--root",
-    repoE,
-    "--version",
-    VERSION,
-    "--installer-win-x64",
-    fixture.installerPath,
-    "--secret-key",
-    fixture.encryptedDir,
-    "--password-env",
-    PASSWORD_ENV,
-    "--pub-date",
-    PUBDATE,
-    "--expires-hours",
-    String(hours),
-    "--out",
-    outDir,
-  ], { env: { [PASSWORD_ENV]: PASSWORD } });
   expectPass(
     "bundle signed by an embedded encrypted key is assembled",
-    assembled,
+    repoE.assemble("bundle-ok", { extra: ["--expires-hours", String(hours)] }),
     cases,
     "beta/bwc-beta-v2.json and installer signatures",
   );
@@ -816,10 +681,6 @@ async function runAssembleCases(temp, fixture, cases) {
   );
 }
 
-/**
- * TAURI_SIGNING_PRIVATE_KEY cases: the `tauri signer generate` form (base64 of the key file), a key
- * folder path, the refusals, and a check that a failing run prints neither the key nor the password.
- */
 /**
  * I2b hardening cases (update-elevation.md HI, HB, HE): the signed installer comment must carry product:bwc and the
  * manifest channel, the MSBuild environment drops DefineConstants, a ship binary may not hold the E2E seam names, and
@@ -1085,13 +946,18 @@ async function runHardeningCases(temp, fixture, cases) {
     cases,
   );
 }
+
+/**
+ * TAURI_SIGNING_PRIVATE_KEY cases: the `tauri signer generate` form (base64 of the key file), a key
+ * folder path, the refusals, and a check that a failing run prints neither the key nor the password.
+ */
 async function runEnvironmentKeyCases(temp, fixture, cases) {
   const encryptedKeyText = fs.readFileSync(path.join(fixture.encryptedDir, "minisign.key"), "utf8");
   const tauriValue = Buffer.from(encryptedKeyText, "utf8").toString("base64");
   const unencryptedValue = Buffer.from(fixture.keyA.secretKeyText, "utf8").toString("base64");
   const signInput = fixture.signInput;
   const publicPath = path.join(temp, "env-public.pub");
-  writeText(publicPath, fixture.keyEPublic);
+  write(publicPath, fixture.keyEPublic);
   const commentArgs = ["--trusted-comment", `version:${VERSION}`];
   const signWith = (name, env, extra = []) =>
     run("scripts/sign-update-manifest.js", ["sign", signInput, ...commentArgs, "--out", path.join(temp, `${name}.minisig`), ...extra], { env });
@@ -1185,45 +1051,20 @@ async function runEnvironmentKeyCases(temp, fixture, cases) {
     cases,
   );
 
-  const repoA = path.join(temp, "env-repo-a");
-  writeRepository(repoA, { embedded: [fixture.keyA.publicKeyText] });
+  const envKey = { key: [], env: { [TAURI_KEY_ENV]: tauriValue, [TAURI_PASSWORD_ENV]: PASSWORD } };
+  const repoA = assemblyFixture(temp, "env-repo-a", { fixture, embedded: fixture.keyA.publicKeyText });
   expectRefusal(
     "environment key not in TrustedKeys.cs refused outside a dry run",
-    run("scripts/assemble-bundle.js", [
-      "--root",
-      repoA,
-      "--version",
-      VERSION,
-      "--installer-win-x64",
-      fixture.installerPath,
-      "--pub-date",
-      PUBDATE,
-      "--out",
-      path.join(temp, "env-bundle-refused"),
-    ], { env: { [TAURI_KEY_ENV]: tauriValue, [TAURI_PASSWORD_ENV]: PASSWORD } }),
+    repoA.assemble("env-bundle-refused", envKey),
     ["embedded-key-mismatch"],
     cases,
   );
 
-  const repoE = path.join(temp, "env-repo-e");
-  writeRepository(repoE, { embedded: [fixture.keyEPublic] });
+  const repoE = assemblyFixture(temp, "env-repo-e", { fixture, embedded: fixture.keyEPublic });
   const envBundle = path.join(temp, "env-bundle");
   expectPass(
     "bundle signed by the environment key is assembled with no --secret-key",
-    run("scripts/assemble-bundle.js", [
-      "--root",
-      repoE,
-      "--version",
-      VERSION,
-      "--installer-win-x64",
-      fixture.installerPath,
-      "--pub-date",
-      PUBDATE,
-      "--expires-hours",
-      "87600",
-      "--out",
-      envBundle,
-    ], { env: { [TAURI_KEY_ENV]: tauriValue, [TAURI_PASSWORD_ENV]: PASSWORD } }),
+    repoE.assemble("env-bundle", { ...envKey, extra: ["--expires-hours", "87600"] }),
     cases,
     "beta/bwc-beta-v2.json with its .minisig",
   );
@@ -1245,17 +1086,15 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   const VERSION_UNDER_TEST = "0.1.2";
   const HOURS = 87600;
   const STRAY_NAME = "bwc-stable.json";
-  const repo = path.join(temp, "nolegacy-repo");
-  writeRepository(repo, { embedded: [fixture.keyEPublic] });
   const publicPath = path.join(temp, "nolegacy-key.pub");
-  writeText(publicPath, fixture.keyEPublic);
-
-  const installerPath = path.join(temp, "nolegacy-fixtures", `BetterWindowsConfig-${VERSION_UNDER_TEST}-win-x64-setup.exe`);
-  write(
-    installerPath,
-    Buffer.concat([SHIP_SETUP_MANIFEST, Buffer.from(Array.from({ length: 2048 }, (_, index) => (index * 17 + 3) & 0xff))]),
-  );
-  writeSetupRecord(installerPath, { rid: "win-x64", version: VERSION_UNDER_TEST });
+  write(publicPath, fixture.keyEPublic);
+  const release = assemblyFixture(temp, "nolegacy-repo", {
+    fixture,
+    embedded: fixture.keyEPublic,
+    version: VERSION_UNDER_TEST,
+    bytes: setupBytes(3, 2048),
+  });
+  const assemble = (name, extra) => release.assemble(name, { extra: ["--expires-hours", String(HOURS), ...extra] });
 
   expectCheck(
     "feed names carry the v2 suffix",
@@ -1263,23 +1102,6 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
     `${manifestFileName("stable")}, ${manifestFileName("beta")}`,
     cases,
   );
-
-  const assemble = (name, extra, { version = VERSION_UNDER_TEST } = {}) =>
-    run(
-      "scripts/assemble-bundle.js",
-      [
-        "--root", repo,
-        "--version", version,
-        "--installer-win-x64", installerPath,
-        "--secret-key", fixture.encryptedDir,
-        "--password-env", PASSWORD_ENV,
-        "--pub-date", PUBDATE,
-        "--expires-hours", String(HOURS),
-        "--out", path.join(temp, name),
-        ...extra,
-      ],
-      { env: { [PASSWORD_ENV]: PASSWORD } },
-    );
 
   // LF1: a stable assembly with no legacy option succeeds and writes the v2 files only.
   expectPass("LF1 stable assembly with no legacy option assembles", assemble("nolegacy-stable", []), cases);
@@ -1340,7 +1162,7 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   // that reason for each name that unexpectedAssets returns).
   const asset = (name, id) => ({ id, name, state: "uploaded" });
   const names = expectedAssetNames(bundle);
-  const release = { assets: names.map((name, index) => asset(name, index + 1)) };
+  const draft = { assets: names.map((name, index) => asset(name, index + 1)) };
   expectCheck(
     "LF1 the expected set lists the v2 manifest, its signature, and the setups, and no bwc-stable.json",
     names.includes(manifestFileName("stable")) &&
@@ -1364,9 +1186,9 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
 
   const publicBaseNames = names.filter((name) => !name.endsWith(".asc"));
   for (const name of publicBaseNames) {
-    writeText(path.join(stableDir, `${name}.asc`), `detached signature for ${name}\n`);
+    write(path.join(stableDir, `${name}.asc`), `detached signature for ${name}\n`);
   }
-  const inventoryOptions = { version: VERSION_UNDER_TEST, channel: "stable", tag: `v${VERSION_UNDER_TEST}` };
+  const inventoryOptions = { version: VERSION_UNDER_TEST, channel: "stable", tag: `v${VERSION_UNDER_TEST}`, commit: release.commit };
   const frozen = await captureUploadInventory(bundle, inventoryOptions);
   expectCheck(
     "release inventory freezes every assembled public file and its detached signature by name, size, and SHA-256",
@@ -1408,11 +1230,11 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   );
   expectCheck(
     "LF1 a release that holds exactly the expected assets has nothing unexpected",
-    unexpectedAssets(release, names).length === 0,
+    unexpectedAssets(draft, names).length === 0,
     "an unexpected asset was reported",
     cases,
   );
-  const withStray = { assets: [...release.assets, asset(STRAY_NAME, 90), asset(`${STRAY_NAME}.minisig`, 91)] };
+  const withStray = { assets: [...draft.assets, asset(STRAY_NAME, 90), asset(`${STRAY_NAME}.minisig`, 91)] };
   expectCheck(
     "LF1 a draft that holds bwc-stable.json is refused asset-unexpected, naming it and its signature",
     unexpectedAssets(withStray, names).map((entry) => entry.name).join(",") === `${STRAY_NAME},${STRAY_NAME}.minisig`,
@@ -1421,10 +1243,10 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   );
   expectCheck(
     "LF1 any other extra asset is unexpected, and a GPG .asc of an expected asset is a sidecar",
-    unexpectedAssets({ assets: [...release.assets, asset("notes.txt", 92), asset("evil.exe", 93)] }, names).length === 2 &&
-      unexpectedAssets({ assets: [...release.assets, asset(`${names[0]}.asc`, 94)] }, names).length === 0 &&
-      unexpectedAssets({ assets: [...release.assets, asset("stray.asc", 95)] }, names).length === 1 &&
-      unexpectedAssets({ assets: [...release.assets, asset(`${names[0]}.ASC.exe`, 96)] }, names).length === 1,
+    unexpectedAssets({ assets: [...draft.assets, asset("notes.txt", 92), asset("evil.exe", 93)] }, names).length === 2 &&
+      unexpectedAssets({ assets: [...draft.assets, asset(`${names[0]}.asc`, 94)] }, names).length === 0 &&
+      unexpectedAssets({ assets: [...draft.assets, asset("stray.asc", 95)] }, names).length === 1 &&
+      unexpectedAssets({ assets: [...draft.assets, asset(`${names[0]}.ASC.exe`, 96)] }, names).length === 1,
     "an extra asset was accepted or a sidecar refused",
     cases,
   );
@@ -1461,118 +1283,11 @@ async function runNoLegacyFeedCases(temp, fixture, cases) {
   );
 }
 
-function git(temp, args) {
-  return execFileSync("git", args, {
-    cwd: temp,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trimEnd();
-}
-
-/** Writes the minimal repository the release tooling reads. TrustedKeys.cs embeds the given keys. */
-function writeRepository(temp, { placeholder = false, embedded = [], version = VERSION } = {}) {
-  writeText(path.join(temp, "package.json"), `${JSON.stringify({ name: "release-selftest", version }, null, 2)}\n`);
-  writeText(
-    path.join(temp, "Directory.Build.props"),
-    `<Project>\n  <PropertyGroup>\n    <Version>${version}</Version>\n    <FileVersion>${parsePackageVersion(version).fileVersion}</FileVersion>\n  </PropertyGroup>\n</Project>\n`,
-  );
-  writeText(
-    path.join(temp, "CHANGELOG.md"),
-    [
-      "# ⬇️ Downloads",
-      "",
-      `[x64](https://github.com/example/bwc/releases/download/v${version}/BetterWindowsConfig-${version}-win-x64-setup.exe)`,
-      "",
-      `## Changes in \`v${version}:\``,
-      "",
-      "- **Testing:** Release tooling self-test.",
-      "",
-    ].join("\n"),
-  );
-  writeText(path.join(temp, ".gitignore"), "artifacts/\n");
-  const constants = embedded.map((text, index) => `    private const string Key${index} = ${csLiteral(text)};`);
-  const list = embedded.map((_, index) => `Key${index}`).join(", ");
-  writeText(
-    path.join(temp, "src", "Bwc.Update", "Signing", "TrustedKeys.cs"),
-    [
-      "namespace Bwc.Update;",
-      "",
-      "public static class TrustedKeys",
-      "{",
-      `    public const bool IsPlaceholder = ${placeholder ? "true" : "false"};`,
-      ...constants,
-      `    public static readonly IReadOnlyList<string> Embedded = [${list}];`,
-      "}",
-      "",
-    ].join("\n"),
-  );
-}
-
-const GATE_PATH = path.join("artifacts", "gate", "result.json");
 const E2E_PROOF_PATH = path.join("artifacts", "gate", "e2e-proof.json");
-
-/** The result of one e2e step of a full gate, shaped like a test-all.js step entry. */
-function e2eGateStep(name, rid, flavor, overrides = {}) {
-  return {
-    name,
-    rid,
-    pass: true,
-    exitCode: 0,
-    e2eResult: { path: `artifacts/e2e/result-${rid}-${flavor}.json`, exists: true, pass: true, passed: 4, failed: 0, total: 4, error: null },
-    ...overrides,
-  };
-}
-
-/** The release gate step of a full gate. test-all.js runs it last, after the steps of every rid, and it belongs to no rid. */
-function releaseGateStep(overrides = {}) {
-  return { name: "test-policy-release-gate", rid: null, pass: true, exitCode: 0, e2eResult: null, ...overrides };
-}
-
-/** The rids and steps a full `test-all.js --rid all` records: a shared step, both e2e steps per rid, then the release gate step. */
-function fullGateRids(rids = ["win-arm64", "win-x64"]) {
-  return {
-    rids: rids.map((rid) => ({ rid, platform: "windows", status: "pass", steps: ["e2e-ship", "e2e-flavor"] })),
-    steps: [
-      { name: "validate", rid: null, pass: true, exitCode: 0, e2eResult: null },
-      ...rids.flatMap((rid) => [e2eGateStep("e2e-ship", rid, "ship"), e2eGateStep("e2e-flavor", rid, "e2e")]),
-      releaseGateStep(),
-    ],
-  };
-}
-
-/**
- * Writes artifacts/gate/result.json, or the given file. Fields not given describe a passing full gate for both rids
- * on HEAD.
- */
-function writeGate(repo, fields = {}, file = GATE_PATH) {
-  const head = git(repo, ["rev-parse", "HEAD"]);
-  writeJson(path.join(repo, file), {
-    schema: 1,
-    rid: "all",
-    quick: false,
-    pass: true,
-    git: {
-      commit: head,
-      dirty: false,
-      start: { commit: head, clean: true },
-      end: { commit: head, clean: true },
-    },
-    ...fullGateRids(),
-    ...fields,
-  });
-}
-
-function commitAll(temp, message) {
-  git(temp, ["add", "-A"]);
-  git(temp, ["-c", "user.name=BWC Selftest", "-c", "user.email=selftest@example.invalid", "commit", "-q", "-m", message]);
-}
 
 async function runPolicyCases(temp, fixture, cases) {
   const repo = path.join(temp, "policy-repo");
-  fs.mkdirSync(repo, { recursive: true });
-  git(repo, ["init", "-q", "-b", "experimental"]);
-  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText] });
-  commitAll(repo, "selftest fixture");
+  createRepository(repo, { version: VERSION, embedded: [fixture.keyA.publicKeyText] });
 
   const common = ["--root", repo, "--version", VERSION, "--channel", "beta", "--trusted-key", path.join(fixture.keys, "a.pub")];
   expectPass(
@@ -1610,13 +1325,22 @@ async function runPolicyCases(temp, fixture, cases) {
     "artifacts/release/session.json",
   );
 
-  writeText(path.join(repo, "dirty.txt"), "dirty\n");
+  write(path.join(repo, "dirty.txt"), "dirty\n");
   expectRefusal(
     "dirty tree rejected",
     run("scripts/release-preflight.js", common),
     ["dirty-tree"],
     cases,
   );
+  // P10: the git setting hides untracked files from a plain git status.
+  git(repo, ["config", "status.showUntrackedFiles", "no"]);
+  expectRefusal(
+    "P10 an untracked file is found although status.showUntrackedFiles is no",
+    run("scripts/release-preflight.js", common),
+    ["dirty-tree"],
+    cases,
+  );
+  git(repo, ["config", "--unset", "status.showUntrackedFiles"]);
   fs.rmSync(path.join(repo, "dirty.txt"), { force: true });
 
   expectRefusal(
@@ -1711,7 +1435,7 @@ async function runPolicyCases(temp, fixture, cases) {
   );
   git(repo, ["checkout", "-q", "experimental"]);
 
-  writeRepository(repo, { placeholder: true, embedded: [fixture.keyA.publicKeyText] });
+  writeRepository(repo, { version: VERSION, placeholder: true, embedded: [fixture.keyA.publicKeyText] });
   commitAll(repo, "placeholder key");
   expectRefusal(
     "placeholder key source rejected",
@@ -1719,7 +1443,7 @@ async function runPolicyCases(temp, fixture, cases) {
     ["placeholder-key"],
     cases,
   );
-  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText] });
+  writeRepository(repo, { version: VERSION, embedded: [fixture.keyA.publicKeyText] });
   commitAll(repo, "restore real key marker");
 }
 
@@ -1767,7 +1491,7 @@ function fakeGpg({ version = "ok", keyList = "ok", sign = "ok", verify = "ok" } 
 function readiness(root, fixture, { env = {}, deps = {}, version = READY_BETA, channel = "beta" } = {}) {
   const merged = { ...READY_ENV, ...env };
   for (const name of Object.keys(merged)) if (merged[name] === undefined) delete merged[name];
-  const calls = { gh: 0, listReleases: 0 };
+  const calls = { gh: 0, listReleases: 0, resolveTag: 0 };
   const base = {
     loadUpdateKey: () => ({ ok: true, text: fixture.keyA.publicKeyText }),
     runGpg: fakeGpg(),
@@ -1785,6 +1509,10 @@ function readiness(root, fixture, { env = {}, deps = {}, version = READY_BETA, c
       calls.listReleases += 1;
       return [];
     },
+    resolveTag: () => {
+      calls.resolveTag += 1;
+      return { exists: false, commit: null };
+    },
   };
   const result = checkReleaseReadiness(root, { version, channel, commit: FAKE_COMMIT, env: merged }, { ...base, ...deps });
   return { ...result, calls, reasons: result.errors.map((entry) => entry.reason), text: JSON.stringify(result) };
@@ -1792,8 +1520,8 @@ function readiness(root, fixture, { env = {}, deps = {}, version = READY_BETA, c
 
 function readinessRepo(temp, fixture, { placeholder = false } = {}) {
   const dir = path.join(temp, placeholder ? "ready-placeholder" : "ready");
-  writeRepository(dir, { placeholder, embedded: [fixture.keyA.publicKeyText] });
-  writeText(
+  writeRepository(dir, { version: READY_BETA, placeholder, embedded: [fixture.keyA.publicKeyText] });
+  write(
     path.join(dir, "package.json"),
     `${JSON.stringify({ name: "ready", version: READY_BETA, engines: { node: "^26.13.1", npm: ">=12.2.2" } }, null, 2)}\n`,
   );
@@ -1832,7 +1560,7 @@ async function runReadinessCases(temp, fixture, cases) {
 
   const good = readiness(root, fixture);
   expectCheck("readiness: every check passes for a beta with the embedded key", good.ok, JSON.stringify(good.errors), cases);
-  expectCheck("readiness: a passing run calls gh once for the auth check and once for the releases", good.calls.gh === 1 && good.calls.listReleases === 1, JSON.stringify(good.calls), cases);
+  expectCheck("readiness: a passing run calls gh once for the auth check, once for the releases, and once for the tag", good.calls.gh === 1 && good.calls.listReleases === 1 && good.calls.resolveTag === 1, JSON.stringify(good.calls), cases);
 
   // update key (RP1 to RP4)
   expectReason(cases, "readiness RP1: no update key refuses key-missing with exit 3", readiness(root, fixture, { deps: { loadUpdateKey: () => ({ ok: false, reason: "key-missing", detail: "TAURI_SIGNING_PRIVATE_KEY is not set" }) } }), "key-missing", 3);
@@ -1903,7 +1631,7 @@ async function runReadinessCases(temp, fixture, cases) {
 
   // local failures stop before any network call (RP24)
   const local = readiness(root, fixture, { env: { AZURE_CLIENT_ID: undefined } });
-  expectCheck("readiness RP24: a failed local check makes no gh call", local.calls.gh === 0 && local.calls.listReleases === 0, JSON.stringify(local.calls), cases);
+  expectCheck("readiness RP24: a failed local check makes no gh call", local.calls.gh === 0 && local.calls.listReleases === 0 && local.calls.resolveTag === 0, JSON.stringify(local.calls), cases);
 
   // gh and releases (RP20 to RP23)
   expectReason(cases, "readiness RP20: gh not on PATH refuses gh-missing with exit 4", readiness(root, fixture, { deps: { ghAuthStatus: () => ({ ok: false, reason: "gh-missing", detail: "gh was not found" }) } }), "gh-missing", 4);
@@ -1916,6 +1644,16 @@ async function runReadinessCases(temp, fixture, cases) {
   expectCheck("readiness: an existing draft for the tag is reused, not refused", draftOnly.ok, JSON.stringify(draftOnly.errors), cases);
   expectReason(cases, "readiness: two drafts for the tag refuse duplicate-drafts", readiness(root, fixture, { deps: { listReleases: () => [{ id: 1, tag_name: `v${READY_BETA}`, draft: true }, { id: 2, tag_name: `v${READY_BETA}`, draft: true }] } }), "duplicate-drafts", 1);
   expectReason(cases, "readiness: a failed releases listing refuses gh-failed with exit 4", readiness(root, fixture, { deps: { listReleases: () => { throw Object.assign(new Error("gh failed"), { reason: "gh-failed", exitCode: 4 }); } } }), "gh-failed", 4);
+
+  // an existing tag (RP26)
+  const tagAt = (commit) => readiness(root, fixture, { deps: { resolveTag: () => ({ exists: true, commit }) } });
+  const tagElsewhere = tagAt("f".repeat(40));
+  expectReason(cases, "readiness RP26: a tag at another commit refuses tag-commit-mismatch", tagElsewhere, "tag-commit-mismatch", 1);
+  expectCheck("readiness RP26: the refusal names the tag and both commits", [`v${READY_BETA}`, "f".repeat(40), FAKE_COMMIT].every((part) => tagElsewhere.text.includes(part)), tagElsewhere.text, cases);
+  const tagAtHead = tagAt(FAKE_COMMIT);
+  expectCheck("readiness RP26: a tag at HEAD passes", tagAtHead.ok, JSON.stringify(tagAtHead.errors), cases);
+  expectReason(cases, "readiness RP26: a tag that does not lead to a commit refuses tag-commit-mismatch", tagAt(null), "tag-commit-mismatch", 1);
+  expectReason(cases, "readiness RP26: a failed tag lookup refuses gh-failed with exit 4", readiness(root, fixture, { deps: { resolveTag: () => { throw Object.assign(new Error("gh failed"), { reason: "gh-failed", exitCode: 4 }); } } }), "gh-failed", 4);
 
   // engines helper
   const engineCases = [
@@ -1938,21 +1676,19 @@ function runPublishDecisionCases(cases) {
   const release = { id: 5, target_commitish: FAKE_COMMIT, prerelease: false };
   expectCheck(
     "publish rerun: a published release on HEAD with the same prerelease flag is not a mismatch",
-    publishedReleaseMismatch(release, { commit: FAKE_COMMIT, targetCommit: FAKE_COMMIT, prerelease: false }) === null,
+    releaseMismatch(release, { commit: FAKE_COMMIT, prerelease: false }, "published") === null,
     "mismatch",
     cases,
   );
-  const other = publishedReleaseMismatch(release, { commit: FAKE_COMMIT, targetCommit: "f".repeat(40), prerelease: false });
+  const other = releaseMismatch(release, { commit: "f".repeat(40), prerelease: false }, "published");
   expectCheck("publish rerun: a published release on another commit refuses draft-target-mismatch", other?.reason === "draft-target-mismatch", JSON.stringify(other), cases);
-  const pre = publishedReleaseMismatch(release, { commit: FAKE_COMMIT, targetCommit: FAKE_COMMIT, prerelease: true });
+  const pre = releaseMismatch(release, { commit: FAKE_COMMIT, prerelease: true }, "published");
   expectCheck("publish rerun: a prerelease flag that differs refuses prerelease-mismatch", pre?.reason === "prerelease-mismatch", JSON.stringify(pre), cases);
 }
 
 function runReadinessCliCases(temp, fixture, cases) {
   const repo = path.join(temp, "readiness-cli");
-  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText] });
-  git(repo, ["init", "-q", "-b", "experimental"]);
-  commitAll(repo, "readiness cli fixture");
+  createRepository(repo, { version: VERSION, embedded: [fixture.keyA.publicKeyText] });
   // No update key, GPG, or Azure variables: the local checks report, and no gh or gpg runs.
   const result = run(
     "scripts/release-preflight.js",
@@ -1979,11 +1715,7 @@ const STABLE_VERSION = "0.1.0";
  */
 async function runStableE2eProofCases(temp, fixture, cases) {
   const repo = path.join(temp, "stable-repo");
-  fs.mkdirSync(repo, { recursive: true });
-  git(repo, ["init", "-q", "-b", "main"]);
-  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText], version: STABLE_VERSION });
-  commitAll(repo, "stable fixture");
-  const head = git(repo, ["rev-parse", "HEAD"]);
+  const head = createRepository(repo, { version: STABLE_VERSION, embedded: [fixture.keyA.publicKeyText], branch: "main" });
   const session = path.join(repo, "artifacts", "release", "session.json");
   const common = ["--root", repo, "--version", STABLE_VERSION, "--channel", "stable", "--trusted-key", path.join(fixture.keys, "a.pub")];
   const create = (extra = []) => run("scripts/release-session.js", ["create", ...common, ...extra]);
@@ -2052,11 +1784,7 @@ async function runStableE2eProofCases(temp, fixture, cases) {
 /** Session and gate cases. Every session refusal is listed in docs/failure-modes/release.md. */
 async function runSessionGateCases(temp, fixture, cases) {
   const repo = path.join(temp, "gate-repo");
-  fs.mkdirSync(repo, { recursive: true });
-  git(repo, ["init", "-q", "-b", "experimental"]);
-  writeRepository(repo, { embedded: [fixture.keyA.publicKeyText] });
-  commitAll(repo, "gate fixture");
-  const head = git(repo, ["rev-parse", "HEAD"]);
+  const head = createRepository(repo, { version: VERSION, embedded: [fixture.keyA.publicKeyText] });
   const session = path.join(repo, "artifacts", "release", "session.json");
   const common = ["--root", repo, "--version", VERSION, "--channel", "beta", "--trusted-key", path.join(fixture.keys, "a.pub")];
   const create = (extra = []) => run("scripts/release-session.js", ["create", ...common, ...extra]);
@@ -2150,13 +1878,13 @@ function runDetachedBranchCases(temp, cases) {
   const repo = path.join(temp, "detached-repo");
   fs.mkdirSync(repo, { recursive: true });
   git(repo, ["init", "-q", "-b", "experimental"]);
-  writeText(path.join(repo, "file.txt"), "one\n");
+  write(path.join(repo, "file.txt"), "one\n");
   commitAll(repo, "detached fixture");
   git(repo, ["update-ref", "refs/remotes/origin/experimental", git(repo, ["rev-parse", "HEAD"])]);
   git(repo, ["checkout", "-q", "--detach"]);
   const contained = checkBranch(repo, { channel: "beta" }, { allowDetached: true });
   expectCheck("--allow-detached accepts HEAD contained in origin/experimental", contained.errors.length === 0, JSON.stringify(contained.errors), cases);
-  writeText(path.join(repo, "file.txt"), "two\n");
+  write(path.join(repo, "file.txt"), "two\n");
   commitAll(repo, "unpushed detached commit");
   const unrelated = checkBranch(repo, { channel: "beta" }, { allowDetached: true });
   expectCheck(
@@ -2287,8 +2015,8 @@ function runPublishReuseCases(temp, cases) {
   const publish = path.join(temp, "reuse-publish", "win-x64");
   const recordPath = path.join(build, "win-x64.json");
   const exePath = path.join(publish, "BetterWindowsConfig.exe");
-  writeText(exePath, "exe");
-  writeText(path.join(publish, "helper.dll"), "unsigned helper");
+  write(exePath, "exe");
+  write(path.join(publish, "helper.dll"), "unsigned helper");
   const recordedInventory = inventoryPublishTree(publish);
   const cleanHead = { commit: FAKE_COMMIT, clean: true };
   const unavailableGitState = captureSourceState(temp);
@@ -2316,15 +2044,15 @@ function runPublishReuseCases(temp, cases) {
     });
   };
   expectCheck("publish reuse: a passing record for the matching clean commit is reused", reuse({}) === true, "reused", cases);
-  writeText(path.join(publish, "nested", "new.dll"), "new payload");
+  write(path.join(publish, "nested", "new.dll"), "new payload");
   expectCheck("publish reuse: an added stale file invalidates the receipt", reuse({}) === false, "not reused", cases);
   fs.rmSync(path.join(publish, "nested"), { recursive: true, force: true });
-  writeText(exePath, "changed exe");
+  write(exePath, "changed exe");
   expectCheck("publish reuse: changed executable bytes invalidate the receipt", reuse({}) === false, "not reused", cases);
-  writeText(exePath, "exe");
+  write(exePath, "exe");
   fs.rmSync(exePath, { force: true });
   expectCheck("publish reuse: a missing executable invalidates the receipt", reuse({}) === false, "not reused", cases);
-  writeText(exePath, "exe");
+  write(exePath, "exe");
   const staged = path.join(temp, "reuse-staged");
   copyPublishTreeToStage(publish, staged);
   expectCheck(
@@ -2334,11 +2062,11 @@ function runPublishReuseCases(temp, cases) {
     cases,
   );
   const stagedBeforeSigning = inventoryPublishTree(staged);
-  writeText(path.join(staged, "BetterWindowsConfig.exe"), "signed stage bytes");
+  write(path.join(staged, "BetterWindowsConfig.exe"), "signed stage bytes");
   const stagedAfterSigning = inventoryPublishTree(staged);
   const signedTarget = verifyPublishSigningDelta(stagedBeforeSigning, stagedAfterSigning, ["BetterWindowsConfig.exe"]);
   expectCheck("signing may change only its named staged targets", signedTarget.ok, JSON.stringify(signedTarget.errors), cases);
-  writeText(path.join(staged, "helper.dll"), "unexpected signer change");
+  write(path.join(staged, "helper.dll"), "unexpected signer change");
   const changedHelper = verifyPublishSigningDelta(stagedBeforeSigning, inventoryPublishTree(staged), ["BetterWindowsConfig.exe"]);
   expectCheck("signing refuses changes to a non-target staged file", !changedHelper.ok, JSON.stringify(changedHelper.errors), cases);
   expectCheck(
@@ -2350,7 +2078,7 @@ function runPublishReuseCases(temp, cases) {
   const corruptStage = path.join(temp, "reuse-stage-corrupt");
   let stageRefused = false;
   try {
-    copyPublishTreeToStage(publish, corruptStage, { copyFile: (_source, destination) => writeText(destination, "corrupt") });
+    copyPublishTreeToStage(publish, corruptStage, { copyFile: (_source, destination) => write(destination, "corrupt") });
   } catch {
     stageRefused = true;
   }
@@ -2402,10 +2130,41 @@ function runPublishReuseCases(temp, cases) {
     (() => {
       fs.rmSync(exePath, { force: true });
       const result = reuse({});
-      writeText(exePath, "exe");
+      write(exePath, "exe");
       return result === false;
     })(),
     "not reused",
+    cases,
+  );
+
+  // N4: what the setup record says about its source, and the build that must not be signed.
+  const sourceOf = typeof buildInstaller.installerSource === "function" ? buildInstaller.installerSource : () => null;
+  const problemOf = typeof buildInstaller.installerSourceProblem === "function" ? buildInstaller.installerSourceProblem : () => "missing helper";
+  expectCheck(
+    "N4 the setup record takes its commit and clean state from the build receipt",
+    JSON.stringify([
+      sourceOf({ commit: FAKE_COMMIT, clean: true }),
+      sourceOf({ commit: null, clean: false }),
+      sourceOf({ commit: "main", clean: true }),
+      sourceOf({}),
+    ]) === JSON.stringify([
+      { commit: FAKE_COMMIT, clean: true },
+      { commit: null, clean: false },
+      { commit: null, clean: false },
+      { commit: null, clean: false },
+    ]),
+    JSON.stringify(sourceOf({ commit: "main", clean: true })),
+    cases,
+  );
+  const cleanSource = { commit: FAKE_COMMIT, clean: true };
+  const dirtySource = { commit: null, clean: false };
+  expectCheck(
+    "N4 only a signed ship installer needs a clean commit",
+    problemOf({ source: cleanSource, flavor: "ship", signed: true }) === null &&
+      typeof problemOf({ source: dirtySource, flavor: "ship", signed: true }) === "string" &&
+      problemOf({ source: dirtySource, flavor: "ship", signed: false }) === null &&
+      problemOf({ source: dirtySource, flavor: "e2e", signed: true }) === null,
+    String(problemOf({ source: dirtySource, flavor: "ship", signed: true })),
     cases,
   );
 
@@ -2574,8 +2333,8 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
   );
   const scmSteps = plainQuickPlan.steps.filter((step) => step.name === "test-scm" || step.name === "test-scm-e2e");
   expectCheck(
-    "the clean quick plan has 36 steps and tests both SCM flavors",
-    plainQuickPlan.steps.length === 36 &&
+    "the clean quick plan has 47 steps and tests both SCM flavors",
+    plainQuickPlan.steps.length === 47 &&
       scmSteps.length === 2 &&
       scmSteps.every((step) => step.project === "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj") &&
       scmSteps.some((step) => step.name === "test-scm" && !step.args.includes("-p:BwcFlavor=E2E")) &&
@@ -2703,7 +2462,7 @@ function discardFiles(root, version, channel) {
 }
 
 function writeDiscardFiles(files) {
-  for (const file of files) writeText(file, "{}\n");
+  for (const file of files) write(file, "{}\n");
   return files;
 }
 
@@ -2860,7 +2619,7 @@ function runDiscardDraftCases(temp, cases) {
 
   // The command line. Dry runs and refusals never reach gh, so no case here needs gh or the network.
   const stableRoot = path.join(temp, "discard-cli-stable");
-  writeText(
+  write(
     path.join(stableRoot, "package.json"),
     `${JSON.stringify({ name: "discard-selftest", version: DISCARD_VERSION }, null, 2)}\n`,
   );
@@ -2902,7 +2661,7 @@ function runDiscardDraftCases(temp, cases) {
   );
 
   const betaRoot = path.join(temp, "discard-cli-beta");
-  writeText(path.join(betaRoot, "package.json"), `${JSON.stringify({ name: "discard-selftest", version: VERSION }, null, 2)}\n`);
+  write(path.join(betaRoot, "package.json"), `${JSON.stringify({ name: "discard-selftest", version: VERSION }, null, 2)}\n`);
   const betaCliFiles = writeDiscardFiles(discardFiles(betaRoot, VERSION, "beta"));
   const betaDry = run("scripts/release-draft.js", ["--root", betaRoot, "--discard-draft"]);
   expectCheck(
@@ -2918,52 +2677,21 @@ function runDiscardDraftCases(temp, cases) {
  * sha256 of the bytes) and a requireAdministrator manifest.
  */
 async function runSetupRecordCases(temp, fixture, cases) {
-  const repo = path.join(temp, "setup-record-repo");
-  writeRepository(repo, { embedded: [fixture.keyEPublic] });
-  const exeName = `BetterWindowsConfig-${VERSION}-win-x64-setup.exe`;
-  const shipBytes = fs.readFileSync(fixture.installerPath);
-  const stage = (name, bytes) => {
-    const file = path.join(temp, "setup-record", name, exeName);
-    write(file, bytes);
-    return file;
+  const refuse = (name, reason, { bytes, record } = {}) => {
+    const staged = assemblyFixture(temp, `setup-record-${cases.length}`, { fixture, embedded: fixture.keyEPublic, bytes, record });
+    if (record === null) fs.rmSync(staged.installer.replace(/\.exe$/, ".json"));
+    expectRefusal(name, staged.assemble(`setup-record-${cases.length}-out`, { extra: ["--expires-hours", "87600"] }), [reason], cases);
   };
-  const assemble = (name, installer) =>
-    run("scripts/assemble-bundle.js", [
-      "--root", repo,
-      "--version", VERSION,
-      "--installer-win-x64", installer,
-      "--secret-key", fixture.encryptedDir,
-      "--password-env", PASSWORD_ENV,
-      "--pub-date", PUBDATE,
-      "--expires-hours", "87600",
-      "--out", path.join(temp, "setup-record-out", name),
-    ], { env: { [PASSWORD_ENV]: PASSWORD } });
+  const asInvoker = Buffer.from('<requestedExecutionLevel level="asInvoker" uiAccess="false" />\nE2E body\n');
+  refuse("D15 an installer with no -setup.json beside it is refused setup-record-missing", "setup-record-missing", { record: null });
+  refuse("D16 a setup record whose sha256 is not the installer's bytes is refused", "setup-record-mismatch", { record: { sha256Value: "0".repeat(64) } });
+  refuse("D16 an e2e setup record is refused as a release installer", "setup-record-mismatch", { record: { flavor: "e2e" } });
+  refuse("D16 a setup record for another rid is refused", "setup-record-mismatch", { record: { rid: "win-arm64" } });
+  refuse("D16 a setup record that did not pass is refused", "setup-record-mismatch", { record: { pass: false } });
+  refuse("D17 a setup that requests asInvoker is refused setup-level-mismatch", "setup-level-mismatch", { bytes: asInvoker });
 
-  expectRefusal("D15 an installer with no -setup.json beside it is refused setup-record-missing", assemble("no-record", stage("no-record", shipBytes)), ["setup-record-missing"], cases);
-
-  const badSha = stage("bad-sha", shipBytes);
-  writeSetupRecord(badSha, { rid: "win-x64", version: VERSION, sha256Value: "0".repeat(64) });
-  expectRefusal("D16 a setup record whose sha256 is not the installer's bytes is refused", assemble("bad-sha", badSha), ["setup-record-mismatch"], cases);
-
-  const e2eFlavor = stage("e2e-flavor", shipBytes);
-  writeSetupRecord(e2eFlavor, { rid: "win-x64", version: VERSION, flavor: "e2e" });
-  expectRefusal("D16 an e2e setup record is refused as a release installer", assemble("e2e-flavor", e2eFlavor), ["setup-record-mismatch"], cases);
-
-  const otherRid = stage("other-rid", shipBytes);
-  writeSetupRecord(otherRid, { rid: "win-arm64", version: VERSION });
-  expectRefusal("D16 a setup record for another rid is refused", assemble("other-rid", otherRid), ["setup-record-mismatch"], cases);
-
-  const failedRecord = stage("failed-record", shipBytes);
-  writeSetupRecord(failedRecord, { rid: "win-x64", version: VERSION, pass: false });
-  expectRefusal("D16 a setup record that did not pass is refused", assemble("failed-record", failedRecord), ["setup-record-mismatch"], cases);
-
-  const asInvoker = stage("as-invoker", Buffer.from('<requestedExecutionLevel level="asInvoker" uiAccess="false" />\nE2E body\n'));
-  writeSetupRecord(asInvoker, { rid: "win-x64", version: VERSION });
-  expectRefusal("D17 a setup that requests asInvoker is refused setup-level-mismatch", assemble("as-invoker", asInvoker), ["setup-level-mismatch"], cases);
-
-  const matching = stage("matching", shipBytes);
-  writeSetupRecord(matching, { rid: "win-x64", version: VERSION });
-  expectPass("D16 a matching ship record and a requireAdministrator setup are assembled", assemble("matching", matching), cases);
+  const matching = assemblyFixture(temp, "setup-record-matching", { fixture, embedded: fixture.keyEPublic });
+  expectPass("D16 a matching ship record and a requireAdministrator setup are assembled", matching.assemble("setup-record-ok", { extra: ["--expires-hours", "87600"] }), cases);
 }
 
 /**
@@ -2985,8 +2713,8 @@ function runDryRunFolderCases(temp, cases) {
     const channelDir = path.join(out, VERSION, "beta");
     const guarded = path.join(channelDir, marker);
     const kept = path.join(channelDir, "keep.txt");
-    writeText(guarded, marker === "assembly.json" ? `${JSON.stringify({ schema: 1, key: { testKey: false } })}\n` : "signed release\n");
-    writeText(kept, "not a dry-run file\n");
+    write(guarded, marker === "assembly.json" ? `${JSON.stringify({ schema: 1, key: { testKey: false } })}\n` : "signed release\n");
+    write(kept, "not a dry-run file\n");
     const result = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", out]);
     expectCheck(
       `D13 a dry run into a folder with ${marker} is refused real-release-folder and deletes nothing`,
@@ -3000,7 +2728,7 @@ function runDryRunFolderCases(temp, cases) {
   const first = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", own]);
   expectPass("D14 a first dry run into an empty folder passes", first, cases);
   const ownChannel = path.join(own, VERSION, "beta");
-  writeText(path.join(ownChannel, "notes.txt"), "a file the dry run did not create\n");
+  write(path.join(ownChannel, "notes.txt"), "a file the dry run did not create\n");
   const second = run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", own]);
   expectPass("D14 a second dry run passes over the files it wrote (assembly.json with testKey true)", second, cases);
   expectCheck(
@@ -3009,6 +2737,46 @@ function runDryRunFolderCases(temp, cases) {
     "notes.txt was deleted",
     cases,
   );
+
+  const dryRun = (name, extra) =>
+    run("scripts/release-dry-run.js", ["--version", VERSION, "--channel", "beta", "--dry-run", "--out", path.join(temp, name), ...extra]);
+  expectRefusal("D21 a dry run for a version older than --current-version is refused", dryRun("dry-run-older", ["--current-version", OTHER_VERSION]), ["downgrade"], cases);
+  expectRefusal("D21 a dry run for the version of --current-version is refused", dryRun("dry-run-same", ["--current-version", VERSION]), ["same-version"], cases);
+  expectPass("D21 a dry run for a newer version than --current-version passes", dryRun("dry-run-newer", ["--current-version", "0.0.9"]), cases);
+  const oldDate = new Date(Date.now() - 72 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  expectRefusal(
+    "D22 a dry run older than --max-age-hours is refused",
+    dryRun("dry-run-old", ["--pub-date", oldDate, "--max-age-hours", "24"]),
+    ["expired"],
+    cases,
+  );
+  expectPass("D22 without --max-age-hours an older --pub-date passes", dryRun("dry-run-old-free", ["--pub-date", oldDate]), cases);
+}
+
+/** D23: a publish is reused by a dry run only under the rule of the installer build (N1 to N3). */
+function runDryRunPublishCases(temp, cases) {
+  const publishState = typeof releaseDryRun.publishState === "function" ? releaseDryRun.publishState : () => "missing helper";
+  const root = path.join(temp, "dry-run-publish");
+  const head = createRepository(root, { version: VERSION });
+  const publishDir = path.join(root, "publish", "win-x64");
+  const exe = path.join(publishDir, "BetterWindowsConfig.exe");
+  write(path.join(root, ".gitignore"), "artifacts/\npublish/\n");
+  const commit = commitAll(root, "ignore the publish folder");
+  expectCheck("D23 no publish folder is missing", publishState(root, "win-x64") === "missing", publishState(root, "win-x64"), cases);
+  write(exe, "published app\n");
+  const receipt = { schema: 3, version: VERSION, rid: "win-x64", flavor: "ship", pass: true, clean: true, reusable: true };
+  const record = (fields) =>
+    write(
+      path.join(root, "artifacts", "build", "win-x64.json"),
+      JSON.stringify({ ...receipt, commit, publishInventory: inventoryPublishTree(publishDir), ...fields }),
+    );
+  record({});
+  expectCheck("D23 a publish of HEAD is current", publishState(root, "win-x64") === "current", publishState(root, "win-x64"), cases);
+  record({ commit: head });
+  expectCheck("D23 a publish of another commit is stale", publishState(root, "win-x64") === "stale", publishState(root, "win-x64"), cases);
+  record({});
+  write(exe, "changed after the build\n");
+  expectCheck("D23 a publish that changed after the build is stale", publishState(root, "win-x64") === "stale", publishState(root, "win-x64"), cases);
 }
 
 /**
@@ -3093,7 +2861,7 @@ function runPublishVerifyArgCases(cases) {
 /** S4 (release.md S11): sign-update-manifest exits 1 for a failure that is not a usage error, and 2 for usage. */
 function runSignExitCodeCases(temp, cases) {
   const blocker = path.join(temp, "sign-blocker");
-  writeText(blocker, "a file where a folder is expected\n");
+  write(blocker, "a file where a folder is expected\n");
   const writeFailure = run("scripts/sign-update-manifest.js", ["keygen", "--out", blocker, "--test-key"]);
   expectCheck(
     "S11 a write failure in keygen exits 1, not the usage code 2",
@@ -3117,6 +2885,7 @@ async function main() {
     await runSetupRecordCases(temp, fixture, cases);
     await runExpiryBoundaryCases(temp, fixture, cases);
     runDryRunFolderCases(temp, cases);
+    runDryRunPublishCases(temp, cases);
     runDraftTargetCases(cases);
     runPublishVerifyArgCases(cases);
     runSignExitCodeCases(temp, cases);
@@ -3135,6 +2904,7 @@ async function main() {
     await runRestrictedLaunchCases(cases);
     runRestrictedSyncAndGatePlanCases(temp, cases);
     runDiscardDraftCases(temp, cases);
+    runReleaseFlowCases(temp, cases);
     // G25: the dry run prints one JSON summary with apply false. A refused flag or --root gives no summary or a usage exit.
     expectCheck(
       "release-verify accepts --allow-published and --root (the publish rerun check)",
@@ -3163,33 +2933,16 @@ async function main() {
     fs.rmSync(temp, { recursive: true, force: true });
   }
 
-  const ok = fatal === null && cases.every((entry) => entry.pass);
-  const report = {
-    schema: 1,
-    tool: SCRIPT,
-    ok,
-    network: "none",
-    version: VERSION,
-    startedUtc: new Date(started).toISOString(),
-    durationMs: Date.now() - started,
-    passed: cases.filter((entry) => entry.pass).length,
-    failed: cases.filter((entry) => !entry.pass).length,
+  return reportCases({
+    script: SCRIPT,
+    name: "release-selftest",
     cases,
     fatal,
-  };
-  writeJson(RESULT_PATH, report);
-
-  for (const entry of cases) {
-    const reasons = entry.matchedReasons?.length ? ` (${entry.matchedReasons.join(", ")})` : "";
-    console.log(`${entry.pass ? "PASS" : "FAIL"} ${entry.name}${reasons}`);
-    if (!entry.pass) {
-      console.log(`  exit: ${entry.exitCode}`);
-      console.log(`  ${entry.detail}`);
-    }
-  }
-  console.log(`release-selftest: ${ok ? "PASS" : "FAIL"} (${report.passed}/${cases.length})`);
-  console.log(`  result: artifacts/release/selftest/result.json`);
-  return ok ? EXIT.OK : EXIT.REFUSED;
+    started,
+    network: "none",
+    version: VERSION,
+    resultPath: RESULT_PATH,
+  });
 }
 
 process.exitCode = await main();

@@ -23,3 +23,9 @@ public sealed record ExportProgress(
     int KeysExported,
     int ValuesExported,
     int KeysSkipped);
+
+/// <summary>
+/// The result of an export. A key that could not be read is skipped with its subtree and counts once in
+/// <paramref name="KeysSkipped"/>, so the file is complete only when that number is 0.
+/// </summary>
+public sealed record RegistryExportSummary(int KeysExported, int ValuesExported, int KeysSkipped);

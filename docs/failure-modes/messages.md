@@ -26,8 +26,8 @@ Every message shown by the Registry Editor follows four rules.
 4. The developer detail (operation, path, Win32 code, exception message) goes to the log through
    `Log.Warn` or `Log.Exception` only.
 
-`ErrorDialog.ForOperation` adds `Operation:`, `Path:`, and `Win32 error` lines. The controllers no
-longer call it. Only `ErrorDialog.ForMessage(caption, text)` is used.
+`ErrorDialog` has no form with `Operation:`, `Path:`, and `Win32 error` lines. Its only builder is
+`ErrorDialog.ForMessage`, which takes the caption, the text, and optionally the kind of icon.
 
 ## Mapping from engine failures
 

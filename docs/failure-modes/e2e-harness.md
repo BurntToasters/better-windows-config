@@ -103,7 +103,7 @@ reports the last UIA error when it times out. Calls do not reuse a cached descen
 calls `CloseMainWindow` and waits 10 seconds. Only if that fails does it call
 `Kill(entireProcessTree: true)` on that same process. The harness never enumerates processes by
 name and never kills a process it did not start, so an older Hub or Registry Editor window
-belonging to the developer is left alone.
+belonging to the developer is left alone. A kill in this place is a failed check (section 64).
 
 ## 9. Sandbox escaping HKCU
 
@@ -120,6 +120,15 @@ deletes only matching keys whose last write time is at least 24 hours old. A liv
 older than 24 hours is not protected by the age rule, so long running sessions must refresh the
 run key or avoid running longer than the sweep threshold. The sweep never recurses into
 `HKCU\Software` and never touches keys outside the harness parent.
+
+The first test of this rule could not fail: it put its key below the run key, where the sweep never looks. The key was
+also new, so its age kept it. What the test must show, each on direct children of the parent that is swept:
+
+- A key that is old enough and has a run id name is removed. Without this case a sweep that removes nothing passes.
+- A key that is old enough and has another name stays, also when the name only starts or ends like a run id.
+- A key with the current run id stays at any age. A key with a run id name that is younger than the age stays.
+- The test must not sweep the real parent with a zero age. That would delete the sandbox of an engine test or of another
+  worktree that runs at the same time. `SweepStale` takes the parent path, and the test gives a parent inside its own run key.
 
 ## 11. Cleanup failure leaving keys
 
@@ -224,8 +233,8 @@ them out of the pass count:
   found, the session launched), or an informational measurement. A note never affects `pass`.
   A bookkeeping step that fails still records a failed check, so the run fails.
 - `E2EResults.KnownGap(id, workPackage, expectedOracleBehavior, observed)` records a difference
-  from classic Registry Editor that the parity plan already tracks. `workPackage` must be one of
-  `E1`, `E2`, `RF1`, `RF4`, `RF8`, `UF7`, and any other value throws. A known gap never counts as
+  from classic Registry Editor that the parity plan already tracks. `workPackage` must be a name in
+  `E2EResults.KnownGapWorkPackages`. Only `RF1` is left, and any other value throws. A known gap never counts as
   a pass and never fails the run. It names the oracle behavior and the value observed, so the
   artifact shows the difference instead of hiding it behind a pass.
 - `E2EResults.RecordOrKnownGap(id, matchesOracle, ...)` records a pass when the observed value
@@ -264,8 +273,8 @@ a stray `<run-id>.reg` file in Documents:
   root, or the publish folder was created or changed during the run. It does not count older files.
 
 Clipboard checks clear the clipboard before each copy, poll until the expected text appears, and
-compare the full hex text. A mismatch is a `UF7` known gap with the observed clipboard prefix and
-length. An unreadable clipboard is a failed check, because that is an environment problem.
+compare the full hex text. A mismatch is a failed check with the observed clipboard prefix and
+length (section 56). An unreadable clipboard is a failed check too, because that is an environment problem.
 
 ## 20. Dialogs that open behind their owner or another app
 
@@ -375,7 +384,9 @@ PNG that was entirely black. The product was correct each time; the sample was e
 - A pixel check that fails after an unsettled note is still a real check. Open the PNG from the
   same capture (`artifacts/e2e/visual` or `artifacts/e2e/screenshots`), which is taken through the
   same rule, to see what the product showed. Setting `BWC_E2E_DUMP_JUDGED=1` also writes the last
-  judged copy of each area to `artifacts/e2e/judged/`, which is the exact bitmap a check read.
+  judged copy of each area to `artifacts/e2e/judged/`, which is the exact bitmap a check read. `scripts/test-e2e.js`
+  drops inherited `BWC_E2E_*` names (section 36), so this setting works only with a direct `dotnet test` of
+  `tests/Bwc.E2E`, with `BWC_PUBLISH_DIR` and `BWC_RID` set by hand.
 
 ## 27. A window that closes before its capture
 
@@ -407,6 +418,9 @@ not one of the COM or invalid-operation types a caller usually catches, so it ab
 - An element whose name is unsupported or empty is skipped by the text contrast check, because it has no
   text the check can identify. The check still fails when no visible text is left at all
   ("No visible static text control was found").
+- A row of a scrolled list that is cut by the edge of the list has a rectangle of a few pixels, and those pixels hold no
+  letters. A text in a list row that is lower than 8 DIPs is skipped. The rows that are seen whole are judged. A label
+  outside a list is judged at any height, so a label that is cut fails.
 - A skipped element is not a pass. The check that reads the pixels still decides the contrast of every
   text rectangle that was found.
 
@@ -442,11 +456,24 @@ therefore did not fail because a process was forwarded to an older instance.
 
 The e2e flavor guard used to read the `BWC_FLAVOR` value, which the harness itself sets. An e2e test could run
 against a ship folder when the environment said e2e. `RequireE2EFlavor` now reads the `BwcFlavor`
-`AssemblyMetadata` attribute from `BetterWindowsConfig.dll` and `BwcRegedit.dll` in the
+`AssemblyMetadata` attribute from the assemblies in the
 publish folder with `System.Reflection.Metadata`. The assemblies are never loaded or executed. `BwcUpdate.exe` is
 NativeAOT and has no assembly, so its flavor is the marker string `BwcUpdateFlavor=<value>` that the exe uses,
 read from the file bytes as UTF-16LE or UTF-8 (update-elevation.md HN14). A missing
 attribute, a missing assembly or exe, a missing marker, or a value other than `E2E` fails the mutating or E2E-only test.
+
+The guard kept its own list of four app assemblies. Local Security Policy, the fifth app, was not on it, so a folder with
+a shipping `BwcSecpol.dll` passed and the tests would have driven the shipping app on the real policy. A list by hand
+also said nothing about the libraries, and the sandbox code is in the libraries.
+
+| Failure | Guard |
+| --- | --- |
+| A new app is added and nobody adds it to the guard | The guard reads the names from the publish folder: every `Bwc*.dll` and `BetterWindowsConfig*.dll`, the apps and the libraries, must declare `E2E`. |
+| An app is missing from the folder, so there is nothing to read and the guard passes | `E2EConfig.AppExeNames` names the five apps. Each needs its exe and its assembly in the folder. `EnsureExecutablesExist` uses the same list. |
+| A sixth app is published and the list of five stays as it is | `HarnessTests` compares the list with the apps in the publish folder (an exe with a managed assembly of the same name beside it). |
+| A shipping library is mixed into an e2e folder. The app says `E2E`, and the library works on the real machine | The libraries are part of the first rule. |
+| A ship run points at a folder that holds one e2e app. The e2e guard refuses the mix, and the ship guard read that refusal as "not e2e" | The ship guard asks another question: `FlavorMetadata.FirstE2EFile` names the first file that declares `E2E`, and one is enough to refuse (section 55). |
+| The proof of the guard needs a mixed publish folder that nobody has | `HarnessTests` writes small assemblies with the attribute into a temporary folder and changes one app at a time. |
 
 ## 32. Classic Registry Editor state changed by a test
 
@@ -624,15 +651,18 @@ byte-identical with the same last write times. The check in the real run is name
 ## 45. Category guard, policy editor stand-in, Hub launch of the policy editor (GT1)
 
 The Gpedit and Console tests drive seams that only the E2E flavor has, and they carried no `E2EOnly` category,
-so the ship step selected them. The fake installer had no stand-in for the policy editor, and no test started the
+so the ship step selected them. The Services and Security Policy tests belong to the same group: the lists of the guard
+named Services but not Security Policy, so a new Security Policy test without `E2EOnly` was not seen. The fake installer had no stand-in for the policy editor, and no test started the
 policy editor from the Hub.
 
 | Failure | Guard |
 | --- | --- |
-| A new test file in `tests/Bwc.E2E/Gpedit` (Blind included) or `tests/Bwc.E2E/Console` has no `E2EOnly` category, and the ship step selects it | `CategoryGuardTests` (category `Harness`, under `tests/Bwc.E2E/Harness`) walks every `[TestMethod]` of the test assembly. A test belongs to the group when its class lives in a `Gpedit` or `Console` folder of the test project (the namespace and the source folder both count) or it carries the category `Gpedit` or `Console`. The check fails and names each method that has no `E2EOnly` and is not on the allowlist. |
-| A test class outside those folders opens a console seam run (`ListRun.Open`, `ShellRun.Open` or `GpeditRun.Open`) and has no `E2EOnly` category. `Menus_ActionLookupSurvivesWrapperCollection` did this, and the ship step timed out waiting for a readout that the ship build never shows | The group of `CategoryGuardTests` also holds every test class anywhere under `tests/Bwc.E2E` whose source file text calls one of the three `Open` methods, so the same two checks apply to it. The category of that test (for example `Menus`) stays. |
-| An `E2EOnly` test in those folders forgets `E2EGuards.RequireE2EOnlyFlavor`, so a ship run reaches the seam and fails with a confusing message | The same test reads the source file of each such method and requires the call inside the method body, and fails naming the method when it is missing. |
-| The allowlist grows without proof that the test passes in the ship flavor | The allowlist is three names in the test source and each one was run in the ship flavor. `Gpedit_ReadOnly_Notice` is on it because it is written for the ship flavor: it opens the real policy object without elevation, presses only Cancel, and compares the real policy folder before and after. A test that cannot pass in ship because it needs a seam becomes `E2EOnly` and leaves the list. |
+| A new test file in `tests/Bwc.E2E/Gpedit` (Blind included), `Services`, `Secpol` or `Console` has no `E2EOnly` category, and the ship step selects it | `CategoryGuardTests` (category `Harness`, under `tests/Bwc.E2E/Harness`) walks every `[TestMethod]` of the test assembly. A test belongs to the group when its class lives in one of these four folders of the test project (the namespace and the source folder both count) or it carries the category of one of them. The check fails and names each method that has no `E2EOnly` and is not on the allowlist. |
+| A test class outside those folders opens a console seam run (`ListRun`, `ShellRun`, `GpeditRun`, `ServicesRun` or `SecpolRun`, each with `.Open`) and has no `E2EOnly` category. `Menus_ActionLookupSurvivesWrapperCollection` did this, and the ship step timed out waiting for a readout that the ship build never shows | The group of `CategoryGuardTests` also holds every test class anywhere under `tests/Bwc.E2E` whose source file text calls one of these `Open` methods, so the same two checks apply to it. The category of that test (for example `Menus`) stays. |
+| An `E2EOnly` test in those folders forgets `E2EGuards.RequireE2EOnlyFlavor`, so a ship run reaches the seam and fails with a confusing message | The same test reads the source file of each such method and fails naming the method when the body does not start with the call. Only reads of the run's settings may stand before it, and a test that is one call of a scenario method is judged by that method. One elevated Security Policy test compares an e2e folder with a ship folder and checks both flavors itself, so it is named as the exception. |
+| The allowlist grows without proof that the test passes in the ship flavor | The allowlist is a short list of names in the test source and each one was run in the ship flavor, with the date beside it. `Gpedit_ReadOnly_Notice` is on it because it is written for the ship flavor: it opens the real policy object without elevation, presses only Cancel, and compares the real policy folder before and after. A test that cannot pass in ship because it needs a seam becomes `E2EOnly` and leaves the list. |
+| A test inside `#if !BWC_E2E` is compiled only into the shipping test build, where it is meant to run, and the guard fails it there because it has no `E2EOnly` category | The guard reads the `#if`, `#else` and `#endif` lines above the method. A test that only the shipping build has needs neither the category nor a line in the allowlist. A test that both builds have, or one below another condition, is judged as before |
+| A test belongs to the group by its category, and its file is outside the folders. The guard does not find the source and reports a missing flavor call that is there (`ToolWindowTests`) | The source of a test is looked up in all files of the project |
 | The Hub or the installer payload names a policy editor that the stand-in installer does not provide, so an install, update or launch test ends in a missing file | `tests/Bwc.E2E.FakeInstaller` has a stand-in named `BwcGpedit` next to `BetterWindowsConfig` and `BwcRegedit`. It is used for the payload, the shortcut and every other place the Registry Editor stand-in appears. Existing install and update tests stay green. |
 | No test starts the policy editor from the Hub, so a wrong catalog entry, executable name or launch argument goes unseen | A Hub test starts the policy editor from its tool row, like the Registry Editor test, and checks that a window of the policy editor appears. It never runs where the launch would prompt for elevation: a launch that would show a UAC prompt is `E2EOnly` and runs against the E2E publish, which is `asInvoker`. |
 
@@ -700,6 +730,7 @@ through `ProcessWindows`. No timeout, fixed sleep, check id, check order or chec
 | Failure | Guard |
 | --- | --- |
 | The value set does not raise the text change that the product listens to, so the box shows the new path but the product still holds the old one and Enter navigates to a stale path | The helper keeps the read-back wait, then Enter, then the arrival wait that needs the address text and the selected tree row of the same path. A navigation to a stale path ends in a failed arrival wait, and the existing retries (the type-ahead route and the second attempt from the root) still run. The arrival wait is unchanged and never accepts the starting text. |
+| A test asks the helper for a key more than one level below the run key, and the helper waits for a tree row whose name is the whole path, which never exists | A row shows only the last part of a path, so `NavigateToSandboxKey` waits for that part and checks the full path in the address bar. Seen in `Remote_DisconnectDialogRemovesComputer` (2026-12-25). |
 | The read-back passes on a stale value: the box already held the wanted path from an earlier step, so the wait is true before the set took effect | The text box is cleared first and the read-back must see the full path, as before. When the set throws or the read-back wait fails, the helper falls back once to the old keyboard route (clear, type, the same read-back wait) before it returns false, so a run is never less reliable than the typed route. |
 | `EnumWindows` misses a window that the desktop scan found: an owned popup, a window that is not visible yet when the poll runs, or a window of a type the UIA window condition did not list | `ProcessWindows` keeps the visible filter of the desktop scan, because a hidden window is not in the UIA desktop list either and a hidden leftover must not satisfy a lookup. A WinUI flyout is a separate visible top-level window of the same process, which `EnumWindows` lists (the Hub tests and `MenuOpen` already rely on this). A lookup that falls back to the desktop tree (`EditingDriver.FindElement`, `SystemFileDialogDriver.FindProcessElement`) still does so when no window of the process was listed or `FromHandle` skipped one, so a window the scoped scan could not read is still found by the wider search. With every visible window read, that search can only repeat the scoped scan and costs about 60 ms a miss, so it is not run. A poll that misses a window that is about to appear is repeated by the wait around it. |
 | A scan that collects every match (the menu items of `MenuTests` and `ContextMenuDriver`) counts a popup item twice, because the popup is reached from its own handle and again below its owner, and a menu then shows twice its items | The collected elements go through `ProcessWindows.Distinct`, which keeps one element for each automation id, class, name and rectangle. First-match scans are not affected. The first run of this change failed seven menu tests for this reason before the dedupe was added. |
@@ -829,7 +860,7 @@ for the processes it stops. The check id is `session.exit.<exe name without exte
 | --- | --- |
 | An app crashes during close with an access violation or another NTSTATUS error, and the test still passes | An exit code of `0xC0000000` or above, read as unsigned, records a failed `session.exit.<exe>` check with the code in hex. |
 | An app dies in the middle of a test (before the harness asks it to close), and the later close looks normal | A process that had already exited when the first close started records a failed check. Exit code 0 in that case is only a note, until the tests that end the app themselves call `ExpectExit()`. |
-| A test that ends the app on purpose (File > Exit, a second instance that hands over, a test kill) is judged as a crash | `AppSession.ExpectExit()` makes the end silent. The tests that need it are listed in the report of the piece that added the rule. A kill by the harness calls `ExpectExit()` itself, because `TerminateProcess` gives an arbitrary code. Known limit: an expected end does not judge the code, so a crash during an intended File > Exit is not seen by that test. |
+| A test that ends the app on purpose (File > Exit, a second instance that hands over, a test kill) is judged as a crash | `AppSession.ExpectExit()` makes the end silent. The tests that need it are listed in the report of the piece that added the rule. The exit code of a kill by the harness is not judged, because `TerminateProcess` gives an arbitrary code; the kill itself is (section 64). Known limit: an expected end does not judge the code, so a crash during an intended File > Exit is not seen by that test. |
 | A normal close is counted as a check and changes the pass count of every test | A close with exit code 0 records nothing. A nonzero code that is not a crash code during a close is a note. |
 | The decision is spread across two call sites and cannot be tested without a desktop app | `SessionExit.Judge` is one pure function from the exit code, the early-exit flag and the expected flag to silent, note or fail. `HarnessTests` checks it against a table of codes, including `0xBFFFFFFF`, `0xC0000000`, `0xC0000005` and `0xFFFFFFFF`. |
 | Evidence for a crash is lost when the run data is deleted, or writing it fails the test | Each ended session writes one JSON file (exe, pid, exit code in hex, seconds alive, expected, early exit, verdict, test name) to `artifacts/e2e/exits/<runId>/`. The folder is created on the first write. A failed session also copies the `*.txt` files in every `logs` folder of its data root beside it. A write error is the note `session.exit.evidence` and never fails a test. |
@@ -842,7 +873,7 @@ for the processes it stops. The check id is `session.exit.<exe name without exte
 | Failure | Guard |
 | --- | --- |
 | Two runs read or sweep the same machine state at once | The baselines and the sandbox sweep run after `AcquireGate()`. The sweep note lists the keys it removed and the keys it left (section 58). |
-| A run with `BWC_FLAVOR=ship` points at a publish folder of the e2e flavor, so ship tests run against the stand-in build | `GuiGate.ShipFolderProblem` reads the flavor the way `E2EGuards` does (`FlavorMetadata.E2EProblem` on the app assemblies and the `BwcUpdate.exe` marker). It runs before the gate is waited for, records `guard.flavor.ship` as failed, writes the artifact and fails the assembly with the publish folder and the marker it found. A ship folder records the same check as a pass. |
+| A run with `BWC_FLAVOR=ship` points at a publish folder of the e2e flavor, or at a folder with one e2e file in it, so ship tests run against the stand-in build | `GuiGate.ShipFolderProblem` asks `FlavorMetadata.FirstE2EFile` for the first BWC assembly or `BwcUpdate.exe` that declares `E2E`. It runs before the gate is waited for, records `guard.flavor.ship` as failed, writes the artifact and fails the assembly with the publish folder and that file. A folder with no such file records the same check as a pass. |
 
 ## 56. A broken hex Copy is recorded as a known gap
 
@@ -851,8 +882,7 @@ on the BWC side only (no classic oracle exists for it), so a broken copy was nev
 
 | Failure | Guard |
 | --- | --- |
-| A Ctrl+C in the hex editor copies the wrong bytes, and the run stays green | `RecordCopy` records a failed check by default. |
-| A known gap hides a product regression that has no classic oracle | A known gap is recorded only when the caller passes `measuredOnClassic: true`, which means the same copy was measured on the classic Registry Editor. No caller passes it for the hex editor. |
+| A Ctrl+C in the hex editor copies the wrong bytes, and the run stays green | `RecordCopy` records a failed check. It has no known gap path any more: nobody used it, and no copy was measured on the classic Registry Editor. |
 | An unreadable clipboard is reported as a product difference | Unchanged: an unavailable clipboard is a failed check, because it is an environment problem. |
 
 ## 57. Classic Registry Editor started next to another one
@@ -927,11 +957,63 @@ on the screen, and the next right click on the same row worked.
 and the menu stayed open. A diagnostic repeated the open and the click 120 times. In all 15 misses the test had found
 the item within 63 ms of Alt+F and the click ended within 190 ms. All 105 clicks after a later find worked. The item
 did not move, its popup window was already under the pointer, and a second click at the same point worked each time.
-A user does not click that fast, and the product menu code has no timer. The cause inside the popup is not traced.
+The cause was found in 0.4.2 with a log of the pointer events. `SetCursorPos`, which FlaUI uses for a click, moves the cursor
+without an input event. When the press is the first event the item gets, WinUI uses one set of event data for the arrival of
+the pointer and for the press. The popup has marked the arrival as handled, so the press counts as handled and the item
+ignores it. Windows adds a movement by itself when its input queue is idle, which is why a later click worked. A mouse always
+moves before it presses, so a user does not meet this.
+
+The same helper has a second effect: a move with a button down reaches the app only when the queue is idle, so a drag can be a
+press and a release in one place. The hex editor drag of 0.4.2 failed for that reason in the test and works by hand.
 
 | Failure | Guard |
 | --- | --- |
-| A test clicks a menu item as soon as automation shows it, and the click is lost | The two exit tests (Registry Editor and Security Policy) run Exit with the Invoke pattern through `EditingDriver.OpenMenu`, as the other menu tests do. Invoke runs the same command as a click (`menus.md`, Invoke through automation). |
+| A test clicks a menu item as soon as automation shows it, and the click is lost | The two exit tests (Registry Editor and Security Policy) run Exit with the Invoke pattern through `EditingDriver.OpenMenu`, as the other menu tests do. Invoke runs the same command as a click (`menus.md`, Invoke through automation). A test that must click an item uses `RealMouse.Click`. |
+| A test drags with the mouse helper of FlaUI, and the drag is a click | `RealMouse.Drag`, `Press` and `Glide` send input events. They replace four copies of the same code in the tests of the splitters, the columns and the hex editor. |
+| A helper repeats the click until the menu closes, and a product that loses the first click passes | `HubUi.ClickMenuItem` clicks once. |
+
+## 64. An app that hangs when it closes passes
+
+`AppSession` waited 10 seconds after the close message, killed the process and recorded nothing. The only trace was
+`killed: true` in the timing part of the result file, which nothing reads as a verdict. Nine such kills in the 0.4.0
+gates were found by hand (section 53).
+
+| Failure | Guard |
+| --- | --- |
+| A product defect keeps the process alive after its window got the close message, and the test passes | A kill at close is a failed check, `session.close.<exe name without extension>`. The text names the test. The result file is red even when the test method itself passed, like a crash at close (section 54). |
+| A test leaves a dialog open. The main window is disabled, `Process.CloseMainWindow` sends nothing to a disabled window, and the kill looks like a hang of the product | The text says which of the two it was: the close message was sent and the app stayed, or the main window was disabled the whole time, so an open dialog kept it. Both fail. The text lists the open windows of the app with title and class. |
+| The test presses OK and closes the session at once. The dialog is still closing, so the main window is disabled for a moment, the one close message is not sent, and a healthy app is killed | The harness tries again until the message is sent. The whole wait stays 10 seconds. |
+| After the kill nothing shows what was on the screen | A picture is taken before the kill. A picture that cannot be taken is a sentence in the check and never stops the kill. |
+| The question to a hung window blocks the harness | Only `EnumWindows`, `GetWindowText` and `GetClassName` are used. They do not send a message to another process. UI Automation is not asked. |
+| A test that wants the kill is red | `AppSession.ExpectKill(reason)` before the close. It records the reason as a note. `ExpectExit()` is not enough: it says that the app ends by itself, so an app that then stays is the defect. |
+| The kill gives an exit code of `0xFFFFFFFF`, which is also judged as a crash, and one fault gives two failed checks | A killed session is judged for the kill only. |
+| The rule itself is never seen failing, because a healthy app always closes | `HarnessTests` starts a small window that refuses to close (`Harness/stubborn-window.ps1`), once with an open modal window and once without, and reads the check that would be recorded. The session of that test gets its own recorder, so the check does not fail the run. |
+
+Only `AppSession` applies this rule. A test helper that starts an app by itself must call `AppClose.CloseOrKill` too and
+record its result. A `Process.Kill` after a timeout with no check hides the same fault.
+
+## 65. A label is drawn wrong while its automation name is right
+
+UI Automation gives the name of a label and not what is drawn. One press of Alt drew every dialog label again from the
+text it was created with. The policy title was gone from the screen, its name was still right, and every test passed.
+`AltKeyLabelCheck.Run` takes a picture of a window, presses and releases Alt, takes a second picture and compares the
+drawn text of each label.
+
+| Failure | Guard |
+| --- | --- |
+| A label with a name is empty on the screen after Alt | The label must keep its ink: at least 90 percent of the text pixels of the first picture are still text pixels in the second, apart from the few neighboring rows that may hold the access key line, and at least half of them with those rows. |
+| A label shows another text after Alt (the text of the template) | The same rule. Two different texts in the same place share only a part of their pixels. |
+| A label that was empty shows a text after Alt | A label without a name that had no ink must have none in the second picture. |
+| A label is already empty before Alt, so nothing is lost and the comparison passes | `<id>.labels-drawn` fails for a named label with fewer than 12 text pixels before Alt. A name that is one mark, such as a colon, needs one. |
+| The underline of the access key comes or goes, and the check calls that a change | Added ink in a named label is allowed. A line that is lost is allowed too: the neighboring rows that lost the most (two at 100 percent scale, three at 200) are left out of the 90 percent. |
+| Windows of another process cover the dialog, or the picture never settles | `WindowCapture` does not judge such a picture. The check is recorded as failed, because the pixels of the labels were not read. |
+| Alt goes to another window | `ForegroundGuard.Ensure` first. No key is sent when the dialog does not have the foreground. |
+| Alt stays down after a failure | The key goes up in `finally`. |
+| A label really changes at that moment (a clock, a progress text) | The caller names its automation id in `ignore`. A label whose name changed between the pictures fails and the text says so. |
+| The check finds no label and passes | No visible label is a failure. |
+| The comparison itself is wrong and nobody sees it | `HarnessTests` draws pictures with the same text, the same text with an underline, no text, another text and a new text, and reads the verdict of each. |
+
+The pictures are `<id>-before-alt.png` and `<id>-after-alt.png` in the folder the caller names.
 
 ## Verification artifact
 

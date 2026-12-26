@@ -85,33 +85,32 @@ public sealed class StagingCleanupTests
     }
 
     [TestMethod]
-    public void Discard_Incomplete_Removes_Folders_Without_Receipt()
+    public void Discard_Operation_Removes_Only_The_Named_Folder()
     {
         using var dir = new TempDir();
         var root = dir.Sub("staging");
         var incomplete = Path.Combine(root, OldName);
-        var complete = Path.Combine(root, KeepName);
+        var other = Path.Combine(root, KeepName);
         var foreign = Path.Combine(root, "not-a-staging-folder");
         Directory.CreateDirectory(incomplete);
         File.WriteAllText(Path.Combine(incomplete, "installer.exe"), "partial");
-        Directory.CreateDirectory(complete);
-        File.WriteAllText(Path.Combine(complete, "receipt.json"), "{}");
+        Directory.CreateDirectory(other);
+        File.WriteAllText(Path.Combine(other, "installer.exe"), "partial of another helper");
         Directory.CreateDirectory(foreign);
 
-        var removed = StagingCleanup.DiscardIncomplete(root);
+        Assert.IsTrue(StagingCleanup.DiscardOperation(root, OldName));
+        Assert.IsFalse(StagingCleanup.DiscardOperation(root, Path.GetFileName(foreign)));
 
-        Assert.AreEqual(1, removed);
         Assert.IsFalse(Directory.Exists(incomplete), "a killed download leaves no partial installer behind");
-        Assert.IsTrue(Directory.Exists(complete), "a folder with a receipt is never discarded");
+        Assert.IsTrue(Directory.Exists(other), "the folder of another helper stays");
         Assert.IsTrue(Directory.Exists(foreign));
     }
 
     [TestMethod]
-    public void Discard_Incomplete_Without_Root_Removes_Nothing()
+    public void Discard_Operation_Without_Root_Removes_Nothing()
     {
         using var dir = new TempDir();
 
-        Assert.AreEqual(0, StagingCleanup.DiscardIncomplete(Path.Combine(dir.Root, "missing")));
+        Assert.IsFalse(StagingCleanup.DiscardOperation(Path.Combine(dir.Root, "missing"), OldName));
     }
-
 }

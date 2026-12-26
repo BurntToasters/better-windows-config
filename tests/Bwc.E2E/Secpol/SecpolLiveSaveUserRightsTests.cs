@@ -55,6 +55,7 @@ internal sealed class UserRightsLiveCase
     private const string PrivilegeRightsSection = "Privilege Rights";
     private const string ExpectedOverrideValue = "*S-1-5-32-544";
     private const string SecurityExtensionGuid = "{827D319E-6EAC-11D2-A4EA-00C04F79F83A}";
+    private const string DefineBox = "SecpolUserRightsDefine";
     private const string ApplyButton = "SecpolUserRightsApply";
     private const string OkButton = "SecpolUserRightsOk";
     private const string CancelButton = "SecpolUserRightsCancel";
@@ -287,6 +288,10 @@ internal sealed class UserRightsLiveCase
             return;
         }
 
+        // Administrators have the right now, so the list starts with them and the picked account changes nothing. The box
+        // makes the same list an override.
+        bool defined = _run.SetDialogToggle(DefineBox, isChecked: true);
+        Record("app.right-defined", defined, $"'Define this policy setting' ticked={defined}.");
         ApplyAndClose(_run);
     }
 
@@ -1095,7 +1100,9 @@ internal static class UserRightsPicker
             return new Outcome(false, $"{stayed} {CancelPicker(picker.NativeDialogHandle, timeout)}");
         }
 
-        bool row = run.WaitForDialogItem(StagedRow, timeout);
+        // The account is in the list from the start, so only the status says that the picker returned it.
+        bool resolved = run.WaitForUserRightsDialogStatus("ignored 1 duplicate", timeout);
+        bool row = resolved && run.WaitForDialogItem(StagedRow, timeout);
         IReadOnlyList<string> rows = run.DialogListItems(PrincipalsList);
         bool single = rows.Count == 1;
         return new Outcome(row && single,

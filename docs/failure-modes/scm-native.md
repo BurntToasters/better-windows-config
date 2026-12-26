@@ -65,9 +65,11 @@ code in `ScmException`.
 - **B7. Account password is cleared when the caller means unchanged.**
   `PasswordIsSpecified=false` passes a null pointer to `ChangeServiceConfigW`, preserving the
   current password; a specified empty value passes an empty string. Managed and virtual service
-  accounts require a null password pointer. Built-in no-password accounts use the documented empty
-  string when changing to that account. Password memory is transient, redacted in both flavors, and
-  never retained by the manager, fake, journal, or error.
+  accounts require a null password pointer. The writer sends what the caller says and has no rule of
+  its own for LocalSystem, LocalService and NetworkService. Microsoft documents an empty string for
+  them. The Log On page does not specify a password, so Windows gets a null pointer, and it accepts a
+  new account name with one (elevated run of 2026-12-25). Password memory is transient, redacted in
+  both flavors, and never retained by the manager, fake, journal, or error.
 
 ## C. Writes and account handling
 
@@ -102,9 +104,31 @@ code in `ScmException`.
   requested `SeServiceLogonRight` for a SID that does not yet have an LSA account object. It does
   not enable privileges or change the caller's token.
 - **C9. A local-machine account prefix fails the SID lookup.** An account typed as `.\user` makes
-  `LookupAccountNameW` fail because `.` is not a name it resolves. `ResolveAccountSid` rewrites a
+  `LookupAccountNameW` fail because `.` is not a name it resolves. `ResolveLookupName` rewrites a
   leading `.\` to the local machine name before the lookup. The account name kept for the service
   write and any message stays the spelling the user typed.
+- **C10. Windows stores another spelling of the account and the write looks failed.** Windows stores
+  `COMPUTER\Guest` as `.\Guest` (elevated run of 2026-12-25). A text comparison after the write then
+  reports a partial update with error 13, although the account was changed, and the caller does not go
+  on to the logon right. The names are equal when their text is equal after `.\` is replaced by the
+  computer name, or when both resolve to the same SID. Ways this can go wrong:
+  - Another account is taken for the same one, for example a domain user with the name of a local user.
+    The computer or domain part is always compared, only `.` stands for the computer.
+  - The names of the LocalSystem account (`LocalSystem`, `.\LocalSystem`, `COMPUTER\LocalSystem`,
+    `NT AUTHORITY\SYSTEM`) are not equal, because Windows cannot resolve the first three to a SID.
+  - A name that cannot be resolved is taken as equal. It is not: the partial update is reported.
+  - The lookup asks this computer about an account of another computer. It asks the target.
+  - The lookup slows down or fails a write whose text is already equal. It is not made then.
+- **C11. The logon right is added for an account that does not need it.** LocalSystem, LocalService and
+  NetworkService (S-1-5-18, 19, 20) and virtual accounts (S-1-5-80-*) log on without an entry of their
+  own. They can be typed in several spellings and in the language of Windows, so the decision is made by
+  SID. `NT SERVICE\name` counts by its prefix, because Windows cannot resolve it for a service that does
+  not exist yet. A name that cannot be resolved needs the right, so that the caller still makes the
+  grant call and shows its lookup error.
+- **C12. A user without the right to change a service can edit and then only gets error 5.**
+  `CanChangeConfiguration` opens the service with `SERVICE_CHANGE_CONFIG` and closes it again. Nothing is
+  written. Error 5 for the service means no. Every other error, and error 5 from opening the service
+  manager, is reported, because it says nothing about this service.
 
 ## D. Native read-only checks
 

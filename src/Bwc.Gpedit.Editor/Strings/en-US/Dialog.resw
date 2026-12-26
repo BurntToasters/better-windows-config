@@ -121,6 +121,10 @@
   <data name="DialogProblemText" xml:space="preserve">
     <value>The setting could not be applied because a value is not valid. Check the options of the setting.</value>
   </data>
+  <!-- BWC text for a comment with a control character, which the comment file cannot hold. -->
+  <data name="DialogCommentCharacterText" xml:space="preserve">
+    <value>The comment has a character that cannot be saved, for example a control character that was pasted. Remove it and try again.</value>
+  </data>
   <!-- BWC text for an engine failure while applying. -->
   <data name="DialogFailedText" xml:space="preserve">
     <value>The setting could not be applied. The policy template holds a value that cannot be stored.</value>
@@ -132,6 +136,10 @@
   <!-- BWC text for the notice of a setting dialog whose policy file could not be read. -->
   <data name="DialogUnreadableNotice" xml:space="preserve">
     <value>This setting cannot be changed because {0} could not be read. Its state is unknown.</value>
+  </data>
+  <!-- BWC text for the notice of a setting dialog whose comment file could not be read. {0} is the file. -->
+  <data name="DialogCommentUnreadableNotice" xml:space="preserve">
+    <value>The comment cannot be changed because {0} could not be read.</value>
   </data>
   <data name="DialogSaveOutputTooLarge" xml:space="preserve">
     <value>The setting was not saved because the generated {0} file would exceed the size limit that the editor can read. Nothing was changed.</value>

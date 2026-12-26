@@ -33,13 +33,4 @@ public static class PlatformList
         ArgumentNullException.ThrowIfNull(platforms);
         return platforms.Select(p => p.Key).ToArray();
     }
-
-    /// <summary>Drops the selected keys that the set no longer defines.</summary>
-    public static IReadOnlyList<string> Prune(IEnumerable<string> selected, TemplateSet set)
-    {
-        ArgumentNullException.ThrowIfNull(selected);
-        ArgumentNullException.ThrowIfNull(set);
-        var known = new HashSet<string>(set.SupportedOn.Select(KeyOf), StringComparer.OrdinalIgnoreCase);
-        return selected.Where(known.Contains).ToArray();
-    }
 }

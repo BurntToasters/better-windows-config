@@ -4,16 +4,18 @@ using System.Security.Principal;
 namespace Bwc.Registry;
 
 /// <summary>
-/// Computes the descriptor a child key holds after "Replace all child object permission entries". The
-/// child's explicit entries are dropped. Its DACL becomes the entries the parent passes down, marked
-/// <c>INHERITED_ACE</c>, and the child's DACL is unprotected so it keeps inheriting.
+/// Computes the entries a key inherits from its parent: for the key that is written, for the subkeys after an ordinary
+/// change (their own entries stay), and for the subkeys after "Replace all child object permission entries" (their own
+/// entries are dropped, and the DACL is unprotected so it keeps inheriting). Inherited entries are marked
+/// <c>INHERITED_ACE</c>.
 /// </summary>
 /// <remarks>
 /// The rules follow the ACE inheritance flags for a container child. An entry is passed down only when it
 /// carries <c>CONTAINER_INHERIT_ACE</c>. Keys have no object children, so an entry that only has
 /// <c>OBJECT_INHERIT_ACE</c> does not apply to a subkey. The copy keeps <c>CONTAINER_INHERIT_ACE</c> so the
 /// grandchildren inherit it too. <c>INHERIT_ONLY_ACE</c> is cleared on the copy, because the child applies
-/// the entry itself. <c>NO_PROPAGATE_INHERIT_ACE</c> stops the copy at the child. An attempt to compute the
+/// the entry itself. An entry with generic rights gives one entry for the child and one for the grandchildren.
+/// <c>NO_PROPAGATE_INHERIT_ACE</c> stops the copy at the child. An attempt to compute the
 /// inherited entries with <c>ConvertToAutoInheritPrivateObjectSecurity</c> returned an empty, protected DACL
 /// for a parent with an inheritable entry, so the rules are applied here instead.
 /// </remarks>
@@ -198,38 +200,22 @@ internal static class RegistrySecurityInheritance
             return descriptor.ToArray();
         }
 
-        RawAcl inherited = InheritedAcl(
-            new RawSecurityDescriptor(parent.ToArray(), 0).DiscretionaryAcl,
-            raw.Owner,
-            raw.Group);
-        var used = new bool[dacl.Count];
+        bool[] matches = MatchInherited(
+            dacl,
+            InheritedAcl(new RawSecurityDescriptor(parent.ToArray(), 0).DiscretionaryAcl, raw.Owner, raw.Group));
         var marked = new RawAcl(dacl.Revision, dacl.Count);
+        bool changed = false;
         for (int index = 0; index < dacl.Count; index++)
         {
-            marked.InsertAce(index, dacl[index]);
-        }
-
-        bool changed = false;
-        foreach (GenericAce wanted in inherited)
-        {
-            for (int index = 0; index < dacl.Count; index++)
+            GenericAce ace = dacl[index];
+            if (matches[index] && (ace.AceFlags & AceFlags.Inherited) == 0)
             {
-                GenericAce candidate = dacl[index];
-                if (used[index] || (candidate.AceFlags & AceFlags.Inherited) != 0 || !SameEntry(candidate, wanted))
-                {
-                    continue;
-                }
-
-                used[index] = true;
-                byte[] binary = new byte[candidate.BinaryLength];
-                candidate.GetBinaryForm(binary, 0);
-                GenericAce copy = GenericAce.CreateFromBinaryForm(binary, 0);
-                copy.AceFlags = candidate.AceFlags | AceFlags.Inherited;
-                marked.RemoveAce(index);
-                marked.InsertAce(index, copy);
+                ace = Copy(ace);
+                ace.AceFlags |= AceFlags.Inherited;
                 changed = true;
-                break;
             }
+
+            marked.InsertAce(index, ace);
         }
 
         if (!changed)
@@ -249,6 +235,205 @@ internal static class RegistrySecurityInheritance
         return binaryForm;
     }
 
+    /// <summary>
+    /// Recomputes the inherited part of a subkey after its parent changed, for the lists in <paramref name="parts"/>
+    /// (<see cref="RegistrySecurityInformation.Dacl"/>, <see cref="RegistrySecurityInformation.Sacl"/> or both).
+    /// Inherited entries are replaced by what <paramref name="newParent"/> passes down. The subkey's own entries stay, in
+    /// their order, before them. Returns null when no entry changes, so the subkey needs no write.
+    /// </summary>
+    /// <param name="current">The subkey's owner, group and the lists in <paramref name="parts"/>, self-relative.</param>
+    /// <param name="oldParent">
+    /// The parent's lists before the change, to find the inherited entries that carry no mark. Null when they are not
+    /// known; the new lists are compared then.
+    /// </param>
+    /// <param name="newParent">The parent's lists as they are now.</param>
+    public static InheritedEntriesUpdate? UpdateInheritedEntries(
+        ReadOnlySpan<byte> current,
+        byte[]? oldParent,
+        byte[] newParent,
+        RegistrySecurityInformation parts)
+    {
+        var raw = new RawSecurityDescriptor(current.ToArray(), 0);
+        RawSecurityDescriptor? before = oldParent is null ? null : new RawSecurityDescriptor(oldParent, 0);
+        var after = new RawSecurityDescriptor(newParent, 0);
+        RegistrySecurityInformation following = parts & FollowedParts(raw);
+
+        RawAcl? dacl = raw.DiscretionaryAcl;
+        RawAcl? sacl = raw.SystemAcl;
+        ControlFlags flags = raw.ControlFlags;
+        RegistrySecurityInformation changed = RegistrySecurityInformation.None;
+
+        if ((following & RegistrySecurityInformation.Dacl) != 0 && Recompute(
+                dacl!,
+                (flags & ControlFlags.DiscretionaryAclAutoInherited) != 0,
+                before is null ? after.DiscretionaryAcl : before.DiscretionaryAcl,
+                after.DiscretionaryAcl,
+                raw) is { } newDacl)
+        {
+            dacl = newDacl;
+            flags |= AutoInheritBits;
+            changed |= RegistrySecurityInformation.Dacl;
+        }
+
+        if ((following & RegistrySecurityInformation.Sacl) != 0 && Recompute(
+                sacl ?? new RawAcl(GenericAcl.AclRevision, 0),
+                (flags & ControlFlags.SystemAclAutoInherited) != 0,
+                before is null ? after.SystemAcl : before.SystemAcl,
+                after.SystemAcl,
+                raw) is { } newSacl)
+        {
+            sacl = newSacl;
+            flags |= ControlFlags.SystemAclPresent
+                | ControlFlags.SystemAclAutoInheritRequired
+                | ControlFlags.SystemAclAutoInherited;
+            changed |= RegistrySecurityInformation.Sacl;
+        }
+
+        if (changed == RegistrySecurityInformation.None)
+        {
+            return null;
+        }
+
+        var result = new RawSecurityDescriptor(flags, raw.Owner, raw.Group, sacl, dacl);
+        byte[] binary = new byte[result.BinaryLength];
+        result.GetBinaryForm(binary, 0);
+        RegistrySecurityDescriptor.Validate(binary);
+        return new InheritedEntriesUpdate(binary, changed);
+    }
+
+    /// <summary>
+    /// The lists of a key that follow its parent: a list that is not protected. A key without a DACL gives everyone full
+    /// access and passes nothing down, so its DACL does not follow either.
+    /// </summary>
+    public static RegistrySecurityInformation FollowedParts(ReadOnlySpan<byte> descriptor) =>
+        FollowedParts(new RawSecurityDescriptor(descriptor.ToArray(), 0));
+
+    private static RegistrySecurityInformation FollowedParts(RawSecurityDescriptor descriptor)
+    {
+        RegistrySecurityInformation parts = RegistrySecurityInformation.None;
+        if (descriptor.DiscretionaryAcl is not null &&
+            (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0)
+        {
+            parts |= RegistrySecurityInformation.Dacl;
+        }
+
+        if ((descriptor.ControlFlags & ControlFlags.SystemAclProtected) == 0)
+        {
+            parts |= RegistrySecurityInformation.Sacl;
+        }
+
+        return parts;
+    }
+
+    /// <summary>True when both parents pass the same entries down in the lists of <paramref name="parts"/>.</summary>
+    public static bool PassesDownTheSame(byte[] first, byte[] second, RegistrySecurityInformation parts)
+    {
+        var left = new RawSecurityDescriptor(first, 0);
+        var right = new RawSecurityDescriptor(second, 0);
+        return ((parts & RegistrySecurityInformation.Dacl) == 0 ||
+                SameEntries(InheritedAcl(left.DiscretionaryAcl), InheritedAcl(right.DiscretionaryAcl))) &&
+            ((parts & RegistrySecurityInformation.Sacl) == 0 ||
+                SameEntries(InheritedAcl(left.SystemAcl), InheritedAcl(right.SystemAcl)));
+    }
+
+    private static RawAcl? Recompute(
+        RawAcl current,
+        bool autoInherited,
+        RawAcl? oldParent,
+        RawAcl? newParent,
+        RawSecurityDescriptor key)
+    {
+        // A list in auto-inherit form has its marks. In any other list the inherited entries are plain copies of what
+        // the parent passed down when the key was made.
+        bool[] matches = autoInherited
+            ? new bool[current.Count]
+            : MatchInherited(current, InheritedAcl(oldParent, key.Owner, key.Group));
+        RawAcl inherited = InheritedAcl(newParent, key.Owner, key.Group);
+        var updated = new RawAcl(Math.Max(current.Revision, inherited.Revision), current.Count + inherited.Count);
+        for (int index = 0; index < current.Count; index++)
+        {
+            if (!matches[index] && (current[index].AceFlags & AceFlags.Inherited) == 0)
+            {
+                updated.InsertAce(updated.Count, current[index]);
+            }
+        }
+
+        foreach (GenericAce ace in inherited)
+        {
+            updated.InsertAce(updated.Count, ace);
+        }
+
+        return SameEntries(current, updated) ? null : updated;
+    }
+
+    /// <summary>
+    /// Finds the entries of <paramref name="acl"/> that <paramref name="inherited"/> accounts for. Each inherited entry
+    /// accounts for one entry, and for one that carries the mark already before one that does not.
+    /// </summary>
+    private static bool[] MatchInherited(RawAcl acl, RawAcl inherited)
+    {
+        var matches = new bool[acl.Count];
+        foreach (GenericAce wanted in inherited)
+        {
+            int found = -1;
+            for (int index = 0; index < acl.Count; index++)
+            {
+                if (matches[index] || !SameEntry(acl[index], wanted))
+                {
+                    continue;
+                }
+
+                if ((acl[index].AceFlags & AceFlags.Inherited) != 0)
+                {
+                    found = index;
+                    break;
+                }
+
+                if (found < 0)
+                {
+                    found = index;
+                }
+            }
+
+            if (found >= 0)
+            {
+                matches[found] = true;
+            }
+        }
+
+        return matches;
+    }
+
+    /// <summary>True when both lists hold the same entries in the same order, ignoring <c>INHERITED_ACE</c>.</summary>
+    private static bool SameEntries(RawAcl first, RawAcl second)
+    {
+        if (first.Count != second.Count)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < first.Count; index++)
+        {
+            GenericAce left = Copy(first[index]);
+            GenericAce right = Copy(second[index]);
+            left.AceFlags &= ~AceFlags.Inherited;
+            right.AceFlags &= ~AceFlags.Inherited;
+            if (!left.Equals(right))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static GenericAce Copy(GenericAce ace)
+    {
+        byte[] binary = new byte[ace.BinaryLength];
+        ace.GetBinaryForm(binary, 0);
+        return GenericAce.CreateFromBinaryForm(binary, 0);
+    }
+
     /// <summary>True when both entries have the same type, trustee, mask and flags, ignoring <c>INHERITED_ACE</c>.</summary>
     private static bool SameEntry(GenericAce candidate, GenericAce wanted)
     {
@@ -258,17 +443,18 @@ internal static class RegistrySecurityInheritance
         }
 
         const AceFlags Ignored = AceFlags.Inherited;
-        return left.AceQualifier == right.AceQualifier &&
+        return left.AceType == right.AceType &&
             MapGeneric((uint)left.AccessMask) == MapGeneric((uint)right.AccessMask) &&
             (left.AceFlags & ~Ignored) == (right.AceFlags & ~Ignored) &&
-            left.SecurityIdentifier.Equals(right.SecurityIdentifier);
+            left.SecurityIdentifier.Equals(right.SecurityIdentifier) &&
+            left.GetOpaque().AsSpan().SequenceEqual(right.GetOpaque());
     }
 
     /// <summary>
-    /// Returns the DACL a container child inherits from <paramref name="parentDacl"/>. A null parent DACL
-    /// gives an empty DACL, which grants nothing except the owner's implicit rights. An entry for CREATOR OWNER
-    /// or CREATOR GROUP gives two entries, as the system does: an effective entry for the child's owner (or group)
-    /// with the generic rights mapped to key rights, and the inherit-only creator entry for the grandchildren.
+    /// Returns the DACL or SACL a container child inherits from <paramref name="parentDacl"/>. A null parent DACL
+    /// gives an empty DACL, which grants nothing except the owner's implicit rights. An entry with generic rights,
+    /// or for CREATOR OWNER or CREATOR GROUP, gives two entries, as the system does: an effective entry with key
+    /// rights, for the child's owner or group in place of the creator, and the inherit-only copy for the grandchildren.
     /// </summary>
     /// <param name="childOwner">The child's owner. Null leaves CREATOR OWNER entries as inherit-only copies.</param>
     /// <param name="childGroup">The child's primary group. Null leaves CREATOR GROUP entries as inherit-only copies.</param>
@@ -297,12 +483,14 @@ internal static class RegistrySecurityInheritance
 
             if (ace is CommonAce common)
             {
-                SecurityIdentifier? substitute =
+                bool hasGenericRights = MapGeneric((uint)common.AccessMask) != (uint)common.AccessMask;
+                SecurityIdentifier? account =
                     common.SecurityIdentifier.Equals(creatorOwner) ? childOwner :
-                    common.SecurityIdentifier.Equals(creatorGroup) ? childGroup : null;
-                if (substitute is not null)
+                    common.SecurityIdentifier.Equals(creatorGroup) ? childGroup :
+                    hasGenericRights ? common.SecurityIdentifier : null;
+                if (account is not null)
                 {
-                    AddCreatorEntries(inherited, common, substitute);
+                    AddSplitEntry(inherited, common, account);
                     continue;
                 }
             }
@@ -327,9 +515,7 @@ internal static class RegistrySecurityInheritance
                 copyFlags |= AceFlags.InheritOnly;
             }
 
-            byte[] binary = new byte[ace.BinaryLength];
-            ace.GetBinaryForm(binary, 0);
-            GenericAce copy = GenericAce.CreateFromBinaryForm(binary, 0);
+            GenericAce copy = Copy(ace);
             copy.AceFlags = copyFlags;
             inherited.InsertAce(inherited.Count, copy);
         }
@@ -342,32 +528,33 @@ internal static class RegistrySecurityInheritance
         (qualified.SecurityIdentifier.Equals(creatorOwner) || qualified.SecurityIdentifier.Equals(creatorGroup));
 
     /// <summary>
-    /// Adds the effective entry for the child's owner or group and, unless the parent entry stops at the child, the
-    /// inherit-only creator entry that the grandchildren inherit.
+    /// Adds the effective entry for <paramref name="account"/> and, unless the parent entry stops at the child, the
+    /// inherit-only copy that the grandchildren inherit.
     /// </summary>
-    private static void AddCreatorEntries(RawAcl inherited, CommonAce parentEntry, SecurityIdentifier substitute)
+    private static void AddSplitEntry(RawAcl inherited, CommonAce parentEntry, SecurityIdentifier account)
     {
+        AceFlags auditFlags = parentEntry.AceFlags & AceFlags.AuditFlags;
         inherited.InsertAce(
             inherited.Count,
             new CommonAce(
-                AceFlags.Inherited,
+                AceFlags.Inherited | auditFlags,
                 parentEntry.AceQualifier,
                 (int)MapGeneric((uint)parentEntry.AccessMask),
-                substitute,
-                false,
-                null));
+                account,
+                parentEntry.IsCallback,
+                parentEntry.GetOpaque()));
 
         if ((parentEntry.AceFlags & AceFlags.NoPropagateInherit) != 0)
         {
             return;
         }
 
-        AceFlags copyFlags = (parentEntry.AceFlags & (AceFlags.ContainerInherit | AceFlags.ObjectInherit))
+        GenericAce copy = Copy(parentEntry);
+        copy.AceFlags = (parentEntry.AceFlags & (AceFlags.ContainerInherit | AceFlags.ObjectInherit))
             | AceFlags.InheritOnly
-            | AceFlags.Inherited;
-        inherited.InsertAce(
-            inherited.Count,
-            new CommonAce(copyFlags, parentEntry.AceQualifier, parentEntry.AccessMask, parentEntry.SecurityIdentifier, false, null));
+            | AceFlags.Inherited
+            | auditFlags;
+        inherited.InsertAce(inherited.Count, copy);
     }
 
     /// <summary>Maps the generic rights of a registry key entry to key rights.</summary>
@@ -397,3 +584,8 @@ internal static class RegistrySecurityInheritance
         return result;
     }
 }
+
+/// <summary>
+/// The new descriptor of a subkey, and the lists in it that differ from the stored ones and have to be written.
+/// </summary>
+internal sealed record InheritedEntriesUpdate(byte[] Descriptor, RegistrySecurityInformation Changed);

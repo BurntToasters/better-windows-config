@@ -227,6 +227,58 @@ public sealed class RegistryExportTests
     }
 
     [TestMethod]
+    public void ExportSkipsANameThatNoPathCanHold()
+    {
+        FakeExportSource source = new();
+        RegistryPath key = RegPath(@"HKCU\Software\Bwc");
+        source.Add(key);
+        source.AddSubKeyName(key, new string('n', 257));
+        source.Add(key.Append("Sibling"));
+        using var stream = new MemoryStream();
+
+        RegistryExportSummary summary = new RegistryExportService(source).WriteRegFile(key, stream);
+
+        Assert.AreEqual(new RegistryExportSummary(KeysExported: 2, ValuesExported: 0, KeysSkipped: 1), summary);
+        StringAssert.Contains(
+            Encoding.Unicode.GetString(stream.ToArray()),
+            @"[HKEY_CURRENT_USER\Software\Bwc\Sibling]",
+            StringComparison.Ordinal);
+    }
+
+    [TestMethod]
+    public void ExportReturnsTheNumberOfSkippedKeys()
+    {
+        FakeExportSource source = new();
+        foreach (RegistryPath root in RegistryExportRoots.Classic)
+        {
+            source.Add(root);
+        }
+
+        RegistryPath key = RegPath("HKCU").Append("Branch");
+        source.Add(key, values: new[] { new RegistryValueInfo("Value", 1, new byte[2]) });
+        foreach (string name in new[] { "Closed", "Open", "Hidden" })
+        {
+            source.Add(key.Append(name));
+        }
+
+        source.Add(key.Append("Closed").Append("Below"));
+        source.Denied.Add(key.Append("Closed"));
+        source.Denied.Add(key.Append("Hidden"));
+        source.Denied.Add(RegPath("HKU"));
+        var service = new RegistryExportService(source);
+        var branch = new RegistryExportSummary(KeysExported: 2, ValuesExported: 1, KeysSkipped: 2);
+        var whole = new RegistryExportSummary(KeysExported: 6, ValuesExported: 1, KeysSkipped: 3);
+
+        Assert.AreEqual(branch, service.WriteRegFile(key, new MemoryStream()));
+        Assert.AreEqual(branch, service.WriteRegFile(key, new MemoryStream(), RegFileFormat.Regedit4));
+        Assert.AreEqual(branch, service.ExportTextFile(key, new MemoryStream()));
+        Assert.AreEqual(branch, service.ExportTextFile(key, new StringWriter()));
+        Assert.AreEqual(whole, service.WriteRegFile(null, new MemoryStream(), scope: RegistryExportScope.WholeRegistry));
+        Assert.AreEqual(whole, service.ExportTextFile(null, new MemoryStream(), RegistryExportScope.WholeRegistry));
+        Assert.AreEqual(whole, service.WriteRegFileRoots(RegistryExportRoots.Classic, new MemoryStream()));
+    }
+
+    [TestMethod]
     public void ServiceDefaultsToV5AndSelectsRegedit4OnRequest()
     {
         FakeExportSource source = BuildTextFixture();

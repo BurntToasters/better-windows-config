@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateChangelogForVersion } from "./sync-version-helpers.js";
+import { parsePackageJsonVersion, validateChangelogForVersion } from "./sync-version-helpers.js";
 
 const SCRIPT = "scripts/validate-changelog-version.js";
 const DEFAULT_ROOT = path.dirname(
@@ -19,14 +19,15 @@ function printHelp() {
 
 Reads <root>/package.json and <root>/CHANGELOG.md (the BCLS release body).
 Requires exactly one non-empty "## Changes in \`v<version>:\`" section, no
-sync-version placeholder, download links for that version only, and the Beta
-build callout on betas but not on stable.
+sync-version placeholder, one setup EXE download link for each architecture (this
+version, on the BWC releases page of GitHub), and the Beta build callout on betas
+but not on stable.
 
 Options:
   --root <dir>  Repository root to check. Defaults to the parent of scripts/.
   --help        Show this help.
 
-Exit codes: 0 match, 1 missing or duplicate heading, 2 argument error.`);
+Exit codes: 0 ready, 1 not ready, 2 argument error.`);
 }
 
 function parseArgs(argv) {
@@ -73,28 +74,6 @@ function readTextFile(filePath) {
   }
 }
 
-function readPackageVersion(root) {
-  const packageFile = path.join(root, "package.json");
-  const text = readTextFile(packageFile);
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      `${packageFile} is not valid JSON: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`${packageFile} must contain a JSON object`);
-  }
-  if (typeof parsed.version !== "string" || parsed.version.trim() === "") {
-    throw new Error(`${packageFile} has no non-empty version string`);
-  }
-  return parsed.version.trim();
-}
-
 function checkChangelog(root, version) {
   const changelogFile = path.join(root, "CHANGELOG.md");
   const changelog = readTextFile(changelogFile);
@@ -133,7 +112,8 @@ function main(argv = process.argv.slice(2)) {
     ) {
       throw new Error(`root is not a directory: ${options.root}`);
     }
-    const version = readPackageVersion(options.root);
+    const packageFile = path.join(options.root, "package.json");
+    const { version } = parsePackageJsonVersion(readTextFile(packageFile), packageFile);
     checkChangelog(options.root, version);
     console.log(`validate-changelog-version: ok (${version}).`);
     return 0;

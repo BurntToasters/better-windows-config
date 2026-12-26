@@ -7,9 +7,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'tested-assembly.ps1')
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $AssemblyPath = Join-Path $repositoryRoot 'src\Bwc.SecurityPolicy\bin\ship\x64\Debug\net10.0-windows\Bwc.SecurityPolicy.dll'
+    $AssemblyPath = Join-Path $repositoryRoot 'src\Bwc.SecurityPolicy\bin\ship\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll'
 }
 if ([string]::IsNullOrWhiteSpace($E2EAssemblyPath)) {
     $E2EAssemblyPath = Join-Path $repositoryRoot 'src\Bwc.SecurityPolicy\bin\E2E\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll'
@@ -1299,11 +1300,17 @@ catch {
 New-Item -ItemType Directory -Force -Path $ArtifactDirectory | Out-Null
 $timestamp = [DateTimeOffset]::UtcNow.ToString('yyyyMMddTHHmmssZ')
 $artifactPath = Join-Path $ArtifactDirectory "$timestamp-firewall-provider-check.json"
+$failures = @($checks | Where-Object status -EQ 'Failed' | ForEach-Object { "$($_.name) failed. $($_.detail)".TrimEnd() })
+if ($null -ne $fatalError) {
+    $failures += $fatalError
+}
 $artifact = [ordered]@{
-    schemaVersion = 1
+    schemaVersion = 3
+    outcome = if ($failures.Count -eq 0) { 'passed' } else { 'failed' }
     capturedUtc = [DateTimeOffset]::UtcNow.ToString('O')
     machineScope = 'Local Group Policy Object'
-    providerAssembly = $AssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
+    e2eAssembly = Get-TestedAssembly $E2EAssemblyPath
     providerRevision = $providerRevision
     repeatRead = $repeatReadInfo
     nativeCreatePlan = $nativeCreatePlan
@@ -1333,8 +1340,8 @@ $artifact = [ordered]@{
     connectionSecurityDescriptionPlan = $connectionSecurityDescriptionPlan
     e2eApplyGuardVerification = $e2eApplyGuardVerification
     activeStoreDiagnosticOnly = $activeStoreDiagnostic
-    checks = @($checks)
-    failedCheckCount = @($checks | Where-Object status -EQ 'Failed').Count
+    comparisons = @($checks)
+    failures = @($failures)
     unverifiedCheckCount = @($checks | Where-Object status -EQ 'Unverified').Count
     error = $fatalError
 }

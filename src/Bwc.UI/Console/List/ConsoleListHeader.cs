@@ -60,7 +60,7 @@ public sealed class ConsoleListHeader : Panel
             };
             title.RightTapped += (_, e) =>
             {
-                _owner?.HeaderRightTapped(captured, e);
+                _owner?.HeaderRightTapped(e);
                 e.Handled = true;
             };
 
@@ -202,7 +202,6 @@ public sealed class ConsoleListHeaderItem : Panel
 
     private readonly TextBlock _label;
     private readonly Polygon _arrow;
-    private ConsoleListSortDirection _sort;
 
     internal ConsoleListHeaderItem(ConsoleList owner, ConsoleListColumn column)
     {
@@ -237,8 +236,6 @@ public sealed class ConsoleListHeaderItem : Panel
 
     internal ConsoleListColumn Column { get; }
 
-    internal ConsoleListSortDirection Sort => _sort;
-
     internal void ApplyMetrics()
     {
         _label.FontSize = DenseMetrics.FontSize;
@@ -254,7 +251,6 @@ public sealed class ConsoleListHeaderItem : Panel
 
     internal void SetSort(ConsoleListSortDirection direction)
     {
-        _sort = direction;
         _arrow.Visibility = direction == ConsoleListSortDirection.None ? Visibility.Collapsed : Visibility.Visible;
         double w = ConsoleListMetrics.SortArrowWidth;
         double h = ConsoleListMetrics.SortArrowHeight;

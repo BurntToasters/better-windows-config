@@ -159,6 +159,13 @@ display layer shows type 5 as hex bytes for the same reason.
 A three-byte `REG_DWORD` or a seven-byte `REG_QWORD` is preserved on read. The display layer
 shows `(invalid DWORD (32-bit) value)` or `(invalid QWORD (64-bit) value)` instead of guessing.
 
+String data with an odd length lost its last byte on an enumeration. When the caller's buffer is larger
+than the data, `RegEnumValueW` and `RegQueryValueExW` write a zero over the last byte of such data in the
+buffer (measured: the stored `41 00 42` came back as `41 00 00`; with a buffer of the exact size it comes
+back unchanged). The enumeration shares one buffer for all values of a key, so an export or a copy of the key
+changed the value. The reader reads such data again into a buffer of its exact size. Test:
+`StringDataWithAnOddLengthIsReadAsStored`.
+
 ## 14. Multi-string ambiguity
 
 `DecodeMultiString` splits on UTF-16 NUL and reports whether the data ended with a double NUL.

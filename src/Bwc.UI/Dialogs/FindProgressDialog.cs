@@ -16,127 +16,41 @@ namespace Bwc.UI.Dialogs;
 /// The template model carries text controls only, so the searching icon static (ordinal 0x66) is
 /// drawn here as a vector magnifier at the template position. No Microsoft icon bytes are copied.
 /// </remarks>
-public sealed class FindProgressDialog : ClassicDialog
+public sealed class FindProgressDialog : CancelProgressDialog
 {
     private const int IconLeftDlu = 7;
     private const int IconTopDlu = 8;
     private const double IconDip = 32;
-
-    private readonly ClassicDialogDefinition _template;
-    private readonly TextBlock _text;
-    private readonly Button _cancel;
-    private readonly Canvas _canvas;
-    private readonly FrameworkElement _icon;
-    private readonly Action? _onCancel;
-    private bool _closed;
-    private bool _completedByHost;
 
     /// <summary>
     /// Creates the progress dialog. <paramref name="onCancel"/> runs once when the user cancels,
     /// by the button, Escape, Enter on the default button, or the title bar close box.
     /// </summary>
     public FindProgressDialog(string caption, string searchingText, string cancelText, Action? onCancel)
-        : base(caption, new ClassicFontSpec(ClassicDialogMetrics.TemplateFontFace, 8))
+        : this(ClassicDialogTemplates.FindProgress(caption, searchingText, cancelText), onCancel)
     {
         ArgumentException.ThrowIfNullOrEmpty(caption);
         ArgumentNullException.ThrowIfNull(searchingText);
         ArgumentNullException.ThrowIfNull(cancelText);
-
-        _template = ClassicDialogTemplates.FindProgress(caption, searchingText, cancelText);
-        _onCancel = onCancel;
-
-        _text = (TextBlock)CreateControl(_template.Controls[1]);
-        _cancel = (Button)CreateControl(_template.Controls[0]);
-
-        _icon = CreateSearchIcon();
-        AutomationProperties.SetAutomationId(_icon, "FindProgressIcon");
-
-        _canvas = new Canvas();
-        _canvas.Children.Add(_icon);
-        _canvas.Children.Add(_text);
-        _canvas.Children.Add(_cancel);
-        SetFlowContent(_canvas);
-
-        Closed += OnProgressClosed;
     }
 
-    /// <summary>True when the host closed the dialog because the search finished, not because the user cancelled.</summary>
-    public bool CompletedByHost => _completedByHost;
-
-    /// <summary>True when the user cancelled or closed the dialog.</summary>
-    public bool Cancelled { get; private set; }
-
-    /// <summary>Closes the dialog after a completed search. The cancel callback is not invoked.</summary>
-    public void CompleteFromHost()
+    private FindProgressDialog(ClassicDialogDefinition template, Action? onCancel)
+        : base(template.Caption, template.WidthDlu, template.HeightDlu, onCancel)
     {
-        if (_closed)
-        {
-            return;
-        }
-
-        _completedByHost = true;
-        try
-        {
-            Close();
-        }
-        catch (Exception)
-        {
-            // The dialog was already gone. The Closed handler did not run, so mark it closed here.
-            _closed = true;
-        }
-    }
-
-    protected override void OnDialogLoaded()
-    {
-        _ = _cancel.Focus(FocusState.Programmatic);
-    }
-
-    protected override void PrepareFlowLayout(ClassicFlowContext context)
-    {
-        ClassicDialogMetrics metrics = context.Metrics;
-        double scale = context.Scale;
-
-        _canvas.Width = metrics.ToPixelsX(_template.WidthDlu) / scale;
-        _canvas.Height = metrics.ToPixelsY(_template.HeightDlu) / scale;
-
-        Place(_text, _template.Controls[1]);
-        Place(_cancel, _template.Controls[0]);
-
-        Canvas.SetLeft(_icon, metrics.ToPixelsX(IconLeftDlu) / scale);
-        Canvas.SetTop(_icon, metrics.ToPixelsY(IconTopDlu) / scale);
-        _icon.Width = IconDip;
-        _icon.Height = IconDip;
-    }
-
-    private void Place(FrameworkElement element, ClassicControlDefinition definition)
-    {
-        Canvas.SetLeft(element, DipX(definition.X));
-        Canvas.SetTop(element, DipY(definition.Y));
-        element.Width = DipX(definition.Cx);
-        element.Height = DipY(definition.Cy);
-    }
-
-    private double DipX(int dlu) => Metrics.ToPixelsX(dlu) / Metrics.Scale;
-
-    private double DipY(int dlu) => Metrics.ToPixelsY(dlu) / Metrics.Scale;
-
-    private void OnProgressClosed(object? sender, WindowEventArgs args)
-    {
-        Closed -= OnProgressClosed;
-        _closed = true;
-        if (!_completedByHost)
-        {
-            Cancelled = true;
-            _onCancel?.Invoke();
-        }
+        AddElement(CreateSearchIcon(), IconLeftDlu, IconTopDlu);
+        _ = AddControl(template.Controls[1]);
+        _ = AddControl(template.Controls[0]);
     }
 
     private static FrameworkElement CreateSearchIcon()
     {
         var icon = new Canvas
         {
+            Width = IconDip,
+            Height = IconDip,
             IsHitTestVisible = false,
         };
+        AutomationProperties.SetAutomationId(icon, "FindProgressIcon");
         AutomationProperties.SetName(icon, "Searching");
 
         var glass = new Ellipse

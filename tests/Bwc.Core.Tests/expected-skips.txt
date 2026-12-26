@@ -1,0 +1,8 @@
+# Tests of this project that the quality gate may skip. One <class>.<method> per line, # starts a comment.
+# A skipped test that is not listed here fails the gate step. A listed test that runs is judged as usual.
+# An entry with "when <condition>" counts only while the gate finds the condition true on this computer.
+# Add a line only with the reason for the skip (docs/failure-modes/quality-gate.md, TR-4 and SK-1).
+
+# Make a symbolic link to a file. Windows allows that only to an administrator, or to everybody in Developer Mode.
+ElevatedDataTests.LogFilePreCreatedAsSymlinkIsNotAppendedTo when no-symbolic-links
+ElevatedDataTests.SettingsFileAsSymlinkIsNeverReadWrittenOrMoved when no-symbolic-links

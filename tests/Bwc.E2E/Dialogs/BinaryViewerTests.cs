@@ -24,6 +24,7 @@ public sealed class BinaryViewerTests
     private const string BinaryName = "E2EBinary";
     private const string ListId = "HexViewerList";
     private const string DialogRootId = "DialogRoot";
+    private const string PrimaryId = "DialogPrimary";
     private const string ByteId = "FormatByte";
     private const string WordId = "FormatWord";
     private const string DwordId = "FormatDword";
@@ -171,6 +172,19 @@ public sealed class BinaryViewerTests
         bool qword = ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(driver.WaitForElement(QwordId, TimeSpan.FromMilliseconds(300))), TimeSpan.FromSeconds(3));
         CheckRows(list, "binary.qword", "0000  0706050403020100 0F0E0D0C0B0A0908", "0010  10111213", qword);
         Save(dialog, artifacts, "binary-qword.png", "binary.qword.shot");
+
+        // No Format button is a tab stop in the template. Windows moves the stop to the selected one, and the arrow keys
+        // move the selection. Six presses go around the three stops two times. A row of the list has the focus and not
+        // the list, and Tab must leave it.
+        string[] stops = ClassicDialogTests.TabSequence(automation, 6).Split(',');
+        bool onQword = ClassicDialogTests.FocusAutomationId(automation, QwordId);
+        Keyboard.Type(VirtualKeyShort.UP);
+        bool upSelects = ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(driver.WaitForElement(DwordId, TimeSpan.FromMilliseconds(300))), TimeSpan.FromSeconds(3));
+        E2EResults.Record(
+            "binary.tab-order",
+            stops.Count(id => id == QwordId) == 2 && stops.Count(id => id == PrimaryId) == 2 &&
+                !stops.Contains(ByteId) && !stops.Contains(DwordId) && onQword && upSelects,
+            $"tab sequence with QWORD selected='{string.Join(",", stops)}', QWORD focused={onQword}, Up selects DWORD={upSelects}.");
 
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         bool closed = driver.WaitForNoDialog();

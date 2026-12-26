@@ -231,8 +231,6 @@ public sealed class PolicyDefinition
     /// <summary>The position of the policy in the source order of all policies.</summary>
     public int SourceOrder { get; internal set; }
 
-    internal string? PresentationId { get; init; }
-
     internal int Line { get; }
 
     internal int Position { get; }

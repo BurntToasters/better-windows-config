@@ -18,20 +18,33 @@ internal static class RegFileImportReport
     }
 
     /// <summary>
-    /// The resource key of the classic message. A refused file has its own text (133, 125, or 129), a
+    /// The resource key of the classic message. A refused file has its own text (133, 123, 129, or 130), a
     /// rejected write has string 132, and any other import has string 228.
     /// </summary>
-    public static string MessageKey(RegFileImportResult result)
+    public static string MessageKey(RegFileImportResult result, string filePath)
     {
         ArgumentNullException.ThrowIfNull(result);
         return result.Refusal switch
         {
             RegFileRefusal.NotRegistryFile => "MsgImportNotRegistryFile",
             RegFileRefusal.BinaryHive => "MsgImportBinaryFile",
-            RegFileRefusal.InvalidKeyPath => "MsgImportInvalidKey",
-            RegFileRefusal.ReadFailed => "MsgImportOpenFailed",
+            RegFileRefusal.ReadFailed => CanOpen(filePath) ? "MsgImportReadFailed" : "MsgImportOpenFailed",
             _ => result.HasWriteFailures ? "MsgImportPartial" : "MsgImportSucceeded",
         };
+    }
+
+    // The importer reports one failure for both steps. Classic names a file that opens and cannot be read differently.
+    private static bool CanOpen(string filePath)
+    {
+        try
+        {
+            using FileStream stream = File.OpenRead(filePath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

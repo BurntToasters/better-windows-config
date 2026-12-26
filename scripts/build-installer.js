@@ -5,7 +5,7 @@
  * Steps: check for NSIS (exit 3 when missing, before any slow work), reuse or create publish/<rid>,
  * write THIRD-PARTY-NOTICES.txt for the shipped NuGet packages, generate the payload include for
  * installer/bwc.nsi, run makensis, and write artifacts/installer/<name>-setup.json with the size and
- * SHA-256 of the EXE.
+ * SHA-256 of the EXE and the commit it was built from. A signed ship installer needs a clean build of one commit.
  *
  * Authenticode signing (unless SKIP_WIN_CODESIGN=1, exactly): the complete verified publish tree is copied to
  * artifacts/installer/work/<setup>/payload and the BWC binaries in that copy are signed. The reusable publish tree
@@ -20,7 +20,6 @@
  * the source of installer/bwc.nsi for the flavor-to-level rule.
  */
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +33,7 @@ import {
   SKIP_ENV,
   signingPolicy,
 } from "./release-policy.js";
+import { formatCommand, sha256File } from "./lib/cli.js";
 import { captureSourceState, readPackageVersion, sameCleanSourceState } from "./lib/release-policy.js";
 import { inventoryPublishTree, samePublishInventory } from "./lib/publish-inventory.js";
 import { parsePackageVersion } from "./sync-version-helpers.js";
@@ -203,10 +203,6 @@ export function isNsisTooOld(version) {
   return version.minor < MIN_NSIS.minor;
 }
 
-function sha256File(filePath) {
-  return createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
-}
-
 /** Lists every file under dir, sorted by forward-slash relative path. Symlinks are refused. */
 export function listPublishFiles(dir) {
   const files = [];
@@ -302,7 +298,7 @@ export function buildPayloadNsh(files, { rid, flavor }) {
       currentDir = dir;
     }
     const windowsRel = file.rel.replace(/\//g, "\\");
-    lines.push(`  FileWrite $R9 "${nsisText(windowsRel)}$\\r$\\n"`);
+    lines.push(`  FileWrite $BwcStageManifest "${nsisText(windowsRel)}$\\r$\\n"`);
     lines.push(`  File "${nsisText(file.abs)}"`);
   }
   lines.push("!macroend");
@@ -334,10 +330,6 @@ export function buildPayloadNsh(files, { rid, flavor }) {
   lines.push("!macroend");
   lines.push("");
   return lines.join("\n");
-}
-
-function quoteForDisplay(arg) {
-  return /\s/.test(arg) ? `"${arg}"` : arg;
 }
 
 /** Exact makensis arguments. Each value is one argv element, so no shell quoting is involved. */
@@ -779,6 +771,21 @@ export function verifyPublishSigningDelta(before, after, signedTargets) {
   return { ok: errors.length === 0, errors };
 }
 
+/** The commit a publish was built from, for the setup record. Only a clean build of an exact commit has one. */
+export function installerSource(buildReceipt) {
+  const commit = typeof buildReceipt?.commit === "string" && /^[0-9a-f]{40}$/i.test(buildReceipt.commit) ? buildReceipt.commit.toLowerCase() : null;
+  return { commit, clean: commit !== null && buildReceipt.clean === true };
+}
+
+/** Why this publish must not be signed as a release installer, or null. Test builds may come from changed files. */
+export function installerSourceProblem({ source, flavor, signed }) {
+  if (flavor !== "ship" || !signed || source.clean) return null;
+  return (
+    "the publish was not built from a clean commit, so no commit describes the installer; commit or remove the changed " +
+    `files and build again, or set ${SKIP_ENV}=1 for a local test build`
+  );
+}
+
 function ensurePublish({ rid, flavor, publishDir }) {
   if (publishIsGood({ rid, flavor, publishDir })) {
     console.log(`build-installer: reusing ${relativeToRepo(publishDir)} (last publish passed)`);
@@ -821,7 +828,7 @@ function printDryRun({ options, names, publishDir, makensis, nsisVersion, payloa
     signing,
   });
   const args = makensisArgs({ defines, scriptPath: NSIS_SCRIPT });
-  const command = [makensis.path ?? MAKENSIS, ...args].map(quoteForDisplay).join(" ");
+  const command = formatCommand(makensis.path ?? MAKENSIS, args);
 
   // The source check needs no NSIS. A failure here is printed and exits 1, before any command line.
   const problems = auditNsisSource({
@@ -989,9 +996,12 @@ function main(argv = process.argv) {
 
   try {
     fs.mkdirSync(names.work, { recursive: true });
-    generateNugetNotices({ rid, flavor, publishDir, outPath: noticesPath });
     const buildReceiptPath = path.join(BUILD_ARTIFACT_DIR, `${publishName}.json`);
     const buildReceipt = JSON.parse(fs.readFileSync(buildReceiptPath, "utf8"));
+    const source = installerSource(buildReceipt);
+    const sourceProblem = installerSourceProblem({ source, flavor, signed: signing.enforced });
+    if (sourceProblem) throw new Error(sourceProblem);
+    generateNugetNotices({ rid, flavor, publishDir, outPath: noticesPath });
     const stagedPublishDir = copyPublishTreeToStage(publishDir, path.join(names.work, "payload"), {
       expectedInventory: buildReceipt.publishInventory,
     });
@@ -1096,6 +1106,8 @@ function main(argv = process.argv) {
       arch: RID_ARCH.get(rid),
       flavor,
       pass: true,
+      commit: source.commit,
+      clean: source.clean,
       manifestLevel: manifest.levels[0],
       file: relativeToRepo(names.setup),
       size: stat.size,

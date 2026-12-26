@@ -34,19 +34,6 @@ public static class GptIniRules
     public const string VersionKey = "Version";
 
     /// <summary>
-    /// A comment-only change bumps the version and writes gpt.ini. Settled by capture A/Machine_CommentOnly and
-    /// A/User_CommentOnly (D3).
-    /// </summary>
-    public const bool CommentOnlyChangeBumpsVersion = true;
-
-    /// <summary>
-    /// When the saved side holds no setting any more and its extension line exists, the line keeps its key and its value
-    /// becomes one space, and a missing line is not added. Settled by capture K/KeyTrailingBackslash_Enable step 2 and
-    /// C/GptIni_PairRemoval (D4), and by A/Machine_CommentOnly for the missing line (D11).
-    /// </summary>
-    public const bool EmptiedSideBlanksPairLine = true;
-
-    /// <summary>
     /// The text an extension line becomes when the side's pair is removed and no group remains: the tail the line kept
     /// plus this one space (captures C/GptIni_PairRemoval, where the tail is empty, and E/Decimal_EdgeValues step 4, where
     /// the tail is one space and the line reads two).
@@ -66,7 +53,7 @@ public static class GptIniRules
     }
 
     /// <summary>
-    /// The keys the store writes: the extension line of each side and Version. Their order no longer places a missing key (see
+    /// The keys the store writes: the extension line of each side and Version. Their order does not place a missing key (see
     /// <see cref="InsertionIndex"/>); a new file gets its keys in the order they are first written.
     /// </summary>
     public static IReadOnlyList<string> NewFileLineOrder { get; } = ["gPCMachineExtensionNames", VersionKey, "gPCUserExtensionNames"];
@@ -106,13 +93,11 @@ public static class GptIniRules
     /// keys are. Settled by capture A/User_Enabled, A/User_Then_Machine and A/Machine_Then_User (D2): the first save of a
     /// side writes its extension line and then Version, and a later save of the other side appends its line last.
     /// </summary>
-    /// <param name="keys">For each line after the header, the key name, or null when the line is not a key.</param>
-    /// <param name="blank">For each of those lines, whether it is blank.</param>
-    /// <param name="key">The key to insert; one of <see cref="NewFileLineOrder"/>.</param>
+    /// <param name="blank">For each line after the header, whether it is blank.</param>
     /// <returns>An index into the section's lines (0 means right after the header).</returns>
-    public static int InsertionIndex(IReadOnlyList<string?> keys, IReadOnlyList<bool> blank, string key)
+    public static int InsertionIndex(IReadOnlyList<bool> blank)
     {
-        var last = keys.Count - 1;
+        var last = blank.Count - 1;
         while (last >= 0 && blank[last])
         {
             last--;
@@ -149,19 +134,10 @@ public static class GptIniRules
     }
 
     /// <summary>
-    /// Adds the pair for a side to the parsed extension groups (C/GptIni_ForeignExtensions). Each group is the
-    /// extension GUID followed by tool GUIDs. A tool joins an existing registry group in ordinal order; a new group is
-    /// inserted before the first group whose GUID is greater, else appended. Existing groups are never reordered.
+    /// Adds one pair of a client-side extension and its tool to the parsed extension groups (C/GptIni_ForeignExtensions).
+    /// Each group is the extension GUID followed by tool GUIDs. A tool joins an existing group in ordinal order; a new
+    /// group is inserted before the first group whose GUID is greater, else appended. Existing groups are never reordered.
     /// </summary>
-    /// <param name="groups">The groups; the first entry of each is the extension GUID.</param>
-    /// <param name="side">The side.</param>
-    /// <returns>True when the groups changed.</returns>
-    public static bool AddPair(List<List<string>> groups, GpoSide side)
-    {
-        return AddPair(groups, RegistryExtension, Tool(side));
-    }
-
-    /// <summary>Adds one explicit client-side/tool extension GUID pair to the machine extension list.</summary>
     /// <param name="groups">The groups; the first entry of each is the extension GUID.</param>
     /// <param name="extension">The client-side extension GUID, including braces.</param>
     /// <param name="tool">The administrative tool GUID, including braces.</param>

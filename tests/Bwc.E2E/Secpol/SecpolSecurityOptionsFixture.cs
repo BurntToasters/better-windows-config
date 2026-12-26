@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Bwc.E2E.Harness;
 using Bwc.Gpo.SecurityTemplates;
 using Bwc.Gpo.Store;
@@ -22,6 +24,8 @@ internal sealed class SecpolSecurityOptionsFixture
         @"MACHINE\Software\Microsoft\Windows\CurrentVersion\Policies\System\NoConnectedUser";
     private const string NtlmMinimumClient =
         @"MACHINE\System\CurrentControlSet\Control\Lsa\MSV1_0\NTLMMinClientSec";
+    private const string NtlmMinimumServer =
+        @"MACHINE\System\CurrentControlSet\Control\Lsa\MSV1_0\NTLMMinServerSec";
     private const string FullPrivilegeAuditing =
         @"MACHINE\System\CurrentControlSet\Control\Lsa\FullPrivilegeAuditing";
     private const string CachedLogonsCount =
@@ -41,6 +45,7 @@ internal sealed class SecpolSecurityOptionsFixture
     private const string RemoteAdminAllowList =
         @"MACHINE\Software\Microsoft\Windows\CurrentVersion\Policies\System\RemoteAdminAllowList";
     private const string RemoteAdminAllowListPrincipal = @"BWC-E2E\UnresolvedGroup";
+    private const string RestrictRemoteSam = @"MACHINE\System\CurrentControlSet\Control\Lsa\RestrictRemoteSAM";
     private const string ForceLogoffWhenHourExpire = "ForceLogoffWhenHourExpire";
 
     private readonly string _repositoryRoot;
@@ -73,6 +78,8 @@ internal sealed class SecpolSecurityOptionsFixture
 
     internal static SecurityTemplateSettingKey NtlmMinimumClientKey => Registry(NtlmMinimumClient);
 
+    internal static SecurityTemplateSettingKey NtlmMinimumServerKey => Registry(NtlmMinimumServer);
+
     internal static SecurityTemplateSettingKey FullPrivilegeAuditingKey => Registry(FullPrivilegeAuditing);
 
     internal static SecurityTemplateSettingKey CachedLogonsCountKey => Registry(CachedLogonsCount);
@@ -90,6 +97,8 @@ internal sealed class SecpolSecurityOptionsFixture
     internal static SecurityTemplateSettingKey NullSessionPipesKey => Registry(NullSessionPipes);
 
     internal static SecurityTemplateSettingKey ComputerAccountReuseAllowListKey => Registry(ComputerAccountReuseAllowList);
+
+    internal static SecurityTemplateSettingKey RestrictRemoteSamKey => Registry(RestrictRemoteSam);
 
     internal static SecurityTemplateSettingKey VulnerableChannelAllowListKey => Registry(VulnerableChannelAllowList);
 
@@ -129,6 +138,18 @@ internal sealed class SecpolSecurityOptionsFixture
             ? SecurityTemplateSettingKey.SystemAccess(nativeKey)
             : SecurityTemplateSettingKey.RegistryValue(nativeKey);
         Apply([new SecurityTemplateSetValueChange(key, value)]);
+    }
+
+    /// <summary>Changes the number that Windows uses for one row. The local policy stays as it is.</summary>
+    internal void SetEffectiveDword(SecurityTemplateSettingKey key, uint value)
+    {
+        JsonObject document = JsonNode.Parse(File.ReadAllBytes(_effectiveFixturePath))!.AsObject();
+        document["values"]![key.EntryId] = new JsonObject
+        {
+            ["kind"] = "Dword",
+            ["value"] = value.ToString(CultureInfo.InvariantCulture),
+        };
+        File.WriteAllText(_effectiveFixturePath, document.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     internal string TemplateSha256() => HashFile(TemplatePath);

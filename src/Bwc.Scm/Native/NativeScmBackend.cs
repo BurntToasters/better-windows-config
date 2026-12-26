@@ -43,10 +43,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
     public IReadOnlyList<ServiceRecord> EnumerateServices(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using ScmSafeHandle manager = OpenManager(
-            ScManagerConnect | ScManagerEnumerateService,
-            "EnumServicesStatusEx",
-            cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect | ScManagerEnumerateService, cancellationToken);
 
         var services = new List<ServiceRecord>();
         uint resumeHandle = 0;
@@ -114,7 +111,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
     public ServiceStatusRecord GetStatus(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using ScmSafeHandle manager = OpenManager(ScManagerConnect, "QueryServiceStatus", cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect, cancellationToken);
         using ScmSafeHandle service = OpenService(manager, serviceName, ServiceQueryStatus, "QueryServiceStatus", cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -137,7 +134,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
     public ServiceConfigurationRecord GetConfiguration(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using ScmSafeHandle manager = OpenManager(ScManagerConnect, "QueryServiceConfig", cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect, cancellationToken);
         using ScmSafeHandle service = OpenService(manager, serviceName, ServiceQueryConfig, "QueryServiceConfig", cancellationToken);
         NativeServiceConfiguration baseConfiguration = ReadBaseConfiguration(service, cancellationToken);
         string description = ReadDescription(service, cancellationToken);
@@ -160,7 +157,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
     public ServiceRecoveryConfiguration GetRecoveryConfiguration(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using ScmSafeHandle manager = OpenManager(ScManagerConnect, "QueryServiceFailureActions", cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect, cancellationToken);
         using ScmSafeHandle service = OpenService(manager, serviceName, ServiceQueryConfig, "QueryServiceFailureActions", cancellationToken);
         using NativeBuffer actionsBuffer = QueryConfig2Buffer(
             service,
@@ -185,7 +182,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
     public IReadOnlyList<ServiceRecord> GetDependents(string serviceName, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using ScmSafeHandle manager = OpenManager(ScManagerConnect, "EnumDependentServices", cancellationToken);
+        using ScmSafeHandle manager = OpenManager(ScManagerConnect, cancellationToken);
         using ScmSafeHandle service = OpenService(
             manager,
             serviceName,
@@ -234,7 +231,7 @@ internal sealed partial class NativeScmBackend : IScmBackend
 
     private const uint ServiceInteractiveProcess = 0x00000100;
 
-    private ScmSafeHandle OpenManager(uint desiredAccess, string operation, CancellationToken cancellationToken)
+    private ScmSafeHandle OpenManager(uint desiredAccess, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ScmSafeHandle manager = ScmNativeMethods.OpenSCManagerW(

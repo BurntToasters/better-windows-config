@@ -189,7 +189,7 @@ public static class E2EGuards
         string? problem = FlavorMetadata.E2EProblem(config.PublishDir);
         if (problem is null)
         {
-            E2EResults.Record(checkId, true, $"Every app assembly in '{config.PublishDir}' declares {FlavorMetadata.AttributeName}=E2E.");
+            E2EResults.Record(checkId, true, $"Every BWC assembly in '{config.PublishDir}' declares {FlavorMetadata.AttributeName}=E2E.");
             return;
         }
 

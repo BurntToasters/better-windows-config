@@ -12,7 +12,8 @@ candidate notes when one is done, then remove its line here.
 - A real system high-contrast theme switch while every app is open (the E2E only uses the
   `BWC_E2E_HIGH_CONTRAST` override).
 - The Windows "Text size" setting at 150% and above with every app open (the E2E only uses the
-  `BWC_E2E_TEXT_SCALE` override).
+  `BWC_E2E_TEXT_SCALE` override). Also change it while Edit Binary Value is open: the columns must fit the digits before
+  and after the change.
 - Browse Services on a second Windows computer. Check the displayed target, service list, read-only Properties, and the message returned when the Windows account lacks read permission.
 - A service account change on an owned test service, including the logon-right prompt and the next start under that account.
 - Services error reporting on a machine where Defender or Windows Defender Application Control blocks the test service.
@@ -45,13 +46,34 @@ Details are in [the 0.4.1 audit](docs/audits/0.4.1.md#open-after-041) and its "N
 - Classic Registry Editor: a REGEDIT4 export of `hex(1)` data with a character that the ANSI code page does
   not have. BWC writes `?` for it.
 - One classic capture with the changed `tools/Bwc.Oracle.Capture`, on a desktop with another `mmc.exe` open.
-- Classic Registry Editor: a multi-line string and a hex continuation in a .reg file, short root names in
-  sections, and Find on "Straße". Classic Group Policy: the bytes of an edited list row and multiText order.
+- Classic Registry Editor: a multi-line string in a .reg file, short root names in sections, and Find on "Straße". Classic Group Policy: the bytes of an edited list row and multiText order.
 - Registry permissions under a parent with a NULL DACL, and a delete that only the parent key allows.
 - The installer lock held by another process, a locked file at uninstall, and a move of each app between
   two monitors with different DPI.
 - Services: the reboot recovery action without the shutdown privilege, a built-in account with no password,
-  a three-part path from the object picker, and Manual with delayed start.
-- Local Security Policy: AppLocker under PowerShell Constrained Language Mode and its 30 second limit, and
-  the form in which Windows returns firewall addresses.
+  and a three-part path from the object picker.
+- Local Security Policy: AppLocker under PowerShell Constrained Language Mode and its 30 second limit.
 - `File.Replace` errors 1176 and 1177 in the policy file writer.
+
+## Added by the 0.4.2 audit
+
+Details are in [the 0.4.2 audit](docs/audits/0.4.2.md). The ids are those of its findings.
+
+- Windows in another display language: the favorites and the last key of the classic Registry Editor (REG-17), and
+  advanced audit rows that the classic editor wrote (GPE-12).
+- Two monitors with different scaling: every app opens again where it was closed.
+- The taskbar at the top or the left edge: a maximized app that is closed and opened again keeps its normal place
+  (UIS-14).
+- Sign out of Windows with each app open: the window place and the view settings are there after the next sign-in
+  (UIS-13).
+- A second signed-in user has a tool open while the first one installs an update: the message names the other session
+  (HUB-10).
+- Narrator: the selected row in the lists (UIS-05), the hex editor (UIC-21), and progress and result in the Hub (HUB-16).
+- The account picker with an object that has no SID (UIC-25), and a double click on the scroll bar of a list with
+  columns (UIC-24).
+- Classic Services: the text of the Log On As column for a per-user service without an account (SVC-17).
+- Classic Local Group Policy Editor: the filter for commented settings with a comment of only spaces (GPE-07).
+- An uninstall with a file in use: the message that a restart is needed (HUB-17).
+- The Windows "Text size" setting changed to 150 percent while Edit Binary Value is open: the columns still fit (UIC-17).
+- The Windows "Text size" setting at 110 or 130 percent with a long binary value: a drag at the end of the value selects
+  the bytes under the pointer, and PageDown moves by one page.

@@ -1627,12 +1627,6 @@ internal static class SecpolInventory
                 : new(true, "The target IsSelected state is true and the tree reports single-select mode, although GetSelection returned no items.");
         }
 
-        private static bool IsOnlySelection(AutomationElement tree, AutomationElement expected, DateTime operationDeadline)
-        {
-            List<AutomationElement> selected = ReadSelectedItems(tree, operationDeadline);
-            return selected.Count == 1 && selected[0].Equals(expected);
-        }
-
         private T RunSynchronously<T>(Func<T> operation, DateTime operationDeadline, string label) =>
             options.Guard is { } guard
                 ? guard.Run(() => SecpolInventory.RunSynchronously(operation, operationDeadline, label))

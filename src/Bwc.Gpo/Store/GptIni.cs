@@ -93,44 +93,25 @@ public sealed class GptIni
     /// <summary>Makes sure the registry extension and the side's snap-in GUID are listed for the side.</summary>
     /// <param name="side">The side.</param>
     /// <exception cref="GptIniFormatException">The existing extension line is not a list of GUID groups.</exception>
-    public void EnsureExtensionPair(GpoSide side)
-    {
-        var key = GptIniRules.ExtensionKey(side);
-        var index = FindKey(key);
-        var groups = index < 0 ? [] : ParseGroups(ValueOf(_lines[index].Text), key);
-        if (!GptIniRules.AddPair(groups, side))
-        {
-            return;
-        }
-
-        var value = string.Concat(groups.Select(g => "[" + string.Concat(g) + "]"));
-        if (index >= 0 && ValueOf(_lines[index].Text).Trim().Length == 0)
-        {
-            // A blank line is all tail: the groups go before the text it kept (captures E/Decimal_EdgeValues steps 3 and 5).
-            _lines[index].Text = key + "=" + value + GptIniRules.Tail(ValueOf(_lines[index].Text));
-            return;
-        }
-
-        SetKey(key, value);
-    }
+    public void EnsureExtensionPair(GpoSide side) => EnsureExtensionPair(side, GptIniRules.RegistryExtension, GptIniRules.Tool(side));
 
     /// <summary>Makes sure the MS-GPSB Security CSE/tool pair is registered for Machine policy.</summary>
     /// <exception cref="GptIniFormatException">The existing Machine extension line is not a list of GUID groups.</exception>
     public void EnsureSecurityTemplateExtensionPair()
     {
-        EnsureExtensionPair(GptIniRules.SecurityTemplateExtension, GptIniRules.SecurityTemplateMachineTool);
+        EnsureExtensionPair(GpoSide.Machine, GptIniRules.SecurityTemplateExtension, GptIniRules.SecurityTemplateMachineTool);
     }
 
     /// <summary>Makes sure the MS-GPAC advanced audit CSE/tool pair is registered for Machine policy.</summary>
     /// <exception cref="GptIniFormatException">The existing Machine extension line is not a list of GUID groups.</exception>
     public void EnsureAdvancedAuditExtensionPair()
     {
-        EnsureExtensionPair(GptIniRules.AdvancedAuditExtension, GptIniRules.AdvancedAuditMachineTool);
+        EnsureExtensionPair(GpoSide.Machine, GptIniRules.AdvancedAuditExtension, GptIniRules.AdvancedAuditMachineTool);
     }
 
-    private void EnsureExtensionPair(string extension, string tool)
+    private void EnsureExtensionPair(GpoSide side, string extension, string tool)
     {
-        var key = GptIniRules.ExtensionKey(GpoSide.Machine);
+        var key = GptIniRules.ExtensionKey(side);
         var index = FindKey(key);
         var groups = index < 0 ? [] : ParseGroups(ValueOf(_lines[index].Text), key);
         if (!GptIniRules.AddPair(groups, extension, tool))
@@ -141,6 +122,7 @@ public sealed class GptIni
         var value = string.Concat(groups.Select(group => "[" + string.Concat(group) + "]"));
         if (index >= 0 && ValueOf(_lines[index].Text).Trim().Length == 0)
         {
+            // A blank line is all tail: the groups go before the text it kept (captures E/Decimal_EdgeValues steps 3 and 5).
             _lines[index].Text = key + "=" + value + GptIniRules.Tail(ValueOf(_lines[index].Text));
             return;
         }
@@ -383,15 +365,8 @@ public sealed class GptIni
             (header, end) = (0, 1);
         }
 
-        var keys = new List<string?>();
-        var blank = new List<bool>();
-        for (var i = header + 1; i < end; i++)
-        {
-            keys.Add(KeyOf(_lines[i].Text));
-            blank.Add(_lines[i].Text.Trim().Length == 0);
-        }
-
-        var at = header + 1 + GptIniRules.InsertionIndex(keys, blank, key);
+        var blank = _lines.Take((header + 1)..end).Select(line => line.Text.Trim().Length == 0).ToList();
+        var at = header + 1 + GptIniRules.InsertionIndex(blank);
         if (at > 0 && _lines[at - 1].Terminator.Length == 0)
         {
             _lines[at - 1].Terminator = newLine;

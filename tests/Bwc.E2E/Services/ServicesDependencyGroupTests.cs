@@ -87,7 +87,7 @@ public sealed class ServicesDependencyGroupTests
                     || string.Equals(call.ServiceName, NestedGroup, StringComparison.Ordinal)));
             bool readOnly = callsAfterCancel.Count > 0 && callsAfterCancel.All(call =>
                 call.Operation is "EnumerateServices" or "QueryServiceConfig" or "QueryServiceStatus"
-                    or "QueryServiceFailureActions" or "EnumDependentServices");
+                    or "QueryServiceFailureActions" or "QueryServiceAccess" or "EnumDependentServices");
             E2EResults.Record(
                 "services.properties.dependency-groups-no-query-or-write-cancel",
                 groupIdentifiersWereNotQueried && readOnly && cancelReachable && canceled,

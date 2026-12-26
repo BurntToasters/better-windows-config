@@ -55,8 +55,10 @@ public sealed class RegistryValueSource
     {
         try
         {
+#if BWC_E2E
             ThrowIfInjectedEnumerationFailure(path);
             WaitForInjectedLoadDelay(path);
+#endif
             IReadOnlyList<RegistryValueInfo> values = _reader.EnumerateValues(path, cancellationToken);
 
             var rows = new List<DetailsRow>(values.Count + 1);
@@ -242,15 +244,5 @@ public sealed class RegistryValueSource
     /// <summary>Drops a leading "Computer\" so the address form and the tree form of a path compare equal.</summary>
     private static string StripComputer(string displayPath) =>
         displayPath.StartsWith("Computer\\", StringComparison.OrdinalIgnoreCase) ? displayPath["Computer\\".Length..] : displayPath;
-#else
-    private static void ThrowIfInjectedEnumerationFailure(RegistryPath path)
-    {
-        _ = path;
-    }
-
-    private static void WaitForInjectedLoadDelay(RegistryPath path)
-    {
-        _ = path;
-    }
 #endif
 }

@@ -275,24 +275,20 @@ internal static class InstallEvidence
         }
     }
 
-    /// <summary>Stops a process the test started: closes its main window, and kills it only after a timeout.</summary>
+    /// <summary>
+    /// Stops a process the test started: closes its main window, and kills it only after a timeout. A kill is a failed
+    /// check, because the app did not close.
+    /// </summary>
     public static void StopProcess(Process process)
     {
         bool exitedBeforeStop = false;
-        bool expected = false;
+        KilledAtClose? killed = null;
         try
         {
             exitedBeforeStop = process.HasExited;
             if (!exitedBeforeStop)
             {
-                _ = process.CloseMainWindow();
-                if (!process.WaitForExit(TimeSpan.FromSeconds(10)))
-                {
-                    // The harness ends a window that did not close. A kill is not a crash, so its exit code is not judged.
-                    expected = true;
-                    process.Kill(entireProcessTree: true);
-                    _ = process.WaitForExit(TimeSpan.FromSeconds(5));
-                }
+                killed = AppClose.CloseOrKill(process, process.MainWindowHandle, TimeSpan.FromSeconds(10), () => "not taken");
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)
@@ -301,13 +297,13 @@ internal static class InstallEvidence
         }
         finally
         {
-            RecordStoppedEnd(process, exitedBeforeStop, expected);
+            RecordStoppedEnd(process, exitedBeforeStop, killed);
             process.Dispose();
         }
     }
 
     /// <summary>Judges the end of a process this test stopped, once it has ended. A running process is not judged.</summary>
-    private static void RecordStoppedEnd(Process process, bool exitedBeforeStop, bool expected)
+    private static void RecordStoppedEnd(Process process, bool exitedBeforeStop, KilledAtClose? killed)
     {
         try
         {
@@ -332,10 +328,11 @@ internal static class InstallEvidence
                 process.Id,
                 exitCode,
                 exitedBeforeStop,
-                expected,
+                Expected: false,
                 SecondsAlive(process),
                 E2ETimings.Current.CurrentTest,
-                config?.DataRoot ?? string.Empty);
+                config?.DataRoot ?? string.Empty,
+                killed);
             SessionExit.Finish(config, ended);
         }
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException)

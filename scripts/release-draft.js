@@ -14,10 +14,11 @@ import path from "node:path";
 import {
   EXIT,
   describeError,
-  parseArguments,
   printRefusals,
+  refuse,
   relativeTo,
   repoRootFrom,
+  runScript,
   sha256FileStream,
   writeJson,
 } from "./lib/cli.js";
@@ -29,23 +30,25 @@ import {
   displayGh,
   downloadAssetToFile,
   draftBody,
-  draftTargetCommit,
   ghCreateReleaseArgs,
   ghDeleteReleaseArgs,
   ghDownloadAssetArgs,
   ghEditReleaseArgs,
-  ghGetReleaseArgs,
   ghListReleasesArgs,
+  ghMatchingTagsArgs,
   ghUploadAssetArgs,
   ghDeleteAssetArgs,
   getRelease,
   listReleases,
   removeDirectory,
   resolveRepo,
+  resolveTag,
   runGhJson,
+  runGhStep,
   selectRelease,
   ghRequestDir,
   tagForVersion,
+  tagProblem,
   writeGhBody,
 } from "./lib/github-release.js";
 import {
@@ -58,10 +61,16 @@ import {
   verifyUploadInventory,
   writeUploadInventory,
 } from "./lib/release-bundle.js";
-import { artifactDirectory, prepareReleaseContext } from "./lib/release-context.js";
+import {
+  artifactDirectory,
+  inventoryOptions,
+  parseReleaseOptions,
+  prepareReleaseContext,
+  releaseMismatch,
+  stableOverrideErrors,
+} from "./lib/release-context.js";
 import { readPackageVersion } from "./lib/release-policy.js";
 import { channelForVersion, tryParseSemVer } from "./lib/semver.js";
-import { stableReleaseOverrideProblems } from "./release-policy.js";
 
 const SCRIPT = "scripts/release-draft.js";
 
@@ -97,7 +106,7 @@ Options:
   --skip-preflight         Dry run only. Print the plan without preflight checks.
   --skip-session           Dry run only. Print the plan without a session.
   --allow-test-key         Dry run only. Accept a DRY-RUN TEST KEY.
-  --max-age-hours <n>      Session limit. Default 24.
+  --max-age-hours <n>      A shorter session limit than the one stored in the session.
   --discard-draft          Delete the draft release for the tag, then <channel>-upload-inventory.json and
                            draft-result.json in the artifact folder. Stable and beta. Refuses a published
                            release (draft-published) and upload flags (discard-draft-combined).
@@ -109,65 +118,15 @@ Exit codes: 0 plan printed or draft created, 1 refused, 2 usage, 3 missing input
 }
 
 function parseOptions(argv) {
-  const parsed = parseArguments(argv, {
-    values: [
-      "root",
-      "version",
-      "channel",
-      "dir",
-      "session",
-      { name: "trusted-key", multi: true },
-      "repo",
-      "commit",
-      "max-age-hours",
-    ],
-    flags: [
-      "apply",
-      "dry-run",
-      "skip-preflight",
-      "skip-session",
-      "allow-test-key",
-      "replace-assets",
-      "allow-detached",
-      "discard-draft",
-      "json",
-      "help",
-    ],
-  });
-  if (parsed.has("help")) return { help: true };
-  if (parsed.positionals.length > 0) throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-  const apply = parsed.has("apply");
-  if (apply && parsed.has("dry-run")) throw new Error("--apply and --dry-run cannot be combined");
-  if (apply && parsed.has("skip-preflight")) throw new Error("--skip-preflight is dry-run only");
-  if (apply && parsed.has("skip-session")) throw new Error("--skip-session is dry-run only");
-  if (apply && parsed.has("allow-test-key")) throw new Error("--allow-test-key is dry-run only");
-  const channel = parsed.get("channel");
-  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-    throw new Error("--channel must be stable or beta");
-  }
-  const maxAgeHours = parsed.get("max-age-hours");
-  if (maxAgeHours !== undefined && (!Number.isFinite(Number(maxAgeHours)) || Number(maxAgeHours) <= 0)) {
-    throw new Error("--max-age-hours must be a positive number");
-  }
+  const options = parseReleaseOptions(argv, { flags: ["replace-assets", "discard-draft"], planOnly: ["allow-test-key"] });
+  if (options.help) return options;
+  const { parsed } = options;
   return {
-    root: parsed.get("root"),
-    version: parsed.get("version"),
-    channel,
-    dir: parsed.get("dir"),
-    session: parsed.get("session"),
-    trustedKeys: parsed.all("trusted-key"),
-    repo: parsed.get("repo"),
-    commit: parsed.get("commit"),
-    maxAgeHours: maxAgeHours === undefined ? 24 : Number(maxAgeHours),
-    apply,
-    skipPreflight: parsed.has("skip-preflight"),
-    skipSession: parsed.has("skip-session"),
+    ...options,
     allowTestKey: parsed.has("allow-test-key"),
     replaceAssets: parsed.has("replace-assets"),
-    allowDetached: parsed.has("allow-detached"),
     discardDraft: parsed.has("discard-draft"),
     discardConflicts: DISCARD_CONFLICTS.filter((flag) => parsed.has(flag)),
-    json: parsed.has("json"),
   };
 }
 
@@ -183,22 +142,14 @@ async function downloadedSha256(context, asset) {
   }
 }
 
-/**
- * The public release assets: the manifest and the installers, each one's .minisig and .sig beside it when present,
- * and the GPG .asc of every one of those (written by release:sign:gpg). Internal files such as assembly.json and
- * the dry-run reports are never uploaded.
- */
-function uniqueAssetPaths(bundle) {
-  return uploadAssetPaths(bundle);
-}
-
 function commandsForPlan(context, options, bodyFiles) {
   if (!context.repo) {
-    return { list: [], create: [], edit: [], upload: [] };
+    return { list: [], tag: [], create: [], edit: [], upload: [] };
   }
-  const assetPaths = context.bundle ? uniqueAssetPaths(context.bundle) : [];
+  const assetPaths = context.bundle ? uploadAssetPaths(context.bundle) : [];
   return {
     list: ghListReleasesArgs(context.repo),
+    tag: ghMatchingTagsArgs(context.repo, context.tag),
     create: ghCreateReleaseArgs(context.repo, bodyFiles.create),
     edit: ghEditReleaseArgs(context.repo, "<draft-id>", bodyFiles.edit),
     upload: assetPaths.map((file) => ghUploadAssetArgs(context.repo, { id: "<draft-id>" }, file)),
@@ -216,30 +167,37 @@ function printPlan(context, commands, options) {
     console.log(`  WARNING [${warning.reason}]: ${warning.detail}`);
   }
   console.log("draft plan:");
+  console.log("  # an existing tag must be at HEAD:");
+  console.log(`  ${displayGh(commands.tag)}`);
   console.log(`  ${displayGh(commands.list)}`);
   console.log("  # if no draft exists:");
   console.log(`  ${displayGh(commands.create)}`);
   console.log("  # if a draft exists, patch it by id:");
   console.log(`  ${displayGh(commands.edit)}`);
-  console.log("  # upload only assets that are missing or have another size:");
+  console.log("  # upload only the assets that are missing; an existing asset is compared by SHA-256:");
   for (const upload of commands.upload) {
     console.log(`  ${displayGh(upload)}`);
   }
   if (options.replaceAssets) {
     console.log("  # --replace-assets also deletes a same-name asset before upload");
-    for (const assetPath of uniqueAssetPaths(context.bundle)) {
+    for (const assetPath of uploadAssetPaths(context.bundle)) {
       console.log(`  ${displayGh(ghDeleteAssetArgs(context.repo, "<asset-id>"))}  # ${path.basename(assetPath)}`);
     }
   }
 }
 
 async function applyDraft(context, options, bodyFiles) {
-  const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
-  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions);
+  const startingInventory = await verifyUploadInventory(context.bundle, context.uploadInventory?.inventory, inventoryOptions(context));
   if (!startingInventory.ok) {
     for (const error of startingInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
     return EXIT.REFUSED;
   }
+  const tagMismatch = tagProblem(resolveTag(context.repo, context.tag, { cwd: context.root }), {
+    tag: context.tag,
+    commit: context.commit,
+  });
+  if (tagMismatch) return refuse(SCRIPT, tagMismatch);
+
   const attempts = 2;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const releases = listReleases(context.repo, { cwd: context.root });
@@ -256,20 +214,8 @@ async function applyDraft(context, options, bodyFiles) {
     }
 
     if (selected.kind === "draft") {
-      const target = draftTargetCommit(release.target_commitish);
-      if (target === null || target !== context.commit) {
-        console.error(
-          `${SCRIPT}: REFUSED [draft-target-mismatch]: draft targets ${release.target_commitish ?? "(unknown)"}, ` +
-            `not HEAD ${context.commit}`,
-        );
-        return EXIT.REFUSED;
-      }
-      if (Boolean(release.prerelease) !== context.prerelease) {
-        console.error(
-          `${SCRIPT}: REFUSED [prerelease-mismatch]: draft prerelease=${release.prerelease}, expected ${context.prerelease}`,
-        );
-        return EXIT.REFUSED;
-      }
+      const mismatch = releaseMismatch(release, context);
+      if (mismatch) return refuse(SCRIPT, mismatch);
       const editArgs = ghEditReleaseArgs(context.repo, release.id, bodyFiles.edit);
       console.log(`release-draft: running ${displayGh(editArgs)}`);
       release = runGhJson(editArgs, { cwd: context.root });
@@ -300,7 +246,7 @@ async function applyDraft(context, options, bodyFiles) {
       return EXIT.REFUSED;
     }
 
-    const assetPaths = uniqueAssetPaths(context.bundle);
+    const assetPaths = uploadAssetPaths(context.bundle);
     const frozenByName = new Map(context.uploadInventory.inventory.assets.map((asset) => [asset.name, asset]));
     const localByName = new Map();
     for (const assetPath of assetPaths) {
@@ -367,11 +313,16 @@ async function applyDraft(context, options, bodyFiles) {
       for (const conflict of conflicts) {
         console.error(`${SCRIPT}: REFUSED [${conflict.reason}]: ${conflict.name}: ${conflict.detail}`);
       }
-      console.error("release-draft: pass --replace-assets to delete and re-upload those assets.");
+      console.error(
+        context.channel === "stable"
+          ? "release-draft: a stable release never replaces an asset. If the new files are right, run " +
+              `node ${SCRIPT} --version ${context.version} --discard-draft --apply, then run this step again.`
+          : "release-draft: pass --replace-assets to delete and re-upload those assets.",
+      );
       return EXIT.REFUSED;
     }
 
-    const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions);
+    const finalInventory = await verifyUploadInventory(context.bundle, context.uploadInventory.inventory, inventoryOptions(context));
     if (!finalInventory.ok) {
       for (const error of finalInventory.errors) console.error(`${SCRIPT}: REFUSED [${error.reason}]: ${error.detail}`);
       return EXIT.REFUSED;
@@ -455,11 +406,7 @@ function runDiscardDraft(options) {
   } catch (error) {
     errors.push({ reason: "repo-invalid", detail: describeError(error), exitCode: EXIT.USAGE });
   }
-  if (options.apply && semver) {
-    for (const problem of stableReleaseOverrideProblems(process.env, version)) {
-      errors.push({ reason: "stable-override", detail: problem, exitCode: EXIT.REFUSED });
-    }
-  }
+  if (options.apply && semver) errors.push(...stableOverrideErrors(version, repo));
   if (errors.length > 0) {
     printRefusals("release-draft", errors);
     return errors.some((error) => error.exitCode === EXIT.USAGE) ? EXIT.USAGE : EXIT.REFUSED;
@@ -529,8 +476,7 @@ async function run(options) {
   }
 
   if (options.apply && context.errors.length === 0) {
-    const inventoryOptions = { version: context.version, channel: context.channel, tag: context.tag };
-    const captured = await captureUploadInventory(context.bundle, inventoryOptions);
+    const captured = await captureUploadInventory(context.bundle, inventoryOptions(context));
     if (!captured.ok) {
       context.errors.push(...captured.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
     } else {
@@ -539,7 +485,7 @@ async function run(options) {
         if (saved.errors.length > 0) {
           context.errors.push(...saved.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
         } else {
-          const verified = await verifyUploadInventory(context.bundle, saved.inventory, inventoryOptions);
+          const verified = await verifyUploadInventory(context.bundle, saved.inventory, inventoryOptions(context));
           if (!verified.ok) {
             context.errors.push(...verified.errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
           } else {
@@ -561,30 +507,21 @@ async function run(options) {
     }
   }
 
-  fs.mkdirSync(context.dir, { recursive: true });
-  const bodyFiles = {
-    create: writeGhBody(
-      path.join(ghRequestDir(context.dir), "create-draft.json"),
-      draftBody({
-        tag: context.tag,
-        version: context.version,
-        commit: context.commit,
-        notesBody: context.notes,
-        prerelease: context.prerelease,
-      }),
-    ),
-    edit: writeGhBody(
-      path.join(ghRequestDir(context.dir), "edit-draft.json"),
-      draftBody({
-        tag: context.tag,
-        version: context.version,
-        commit: context.commit,
-        notesBody: context.notes,
-        prerelease: context.prerelease,
-      }),
-    ),
-  };
-  fs.writeFileSync(path.join(context.dir, "release-notes.md"), `${context.notes}\n`, "utf8");
+  const requests = ghRequestDir(context.dir);
+  const bodyFiles = { create: path.join(requests, "create-draft.json"), edit: path.join(requests, "edit-draft.json") };
+  // A refused run writes nothing, so its plan names the request bodies that a good run would write.
+  if (context.errors.length === 0) {
+    const body = draftBody({
+      tag: context.tag,
+      version: context.version,
+      commit: context.commit,
+      notesBody: context.notes,
+      prerelease: context.prerelease,
+    });
+    writeGhBody(bodyFiles.create, body);
+    writeGhBody(bodyFiles.edit, body);
+    fs.writeFileSync(path.join(context.dir, "release-notes.md"), `${context.notes}\n`, "utf8");
+  }
 
   const commands = commandsForPlan(context, options, bodyFiles);
   if (options.json) {
@@ -605,6 +542,7 @@ async function run(options) {
           ? null
           : {
               list: commands.list,
+              tag: commands.tag,
               create: commands.create,
               edit: commands.edit,
               upload: commands.upload,
@@ -628,30 +566,13 @@ async function run(options) {
     return EXIT.REFUSED;
   }
 
-  try {
-    return await applyDraft(context, options, bodyFiles);
-  } catch (error) {
-    const reason = error?.reason ?? "gh-failed";
-    const exitCode = error?.exitCode ?? EXIT.EXTERNAL;
-    console.error(`${SCRIPT}: REFUSED [${reason}]: ${describeError(error)}`);
-    return exitCode;
-  }
+  return runGhStep(SCRIPT, () => applyDraft(context, options, bodyFiles));
 }
 
-async function main(argv = process.argv.slice(2)) {
-  let options;
-  try {
-    options = parseOptions(argv);
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (options.help) {
-    printHelp();
-    return EXIT.OK;
-  }
-  return run(options);
-}
-
-process.exitCode = await main();
+process.exitCode = await runScript({
+  script: SCRIPT,
+  argv: process.argv.slice(2),
+  parse: parseOptions,
+  help: printHelp,
+  run,
+});

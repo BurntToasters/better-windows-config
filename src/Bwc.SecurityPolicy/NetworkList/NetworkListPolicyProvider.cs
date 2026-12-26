@@ -124,9 +124,6 @@ public sealed class NetworkListPolicyProvider : ISecurityPolicyProvider
         entryId.StartsWith(RuntimeEntryPrefix, StringComparison.Ordinal) &&
         !string.Equals(entryId, RuntimeEnumerationFailureEntryId, StringComparison.Ordinal);
 
-    public static bool IsLocalPolicyRecordEntry(string entryId) =>
-        entryId.StartsWith(LocalPolicyRecordEntryPrefix, StringComparison.Ordinal);
-
     public static NetworkListLocalPolicyInventory? GetLocalPolicyInventory(SecurityPolicyFamilySnapshot snapshot) =>
         snapshot.Entries.FirstOrDefault(outcome =>
             string.Equals(outcome.EntryId, LocalPolicyInventoryEntryId, StringComparison.Ordinal))?
@@ -134,9 +131,6 @@ public sealed class NetworkListPolicyProvider : ISecurityPolicyProvider
 
     public static NetworkListLocalPolicyRecord? GetLocalPolicyRecord(SecurityPolicyEntryReadOutcome outcome) =>
         outcome.Entry?.Configured.Value as NetworkListLocalPolicyRecord;
-
-    public static ImmutableArray<SecurityPolicyEntryReadOutcome> GetLocalPolicyRecordOutcomes(SecurityPolicyFamilySnapshot snapshot) =>
-        snapshot.Entries.Where(outcome => IsLocalPolicyRecordEntry(outcome.EntryId)).ToImmutableArray();
 
     public static string GetRuntimeEntryId(Guid networkId) =>
         RuntimeEntryPrefix + networkId.ToString("D");

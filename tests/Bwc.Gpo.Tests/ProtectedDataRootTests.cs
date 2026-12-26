@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Bwc.Gpo.Refresh;
@@ -14,6 +15,9 @@ namespace Bwc.Gpo.Tests;
 [TestClass]
 public sealed class ProtectedDataRootTests
 {
+    /// <summary>Tells a second test process which data root it must find.</summary>
+    private const string ExpectedDataRoot = "BWC_TEST_EXPECTED_DATA_ROOT";
+
     private static readonly ProtectedAcl Acl = ProtectedAcl.ForCurrentUser();
 
     private static SandboxGpoFixture NewBox() => new();
@@ -202,6 +206,67 @@ public sealed class ProtectedDataRootTests
     public void DefaultPath_IsTheCommonApplicationDataFolderPlusTheProductFolder()
     {
         var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BetterWindowsConfig");
+        Assert.AreEqual(expected, ProtectedDataRoot.DefaultPath);
+    }
+
+    // K10
+    [TestMethod]
+    [DataRow(@"%SystemDrive%\ProgramData", @"C:\ProgramData", DisplayName = "the Windows default")]
+    [DataRow(@"%systemdrive%\Data", @"C:\Data", DisplayName = "another folder")]
+    [DataRow(@"D:\Shared\ProgramData", @"D:\Shared\ProgramData", DisplayName = "another drive")]
+    [DataRow(null, @"C:\ProgramData", DisplayName = "no value")]
+    [DataRow("", @"C:\ProgramData", DisplayName = "empty")]
+    [DataRow(@"%ProgramData%", @"C:\ProgramData", DisplayName = "another variable")]
+    [DataRow(@"%SystemDrive%\%USERNAME%", @"C:\ProgramData", DisplayName = "a second variable")]
+    [DataRow(@"ProgramData", @"C:\ProgramData", DisplayName = "relative")]
+    [DataRow(@"C:ProgramData", @"C:\ProgramData", DisplayName = "relative to a drive")]
+    [DataRow(@"C:\", @"C:\ProgramData", DisplayName = "a drive only")]
+    [DataRow(@"\\server\share\ProgramData", @"C:\ProgramData", DisplayName = "a network folder")]
+    public void ProgramData_IsTheRegisteredFolderOrTheDefault(string? registered, string expected)
+    {
+        Assert.AreEqual(expected, SystemFolders.ProgramDataFrom(registered, @"C:\Windows"));
+    }
+
+    // K10: a new process, because Windows keeps the first answer for the life of a process.
+    [TestMethod]
+    public void DefaultPath_DoesNotFollowTheEnvironment()
+    {
+        var results = Directory.CreateTempSubdirectory("bwc-gpo-env-");
+        try
+        {
+            var start = new ProcessStartInfo(Path.ChangeExtension(typeof(ProtectedDataRootTests).Assembly.Location, ".exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                ArgumentList =
+                {
+                    "--filter", "FullyQualifiedName~" + nameof(DefaultPath_InAProcessWithOtherVariables), "--results-directory", results.FullName,
+                },
+            };
+            start.Environment[ExpectedDataRoot] = ProtectedDataRoot.DefaultPath;
+            start.Environment["SystemDrive"] = "Q:";
+            start.Environment["ProgramData"] = results.FullName;
+            start.Environment["ALLUSERSPROFILE"] = results.FullName;
+
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+
+            Assert.AreEqual(0, process.ExitCode, output);
+        }
+        finally
+        {
+            results.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>The half of <see cref="DefaultPath_DoesNotFollowTheEnvironment"/> that runs in the other process.</summary>
+    [TestMethod]
+    public void DefaultPath_InAProcessWithOtherVariables()
+    {
+        var expected = Environment.GetEnvironmentVariable(ExpectedDataRoot) ?? ProtectedDataRoot.DefaultPath;
+
         Assert.AreEqual(expected, ProtectedDataRoot.DefaultPath);
     }
 }

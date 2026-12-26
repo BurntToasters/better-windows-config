@@ -119,11 +119,12 @@ public sealed class SecpolFirewallTests
                     && !inboundRow.Contains("E2E outbound sample", StringComparison.Ordinal)
                     && run.RuleHeaders().Contains("Identity", StringComparer.Ordinal)
                     && run.RuleHeaders().Contains("Effective", StringComparer.Ordinal)
-                    && run.ListCellValue(inboundRow, 2) == "Inbound"
+                    && run.ListCellValue(inboundRow, 2) == "Unknown"
                     && !string.IsNullOrWhiteSpace(run.ListCellValue(inboundRow, 1))
                     && run.ListCellValue(inboundRow, 3) == "Unknown"
+                    && run.ListCellValue(inboundRow, 4) == "Unknown"
                     && run.PropertiesDisabled,
-                $"Inbound rows=[{string.Join(" | ", inboundRows)}], direction='{run.ListCellValue(inboundRow, 2)}', identity='{run.ListCellValue(inboundRow, 1)}', effective='{run.ListCellValue(inboundRow, 3)}', Properties enabled={run.PropertiesEnabled}.");
+                $"Inbound rows=[{string.Join(" | ", inboundRows)}], enabled='{run.ListCellValue(inboundRow, 2)}', action='{run.ListCellValue(inboundRow, 3)}', identity='{run.ListCellValue(inboundRow, 1)}', effective='{run.ListCellValue(inboundRow, 4)}', Properties enabled={run.PropertiesEnabled}.");
 
             bool parentSelected = run.SelectTreeItem("Windows Defender Firewall with Advanced Security - Local Group Policy Object")
                 && run.WaitForRows(["Inbound Rules", "Outbound Rules", "Connection Security Rules"], WaitTimeout);
@@ -135,10 +136,11 @@ public sealed class SecpolFirewallTests
                 "secpol.firewall.outbound-filter-and-fields",
                 outboundOpened && outboundRows.Length == 1 && outboundRow.Contains("E2E outbound sample", StringComparison.Ordinal)
                     && !outboundRow.Contains("E2E inbound sample", StringComparison.Ordinal)
-                    && run.ListCellValue(outboundRow, 2) == "Outbound"
+                    && run.ListCellValue(outboundRow, 2) == "Unknown"
                     && run.ListCellValue(outboundRow, 3) == "Unknown"
+                    && run.ListCellValue(outboundRow, 4) == "Unknown"
                     && run.PropertiesDisabled,
-                $"Outbound rows=[{string.Join(" | ", outboundRows)}], direction='{run.ListCellValue(outboundRow, 2)}', effective='{run.ListCellValue(outboundRow, 3)}', Properties enabled={run.PropertiesEnabled}.");
+                $"Outbound rows=[{string.Join(" | ", outboundRows)}], enabled='{run.ListCellValue(outboundRow, 2)}', action='{run.ListCellValue(outboundRow, 3)}', effective='{run.ListCellValue(outboundRow, 4)}', Properties enabled={run.PropertiesEnabled}.");
         }
 
         AssertNoFailuresSince(checkStart, "Security Policy Firewall direction filtering failed.");
@@ -371,7 +373,7 @@ public sealed class SecpolFirewallTests
                 && run.WaitForDialog("SecpolPropertyBooleanValue", WaitTimeout);
             bool staged = dialogReady && run.SetDialogToggle("SecpolPropertyBooleanValue", isChecked: false);
             bool applyClicked = staged && run.ClickDialogButton("SecpolPropertiesApply");
-            bool refused = applyClicked && run.WaitForDialogStatus("E2EFixtureRequired", WaitTimeout);
+            bool refused = applyClicked && run.WaitForDialogStatus("nothing was saved", WaitTimeout);
             bool markerAbsent = !File.Exists(probePath);
             E2EResults.Record(
                 "secpol.firewall.no-fixture-apply-refused-before-inner-provider",
@@ -499,7 +501,7 @@ public sealed class SecpolFirewallTests
                 && run.DialogValue("SecpolFirewallRuleProtocol") == "TCP"
                 && run.DialogValue("SecpolFirewallRuleLocalPorts") == "443, 8443"
                 && run.DialogValue("SecpolFirewallRuleRemotePorts") == "Any"
-                && run.DialogValue("SecpolFirewallRuleLocalAddresses") == "10.20.0.0/16"
+                && run.DialogValue("SecpolFirewallRuleLocalAddresses") == "10.20.0.0/255.255.0.0"
                 && run.DialogValue("SecpolFirewallRuleRemoteAddresses") == "192.0.2.7"
                 && run.DialogValue("SecpolFirewallRuleProgram") == @"C:\E2E\InboundSample.exe"
                 && run.DialogValue("SecpolFirewallRuleService") == "E2EInboundService"
@@ -529,7 +531,7 @@ public sealed class SecpolFirewallTests
                 && SecpolPolicyFixture.StringValue(fixturePath, protocolEntry, "configured") == "TCP"
                 && SecpolPolicyFixture.StringListValue(fixturePath, portsEntry, "configured").SequenceEqual(["443", "8443"], StringComparer.Ordinal)
                 && SecpolPolicyFixture.EnumValue(fixturePath, siblingAction, "configured") == "block"
-                && SecpolPolicyFixture.StringListValue(fixturePath, siblingAddresses, "configured").SequenceEqual(["198.51.100.0/24"], StringComparer.Ordinal)
+                && SecpolPolicyFixture.StringListValue(fixturePath, siblingAddresses, "configured").SequenceEqual(["198.51.100.0/255.255.255.0"], StringComparer.Ordinal)
                 && SecpolPolicyFixture.OperationCount(fixturePath) == 1;
             E2EResults.Record(
                 "secpol.firewall.rule-edit-updates-only-action-and-readback",
@@ -874,7 +876,7 @@ public sealed class SecpolFirewallTests
                 && run.WaitForDialog("SecpolFirewallWizardProgram", WaitTimeout);
             bool detailsEntered = programStep
                 && run.SetDialogValue("SecpolFirewallWizardProgram", @"C:\E2E\Rule.exe")
-                && run.SetDialogValue("SecpolFirewallWizardLocalAddresses", "LocalSubnet")
+                && run.SetDialogValue("SecpolFirewallWizardLocalAddresses", "10.20.0.0/16")
                 && run.SetDialogValue("SecpolFirewallWizardRemoteAddresses", "192.0.2.0/24");
             bool actionStep = detailsEntered && run.ClickDialogButton("SecpolFirewallWizardNext")
                 && run.ClickDialogButton("SecpolFirewallWizardNext");
@@ -889,7 +891,7 @@ public sealed class SecpolFirewallTests
             bool exactProgramReadback = created
                 && SecpolPolicyFixture.StringValue(programPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "program"), "configured") == @"C:\E2E\Rule.exe"
                 && SecpolPolicyFixture.StringValue(programPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "protocol"), "configured") == "Any"
-                && SecpolPolicyFixture.StringListValue(programPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "local-addresses"), "configured").SequenceEqual(["LocalSubnet"], StringComparer.Ordinal)
+                && SecpolPolicyFixture.StringListValue(programPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "local-addresses"), "configured").SequenceEqual(["10.20.0.0/255.255.0.0"], StringComparer.Ordinal)
                 && SecpolPolicyFixture.StringListValue(programPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "profiles"), "configured").SequenceEqual(["domain"], StringComparer.Ordinal);
             E2EResults.Record(
                 "secpol.firewall.program-wizard-linked-filter-readback",
@@ -935,10 +937,10 @@ public sealed class SecpolFirewallTests
             bool exactCustomReadback = created
                 && SecpolPolicyFixture.EnumValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "direction"), "configured") == "outbound"
                 && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "service"), "configured") == "E2EFixtureService"
-                && SecpolPolicyFixture.ValueStatus(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "program"), "configured", "status") == "NotConfigured"
+                && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "program"), "configured") == "Any"
                 && SecpolPolicyFixture.StringValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "protocol"), "configured") == "TCP"
                 && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "local-ports"), "configured").SequenceEqual(["9443"], StringComparer.Ordinal)
-                && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "remote-addresses"), "configured").SequenceEqual(["203.0.113.0/24"], StringComparer.Ordinal)
+                && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "remote-addresses"), "configured").SequenceEqual(["203.0.113.0/255.255.255.0"], StringComparer.Ordinal)
                 && SecpolPolicyFixture.EnumValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "action"), "configured") == "block"
                 && SecpolPolicyFixture.StringListValue(customPath, SecpolPolicyFixture.FirewallRuleEntryId(nativeId, "profiles"), "configured").SequenceEqual(["public"], StringComparer.Ordinal);
             E2EResults.Record(

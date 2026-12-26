@@ -87,17 +87,22 @@ internal sealed class KeyCommands
             return;
         }
 
-        // The name search and the create read and write the registry, so they run off the UI thread. A remote key
-        // makes a network call for each probe.
-        string name = await _context.RunRegistryAsync(() => NextUniqueKeyName(parent));
-        RegistryPath created = parent.Path.Append(name);
+        // The search and the create are one gated operation off the UI thread. A remote key makes a network call for
+        // each name.
+        RegistryPath? created;
         try
         {
-            await _context.RunRegistryWriteAsync(() => parent.Store.CreateKey(created));
+            created = await _context.RunRegistryWriteAsync(() => CreateWithUniqueName(parent));
         }
         catch (RegistryOperationException ex)
         {
-            await _context.ShowRegistryErrorAsync(ex, RegistryAction.CreateKey, RegeditContext.DefaultSubject(created));
+            await _context.ShowRegistryErrorAsync(ex, RegistryAction.CreateKey, RegeditContext.DefaultSubject(parent.Path));
+            return;
+        }
+
+        if (created is null)
+        {
+            await _context.ShowMessageAsync(Get("MsgCaptionCreateKeyError"), Get("MsgCreateKeyNoUniqueName"));
             return;
         }
 
@@ -115,10 +120,9 @@ internal sealed class KeyCommands
     {
         void BeginIfCreatedKeySelected()
         {
-            if (string.Equals(
+            if (RegistryNameComparer.Instance.Equals(
                     _context.Shell.TreeContent.SelectedNode?.RegistryPath,
-                    createdDisplayPath,
-                    StringComparison.OrdinalIgnoreCase))
+                    createdDisplayPath))
             {
                 _context.Shell.TreeContent.BeginRenameSelected();
             }
@@ -221,7 +225,7 @@ internal sealed class KeyCommands
     private async Task<string?> ValidateRenameKeyAsync(KeyLocation location, string newName)
     {
         RegistryPath path = location.Path;
-        if (string.Equals(path.Components[^1], newName, StringComparison.OrdinalIgnoreCase))
+        if (RegistryNameComparer.Instance.Equals(path.Components[^1], newName))
         {
             return null;
         }
@@ -274,17 +278,22 @@ internal sealed class KeyCommands
     private string Format(string key, string subject) =>
         string.Format(CultureInfo.CurrentCulture, Get(key), subject);
 
-    private string NextUniqueKeyName(KeyLocation parent)
+    /// <summary>
+    /// Creates the first classic name that is free. A name that another program takes in the meantime, or a key that
+    /// refuses the read, is passed over. Null when every name is taken.
+    /// </summary>
+    private static RegistryPath? CreateWithUniqueName(KeyLocation parent)
     {
-        for (var index = 1; index < 10000; index += 1)
+        for (var index = 1; index <= MessageCatalog.MaxNewNameIndex; index += 1)
         {
-            string candidate = MessageCatalog.NewKeyNamePrefix + index.ToString(CultureInfo.InvariantCulture);
-            if (!parent.Reader.KeyExists(parent.Path.Append(candidate)))
+            RegistryPath candidate = parent.Path.Append(
+                MessageCatalog.NewKeyNamePrefix + index.ToString(CultureInfo.InvariantCulture));
+            if (parent.Store.TryCreateKey(candidate))
             {
                 return candidate;
             }
         }
 
-        return MessageCatalog.NewKeyNamePrefix + Environment.TickCount64.ToString(CultureInfo.InvariantCulture);
+        return null;
     }
 }

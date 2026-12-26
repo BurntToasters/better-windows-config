@@ -70,32 +70,20 @@ internal static class PolicyLayout
 {
     public static PolicyValue EnabledLiteral(PolicyDefinition policy) => policy.EnabledValue ?? PolicyRules.DefaultEnabledValue;
 
-    /// <summary>The value Disabled writes at the policy value, or null when Disabled deletes the value.</summary>
-    public static PolicyValue? DisabledLiteral(PolicyDefinition policy) =>
-        policy.DisabledValue
-        ?? (policy.EnabledValue is null && PolicyRules.PlainValueNameDisabledWritesZero ? PolicyRules.DefaultDisabledValue : null);
-
-    /// <summary>
-    /// The value that reads as Enabled at the policy value, or null when none does. A policy that declares a disabledValue and
-    /// no enabledValue writes DWORD 1 when Enabled but reads it back as Not Configured: capture B/Pol_Value_DisabledOnly (D7).
-    /// </summary>
-    public static PolicyValue? EnabledReadLiteral(PolicyDefinition policy) =>
-        policy.EnabledValue ?? (policy.DisabledValue is null ? PolicyRules.DefaultEnabledValue : null);
-
-    /// <summary>The value that reads as Disabled at the policy value, or null when none does.</summary>
-    public static PolicyValue? DisabledReadLiteral(PolicyDefinition policy) =>
-        policy.DisabledValue
-        ?? (policy.EnabledValue is null && PolicyRules.PlainValueNameZeroReadsAsDisabled ? PolicyRules.DefaultDisabledValue : null);
+    /// <summary>Tells whether an element keeps its own value at a slot.</summary>
+    public static bool IsAt(PolicyElement element, Slot slot) =>
+        element.Kind != PolicyElementKind.List && element.ValueName is not null
+        && string.Equals(new Slot(element.EffectiveKey, element.ValueName).Id, slot.Id, StringComparison.OrdinalIgnoreCase);
 
     public static IReadOnlyList<ValueWrite> ListWrites(PolicyValueList? list)
     {
         var writes = new List<ValueWrite>();
         foreach (var item in list?.Items ?? [])
         {
-            var value = item.Value ?? (PolicyRules.ValuelessListItemIsSkipped ? null : PolicyRules.DefaultEnabledValue);
-            if (value is not null)
+            // The schema wants a value in every item. A file without one is loaded, and the item is skipped.
+            if (item.Value is not null)
             {
-                writes.Add(new ValueWrite(new Slot(item.EffectiveKey, item.ValueName), value));
+                writes.Add(new ValueWrite(new Slot(item.EffectiveKey, item.ValueName), item.Value));
             }
         }
 
@@ -120,10 +108,9 @@ internal static class PolicyLayout
     public static IReadOnlyList<ValueWrite> DisabledWrites(PolicyDefinition policy)
     {
         var writes = new List<ValueWrite>();
-        var literal = DisabledLiteral(policy);
-        if (policy.ValueName is not null && literal is not null)
+        if (policy.ValueName is not null && policy.DisabledValue is not null)
         {
-            writes.Add(new ValueWrite(new Slot(policy.Key, policy.ValueName), literal));
+            writes.Add(new ValueWrite(new Slot(policy.Key, policy.ValueName), policy.DisabledValue));
         }
 
         writes.AddRange(ListWrites(policy.DisabledList));
@@ -161,7 +148,7 @@ internal static class PolicyLayout
     /// The slots Disabled and Not Configured remove for one element: its value name and the value lists of its default
     /// side, which is the false list of a boolean and the first item of an enum. The other lists stay:
     /// B/Pol_Bool_TrueFalseLists step 5 keeps the true list, and B/Pol_Enum_ItemValueList steps 5 and 6 keep the list of
-    /// the third item and clear the first.
+    /// the third item and clear the first. A boolean with a true list only has no false side, so its true list leaves.
     /// </summary>
     public static IReadOnlyList<Slot> ElementClearSlots(PolicyElement element)
     {
@@ -174,7 +161,7 @@ internal static class PolicyLayout
         switch (element)
         {
             case BooleanElement boolean:
-                slots.AddRange(ListSlots(boolean.FalseList));
+                slots.AddRange(ListSlots(boolean.FalseList ?? boolean.TrueList));
                 break;
             case EnumElement { Items.Count: > 0 } choice:
                 slots.AddRange(ListSlots(choice.Items[0].ValueList));
@@ -185,8 +172,16 @@ internal static class PolicyLayout
     }
 
     /// <summary>
-    /// The slots Not Configured removes for the policy value and its lists. With a value name the enabled list stays, as in
-    /// B/Pol_Value_BothLists step 3 (the disabled list and the value name leave, the enabled items stay).
+    /// Tells whether Disabled and Not Configured take the enabled list items away. They stay only when the policy has both a
+    /// value name, which carries the state, and a disabled list: B/Pol_Value_BothLists steps 2 and 3 against
+    /// B/Pol_Value_EnabledListOnly step 2.
+    /// </summary>
+    public static bool EnabledListLeaves(PolicyDefinition policy) => policy.ValueName is null || policy.DisabledList is null;
+
+    /// <summary>
+    /// The slots Not Configured removes for the policy value and its lists. The enabled list stays when the policy has a value
+    /// name and a disabled list, as in B/Pol_Value_BothLists step 3 (the disabled list and the value name leave, the enabled
+    /// items stay).
     /// </summary>
     public static IReadOnlyList<Slot> NotConfiguredSlots(PolicyDefinition policy)
     {
@@ -195,7 +190,8 @@ internal static class PolicyLayout
         {
             slots.Add(new Slot(policy.Key, policy.ValueName));
         }
-        else
+
+        if (EnabledListLeaves(policy))
         {
             slots.AddRange(ListSlots(policy.EnabledList));
         }
@@ -223,7 +219,7 @@ internal static class PolicyLayout
             {
                 writes.Add(new ValueWrite(slot, literal));
             }
-            else if (isTrue && PolicyRules.BooleanDefaultsToOneAndZero)
+            else if (isTrue)
             {
                 // Checked with no true value writes DWORD 1: B/Pol_Amp_LabelSingle (no values at all) and B/Pol_Bool_TrueFalseLists
                 // step 2 (lists only). Unchecked with no false value writes nothing here: classic deletes the value with an
@@ -270,16 +266,4 @@ internal static class PolicyLayout
 
     public static IReadOnlyList<string> ListKeys(PolicyDefinition policy) =>
         policy.Elements.OfType<ListElement>().Select(l => l.EffectiveKey).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-
-    /// <summary>The slots that mean Enabled for a policy with no value name: enabled list items and element values.</summary>
-    public static IReadOnlyList<Slot> EnabledSideSlots(PolicyDefinition policy)
-    {
-        var slots = new List<Slot>(ListSlots(policy.EnabledList));
-        foreach (var element in policy.Elements)
-        {
-            slots.AddRange(ElementSlots(element));
-        }
-
-        return slots;
-    }
 }

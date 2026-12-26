@@ -5,6 +5,22 @@
     xmlns:console="using:Bwc.UI.Console.Shell"
     AutomationProperties.AutomationId="ServicesRoot"
     AutomationProperties.Name="Services">
+    <UserControl.Resources>
+        <!-- The list keeps its rows after a failed read, so the message needs its own background over them. -->
+        <Style x:Key="LoadErrorFrameStyle" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource BwcWindowBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BwcShadowBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="16" />
+            <Setter Property="Padding" Value="12" />
+        </Style>
+        <Style x:Key="LoadErrorTextStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource BwcWindowTextBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Resources>
     <Grid Background="{StaticResource BwcFaceBrush}">
         <console:ConsoleShell x:Name="Shell" />
     </Grid>

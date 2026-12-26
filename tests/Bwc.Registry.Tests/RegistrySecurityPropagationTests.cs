@@ -737,25 +737,6 @@ public sealed class RegistrySecurityPropagationTests
         }
     }
 
-    // Follows symbolic links as the shipping policy does, so a propagation takes the shipping walk. Every path is still
-    // decided by SandboxWritePolicy, so writes stay in the run key.
-    private sealed class FollowLinksSandboxPolicy : IRegistryWritePolicy
-    {
-        private readonly SandboxWritePolicy _inner;
-
-        public FollowLinksSandboxPolicy(RegistryPath sandboxRoot)
-        {
-            _inner = new SandboxWritePolicy(sandboxRoot);
-        }
-
-        public bool AllowsLinkValues => _inner.AllowsLinkValues;
-
-        public bool RejectsSymbolicLinks => false;
-
-        public void EnsureWriteAllowed(string? computerName, RegistryPath path, RegistryWriteOperation operation) =>
-            _inner.EnsureWriteAllowed(computerName, path, operation);
-    }
-
     /// <summary>
     /// Section 42 item A. The registry stores the entries of a new key without inherited marks. The editor gets them
     /// marked, sends back the explicit entries only, and the stored DACL then holds each inherited entry once.

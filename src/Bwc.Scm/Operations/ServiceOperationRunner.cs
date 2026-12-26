@@ -1,19 +1,18 @@
 namespace Bwc.Scm.Operations;
 
-/// <summary>Runs the SCM's asynchronous control transitions using status checkpoints and wait hints.</summary>
-public sealed class ServiceOperationRunner
+/// <summary>Sends a control or a start and waits until the service has reached the state it was asked for.</summary>
+internal sealed class ServiceOperationRunner
 {
-    internal const int ErrorServiceRequestTimeout = 1053;
-    private const int ErrorServiceNotActive = 1062;
+    private const int ErrorServiceRequestTimeout = 1053;
+    private const int ErrorServiceDoesNotExist = 1060;
     private const int ErrorServiceCannotAcceptControl = 1061;
+    private const int ErrorServiceNotActive = 1062;
 
     private readonly IScmClock _clock;
-    private readonly ServiceWaitPolicy _waitPolicy;
 
-    internal ServiceOperationRunner(IScmClock clock, ServiceWaitPolicy? waitPolicy = null)
+    internal ServiceOperationRunner(IScmClock clock)
     {
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
-        _waitPolicy = waitPolicy ?? ServiceWaitPolicy.ProvisionalClassic;
     }
 
     internal void Start(
@@ -47,17 +46,67 @@ public sealed class ServiceOperationRunner
         WaitForState(backend, serviceName, target, pending, "ControlService", cancellationToken);
     }
 
-    /// <summary>Restarts a service as separate Stop and Start operations, preserving phase failures.</summary>
-    public static void Restart(
-        IServiceManager manager,
+    internal ServiceStatusRecord WaitForStableStatus(
+        IScmBackend backend,
         string serviceName,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken) =>
+        WaitForStableStatus(backend, serviceName, _clock.GetTimestamp(), "QueryServiceStatus", cancellationToken);
+
+    internal void EnsureStopped(
+        IScmBackend backend,
+        ServiceManager.WriteTicket ticket,
+        string serviceName,
+        CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(manager);
-        cancellationToken.ThrowIfCancellationRequested();
-        manager.Control(serviceName, ServiceControl.Stop, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        manager.Start(serviceName, cancellationToken: cancellationToken);
+        long started = _clock.GetTimestamp();
+        while (true)
+        {
+            ServiceStatusRecord status = WaitForStableStatus(backend, serviceName, started, "ControlService", cancellationToken);
+            if (status.State == ServiceState.Stopped)
+            {
+                return;
+            }
+
+            try
+            {
+                backend.Control(ticket, serviceName, ServiceControl.Stop, cancellationToken);
+            }
+            catch (ScmException error) when (error.NativeErrorCode is ErrorServiceCannotAcceptControl or ErrorServiceNotActive)
+            {
+                // The service began to stop, or stopped, without this control. Its state follows.
+                WaitForNextPoll(status, started, "ControlService", cancellationToken);
+                continue;
+            }
+
+            WaitForState(
+                backend,
+                serviceName,
+                ServiceState.Stopped,
+                ServiceState.StopPending,
+                "ControlService",
+                cancellationToken);
+            return;
+        }
+    }
+
+    private ServiceStatusRecord WaitForStableStatus(
+        IScmBackend backend,
+        string serviceName,
+        long started,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            ServiceStatusRecord status = ReadStatus(backend, serviceName, operation, cancellationToken);
+            if (status.State is not (ServiceState.StartPending or ServiceState.StopPending
+                or ServiceState.PausePending or ServiceState.ContinuePending))
+            {
+                return status;
+            }
+
+            WaitForNextPoll(status, started, operation, cancellationToken);
+        }
     }
 
     private void WaitForState(
@@ -68,129 +117,86 @@ public sealed class ServiceOperationRunner
         string operation,
         CancellationToken cancellationToken)
     {
-        long operationStarted = _clock.GetTimestamp();
-        long lastProgress = operationStarted;
-        uint lastCheckpoint = 0;
+        long started = _clock.GetTimestamp();
+        // Windows itself sets Start Pending. A control is only visible when the service reports it.
+        bool transitionSeen = expectedPendingState == ServiceState.StartPending;
 
         while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ServiceStatusRecord status = backend.GetStatus(serviceName, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!status.ServiceName.Equals(serviceName, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ScmException(operation, 1060);
-            }
-
+            ServiceStatusRecord status = ReadStatus(backend, serviceName, operation, cancellationToken);
             if (status.State == targetState)
             {
                 return;
             }
 
-            if (status.State != expectedPendingState)
+            if (status.State == ServiceState.Stopped)
             {
-                if (targetState == ServiceState.Running
-                    && status.State == ServiceState.Stopped
-                    && (status.Win32ExitCode != 0 || status.ServiceSpecificExitCode != 0))
+                throw new ScmException(operation, status.Win32ExitCode == 0 ? ErrorServiceNotActive : status.Win32ExitCode)
                 {
-                    int error = status.Win32ExitCode == 0 ? 1066 : status.Win32ExitCode;
-                    throw new ScmException(
-                        operation,
-                        error,
-                        new ServiceExitCodeDetails(status.Win32ExitCode, status.ServiceSpecificExitCode));
-                }
-
-                int stateError = status.State == ServiceState.Stopped ? ErrorServiceNotActive : ErrorServiceCannotAcceptControl;
-                throw new ScmException(operation, stateError);
+                    Exit = new ServiceExit(status.Win32ExitCode, status.ServiceSpecificExitCode),
+                };
             }
 
-            long now = _clock.GetTimestamp();
-            if (status.CheckPoint > lastCheckpoint)
+            if (transitionSeen && status.State is (ServiceState.Running or ServiceState.Paused))
             {
-                lastCheckpoint = status.CheckPoint;
-                lastProgress = now;
+                throw new ScmException(operation, ErrorServiceCannotAcceptControl);
             }
 
-            TimeSpan elapsed = _clock.GetElapsedTime(operationStarted);
-            TimeSpan withoutProgress = _clock.GetElapsedTime(lastProgress);
-            TimeSpan waitHint = status.WaitHint > TimeSpan.Zero ? status.WaitHint : _waitPolicy.DefaultWaitHint;
-            if (elapsed >= _waitPolicy.OperationBudget || withoutProgress >= waitHint)
-            {
-                throw new ScmException(operation, ErrorServiceRequestTimeout);
-            }
-
-            TimeSpan nextDelay = _waitPolicy.PollInterval(waitHint);
-            TimeSpan progressRemaining = waitHint - withoutProgress;
-            TimeSpan budgetRemaining = _waitPolicy.OperationBudget - elapsed;
-            if (nextDelay > progressRemaining)
-            {
-                nextDelay = progressRemaining;
-            }
-            if (nextDelay > budgetRemaining)
-            {
-                nextDelay = budgetRemaining;
-            }
-            if (nextDelay <= TimeSpan.Zero)
-            {
-                throw new ScmException(operation, ErrorServiceRequestTimeout);
-            }
-
-            _clock.Delay(nextDelay, cancellationToken);
+            transitionSeen |= status.State == expectedPendingState;
+            WaitForNextPoll(status, started, operation, cancellationToken);
         }
     }
 
-    private sealed class ServiceExitCodeDetails(int win32ExitCode, int serviceSpecificExitCode)
-        : Exception("The service reported a nonzero exit code.")
+    private static ServiceStatusRecord ReadStatus(
+        IScmBackend backend,
+        string serviceName,
+        string operation,
+        CancellationToken cancellationToken)
     {
-        public int Win32ExitCode { get; } = win32ExitCode;
+        cancellationToken.ThrowIfCancellationRequested();
+        ServiceStatusRecord status = backend.GetStatus(serviceName, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return status.ServiceName.Equals(serviceName, StringComparison.OrdinalIgnoreCase)
+            ? status
+            : throw new ScmException(operation, ErrorServiceDoesNotExist);
+    }
 
-        public int ServiceSpecificExitCode { get; } = serviceSpecificExitCode;
+    private void WaitForNextPoll(
+        ServiceStatusRecord status,
+        long started,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        TimeSpan remaining = ServiceWaitPolicy.OperationLimit - _clock.GetElapsedTime(started);
+        if (remaining <= TimeSpan.Zero)
+        {
+            throw new ScmException(operation, ErrorServiceRequestTimeout);
+        }
+
+        TimeSpan interval = ServiceWaitPolicy.PollInterval(status.WaitHint);
+        _clock.Delay(interval < remaining ? interval : remaining, cancellationToken);
     }
 }
 
 /// <summary>
-/// Provisional wait values pending live BEH-001 captures. Classic's wait-hint rule selects a
-/// bounded poll interval; the overall operation cap prevents a service from polling forever.
+/// The wait hint of a service sets only how often its state is read. Many services give no hint and never
+/// move their checkpoint, so neither says that a service hangs. Only the operation limit ends the wait.
 /// </summary>
-internal sealed class ServiceWaitPolicy
+internal static class ServiceWaitPolicy
 {
-    public static ServiceWaitPolicy ProvisionalClassic { get; } = new(
-        operationBudget: TimeSpan.FromMinutes(2),
-        defaultWaitHint: TimeSpan.FromSeconds(1),
-        minimumPollInterval: TimeSpan.FromMilliseconds(50),
-        maximumPollInterval: TimeSpan.FromSeconds(1));
+    private static readonly TimeSpan DefaultWaitHint = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MinimumPollInterval = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaximumPollInterval = TimeSpan.FromSeconds(1);
 
-    public ServiceWaitPolicy(
-        TimeSpan operationBudget,
-        TimeSpan defaultWaitHint,
-        TimeSpan minimumPollInterval,
-        TimeSpan maximumPollInterval)
+    /// <summary>
+    /// The time the Services console of Windows gives a service to stop ("Service Control Handler Function").
+    /// Its limit for a start, a pause or a resume is not documented and not measured, so they use the same one.
+    /// </summary>
+    public static TimeSpan OperationLimit { get; } = TimeSpan.FromSeconds(125);
+
+    public static TimeSpan PollInterval(TimeSpan waitHint)
     {
-        if (operationBudget <= TimeSpan.Zero
-            || defaultWaitHint <= TimeSpan.Zero
-            || minimumPollInterval <= TimeSpan.Zero
-            || maximumPollInterval < minimumPollInterval)
-        {
-            throw new ArgumentOutOfRangeException(nameof(operationBudget));
-        }
-
-        OperationBudget = operationBudget;
-        DefaultWaitHint = defaultWaitHint;
-        MinimumPollInterval = minimumPollInterval;
-        MaximumPollInterval = maximumPollInterval;
-    }
-
-    public TimeSpan OperationBudget { get; }
-
-    public TimeSpan DefaultWaitHint { get; }
-
-    public TimeSpan MinimumPollInterval { get; }
-
-    public TimeSpan MaximumPollInterval { get; }
-
-    public TimeSpan PollInterval(TimeSpan waitHint)
-    {
-        TimeSpan interval = TimeSpan.FromTicks(Math.Max(1, waitHint.Ticks / 10));
+        TimeSpan interval = (waitHint > TimeSpan.Zero ? waitHint : DefaultWaitHint) / 10;
         if (interval < MinimumPollInterval)
         {
             return MinimumPollInterval;

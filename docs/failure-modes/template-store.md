@@ -25,6 +25,7 @@ Rules for the whole piece:
 ```
 <store>\<name>.admx
 <store>\<culture>\<name>.adml     the culture that was used (the UI culture, else en-US)
+<store>\en-US\<name>.adml         the en-US file too, when the source has a good one (section L)
 ```
 
 The file name is the source ADMX file name with a lowercase `.admx` extension. Temp files are named
@@ -55,7 +56,7 @@ The file name is the source ADMX file name with a lowercase `.admx` extension. T
 | B2 | Two files of the store define one namespace | One is ignored | The loader reports `DuplicateNamespace`. `Shadowed` does not list it. |
 | B3 | The system folder is missing | A broken machine or a sandbox | The loader reports `FolderNotFound` for it and the store is still loaded. |
 | B4 | The store has a template that fails to load | One bad file blocks the others | Per-file failure only. The set keeps every other template. The failure is in `TemplateSet.Failures`. |
-| B5 | The UI culture has no ADML in the store | An imported template missing its text | The loader falls back to en-US. The import copies the ADML that was used (B-import rules below). |
+| B5 | The UI culture has no ADML in the store | An imported template missing its text | The loader falls back to en-US. The import copies the ADML that was used and the en-US one when the source has it (section L). |
 | B6 | A template in the store uses a namespace that only the system folder has | A using reference | Resolves, the set is linked across both sources. |
 | B7 | The system template that the import uses is later removed | `UndefinedUsing` after an update | The loader reports it. The import is not deleted. |
 
@@ -79,7 +80,7 @@ dangling reference never reaches the store.
 | C7 | The source cannot be read (in use, access denied) | A crash | `SourceUnreadable` with the HRESULT in the detail. |
 | C8 | The ADMX is not well formed, has a DTD, is nested too deep, or is not a template | A bad file reaches the store | `LoadFailed` with the loader's code (`MalformedXml`, `DtdProhibited`, `XmlTooDeep`, `NotATemplate` and the rest). The loader's own hardening applies, because the check loads the file through `TemplateLoader`. |
 | C9 | There is no ADML for the UI culture and none for en-US | A template with no text | `AdmlMissing` (the loader's `MissingAdml`). |
-| C10 | The ADML exists only for en-US and the UI culture differs | A refusal that classic would not make | Not a problem. The en-US ADML is copied to the `en-US` folder of the store. |
+| C10 | The ADML exists only for en-US and the UI culture differs | A refusal that classic would not make | Not a problem. The en-US ADML is copied to the `en-US` folder of the store, once (L7). |
 | C11 | The ADML is a bad file (undefined string, malformed, duplicate id) | A broken template in the store | `LoadFailed` with the loader's code. |
 | C12 | The namespace is already defined by the system folder | A shadowed import | `NamespaceDefinedBySystem`. Nothing is copied. |
 | C13 | The namespace is already in the store | A silent overwrite | `NamespaceAlreadyImported`. To update, remove first. |
@@ -100,7 +101,7 @@ dangling reference never reaches the store.
 | --- | --- | --- | --- |
 | D1 | Write order | A half imported template | The ADML is written first, then the ADMX. A template is loaded only through its ADMX, so a crash after the first write leaves an orphan ADML that nothing loads. |
 | D2 | Every file write | A torn file | A temp file in the same folder with `CreateNew` and no sharing, flushed to disk, then moved into place (`File.Move` for a new file, `File.Replace` for an existing one). A temp file is deleted when the write fails. |
-| D3 | The ADMX write fails after the ADML was written | A partial copy or a replaced orphan | A newly written ADML is removed, and an ADML that existed before the call is restored byte for byte. A rollback failure is reported with its path. |
+| D3 | The ADMX write fails after the ADML was written | A partial copy or a replaced orphan | A newly written ADML is removed, and an ADML that existed before the call is restored byte for byte, for every language of the call (L5). A rollback failure is reported with its path. |
 | D4 | The target is held open by another process (an MMC session, a virus scanner) | A failed replace | Reason `InUse` (Win32 32 or 33), the temp file is removed, the old file is untouched. |
 | D5 | The target is read-only | A refused replace | Reason `AccessDenied`. The attribute is never cleared. |
 | D6 | The target name is a folder | A move onto a folder | Reason `Io`, nothing changed, the ADML rolled back (D3). |
@@ -235,3 +236,19 @@ validation to make a test fixture work.
 | ID | Case | Risk | Handling |
 | --- | --- | --- | --- |
 | K1 | A test-owned template or store sandbox root inherits write access for `BUILTIN\Users` | `TemplateImport.Import` refuses the fixture before the test reaches its import or cleanup assertion | Create each test-owned root with `ProtectedAcl.ForCurrentUser().NewSecurity()` at creation. Keep the unsafe-parent refusal cases so the production guard stays covered. The regression checks the fixture root with the same ACL helper, then imports and removes a template through `TemplateImport`. |
+
+## L. The en-US text of an import (0.4.2)
+
+The loader takes the ADML of the display language and falls back to en-US. An import copied only the file it used, so a
+template that was imported under German was gone from the tree for every user of another language, while its values still
+applied. It could not be added again either, because its namespace was in the store.
+
+| ID | Case | Risk | Handling |
+| --- | --- | --- | --- |
+| L1 | The source has `de-DE\<name>.adml` and `en-US\<name>.adml`, the UI culture is de-DE | Only the German file is in the store; under en-US or fr-FR the load gives `MissingAdml` and the template disappears | Both files are copied, byte for byte. The template loads under de-DE with the German text and under every other culture with the English one. |
+| L2 | The source has no en-US file | An import that worked is refused | Imported with the file it has. Nothing can be copied, and the template stays limited to that language as before. |
+| L3 | The en-US file is damaged, too large, a link, or misses a string the ADMX uses | A file nobody asked for blocks the import, or a broken text reaches the store | The import goes on without it. The file is checked by the loader (the source folder under en-US) and is copied only when the loader reports nothing for it. |
+| L4 | The en-US file changes between its check and the copy | Unchecked bytes in the store (rule I) | It is read before and after its load. Different bytes are `SourceChanged` and nothing is written. |
+| L5 | The write of the ADMX fails, or the import is cancelled or refused while it is verified | One ADML stays behind, or an en-US file that was in the store before is lost | All language files belong to one receipt: a new one is removed and an earlier one gets its old bytes back. |
+| L6 | The template is removed later | The second language file stays | `Remove` deletes the ADML of every language folder (E4, J5) and reports three paths. |
+| L7 | The display language is English, or its chain ends in the en-US file | The same file is written twice | One file, one write. |

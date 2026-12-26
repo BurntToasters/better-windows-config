@@ -110,10 +110,6 @@ public sealed class SecpolFrameTests
             "secpol.frame.provider-caption",
             passwordRows.Contains("Enforce password history", StringComparer.Ordinal),
             $"Password Policy row captions were [{string.Join(" | ", passwordRows)}].");
-        E2EResults.Record(
-            "secpol.frame.no-apply-action",
-            !run.HasEnabledApplyButton(),
-            "The initial read-only slice exposes no enabled Apply button.");
 
         bool nativePropertiesOpened = run.SelectPolicyRow("Enforce password history")
             && run.ClickProperties()
@@ -126,7 +122,9 @@ public sealed class SecpolFrameTests
             && configuredAccessibleName.Contains("Local GPO override", StringComparison.OrdinalIgnoreCase)
             && historyConfigured == "Unknown"
             && MeaningfulPolicyState(historyEffective)
-            && run.DialogControlEnabled("SecpolPropertyIntegerValue")
+            // Nobody may write over a local policy that could not be read, and the sheet has to say so.
+            && run.DialogControlDisabled("SecpolPropertyIntegerValue")
+            && nativePropertiesStatus.Contains("could not be read", StringComparison.Ordinal)
             && run.DialogControlDisabled("SecpolPropertiesApply");
         E2EResults.Record(
             "secpol.frame.account-properties-use-local-override-and-effective-snapshot",
@@ -635,6 +633,9 @@ internal sealed partial class SecpolRun : IDisposable
             environment["BWC_E2E_SECPOL_FIXTURE_PATH"] = fixturePath;
             environment["BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE"] = string.Empty;
             environment["BWC_E2E_SECPOL_FIXTURE_FAIL_APPLY_ACCESS_DENIED"] = string.Empty;
+            environment["BWC_E2E_SECPOL_FIXTURE_FIREWALL_RESULT"] = string.Empty;
+            environment["BWC_E2E_SECPOL_FIXTURE_APPLY_DELAY_MS"] = string.Empty;
+            environment["BWC_E2E_SECPOL_FIXTURE_READ_DELAY_MS"] = string.Empty;
             environment["BWC_E2E_SECPOL_SACL_PICKER_RESULT"] = string.Empty;
             environment["BWC_E2E_SECPOL_USER_RIGHTS_PICKER_RESULT"] = string.Empty;
         }
@@ -717,10 +718,6 @@ internal sealed partial class SecpolRun : IDisposable
         item.Patterns.SelectionItem.Pattern.Select();
         return true;
     }
-
-    internal bool HasEnabledApplyButton() => Session.Window
-        .FindAllDescendants(cf => cf.ByControlType(ControlType.Button).And(cf.ByName("Apply")))
-        .Any(button => button.IsEnabled);
 
     internal bool WaitForRows(IReadOnlyList<string> expected, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(

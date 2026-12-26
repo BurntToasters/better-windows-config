@@ -19,7 +19,7 @@ namespace Bwc.E2E.Tree;
 /// and only inside the run sandbox.
 /// </summary>
 [TestClass]
-public sealed class TreeBehaviorTests
+public sealed partial class TreeBehaviorTests
 {
     private const string TreeControl = ControlTestSupport.TreeControl;
 
@@ -553,7 +553,8 @@ public sealed class TreeBehaviorTests
     private static void RunScenario(
         string scope,
         Action<E2EConfig, AppSession, SandboxRegistry> body,
-        Action<SandboxRegistry>? extraSeed = null)
+        Action<SandboxRegistry>? extraSeed = null,
+        IReadOnlyDictionary<string, string>? extraEnvironment = null)
     {
         int start = E2EResults.CheckCount;
         var config = GuiGate.Config;
@@ -562,7 +563,7 @@ public sealed class TreeBehaviorTests
         try
         {
             extraSeed?.Invoke(sandbox);
-            using var session = Launch(config, sandbox, scope);
+            using var session = Launch(config, sandbox, scope, extraEnvironment);
             body(config, session, sandbox);
         }
         finally
@@ -577,13 +578,22 @@ public sealed class TreeBehaviorTests
             $"Tree behavior checks failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
     }
 
-    private static AppSession Launch(E2EConfig config, SandboxRegistry sandbox, string scope)
+    private static AppSession Launch(
+        E2EConfig config,
+        SandboxRegistry sandbox,
+        string scope,
+        IReadOnlyDictionary<string, string>? extraEnvironment)
     {
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             [E2EConfig.DataRootEnvironmentVariable] = config.DataRootFor(scope),
             ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
         };
+        foreach (KeyValuePair<string, string> pair in extraEnvironment ?? new Dictionary<string, string>())
+        {
+            environment[pair.Key] = pair.Value;
+        }
+
         return new AppSession(config, config.RegeditExePath, environment: environment);
     }
 

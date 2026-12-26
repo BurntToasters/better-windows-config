@@ -91,9 +91,6 @@ public sealed partial class ConsoleToolbar : UserControl
     /// <summary>True while at least one button shows. The shell hides the band that holds the toolbar when none does.</summary>
     public bool HasVisibleButtons => _buttons.Values.Any(button => button.Visibility == Visibility.Visible);
 
-    /// <summary>Where the images came from: the module and resource, or "fallback" for the font glyphs.</summary>
-    public string IconSource => ConsoleToolbarIcons.Source;
-
     /// <summary>True while a button with this id exists and is enabled.</summary>
     public bool IsButtonEnabled(int id) => _buttons.TryGetValue(id, out Button? button) && button.IsEnabled;
 
@@ -177,9 +174,6 @@ public sealed partial class ConsoleToolbar : UserControl
         }
     }
 
-    /// <summary>True while a toggle button is drawn pressed.</summary>
-    public bool IsButtonChecked(int id) => _buttons.TryGetValue(id, out Button? button) && button is ConsoleToolbarToggleButton { IsToggled: true };
-
     /// <summary>Reads the images again at the pixel size of the current scale (a DPI change); reapplies brushes.</summary>
     public void RefreshImages()
     {
@@ -190,7 +184,10 @@ public sealed partial class ConsoleToolbar : UserControl
             ApplyImage(id, button);
         }
 
-        AutomationProperties.SetHelpText(this, $"IconPx={_imagePixels};IconSource={IconSource}");
+#if BWC_E2E
+        // The tests read which images are shown. A screen reader would read this text to the user.
+        AutomationProperties.SetHelpText(this, $"IconPx={_imagePixels};IconSource={ConsoleToolbarIcons.Source}");
+#endif
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new ConsoleToolbarPeer(this);
@@ -295,7 +292,9 @@ public sealed partial class ConsoleToolbar : UserControl
     private void ApplyImage(int id, Button button)
     {
         bool disabled = !button.IsEnabled;
+#if BWC_E2E
         string source = "fallback";
+#endif
         if (ConsoleToolbarIcons.TryGet(id, _imagePixels, disabled, out ImageSource? image) && image is not null)
         {
             double dip = _imagePixels / Math.Max(0.01, XamlRoot?.RasterizationScale ?? 1.0);
@@ -306,7 +305,9 @@ public sealed partial class ConsoleToolbar : UserControl
                 Height = dip,
                 Stretch = Stretch.Fill,
             };
+#if BWC_E2E
             source = ConsoleToolbarIcons.Source;
+#endif
         }
         else
         {
@@ -319,7 +320,9 @@ public sealed partial class ConsoleToolbar : UserControl
             };
         }
 
+#if BWC_E2E
         AutomationProperties.SetHelpText(button, "Icon=" + source);
+#endif
     }
 
     private sealed class ConsoleToolbarPeer : FrameworkElementAutomationPeer

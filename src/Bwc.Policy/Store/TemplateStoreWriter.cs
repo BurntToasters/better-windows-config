@@ -57,6 +57,9 @@ public sealed class TemplateStoreWriter
     public string StoreRoot { get; }
 
     /// <summary>Creates the store folder with the protected ACL when it is missing, then checks it.</summary>
+    /// <remarks>
+    /// An import creates the store with its first write. The tests use this call to start with an empty store.
+    /// </remarks>
     /// <exception cref="TemplateStoreException">The store cannot be created or is not acceptable.</exception>
     public void EnsureStore()
     {
@@ -80,20 +83,24 @@ public sealed class TemplateStoreWriter
     /// <param name="admx">The ADMX bytes.</param>
     /// <param name="culture">The language folder name for the ADML (a safe segment).</param>
     /// <param name="adml">The ADML bytes.</param>
+    /// <remarks>
+    /// An import uses <see cref="WriteTemplateForImport"/>, which does the same and returns what is needed to undo it. The
+    /// tests use this call for one language.
+    /// </remarks>
     /// <exception cref="TemplateStoreException">A write or rollback failure; recovery errors identify their path.</exception>
     public void WriteTemplate(string admxFileName, byte[] admx, string culture, byte[] adml)
     {
         using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
         {
-            _ = WriteTemplateCore(admxFileName, admx, culture, adml);
+            _ = WriteTemplateCore(admxFileName, admx, [new TemplateLanguageFile(culture, adml)]);
         }
     }
 
-    internal TemplateStoreWriteReceipt WriteTemplateForImport(string admxFileName, byte[] admx, string culture, byte[] adml)
+    internal TemplateStoreWriteReceipt WriteTemplateForImport(string admxFileName, byte[] admx, IReadOnlyList<TemplateLanguageFile> languages)
     {
         using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
         {
-            return WriteTemplateCore(admxFileName, admx, culture, adml);
+            return WriteTemplateCore(admxFileName, admx, languages);
         }
     }
 
@@ -103,8 +110,8 @@ public sealed class TemplateStoreWriter
         using (TemplateStoreSynchronization.Acquire(StoreRoot, acl))
         {
             var failures = new List<TemplateStoreException>();
-            RestoreFile(receipt.AdmxPath, receipt.PreviousAdmx, failures);
-            RestoreFile(receipt.AdmlPath, receipt.PreviousAdml, failures);
+            RestoreFile(receipt.Admx, failures);
+            RestoreFiles(receipt.Admls, failures);
             if (failures.Count > 0)
             {
                 throw failures[0].WithRecoveryFailures(failures.Skip(1));
@@ -112,39 +119,50 @@ public sealed class TemplateStoreWriter
         }
     }
 
-    private TemplateStoreWriteReceipt WriteTemplateCore(string admxFileName, byte[] admx, string culture, byte[] adml)
+    private TemplateStoreWriteReceipt WriteTemplateCore(string admxFileName, byte[] admx, IReadOnlyList<TemplateLanguageFile> languages)
     {
         ArgumentNullException.ThrowIfNull(admx);
-        ArgumentNullException.ThrowIfNull(adml);
         RequireAdmxName(admxFileName);
-        RequireSegment(culture, "culture");
+        foreach (var language in languages)
+        {
+            ArgumentNullException.ThrowIfNull(language.Bytes);
+            RequireSegment(language.Culture, "culture");
+        }
+
         EnsureFolder(StoreRoot);
-        var languageFolder = Path.Combine(StoreRoot, culture);
-        EnsureFolder(languageFolder);
         var admxPath = Path.Combine(StoreRoot, admxFileName);
-        var admlPath = Path.Combine(languageFolder, TemplateFileNames.AdmlNameOf(admxFileName));
-        var previousAdmx = ReadExistingFile(admxPath);
-        var previousAdml = ReadExistingFile(admlPath);
-        WriteFile(languageFolder, TemplateFileNames.AdmlNameOf(admxFileName), adml);
+        var before = new TemplateStoreFileState(admxPath, ReadExistingFile(admxPath));
+        var admls = new List<TemplateStoreFileState>();
         try
         {
+            foreach (var language in languages)
+            {
+                var folder = Path.Combine(StoreRoot, language.Culture);
+                EnsureFolder(folder);
+                var name = TemplateFileNames.AdmlNameOf(admxFileName);
+                var path = Path.Combine(folder, name);
+                var previous = ReadExistingFile(path);
+                WriteFile(folder, name, language.Bytes);
+                admls.Add(new TemplateStoreFileState(path, previous));
+            }
+
             WriteFile(StoreRoot, admxFileName, admx);
         }
         catch (TemplateStoreException failure)
         {
             var rollbackFailures = new List<TemplateStoreException>();
-            if (previousAdmx is not null && !File.Exists(admxPath))
+            if (before.Previous is not null && !File.Exists(admxPath))
             {
-                RestoreFile(admxPath, previousAdmx, rollbackFailures);
+                RestoreFile(before, rollbackFailures);
             }
 
-            RestoreFile(admlPath, previousAdml, rollbackFailures);
+            RestoreFiles(admls, rollbackFailures);
             throw rollbackFailures.Count == 0
                 ? failure
                 : failure.WithRecoveryFailures(rollbackFailures);
         }
 
-        return new TemplateStoreWriteReceipt(admxPath, admlPath, previousAdmx, previousAdml);
+        return new TemplateStoreWriteReceipt(before, admls);
     }
 
     private byte[]? ReadExistingFile(string path)
@@ -186,8 +204,17 @@ public sealed class TemplateStoreWriter
         }
     }
 
-    private void RestoreFile(string path, byte[]? previous, List<TemplateStoreException> failures)
+    private void RestoreFiles(IReadOnlyList<TemplateStoreFileState> files, List<TemplateStoreException> failures)
     {
+        foreach (var file in files)
+        {
+            RestoreFile(file, failures);
+        }
+    }
+
+    private void RestoreFile(TemplateStoreFileState file, List<TemplateStoreException> failures)
+    {
+        var (path, previous) = file;
         try
         {
             RequireDirectChild(path);

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.Core.Tests;
@@ -386,6 +388,43 @@ public sealed class SingleInstanceTests
         // Disposing the instance that never owned the mutex must leave the squatter's mutex alone.
         real.Dispose();
         squatter.ReleaseMutex();
+    }
+
+    [TestMethod]
+    public void NameTakenByAnEventDoesNotBlockTheStart()
+    {
+        string toolId = NewToolId();
+        using var taken = new EventWaitHandle(false, EventResetMode.ManualReset, LearnMutexName(toolId), out bool createdNew);
+        Assert.IsTrue(createdNew, "the test must create the event first.");
+
+        AssertStartsWithoutTheMutex(toolId);
+    }
+
+    [TestMethod]
+    public void MutexThatDeniesTheUserDoesNotBlockTheStart()
+    {
+        string toolId = NewToolId();
+        var security = new MutexSecurity();
+        security.AddAccessRule(new MutexAccessRule(
+            new SecurityIdentifier(WellKnownSidType.WorldSid, null), MutexRights.FullControl, AccessControlType.Deny));
+        using Mutex denied = MutexAcl.Create(false, LearnMutexName(toolId), out bool createdNew, security);
+        Assert.IsTrue(createdNew, "the test must create the mutex first.");
+
+        AssertStartsWithoutTheMutex(toolId);
+    }
+
+    /// <summary>The name cannot be a mutex: the first launch serves the pipe, and the next one finds it there.</summary>
+    private static void AssertStartsWithoutTheMutex(string toolId)
+    {
+        using SingleInstance first = SingleInstance.Create(toolId);
+        Assert.IsTrue(first.IsFirstInstance, "a name that cannot be opened as a mutex must not stop the start.");
+        using var received = new ManualResetEventSlim(false);
+        first.MessageReceived += _ => received.Set();
+
+        using SingleInstance later = SingleInstance.Create(toolId);
+        Assert.IsFalse(later.IsFirstInstance, "an answering instance makes the next launch a second instance.");
+        Assert.AreEqual(SingleInstanceSendResult.Sent, later.TrySendMessage("hello"));
+        Assert.IsTrue(received.Wait(TimeSpan.FromSeconds(5)), "the first instance did not receive the message.");
     }
 
     private static string LearnMutexName(string toolId)

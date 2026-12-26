@@ -28,10 +28,11 @@ public sealed class FilterRequirementsTests
     }
 
     [TestMethod]
-    public void PlatformList_PruneDropsKeysTheSetNoLongerDefines()
+    public void AKeyTheSetNoLongerDefines_MatchesNothingAndDisturbsNoOther()
     {
-        var pruned = PlatformList.Prune([Sup1, "T.Gone:SUP", "t.filter:sup2"], Set);
-        CollectionAssert.AreEqual(new[] { Sup1, "t.filter:sup2" }, pruned.ToArray());
+        Assert.IsFalse(Matches(Requirements(PlatformMatchMode.Any, "T.Gone:SUP"), Subject("P1")));
+        Assert.IsTrue(Matches(Requirements(PlatformMatchMode.Any, "T.Gone:SUP", Sup1), Subject("P1")));
+        Assert.IsTrue(Matches(Requirements(PlatformMatchMode.Any, "T.Gone:SUP", "t.filter:sup2"), Subject("P2")));
     }
 
     [TestMethod]

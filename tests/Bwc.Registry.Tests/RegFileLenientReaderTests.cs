@@ -240,49 +240,58 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void HeaderWithDotDotSegmentRefusesTheWholeFile()
+    public void DotDotIsAnOrdinaryKeyName()
     {
-        RegFileParseException error = AssertRefused(
-            V5Header + "\r\n\r\n"
-            + "[HKEY_CURRENT_USER\\Software\\BWC-Oracle\\..\\..\\Microsoft]\r\n"
-            + "\"Bad\"=\"x\"\r\n");
+        // The registry has no parent folder syntax, so this names a key '..' and leads nowhere else.
+        RegFileDocument document = LenientV5(
+            "[HKEY_CURRENT_USER\\Software\\BWC-Oracle\\..\\.\\Microsoft]\r\n"
+            + "\"Text\"=\"x\"\r\n");
 
-        Assert.AreEqual(RegFileRefusal.InvalidKeyPath, error.Refusal);
-        Assert.AreEqual(3, error.Line);
+        RegFileKey key = Assert.ContainsSingle(document.Keys);
+        Assert.AreEqual("HKEY_CURRENT_USER\\Software\\BWC-Oracle\\..\\.\\Microsoft", key.Path);
+        Assert.AreEqual("Text", Assert.ContainsSingle(key.Values).Name);
+        Assert.AreEqual(0, document.Problems.Count);
     }
 
     [TestMethod]
-    public void HeaderWithUnknownRootRefusesTheWholeFile()
+    public void KeyLineWithoutAFullRootNameSkipsOnlyItsSection()
     {
-        RegFileParseException error = AssertRefused(
-            V5Header + "\r\n\r\n"
-            + "[NOT_A_ROOT\\Software\\Test]\r\n"
-            + "\"A\"=\"1\"\r\n");
+        foreach (string root in new[] { "NOT_A_ROOT", "HKCU", "Computer\\HKEY_CURRENT_USER", " HKEY_CURRENT_USER", "\\HKEY_CURRENT_USER" })
+        {
+            RegFileDocument document = LenientV5(
+                "[" + root + "\\Software\\Test]\r\n"
+                + "\"A\"=\"1\"\r\n"
+                + Section + "\r\n"
+                + "\"B\"=\"2\"\r\n");
 
-        Assert.AreEqual(RegFileRefusal.InvalidKeyPath, error.Refusal);
+            Assert.AreEqual(2, document.Problems.Count, root);
+            Assert.AreEqual(3, document.Problems[0].Line, root);
+            Assert.AreEqual(4, document.Problems[1].Line, root);
+            Assert.AreEqual("B", Assert.ContainsSingle(Assert.ContainsSingle(document.Keys).Values).Name, root);
+        }
     }
 
     [TestMethod]
     public void LastCloseBracketOnTheLineEndsTheHeaderSoAnInnerBracketIsAPathCharacter()
     {
-        // The first ']' would end the header and leave "B]" as junk. Taking the last one puts
-        // ']' inside a path segment, which is refused.
-        RegFileParseException error = AssertRefused(
-            V5Header + "\r\n\r\n"
-            + "[HKEY_CURRENT_USER\\Software\\Test\\A]B]\r\n");
+        RegFileDocument document = LenientV5(
+            "[HKEY_CURRENT_USER\\Software\\Test\\A]B]\r\n"
+            + "[-HKEY_CURRENT_USER\\Software\\Test\\[x]]\r\n");
 
-        Assert.AreEqual(RegFileRefusal.InvalidKeyPath, error.Refusal);
+        Assert.AreEqual(0, document.Problems.Count);
+        Assert.AreEqual("HKEY_CURRENT_USER\\Software\\Test\\A]B", document.Keys[0].Path);
+        Assert.AreEqual("HKEY_CURRENT_USER\\Software\\Test\\[x]", document.Keys[1].Path);
+        Assert.IsTrue(document.Keys[1].Delete);
     }
 
     [TestMethod]
-    public void DoubleCloseBracketRefusesTheWholeFile()
+    public void DoubleCloseBracketNamesAKeyThatEndsWithABracket()
     {
-        RegFileParseException error = AssertRefused(
-            V5Header + "\r\n\r\n"
-            + "[HKEY_CURRENT_USER\\Software\\BWC-Oracle\\Import\\C12]]\r\n"
+        RegFileDocument document = LenientV5(
+            "[HKEY_CURRENT_USER\\Software\\BWC-Oracle\\Import\\C12]]\r\n"
             + "\"Text\"=\"double\"\r\n");
 
-        Assert.AreEqual(RegFileRefusal.InvalidKeyPath, error.Refusal);
+        Assert.AreEqual("HKEY_CURRENT_USER\\Software\\BWC-Oracle\\Import\\C12]", Assert.ContainsSingle(document.Keys).Path);
     }
 
     [TestMethod]
@@ -342,16 +351,17 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void TextAfterTheCloseBracketSkipsTheSectionAndItsValues()
+    public void TextAfterTheCloseBracketIsIgnored()
     {
-        RegFileDocument document = LenientV5(
-            Section + " junk\r\n"
-            + "\"A\"=\"1\"\r\n");
+        foreach (string tail in new[] { " junk", " ; note", ";note" })
+        {
+            RegFileDocument document = LenientV5(
+                Section + tail + "\r\n"
+                + "\"A\"=\"1\"\r\n");
 
-        Assert.AreEqual(2, document.Problems.Count);
-        Assert.AreEqual(3, document.Problems[0].Line);
-        Assert.AreEqual(4, document.Problems[1].Line);
-        Assert.AreEqual(0, document.Keys.Count);
+            Assert.AreEqual(0, document.Problems.Count, tail);
+            Assert.AreEqual("A", Assert.ContainsSingle(Assert.ContainsSingle(document.Keys).Values).Name, tail);
+        }
     }
 
     [TestMethod]
@@ -366,12 +376,48 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void EmptyPathSegmentRefusesTheWholeFile()
+    public void EmptyPathSegmentsAreIgnored()
     {
-        RegFileParseException error = AssertRefused(
-            V5Header + "\r\n\r\n[HKEY_CURRENT_USER\\\\Software]\r\n\"A\"=\"1\"\r\n");
+        RegFileDocument document = LenientV5(
+            "[HKEY_CURRENT_USER\\\\Software\\Test\\\\]\r\n\"A\"=\"1\"\r\n");
 
-        Assert.AreEqual(RegFileRefusal.InvalidKeyPath, error.Refusal);
+        RegFileKey key = Assert.ContainsSingle(document.Keys);
+        Assert.AreEqual("HKEY_CURRENT_USER\\Software\\Test", key.Path);
+        Assert.AreEqual(1, key.Values.Count);
+        Assert.AreEqual(0, document.Problems.Count);
+    }
+
+    [TestMethod]
+    public void OnlyAKeyNameLongerThanTheRegistryAllowsSkipsItsSection()
+    {
+        RegFileDocument document = LenientV5(
+            "[HKEY_CURRENT_USER\\Software\\" + new string('k', 257) + "]\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\" + new string('k', 256) + "]\r\n");
+
+        Assert.AreEqual(3, Assert.ContainsSingle(document.Problems).Line);
+        Assert.AreEqual(4, Assert.ContainsSingle(document.Keys).Line);
+    }
+
+    [TestMethod]
+    public void OpenStringThatSwallowsAKeyLineClosesTheSection()
+    {
+        // The quote that ends the skip opens the name "B", a value of the swallowed key. "C" belongs to that
+        // key too, so writing it to the section before would change a key the file does not name for it.
+        RegFileDocument document = LenientV5(
+            Section + "\r\n"
+            + "\"A\"=\"open\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\Other]\r\n"
+            + "\"B\"=\"2\"\r\n"
+            + "\"C\"=\"3\"\r\n"
+            + "[HKEY_CURRENT_USER\\Software\\Next]\r\n"
+            + "\"D\"=\"4\"\r\n");
+
+        Assert.AreEqual(2, document.Problems.Count);
+        Assert.AreEqual(4, document.Problems[0].Line);
+        Assert.AreEqual(7, document.Problems[1].Line);
+        Assert.AreEqual(2, document.Keys.Count);
+        Assert.AreEqual(0, document.Keys[0].Values.Count);
+        Assert.AreEqual("D", Assert.ContainsSingle(document.Keys[1].Values).Name);
     }
 
     [TestMethod]
@@ -398,11 +444,11 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void HexWithAnOddDigitBadTypeOrMissingColonIsSkipped()
+    public void HexWithALongByteBadTypeOrMissingColonIsSkipped()
     {
         RegFileDocument document = LenientV5(
             Section + "\r\n"
-            + "\"Odd\"=hex:0\r\n"
+            + "\"Long\"=hex:000\r\n"
             + "\"Type\"=hex(zz):01\r\n"
             + "\"Colon\"=hex 01\r\n");
 
@@ -426,12 +472,15 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void HexContinuationAtEndOfFileIsSkipped()
+    public void HexContinuationAtEndOfFileKeepsTheBytesReadSoFar()
     {
-        RegFileDocument document = LenientV5(Section + "\r\n\"Bin\"=hex:01,\\");
+        foreach (string end in new[] { "", "\r\n", "\r\n\r\n ; note\r\n" })
+        {
+            RegFileDocument document = LenientV5(Section + "\r\n\"Bin\"=hex:01,\\" + end);
 
-        Assert.AreEqual(4, Assert.ContainsSingle(document.Problems).Line);
-        Assert.AreEqual(0, document.Keys[0].Values.Count);
+            Assert.AreEqual(0, document.Problems.Count);
+            CollectionAssert.AreEqual(new byte[] { 1 }, Assert.ContainsSingle(document.Keys[0].Values).Data);
+        }
     }
 
     [TestMethod]
@@ -450,14 +499,14 @@ public sealed class RegFileLenientReaderTests
     }
 
     [TestMethod]
-    public void UnicodeWithOddByteCountIsRefusedAsNotARegistryFile()
+    public void UnicodeWithOddByteCountIsReadWithoutTheLastByte()
     {
-        byte[] bytes = WithBom(Encoding.Unicode.GetBytes(V5Header + "\r\n")).Append((byte)0x41).ToArray();
+        byte[] bytes = WithBom(Encoding.Unicode.GetBytes(V5Header + "\r\n" + Section + "\r\n")).Append((byte)0x41).ToArray();
 
-        RegFileParseException error = Assert.ThrowsExactly<RegFileParseException>(
-            () => ParseBytesLenient(bytes));
+        RegFileDocument document = ParseBytesLenient(bytes);
 
-        Assert.AreEqual(RegFileRefusal.NotRegistryFile, error.Refusal);
+        Assert.AreEqual(1, document.Keys.Count);
+        Assert.AreEqual(0, document.Problems.Count);
     }
 
     private static RegFileDocument LenientV5(string body) =>

@@ -1,8 +1,10 @@
+using Bwc.Core;
 using Bwc.Scm;
 using Bwc.UI.Dialogs;
 using Bwc.UI.Tree;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Services.Properties.ServicePropertiesControls;
 
 namespace Bwc.Services.Properties;
 
@@ -19,7 +21,8 @@ internal sealed class ServicePropertiesDependenciesPage
     private readonly TextBlock _dependentsLabel;
     private int _generation;
     private bool _active;
-    private bool _directNodesLoaded;
+    private bool _prerequisitesLoaded;
+    private bool _dependentsLoaded;
 
     internal ServicePropertiesDependenciesPage(ServicePropertiesSheet sheet, IServiceManager serviceManager, ServicePropertiesData data)
     {
@@ -41,9 +44,9 @@ internal sealed class ServicePropertiesDependenciesPage
     internal void Activate()
     {
         _active = true;
-        if (!_directNodesLoaded)
+        if (!_prerequisitesLoaded || !_dependentsLoaded)
         {
-            _ = LoadDirectNodesAsync(++_generation);
+            LoadDirectNodesAsync(++_generation).Forget("Services dependencies");
         }
     }
 
@@ -62,9 +65,9 @@ internal sealed class ServicePropertiesDependenciesPage
             Control(ClassicControlKind.Label, 1007, "ServicesDependenciesOverview", ServicePropertiesStrings.Get("DependenciesOverview"), 7, 7, 241, 24, wrapText: true),
             Control(ClassicControlKind.Label, 1009, "ServicesDependenciesEmptyText", LiteralText(data.Service.DisplayName), 7, 38, 241, 12),
             Control(ClassicControlKind.Label, 1006, "ServicesDependenciesPrerequisitesLabel", ServicePropertiesStrings.Get("DependenciesPrerequisites"), 7, 53, 241, 11),
-            Control(ClassicControlKind.Tree, 1003, "ServicesDependenciesPrerequisites", "Prerequisites", 7, 64, 241, 68, tabStop: true),
+            Control(ClassicControlKind.Tree, 1003, "ServicesDependenciesPrerequisites", PlainName("DependenciesPrerequisites"), 7, 64, 241, 68, tabStop: true),
             Control(ClassicControlKind.Label, 1005, "ServicesDependenciesDependentsLabel", ServicePropertiesStrings.Get("DependenciesDependents"), 7, 140, 241, 10),
-            Control(ClassicControlKind.Tree, 1004, "ServicesDependenciesDependents", "Dependents", 7, 150, 241, 68, tabStop: true),
+            Control(ClassicControlKind.Tree, 1004, "ServicesDependenciesDependents", PlainName("DependenciesDependents"), 7, 150, 241, 68, tabStop: true),
         ])
     {
         FontFace = ClassicDialogMetrics.TemplateFontFace,
@@ -73,75 +76,86 @@ internal sealed class ServicePropertiesDependenciesPage
 
     private async Task LoadDirectNodesAsync(int generation)
     {
-        DirectNodeResult prerequisites = await Task.Run(ReadDirectPrerequisites);
-        DirectNodeResult dependents = await Task.Run(ReadDirectDependents);
+        // A tree that was read stays. The other one is read again on every visit until it succeeds.
+        DirectNodeResult? prerequisites = _prerequisitesLoaded ? null : await Task.Run(ReadDirectPrerequisites);
+        DirectNodeResult? dependents = _dependentsLoaded ? null : await Task.Run(ReadDirectDependents);
         if (generation != _generation)
         {
             return;
         }
 
-        _directNodesLoaded = true;
-
-        if (prerequisites.Nodes is not null)
+        if (prerequisites?.Nodes is { } prerequisiteNodes)
         {
-            SetTreeContent(_prerequisites, _prerequisitesLabel, prerequisites.Nodes);
-        }
-        if (dependents.Nodes is not null)
-        {
-            SetTreeContent(_dependents, _dependentsLabel, dependents.Nodes);
+            SetTreeContent(_prerequisites, _prerequisitesLabel, prerequisiteNodes);
+            _prerequisitesLoaded = true;
         }
 
-        if (prerequisites.Error is not null || dependents.Error is not null)
+        if (dependents?.Nodes is { } dependentNodes)
         {
-            await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("DependenciesReadFailed"), "ServicesPropertiesErrorText");
+            SetTreeContent(_dependents, _dependentsLabel, dependentNodes);
+            _dependentsLoaded = true;
+        }
+
+        string[] errors = new[] { prerequisites, dependents }
+            .Where(result => result?.Error is not null)
+            .Select(result => ReadErrorText(result!.ServiceName, result.Error!))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (errors.Length > 0)
+        {
+            await _sheet.ShowPropertiesMessageAsync(string.Join(Environment.NewLine, errors), "ServicesPropertiesErrorText");
         }
     }
 
     private DirectNodeResult ReadDirectPrerequisites()
     {
-        if (_data.Configuration is null)
-        {
-            return new DirectNodeResult(null, _data.ConfigurationError ?? new ScmException("QueryServiceConfig", 5));
-        }
-
+        string serviceName = _data.Service.ServiceName;
         try
         {
+            ServiceConfigurationRecord configuration = _data.Configuration ?? _serviceManager.GetConfiguration(serviceName);
             var roots = new List<TreeNode>();
-            foreach (string serviceName in _data.Configuration.Dependencies)
+            foreach (string dependency in configuration.Dependencies)
             {
-                if (IsLoadOrderGroup(serviceName))
+                if (IsLoadOrderGroup(dependency))
                 {
-                    roots.Add(CreateGroupNode(serviceName));
+                    roots.Add(CreateGroupNode(dependency));
                     continue;
                 }
 
-                ServiceConfigurationRecord child = _serviceManager.GetConfiguration(serviceName);
+                serviceName = dependency;
+                ServiceConfigurationRecord child = _serviceManager.GetConfiguration(dependency);
                 roots.Add(CreateNode(child.ServiceName, child.DisplayName, LoadPrerequisitesAsync));
             }
 
-            return new DirectNodeResult(roots, null);
+            return new DirectNodeResult(serviceName, roots, null);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new DirectNodeResult(null, exception);
+            return new DirectNodeResult(serviceName, null, exception);
         }
     }
 
     private DirectNodeResult ReadDirectDependents()
     {
+        string serviceName = _data.Service.ServiceName;
         try
         {
-            IReadOnlyList<ServiceRecord> records = _serviceManager.GetDependents(_data.Service.ServiceName);
-            var roots = DirectDependentsOf(_data.Service.ServiceName, records)
+            IReadOnlyList<ServiceRecord> records = _serviceManager.GetDependents(serviceName);
+            var roots = DirectDependentsOf(serviceName, records)
                 .Select(record => CreateNode(record.ServiceName, record.DisplayName, LoadDependentsAsync))
                 .ToArray();
-            return new DirectNodeResult(roots, null);
+            return new DirectNodeResult(serviceName, roots, null);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return new DirectNodeResult(null, exception);
+            return new DirectNodeResult(serviceName, null, exception);
         }
     }
+
+    private static string ReadErrorText(string serviceName, Exception exception) => ServicePropertiesStrings.Format(
+        "DependenciesReadFailed",
+        serviceName,
+        exception is ScmException error ? ServicePropertiesData.ErrorText(error) : exception.Message);
 
     private async Task<IReadOnlyList<TreeNode>> LoadPrerequisitesAsync(TreeNode node, CancellationToken cancellationToken)
     {
@@ -163,9 +177,18 @@ internal sealed class ServicePropertiesDependenciesPage
                 continue;
             }
 
-            ServiceConfigurationRecord child = await Task.Run(
-                () => _serviceManager.GetConfiguration(childServiceName, cancellationToken),
-                cancellationToken);
+            ServiceConfigurationRecord child;
+            try
+            {
+                child = await Task.Run(
+                    () => _serviceManager.GetConfiguration(childServiceName, cancellationToken),
+                    cancellationToken);
+            }
+            catch (ScmException exception)
+            {
+                throw new DependencyReadException(childServiceName, exception);
+            }
+
             children.Add(CreateNode(child.ServiceName, child.DisplayName, LoadPrerequisitesAsync));
         }
 
@@ -266,6 +289,9 @@ internal sealed class ServicePropertiesDependenciesPage
         CanRename = false,
     };
 
+    private static string PlainName(string key) =>
+        ServicePropertiesStrings.Get(key).Replace("&", string.Empty, StringComparison.Ordinal);
+
     private static string LiteralText(string text) => text.Replace("&", "&&", StringComparison.Ordinal);
 
     private async void OnExpandFailed(object? sender, TreeNodeErrorEventArgs args)
@@ -275,35 +301,25 @@ internal sealed class ServicePropertiesDependenciesPage
             return;
         }
 
-        Bwc.Core.Log.Warn($"Services dependency expansion failed ({args.Exception.GetType().Name}).");
-        string message = args.Exception is ScmException exception
-            ? ServicePropertiesData.ErrorText(exception)
-            : ServicePropertiesStrings.Get("DependenciesReadFailed");
+        Log.Warn($"Services dependency expansion failed ({args.Exception.GetType().Name}).");
+        string message = args.Exception is DependencyReadException child
+            ? ReadErrorText(child.ServiceName, child.InnerException!)
+            : ReadErrorText(args.Node.Tag as string ?? args.Node.Name, args.Exception);
         try
         {
             await _sheet.ShowPropertiesMessageAsync(message, "ServicesPropertiesErrorText");
         }
         catch (Exception displayException) when (displayException is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services dependency error message could not be shown ({displayException.GetType().Name}).");
+            Log.Warn($"Services dependency error message could not be shown ({displayException.GetType().Name}).");
         }
     }
 
-    private static ClassicControlDefinition Control(
-        ClassicControlKind kind,
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop = false,
-        bool wrapText = false) => new(kind, id, automationId, text, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        WrapText = wrapText,
-    };
+    private sealed record DirectNodeResult(string ServiceName, IReadOnlyList<TreeNode>? Nodes, Exception? Error);
 
-    private sealed record DirectNodeResult(IReadOnlyList<TreeNode>? Nodes, Exception? Error);
+    /// <summary>Carries the name of the child whose read failed, because the tree reports only the expanded node.</summary>
+    private sealed class DependencyReadException(string serviceName, ScmException inner) : Exception(inner.Message, inner)
+    {
+        internal string ServiceName { get; } = serviceName;
+    }
 }

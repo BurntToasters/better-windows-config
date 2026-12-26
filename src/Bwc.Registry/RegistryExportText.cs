@@ -13,9 +13,6 @@ namespace Bwc.Registry;
 /// </summary>
 public static class RegistryTextExporter
 {
-    private const int ErrorAccessDenied = 5;
-    private const int ErrorFileNotFound = 2;
-    private const int ErrorKeyDeleted = 1018;
     private const string Crlf = "\r\n";
     private const string ComputerPrefix = "Computer\\";
     private const string NoClass = "<NO CLASS>";
@@ -24,7 +21,7 @@ public static class RegistryTextExporter
     private const int HexRowBytes = 16;
     private const int HexFieldEnd = 61;
 
-    public static void Export(
+    public static RegistryExportSummary Export(
         RegistryReader reader,
         RegistryPath startKey,
         TextWriter writer,
@@ -32,7 +29,7 @@ public static class RegistryTextExporter
         IProgress<ExportProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        Export(new RegistryReaderExportSource(reader), startKey, writer, cancellationToken, progress);
+        return Export(new RegistryReaderExportSource(reader), startKey, writer, cancellationToken, progress);
     }
 
     /// <summary>
@@ -40,7 +37,7 @@ public static class RegistryTextExporter
     /// is the local form (<see cref="RegistryPath.ToDisplayString"/>); a remote key passes its classic
     /// \\computer\HKEY_... form.
     /// </summary>
-    public static void Export(
+    public static RegistryExportSummary Export(
         IRegistryExportSource source,
         RegistryPath startKey,
         TextWriter writer,
@@ -53,24 +50,24 @@ public static class RegistryTextExporter
         ArgumentNullException.ThrowIfNull(writer);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var state = new TextExportState { KeyDisplay = keyDisplay };
         var gate = new ExportProgressGate(progress);
-        gate.Always(Starting(startKey, state));
-        Walk(source, startKey, writer, isStart: true, depth: 0, cancellationToken, gate, state);
-        gate.Always(Completed(startKey, state));
+        gate.Starting(startKey);
+        Walk(source, startKey, writer, isStart: true, depth: 0, cancellationToken, gate, keyDisplay);
+        gate.Completed(startKey);
+        return gate.Summary;
     }
 
-    public static void ExportWholeRegistry(
+    public static RegistryExportSummary ExportWholeRegistry(
         RegistryReader reader,
         TextWriter writer,
         CancellationToken cancellationToken = default,
         IProgress<ExportProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        ExportWholeRegistry(new RegistryReaderExportSource(reader), writer, cancellationToken, progress);
+        return ExportWholeRegistry(new RegistryReaderExportSource(reader), writer, cancellationToken, progress);
     }
 
-    public static void ExportWholeRegistry(
+    public static RegistryExportSummary ExportWholeRegistry(
         IRegistryExportSource source,
         TextWriter writer,
         CancellationToken cancellationToken = default,
@@ -80,18 +77,18 @@ public static class RegistryTextExporter
         ArgumentNullException.ThrowIfNull(writer);
         cancellationToken.ThrowIfCancellationRequested();
 
-        var state = new TextExportState();
         IReadOnlyList<RegistryPath> roots = RegistryExportRoots.Classic;
         var gate = new ExportProgressGate(progress);
-        gate.Always(Starting(roots[0], state));
+        gate.Starting(roots[0]);
 
         foreach (RegistryPath root in roots)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Walk(source, root, writer, isStart: false, depth: 0, cancellationToken, gate, state);
+            Walk(source, root, writer, isStart: false, depth: 0, cancellationToken, gate, keyDisplay: null);
         }
 
-        gate.Always(Completed(roots[^1], state));
+        gate.Completed(roots[^1]);
+        return gate.Summary;
     }
 
     private static void Walk(
@@ -102,14 +99,14 @@ public static class RegistryTextExporter
         int depth,
         CancellationToken cancellationToken,
         ExportProgressGate gate,
-        TextExportState state)
+        Func<RegistryPath, string>? keyDisplay)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (depth > RegistryExportLimits.MaxSubtreeDepth)
         {
             // Deeper than the registry allows: only a link to an ancestor gets here. Skipped like an unreadable key.
-            SkipKey(path, gate, state);
+            gate.KeySkipped(path);
             return;
         }
 
@@ -125,13 +122,13 @@ public static class RegistryTextExporter
             cancellationToken.ThrowIfCancellationRequested();
             subKeyNames = source.EnumerateSubKeyNames(path, cancellationToken);
         }
-        catch (RegistryOperationException ex) when (!isStart && IsSkippableKeyError(ex.Win32Error))
+        catch (RegistryOperationException ex) when (!isStart && ExportProgressGate.IsSkippableKeyError(ex.Win32Error))
         {
-            SkipKey(path, gate, state);
+            gate.KeySkipped(path);
             return;
         }
 
-        string keyName = state.KeyDisplay?.Invoke(path) ?? path.ToDisplayString();
+        string keyName = keyDisplay?.Invoke(path) ?? path.ToDisplayString();
         WriteLine(writer, "Key Name:          " + WithoutComputerPrefix(keyName));
         WriteLine(writer, "Class Name:        " + (info.ClassName.Length == 0 ? NoClass : info.ClassName));
         WriteLine(writer, "Last Write Time:   " + FormatLastWrite(info.LastWriteTimeUtc));
@@ -154,26 +151,12 @@ public static class RegistryTextExporter
 
             WriteLine(writer, string.Empty);
 
-            state.ValuesExported += 1;
-            gate.Throttled(new ExportProgress(
-                ExportPhase.ValueExported,
-                path,
-                value.Name,
-                state.KeysExported,
-                state.ValuesExported,
-                state.KeysSkipped));
+            gate.ValueExported(path, value.Name);
         }
 
         WriteLine(writer, string.Empty);
 
-        state.KeysExported += 1;
-        gate.Throttled(new ExportProgress(
-            ExportPhase.KeyExported,
-            path,
-            null,
-            state.KeysExported,
-            state.ValuesExported,
-            state.KeysSkipped));
+        gate.KeyExported(path);
 
         foreach (string subKeyName in subKeyNames)
         {
@@ -188,35 +171,13 @@ public static class RegistryTextExporter
             {
                 // A name the path cannot hold, such as one with a NUL (error 123). The text format has no error record,
                 // so the key counts as skipped and its siblings are still exported.
-                SkipKey(path, gate, state);
+                gate.KeySkipped(path);
                 continue;
             }
 
-            Walk(source, child, writer, isStart: false, depth + 1, cancellationToken, gate, state);
+            Walk(source, child, writer, isStart: false, depth + 1, cancellationToken, gate, keyDisplay);
         }
     }
-
-    private static void SkipKey(RegistryPath path, ExportProgressGate gate, TextExportState state)
-    {
-        state.KeysSkipped += 1;
-        gate.Always(new ExportProgress(
-            ExportPhase.KeySkipped,
-            path,
-            null,
-            state.KeysExported,
-            state.ValuesExported,
-            state.KeysSkipped));
-    }
-
-    // The same skip set as the .reg exporter: a key that vanished or was deleted mid-walk is skipped.
-    private static bool IsSkippableKeyError(int win32Error) =>
-        win32Error is ErrorAccessDenied or ErrorFileNotFound or ErrorKeyDeleted;
-
-    private static ExportProgress Starting(RegistryPath path, TextExportState state) =>
-        new(ExportPhase.Starting, path, null, state.KeysExported, state.ValuesExported, state.KeysSkipped);
-
-    private static ExportProgress Completed(RegistryPath path, TextExportState state) =>
-        new(ExportPhase.Completed, path, null, state.KeysExported, state.ValuesExported, state.KeysSkipped);
 
     private static string WithoutComputerPrefix(string path) =>
         path.StartsWith(ComputerPrefix, StringComparison.OrdinalIgnoreCase)
@@ -371,17 +332,5 @@ public static class RegistryTextExporter
     {
         writer.Write(text);
         writer.Write(Crlf);
-    }
-
-    private sealed class TextExportState
-    {
-        /// <summary>Names a key in its Key Name line. Null for the local form.</summary>
-        public Func<RegistryPath, string>? KeyDisplay { get; set; }
-
-        public int KeysExported { get; set; }
-
-        public int ValuesExported { get; set; }
-
-        public int KeysSkipped { get; set; }
     }
 }

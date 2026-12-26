@@ -11,7 +11,8 @@ never calls `LsaSetInformationPolicy` or writes the LSA registry value. There ar
 subcategory aggregates.
 
 The owner contract is [security-policy-engine.md](../contracts/security-policy-engine.md).
-The scoped sandbox E2E is `scripts/e2e/check-secpol-basic-audit-template.ps1`; GUI acceptance
+The scoped sandbox E2E is `scripts/e2e/check-secpol-basic-audit-template.ps1`, which the gate runs through
+`scripts/secpol-checks.js`; GUI acceptance
 cases live in `tests/Bwc.E2E/Secpol/` and use the existing GUI gate and per-run result artifact.
 
 ## Read and source failures
@@ -65,7 +66,9 @@ cases live in `tests/Bwc.E2E/Secpol/` and use the existing GUI gate and per-run 
   enum against the four allowed values and reject duplicate, unknown, missing, wrong-family or
   wrong-target edits before calling the store. A rejected change performs no write.
 - **BA15. A stale edit overwrites a newer local template.** Include both the template revision
-  and the native observation/override inputs in the provider revision. Let the store's scoped
+  and the native observation/override inputs in the provider revision, as two separate parts. Only
+  the template part decides if an edit is stale, because a policy refresh changes the native values
+  and nothing in the template (AC21 in `secpol-account-policies.md`). Let the store's scoped
   stale check refuse; do not retry automatically. Return a stale result and refreshed snapshot.
 - **BA16. Cancellation is reported as a successful edit.** Honor cancellation before entering
   the store. Once the store has written, preserve its write/partial status and independently
@@ -84,6 +87,11 @@ cases live in `tests/Bwc.E2E/Secpol/` and use the existing GUI gate and per-run 
   Apply. Only the explicit sandbox constructor accepts an `IGpoStorePolicy`; validate the fixed
   repository sandbox root and template paths before writing. Ship has a normal constructor and
   never reads the E2E fixture-path environment variable.
+
+- **BA31. A denied read of the effective value locks a row whose local policy was read.** The status of the row is then
+  Denied, and the sheet refused every edit although only the local template is written. The sheet now decides by the
+  local policy alone (AC28 in `secpol-account-policies.md`). Test:
+  `SecpolBasicAudit_DeniedEffectiveValueKeepsRowEditable`.
 
 ## E2E acceptance
 

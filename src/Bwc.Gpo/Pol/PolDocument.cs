@@ -343,7 +343,8 @@ public sealed class PolDocument
     /// Adds the soft instruction for a value: <c>**soft.&lt;name&gt;</c>, REG_SZ, size 4, data <c>20 00 00 00</c>. It makes
     /// the policy engine write the value only when it is absent. The record goes to the end of the key like
     /// <see cref="AddDeleteInstruction"/> (identical record: no change; other data: replaced by append). The value record
-    /// itself is not touched and does not move.
+    /// itself is not touched and does not move. The editor uses <see cref="SetSoftValue"/>; only tests call this, to build
+    /// the files of other tools.
     /// </summary>
     /// <param name="key">A key path without leading, trailing or doubled backslashes.</param>
     /// <param name="name">The name of the value that is written only when absent.</param>
@@ -355,12 +356,6 @@ public sealed class PolDocument
         ValidateName(name);
         return Upsert(key, PolFormat.SoftPrefix + name, (uint)PolValueType.String, PolFormat.DeleteInstructionData);
     }
-
-    /// <summary>Removes the <c>**soft.&lt;name&gt;</c> record of a value. The value record stays.</summary>
-    /// <param name="key">The key path.</param>
-    /// <param name="name">The value name.</param>
-    /// <returns>True when a record was removed.</returns>
-    public bool RemoveSoftInstruction(string key, string name) => RemoveValue(key, PolFormat.SoftPrefix + name);
 
     /// <summary>Removes the instruction records of one value (<c>**del.</c> and <c>**soft.</c> plus the name).</summary>
     /// <param name="key">The key path.</param>

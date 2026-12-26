@@ -208,8 +208,11 @@ Checks: `Gpedit_Help_Menu_NodeKinds` (the `.entries` and `.groups` of each kind)
   the proposal change together).
 - It names another address, an address that is not https, or an address built from input.
 - It counts as a Help request, edits the selected policy row, opens a window of the tool or leaves the main window disabled.
-- A test launches a real browser. The E2E flavor never does: it counts and publishes the address. The ship path (ShellExecute of
-  the constant) is the one part no test runs; it is reviewed in the audit.
+- The browser gets the administrator rights of the editor: a program that an elevated process starts has the same rights. An
+  elevated editor asks the desktop shell to open the address (`ShellLaunch` of the updater, `update-elevation.md` LH3), and opens
+  it itself, with a line in the log, only when the shell does not answer. The window does not wait for the shell.
+- A test launches a real browser. The E2E flavor never does: it counts and publishes the address. The ship path (the two ways to
+  open the constant) is the one part no test runs; it is reviewed in the audit.
 
 Check: `Gpedit_Help_WebSite_Entry` (`present`, `label`, `runs`, `address`, `secure`, `notHelp`, `noWindow`, `again`, `noEdit`).
 

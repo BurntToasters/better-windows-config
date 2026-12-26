@@ -50,6 +50,7 @@ Zinnia uses. It does not collide with BWC's own sidecars: `<asset>.minisig` (min
 | G20 | Signature written straight to its final name, then verification fails | Bad `.asc` left in place | Not done: the signature is written to a hidden temporary sibling, verified, then renamed. |
 | G21 | Signing a file that the caller meant to replace concurrently | Race | Residual: the script assumes the folder is not being written during signing. |
 | G22 | Network use | Unexpected upload or key fetch | None. The script spawns only `gpg`. |
+| G23 | `release:sign:gpg` without `--dir` for a beta version | The signer looks in the `stable` folder, which is missing or holds another version | The default folder follows the channel of the package version. Help says so. |
 
 ## B. Mirror (`scripts/finalize-release-assets.js`)
 

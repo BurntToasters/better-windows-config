@@ -31,6 +31,9 @@ internal static class DialogContrast
     internal const int FaceTolerance = 6;
     private const int SymbolInkPixelsAt96Dpi = 2;
 
+    /// <summary>No line of text is lower than this. A lower one is a row that the edge of a list cuts.</summary>
+    private const double LowestTextDip = 8;
+
     /// <summary>COLOR_3DFACE, the classic dialog face on the light palette.</summary>
     private const int Color3DFace = 15;
 
@@ -252,7 +255,7 @@ internal static class DialogContrast
         Point origin,
         uint dpi)
     {
-        List<VisibleTextPeer> texts = VisibleTextRectangles(window);
+        List<VisibleTextPeer> texts = VisibleTextRectangles(window, LowestTextDip * (dpi == 0 ? 96 : dpi) / 96.0);
         if (texts.Count == 0)
         {
             E2EResults.Record(checkId + ".text-contrast", false, "No visible static text control was found in the dialog.");
@@ -319,8 +322,11 @@ internal static class DialogContrast
         return false;
     }
 
-    /// <summary>The visible static text peers of a window, in screen pixels. Hidden or empty controls skip.</summary>
-    private static List<VisibleTextPeer> VisibleTextRectangles(AutomationElement window)
+    /// <summary>
+    /// The visible static text peers of a window, in screen pixels. Hidden or empty controls skip, and so does a row that
+    /// the edge of its list cuts to less than <paramref name="lowest"/> pixels.
+    /// </summary>
+    private static List<VisibleTextPeer> VisibleTextRectangles(AutomationElement window, double lowest)
     {
         var rectangles = new List<VisibleTextPeer>();
         AutomationElement[] elements = window.FindAllDescendants(
@@ -339,7 +345,7 @@ internal static class DialogContrast
                 }
 
                 Rectangle bounds = element.BoundingRectangle;
-                if (bounds.Width > 0 && bounds.Height > 0)
+                if (bounds.Width > 0 && bounds.Height > 0 && (bounds.Height >= lowest || !IsInListRow(element)))
                 {
                     rectangles.Add(new VisibleTextPeer(bounds, name));
                 }
@@ -351,6 +357,24 @@ internal static class DialogContrast
         }
 
         return rectangles;
+    }
+
+    private static bool IsInListRow(AutomationElement element)
+    {
+        for (AutomationElement? parent = element.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent.ControlType == ControlType.ListItem)
+            {
+                return true;
+            }
+
+            if (parent.ControlType == ControlType.Window)
+            {
+                break;
+            }
+        }
+
+        return false;
     }
 
     private readonly record struct VisibleTextPeer(Rectangle Bounds, string Name);

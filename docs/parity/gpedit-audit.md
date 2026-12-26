@@ -43,11 +43,17 @@ Engine rules that no capture settles are listed first (E6c). Each has a pointer 
 | --- | --- | --- | --- |
 | GAP-01 | The value-name prefixes (`**del.`, `**soft.`) removed with their value when a value is replaced or cleared. | No capture sets or clears a value that has a soft or delete record next to it and then saves. | `PolOrderRules.PerValueInstructionPrefixes` |
 | GAP-02 | The flag of the refresh call after a save. | Group G captures show classic omits `RP_FORCE` (`*_Disabled` step 1 skipped `v=1` right after `*_Ok` left `gpsvc` at `v=1`). BWC intentionally passes `RP_FORCE` (gpo-store.md H5). | `UserenvPolicyRefresher` |
-| GAP-03 | An additive list keeps the foreign values of its key. | B/Pol_List_Additive starts empty; no start has a foreign value at an additive key. | `PolicyRules.AdditiveListKeepsOtherValues` |
-| GAP-04 | Enabling an additive list removes a delete-values record of its key. | No start has a delete-values record at an additive key. | `PolicyRules.AdditiveListRemovesDelvals` |
+| GAP-03 | An additive list keeps the foreign values of its key. | B/Pol_List_Additive starts empty; no start has a foreign value at an additive key. | `PolicyStateWriter.PlanAdditiveList` |
+| GAP-04 | Enabling an additive list removes a delete-values record of its key. | No start has a delete-values record at an additive key. | `PolicyStateWriter.PlanAdditiveList` |
 | GAP-05 | A tail after the last record that is not one stray character (odd length, several characters, a lone NUL) is refused. | D/File_TrailingBytes has one stray character only. | `PolReader.IsStrayTail` |
 | GAP-06 | A key that a new record joins takes the spelling of its ancestors; on load two spellings of one key merge under the first. | D/Case_KeyDiffers and D/Case_KeyTwoSpellings show one level; deeper trees and ties between several first spellings are not captured. | `PolDocument.SpellNewKey` |
 | GAP-07 | The namespaces that stay in comment.cmtx after the first save of a session. | Only the one-namespace case is captured (A/Machine_Enabled, A/User_Enabled). | `CmtxDocument.RestrictNamespacesTo` |
+| GAP-08 | Enabled over a file that holds the disabled list items. | No start holds them. | `PolicyStateWriter` |
+| GAP-09 | A delete literal as an enabled or disabled value. | No fixture policy declares one. | `PolicyStateReader`, `PolicyStateWriter` |
+| GAP-10 | A keyword inside a longer word, and Exact over a line break in the help text. | No filter capture uses such a text. | `PolicyFilter` |
+| GAP-11 | A policy below `Software\Microsoft\Windows\CurrentVersion\Policies` under the Managed filter. | The fixture keys are all below `Software\Policies`. | `FilterRules.ManagedKeyRoots` |
+| GAP-12 | A policy with no supported-on definition under the requirements filter. | Every fixture policy has one. | `PolicyFilter` |
+| GAP-13 | An empty number box that is required and has spin buttons, and one that is not required and has none. | Both captured refusals (E/Decimal_Required_Empty, E/LongDecimal_Required_Empty) are boxes without spin buttons, and E/Decimal_Empty has them. | `NumberField` in `Bwc.Gpedit.Editor` |
 
 Gap rows of the audit (A1): 0 open gap rows remain (`ACC 0, MSG 0, VIEW 0, TREE 0, BEH 0, POL 0, ADMX 0`). Piece A2 closed `BEH-027` and `POL-068` to `POL-072` in elevated run `20261125-043437-21d28993` (`708/708` checks, `29/29` Group G cases in `GpeditInterop_GroupG_LiveRegistryReplay`), and `ACC-030` and `ACC-031` were declared by user decision on 2026-11-24.
 
@@ -92,6 +98,10 @@ The differences decided during the overnight run, with the rows that carry them 
 | Each template problem shows a BWC sentence for its engine code, with the code kept as a detail; classic shows its own texts in one start-up box. | MSG-031 to MSG-033 | `docs/failure-modes/gpedit-templates.md`, section 10 |
 | The Show Contents refusals and the number and text validation messages are the managed texts of the setting dialog, not the native admtmpl texts of ids 33 to 36 and 100 to 103. | MSG-024, MSG-028 | MSG-093 (string-parity, `forms:` ids) |
 | The Export List write errors and the Filter Options status words are BWC wording; the Export List file types differ from classic in letter case only. | MSG-038, MSG-059 | `docs/failure-modes/console-frame.md`, `docs/failure-modes/gpedit-filter.md`; the case fix is open (Resources.resw of Bwc.UI) |
+| A number outside its limits is refused with a message, the box is set to the limit and the dialog stays open. Classic writes the limit and closes without a message (E/Decimal_AboveMax, E/Decimal_BelowMin). The user sees the value before it is saved. | POL-060, POL-062 | `docs/failure-modes/policy-save.md`, V8 |
+| An empty line of a multi-line box is dropped. Classic refuses the text with a message. | DLG-101 | `docs/failure-modes/policy-state.md`, 3.4 |
+| A policy whose multi-line box uses the value name of the policy ("Virtual Component Process Allow List", App-V) reads Enabled with its lines. Classic shows Not Configured for the file it just saved. | none | `docs/failure-modes/policy-state.md` |
+| Disabled keeps the declared disabled value when an option uses the same value name (3 policies of `DataCollection.admx`). Classic deletes it and then shows Not Configured. | none | `docs/failure-modes/policy-state.md` |
 | Alt+Left and Alt+Right walk the console history from any pane (including the result list), handled by the shared console frame. | ACC-030, ACC-031 | User decision of 2026-11-24; `Gpedit_Keys_TreeHistoryResult` |
 
 Not differences: the default list order and the policy id ordering follow classic (VIEW-013, pass). The Export List format and encodings (`docs/failure-modes/console-frame.md`, declared difference 5) are a BWC definition, but no inventory row states classic's format, so no row carries them. The Help web site entry (MENU-034) exists as in classic and opens the project page; it is `pass`, for the user to confirm. Resources classic never shows in the local editor (static menus, wizard pages, Favorites dialogs, the author mode and MDI tables) are `declared-difference` "not reachable in the local editor, not built".
@@ -285,7 +295,7 @@ Not differences: the default list order and the policy id ordering follow classi
 | DLG-097 | pass | Gpedit_Options_TabOrder and Gpedit_Options_Defaults. | G3b |
 | DLG-098 | pass | Gpedit_Dialog_ApplyOk, Gpedit_Dialog_Cancel, Gpedit_Replay_GroupA and PolicyGoldenReplayTests. | G3a, G4 |
 | DLG-099 | pass | Gpedit_Dialog_PreviousNext (first, last, middle and only policy). | G3a |
-| DLG-100 | pass | Gpedit_Options_Navigation, PolicyGoldenReplayDETests and PolicyEditRefusalTests (E/Next_WithInvalid, E/Previous_WithInvalid). | G3a, E6c |
+| DLG-100 | pass | Gpedit_Options_EmptyNumber (Next on an empty required number), Gpedit_Options_Navigation, PolicyGoldenReplayDETests and PolicyEditRefusalTests (E/Next_WithInvalid, E/Previous_WithInvalid). | G3a, E6c |
 | DLG-101 | pass | Gpedit_Options_Validation, Gpedit_Dialog_Validation and PolicyEditRefusalTests. | G3b, E6c |
 | DLG-102 | pass | Gpedit_Options_Elements and Gpedit_Options_Choices. | G3b |
 | DLG-103 | pass | Gpedit_Options_Elements and Gpedit_Options_Numbers. | G3b |
@@ -633,14 +643,14 @@ Not differences: the default list order and the policy id ordering follow classi
 | POL-057 | pass | PolMalformedStartGoldenTests, PolicyGoldenReplayDETests (refused-start path) and Gpedit_Save_Errors_MalformedAtSave. | E6c, G4 |
 | POL-058 | pass | PolicyGoldenReplayDETests and PolMalformedStartGoldenTests. Other tails are GAP-05. | E6c |
 | POL-059 | pass | PolicyGoldenReplayDETests (group E): E/Decimal_EdgeValues replays byte for byte against its recaptured golden. | E6c, G3b |
-| POL-060 | pass | PolicyGoldenReplayDETests (group E): E/Decimal_NotNumber replays byte for byte against its recaptured golden. | E6c, G3b |
+| POL-060 | pass | Gpedit_Options_EmptyNumber and PolicyGoldenReplayDETests (group E): E/Decimal_NotNumber replays byte for byte against its recaptured golden. | E6c, G3b |
 | POL-061 | pass | PolicyGoldenReplayDETests (group E): E/Decimal_Soft_OutOfRange and E/Decimal_StoreAsText_OutOfRange replay byte for byte against their recaptured goldens. | E6c, G3b |
-| POL-062 | pass | PolicyGoldenReplayDETests (group E): E/LongDecimal_AboveMax replays byte for byte against its recaptured golden. | E6c, G3b |
+| POL-062 | pass | Gpedit_Options_EmptyNumber and PolicyGoldenReplayDETests (group E): E/LongDecimal_AboveMax replays byte for byte against its recaptured golden. | E6c, G3b |
 | POL-063 | pass | PolicyGoldenReplayDETests and PolicyEditRefusalTests. | E6c, G3b |
 | POL-064 | pass | PolicyGoldenReplayDETests, PolicyEditRefusalTests and Gpedit_Dialog_Defaults. | E6c, G3b |
 | POL-065 | pass | PolicyGoldenReplayDETests, PolicyEditRefusalTests and Gpedit_Options_List. | E6c, G3b |
 | POL-066 | pass | PolicyGoldenReplayDETests and PolicyEditRefusalTests. | E6c, G3b |
-| POL-067 | pass | PolicyGoldenReplayDETests and PolicyEditRefusalTests. | E6c, G3a |
+| POL-067 | pass | Gpedit_Options_EmptyNumber, PolicyGoldenReplayDETests and PolicyEditRefusalTests. | E6c, G3a |
 | POL-068 | pass | GpeditInterop_GroupG_LiveRegistryReplay (elevated run 20261125-043437-21d28993) and PolicyGoldenReplayTests (G/*_Ok). | A2 |
 | POL-069 | pass | GpeditInterop_GroupG_LiveRegistryReplay (elevated run 20261125-043437-21d28993; BWC applies Flag=1 via RP_FORCE, gpo-store.md H5) and PolicyGoldenReplayTests (G/*_Apply). | A2 |
 | POL-070 | pass | GpeditInterop_GroupG_LiveRegistryReplay (elevated run 20261125-043437-21d28993; BWC applies Disabled step 1 via RP_FORCE and clears on step 2, gpo-store.md H5) and PolicyGoldenReplayTests (G/*_Disabled, G/*_NotConfigured). | A2 |

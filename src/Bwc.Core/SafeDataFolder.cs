@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Bwc.Core;
@@ -24,33 +23,21 @@ internal readonly record struct FileFacts(long Length, DateTime LastWriteUtc);
 
 /// <summary>
 /// A data folder that an elevated process holds open and has checked. Each folder from the data root down is opened
-/// once with <c>FILE_FLAG_OPEN_REPARSE_POINT</c>, refused when it is a reparse point or when its final path is not the
-/// expected one, and then kept open for the process lifetime without delete sharing, so it cannot be renamed or
-/// replaced while held. Every file operation opens the file the same way, checks it (reparse point, hard link count,
-/// final path), and renames or deletes through that handle, never through a path.
+/// once without following a link, refused when it is a reparse point or when its final path is not the expected one, and
+/// then kept open for the process lifetime without delete sharing, so it cannot be renamed, deleted, or replaced by
+/// another folder while held. A non-elevated process can still set a mount point on a held folder that is empty. So every
+/// file and every child folder is opened by its name inside the held folder, never through a path. Each opened file is
+/// checked (reparse point, hard link count, final path), and it is renamed or deleted through its own handle.
 /// </summary>
 internal sealed class SafeDataFolder
 {
-    private const uint GenericRead = 0x80000000;
-    private const uint GenericWrite = 0x40000000;
-    private const uint DeleteAccess = 0x00010000;
-    private const uint ReadAttributes = 0x80;
-    private const uint ShareRead = 1;
-    private const uint ShareReadWrite = 3;
-    private const uint ShareAll = 7;
-    private const uint CreateNew = 1;
-    private const uint OpenAlways = 4;
     private const uint OpenExisting = 3;
     private const uint FlagBackupSemantics = 0x02000000;
-    private const uint FlagOpenReparsePoint = 0x00200000;
     private const uint AttributeDirectory = 0x10;
     private const uint AttributeReparsePoint = 0x400;
-    private const int ErrorFileNotFound = 2;
-    private const int ErrorPathNotFound = 3;
     private const int FileRenameInfoEx = 22;
     private const int FileDispositionInfoClass = 4;
     private const int FileDispositionInfoExClass = 21;
-    private const int MaxFinalPathLength = 32768;
 
     private static readonly object Gate = new();
     private static readonly Dictionary<string, SafeDataFolder> Held = new(StringComparer.OrdinalIgnoreCase);
@@ -140,7 +127,7 @@ internal sealed class SafeDataFolder
         string name,
         uint access,
         uint share,
-        uint disposition,
+        NativeFile.Disposition disposition,
         out SafeFileHandle? handle,
         out FileFacts facts)
     {
@@ -151,19 +138,15 @@ internal sealed class SafeDataFolder
             return FileOpenResult.Unsafe;
         }
 
-        SafeFileHandle opened = CreateFileW(
-            System.IO.Path.Combine(FinalPath, name),
-            access,
-            share,
-            IntPtr.Zero,
-            disposition,
-            FlagOpenReparsePoint,
-            IntPtr.Zero);
-        if (opened.IsInvalid)
+        SafeFileHandle? opened = NativeFile.OpenIn(_handle, name, directory: false, access, share, disposition, out int error);
+        if (opened is null)
         {
-            int error = Marshal.GetLastWin32Error();
-            opened.Dispose();
-            return error is ErrorFileNotFound or ErrorPathNotFound ? FileOpenResult.Missing : FileOpenResult.Failed;
+            return error switch
+            {
+                NativeFile.ErrorFileNotFound or NativeFile.ErrorPathNotFound => FileOpenResult.Missing,
+                NativeFile.ErrorCannotResolveName => FileOpenResult.Unsafe,
+                _ => FileOpenResult.Failed,
+            };
         }
 
         if (!TryQuery(opened, out uint attributes, out uint links, out facts) ||
@@ -186,23 +169,35 @@ internal sealed class SafeDataFolder
     /// <summary>Appends bytes, creating the file when absent. False when the file is refused or not writable.</summary>
     public bool Append(string name, byte[] bytes)
     {
-        if (OpenFile(name, GenericWrite, ShareAll, OpenAlways, out SafeFileHandle? handle, out _) != FileOpenResult.Opened)
+        if (OpenFile(
+                name,
+                NativeFile.AppendData,
+                NativeFile.ShareAll,
+                NativeFile.Disposition.OpenOrCreate,
+                out SafeFileHandle? handle,
+                out _) != FileOpenResult.Opened)
         {
             return false;
         }
 
-        // The stream owns the handle from here and closes it.
-        using var stream = new FileStream(handle!, FileAccess.Write, 1);
-        stream.Seek(0, SeekOrigin.End);
-        stream.Write(bytes, 0, bytes.Length);
-        stream.Flush();
+        using (handle)
+        {
+            NativeFile.AppendTo(handle!, bytes);
+        }
+
         return true;
     }
 
     /// <summary>Creates the file when absent. False when the file is refused or cannot be opened.</summary>
     public bool EnsureFile(string name)
     {
-        if (OpenFile(name, GenericWrite, ShareAll, OpenAlways, out SafeFileHandle? handle, out _) != FileOpenResult.Opened)
+        if (OpenFile(
+                name,
+                NativeFile.AppendData,
+                NativeFile.ShareAll,
+                NativeFile.Disposition.OpenOrCreate,
+                out SafeFileHandle? handle,
+                out _) != FileOpenResult.Opened)
         {
             return false;
         }
@@ -214,8 +209,7 @@ internal sealed class SafeDataFolder
     /// <summary>The length of a usable file, or 0 when it is missing or refused.</summary>
     public long Length(string name)
     {
-        if (OpenFile(name, ReadAttributes, ShareAll, OpenExisting, out SafeFileHandle? handle, out FileFacts facts) !=
-            FileOpenResult.Opened)
+        if (OpenForFacts(name, out SafeFileHandle? handle, out FileFacts facts) != FileOpenResult.Opened)
         {
             return 0;
         }
@@ -227,9 +221,15 @@ internal sealed class SafeDataFolder
     /// <summary>True unless the name is certainly absent. A refused or unreadable entry counts as present.</summary>
     public bool Exists(string name)
     {
-        FileOpenResult result = OpenFile(name, ReadAttributes, ShareAll, OpenExisting, out SafeFileHandle? handle, out _);
+        return Probe(name) != FileOpenResult.Missing;
+    }
+
+    /// <summary>What an open of this name reports, without reading or changing the file.</summary>
+    public FileOpenResult Probe(string name)
+    {
+        FileOpenResult result = OpenForFacts(name, out SafeFileHandle? handle, out _);
         handle?.Dispose();
-        return result != FileOpenResult.Missing;
+        return result;
     }
 
     /// <summary>The names of the files in this folder that match the pattern.</summary>
@@ -250,8 +250,13 @@ internal sealed class SafeDataFolder
     /// </summary>
     public bool Delete(string name, DateTime? olderThanUtc = null)
     {
-        if (OpenFile(name, DeleteAccess | ReadAttributes, ShareAll, OpenExisting, out SafeFileHandle? handle, out FileFacts facts) !=
-            FileOpenResult.Opened)
+        if (OpenFile(
+                name,
+                NativeFile.DeleteAccess,
+                NativeFile.ShareAll,
+                NativeFile.Disposition.Open,
+                out SafeFileHandle? handle,
+                out FileFacts facts) != FileOpenResult.Opened)
         {
             return false;
         }
@@ -281,9 +286,10 @@ internal sealed class SafeDataFolder
     }
 
     /// <summary>
-    /// Renames an open handle (opened with delete access) to a name in this folder. The rename is applied to the
-    /// handle, and the target is the held folder's final path (an NT path, since the Win32 call does not accept a
-    /// root directory handle), which cannot be swapped while the folder is held. Throws <see cref="IOException"/>.
+    /// Renames an open file of this folder (opened with delete access) to another name in it. The rename is applied to the
+    /// handle, and the target is the held folder's final path (an NT path, since the Win32 call does not accept a root
+    /// directory handle). That path stays the folder's own: the folder is held, and the open file keeps it from being
+    /// empty, so no mount point can be set on it. Throws <see cref="IOException"/>.
     /// </summary>
     public void Rename(SafeFileHandle file, string newName, bool replace)
     {
@@ -350,8 +356,8 @@ internal sealed class SafeDataFolder
         // from the parent's final path rather than from the requested path.
         using SafeFileHandle parentHandle = CreateFileW(
             parent,
-            ReadAttributes,
-            ShareAll,
+            NativeFile.ReadAttributes,
+            NativeFile.ShareAll,
             IntPtr.Zero,
             OpenExisting,
             FlagBackupSemantics,
@@ -359,19 +365,18 @@ internal sealed class SafeDataFolder
         if (parentHandle.IsInvalid)
         {
             int error = Marshal.GetLastWin32Error();
-            result = error is ErrorFileNotFound or ErrorPathNotFound ? FolderAccess.Missing : FolderAccess.Unsafe;
+            result = IsMissing(error) ? FolderAccess.Missing : FolderAccess.Unsafe;
             return null;
         }
 
-        string? parentFinal = FinalPathOf(parentHandle);
+        string? parentFinal = ResolvedPath.Of(parentHandle);
         if (parentFinal is null)
         {
             result = FolderAccess.Unsafe;
             return null;
         }
 
-        string expected = System.IO.Path.Combine(StripPrefix(parentFinal), System.IO.Path.GetFileName(rootFull));
-        return OpenHeld(rootFull, expected, create, out result);
+        return OpenHeld(rootFull, parentHandle, ResolvedPath.StripPrefix(parentFinal), create, out result);
     }
 
     private static SafeDataFolder? OpenChild(SafeDataFolder parent, string path, bool create, out FolderAccess result)
@@ -382,48 +387,44 @@ internal sealed class SafeDataFolder
             return cached;
         }
 
-        string expected = System.IO.Path.Combine(parent.FinalPath, System.IO.Path.GetFileName(path));
-        return OpenHeld(path, expected, create, out result);
+        return OpenHeld(path, parent._handle, parent.FinalPath, create, out result);
     }
 
-    private static SafeDataFolder? OpenHeld(string path, string expectedFinal, bool create, out FolderAccess result)
+    /// <summary>
+    /// Opens the folder <paramref name="path"/> by its name inside its open parent, and keeps it open. Read and write
+    /// sharing, but no delete sharing, so the folder cannot be renamed or replaced while held.
+    /// </summary>
+    private static SafeDataFolder? OpenHeld(
+        string path,
+        SafeFileHandle parent,
+        string parentFinal,
+        bool create,
+        out FolderAccess result)
     {
-        SafeFileHandle handle = OpenFolderHandle(expectedFinal);
-        if (handle.IsInvalid)
+        string name = System.IO.Path.GetFileName(path);
+        SafeFileHandle? handle = NativeFile.OpenIn(
+            parent,
+            name,
+            directory: true,
+            NativeFile.GenericRead | NativeFile.GenericWrite,
+            NativeFile.ShareReadWrite,
+            create ? NativeFile.Disposition.OpenOrCreate : NativeFile.Disposition.Open,
+            out int error);
+        if (handle is null)
         {
-            int error = Marshal.GetLastWin32Error();
-            handle.Dispose();
-            if (error is not (ErrorFileNotFound or ErrorPathNotFound))
-            {
-                result = FolderAccess.Unsafe;
-                return null;
-            }
-
-            if (!create)
-            {
-                result = FolderAccess.Missing;
-                return null;
-            }
-
-            // The parent is held and checked, so the new folder is created inside it.
-            System.IO.Directory.CreateDirectory(expectedFinal);
-            handle = OpenFolderHandle(expectedFinal);
-            if (handle.IsInvalid)
-            {
-                handle.Dispose();
-                result = FolderAccess.Unsafe;
-                return null;
-            }
+            result = IsMissing(error) ? FolderAccess.Missing : FolderAccess.Unsafe;
+            return null;
         }
 
-        string? final = FinalPathOf(handle);
+        string expectedFinal = System.IO.Path.Combine(parentFinal, name);
+        string? final = ResolvedPath.Of(handle);
         if (!TryQuery(handle, out uint attributes, out _, out _) ||
             (attributes & AttributeDirectory) == 0 ||
             final is null ||
             !DataPathPolicy.AllowFile(
                 elevated: true,
                 (attributes & AttributeReparsePoint) != 0,
-                SamePath(expectedFinal, final),
+                ResolvedPath.Same(expectedFinal, final),
                 linkCount: 1))
         {
             handle.Dispose();
@@ -431,24 +432,16 @@ internal sealed class SafeDataFolder
             return null;
         }
 
-        var held = new SafeDataFolder(path, StripPrefix(final), handle);
+        var held = new SafeDataFolder(path, ResolvedPath.StripPrefix(final), handle);
         Held[path] = held;
         result = FolderAccess.Ok;
         return held;
     }
 
-    private static SafeFileHandle OpenFolderHandle(string path)
-    {
-        // Read and write sharing, but no delete sharing: the folder cannot be renamed or replaced while held.
-        return CreateFileW(
-            path,
-            GenericRead | GenericWrite,
-            ShareReadWrite,
-            IntPtr.Zero,
-            OpenExisting,
-            FlagBackupSemantics | FlagOpenReparsePoint,
-            IntPtr.Zero);
-    }
+    private static bool IsMissing(int error) => error is NativeFile.ErrorFileNotFound or NativeFile.ErrorPathNotFound;
+
+    private FileOpenResult OpenForFacts(string name, out SafeFileHandle? handle, out FileFacts facts) =>
+        OpenFile(name, NativeFile.ReadAttributes, NativeFile.ShareAll, NativeFile.Disposition.Open, out handle, out facts);
 
     private static bool TryQuery(SafeFileHandle handle, out uint attributes, out uint links, out FileFacts facts)
     {
@@ -482,45 +475,8 @@ internal sealed class SafeDataFolder
 
     private static bool FinalPathMatches(SafeFileHandle handle, string expected)
     {
-        string? final = FinalPathOf(handle);
-        return final is not null && SamePath(expected, final);
-    }
-
-    private static string? FinalPathOf(SafeFileHandle handle)
-    {
-        var buffer = new StringBuilder(MaxFinalPathLength);
-        uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
-        if (length == 0 || length >= buffer.Capacity)
-        {
-            return null;
-        }
-
-        return buffer.ToString(0, (int)length);
-    }
-
-    private static bool SamePath(string expected, string actual)
-    {
-        try
-        {
-            return string.Equals(
-                System.IO.Path.GetFullPath(StripPrefix(expected)),
-                System.IO.Path.GetFullPath(StripPrefix(actual)),
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-    }
-
-    private static string StripPrefix(string path)
-    {
-        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
-        {
-            return @"\\" + path[8..];
-        }
-
-        return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+        string? final = ResolvedPath.Of(handle);
+        return final is not null && ResolvedPath.Same(expected, final);
     }
 
     private static string TrimSeparators(string path)
@@ -561,9 +517,6 @@ internal sealed class SafeDataFolder
         uint disposition,
         uint flags,
         IntPtr template);
-
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW")]
-    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

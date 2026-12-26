@@ -518,11 +518,30 @@ public sealed class HexEditingTests
 
     internal static bool SelectRow(AppSession session, string name)
     {
-        AutomationElement? row = FindRow(session, name);
+        AutomationElement? row = FindRow(session, name) ?? ScrollToRow(session, name);
         ControlTestSupport.Select(row);
         return ControlTestSupport.WaitUntil(
             () => ControlTestSupport.IsSelected(FindRow(session, name)),
             TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>A row above or below the part that is shown has no element. Home and PageDown go through the list.</summary>
+    private static AutomationElement? ScrollToRow(AppSession session, string name)
+    {
+        session.Find(ControlTestSupport.ListControl)?.Focus();
+        ControlTestSupport.SendKeys(session, "HOME");
+        AutomationElement? row = null;
+        for (int page = 0; page < 10 && row is null; page++)
+        {
+            if (page > 0)
+            {
+                ControlTestSupport.SendKeys(session, "NEXT");
+            }
+
+            _ = ControlTestSupport.WaitUntil(() => (row = FindRow(session, name)) is not null, TimeSpan.FromSeconds(1));
+        }
+
+        return row;
     }
 
     private static byte[] CreatePattern()

@@ -1,0 +1,8250 @@
+{
+ "about": "What reg.exe import of Windows stored for each text. {K} is the full path of the test key and {P} is that path without its root. The key held one value, seed, before the import. Captured, not written by hand.",
+ "windows": 26200,
+ "cases": [
+  {
+   "name": "data: dword ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:00000004 ;disable\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 4,
+       "data": "04000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword;c nospace",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:00000004;disable\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 4,
+       "data": "04000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:00000004 junk\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword #c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:00000004 #junk\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword trailing tab",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:00000004\t \r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 4,
+       "data": "04000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword 9 digits",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:000000004\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword none",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword none ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword: ;c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword 0x",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:0x4\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword blanks",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:  \t00000008\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 4,
+       "data": "08000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword neg",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword:-1\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: DWORD case",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=DWORD:1F\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword :",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=dword :1\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: string ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=\"y\" ;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: string;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=\"y\";note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: string #",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=\"y\" #note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: string junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=\"y\"z\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: string junk quote",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=\"y\" \"z\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: delete ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=- ;remove\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: delete;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=-;remove\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: delete junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=- remove\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: delete junk2",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=-remove\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: @ del",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n@=\"z\"\r\n@=-\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,02 ;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,02;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex,;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,02,;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex, ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,02, ;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex #",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,02 #note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex empty ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex: ;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex empty;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:;note\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": ""
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex \\;note",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\;note\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex \\ ;note",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\ ;note\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex \\ junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\ junk\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex \\#",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\#junk\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: blank between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: ws line between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n \t \r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comment between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n;c\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: ws comment between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n   ;c\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: several between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n\r\n;c\r\n\r\n;d\r\n02,\\\r\n;e\r\n03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "010203"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: # line between",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n#c\r\n  02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex:\\ first",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:\\\r\n  01,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2):\\ first",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex(2):\\\r\n  41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 2,
+       "data": "41000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex:  \\ first",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:  \\\r\n  01,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "0102"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: end after \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "01"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: end after \\ crlf",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "01"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: end after \\ blank",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "01"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: end after \\ comment",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01,\\\r\n;c",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "x",
+       "type": 3,
+       "data": "01"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: end after no comma \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"x\"=hex:01\\",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,02\\\r\n\"b\"=\"keep\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "data": "6b006500650070000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,02\\\r\n[{K}\\Next]\r\n\"b\"=\"keep\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Next",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "6b006500650070000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma hex",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,02\\\r\n  03,04\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma sp \\ ",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,02 \\\r\n  03,04\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma ,03",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,02\\\r\n  ,03,04\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, comment, value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n;c\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n[{K}\\Next]\r\n\"b\"=\"keep\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "6b006500650070000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, @",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n@=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\njunk\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, bad hex",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  zz,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, bad hex cont",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  zz,02,\\\r\n  03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: comma, 2nd bad late",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  02,zz,\\\r\n  03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: bad cont line then value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  zz,02,\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: bad first line with \\ then value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:zz,\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: bad first line with \\ then hex",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:zz,\\\r\n  02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: bad late then value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  02,zz,\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: good,\\ good no comma\\ value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  02\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: one digit",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:1,2,f\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "01020f"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: one digit mid",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,2,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "010203"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: three digits",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:001,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: four digits",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:0001,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: spaces around",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01 , 02,  03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "010203"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: spaces inside",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:0 1,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no comma but space",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01 02,03\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: double comma",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: lead comma",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:,01\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: just comma",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:,\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: just comma \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:,\\\r\n  01\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: HEX case",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=HEX:01\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: Hex(2) case",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=Hex(2):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(B) case",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(B):01,00,00,00,00,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 11,
+       "data": "0100000000000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex (2)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex (2):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(0x2)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(0x2):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex( 2)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex( 2):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2 )",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2 ):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(002)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(002):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(000000002)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(000000002):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(ffffffff)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(ffffffff):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4294967295,
+       "data": "41"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(100000000)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(100000000):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(100000002)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(100000002):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex()",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex():41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2:",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2:41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2)41",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2)41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2) :",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2) :41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(z)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(z):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2z)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2z):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex :",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex :41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex 41",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex 41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(-1)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(-1):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(+1)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(+1):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(4)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(4):01,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4,
+       "data": "01000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(4)short",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(4):01,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4,
+       "data": "0100"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(4) empty",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(4):\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4,
+       "data": ""
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(1) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(1) nul nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00,00,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "410000000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(1) odd",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00,42\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "410042"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(2) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(7) one nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: hex(7) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword blank after digits junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:12 34\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword bad digit",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:12g\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword \\ cont",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:\\\r\n00000001\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword 8digits \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:00000001\\\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: unknown data",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=foo\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no data",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: no equals",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: spaces around =",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"  =   \"b\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "62000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: tabs around =",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"\t=\t\"b\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "62000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: lead spaces value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n   \"a\"=\"b\"\r\n\t@=\"d\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "",
+       "type": 1,
+       "data": "64000000"
+      },
+      {
+       "name": "a",
+       "type": 1,
+       "data": "62000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: colon not equals",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\":\"b\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: @ spaces",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n@  =  \"d\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "",
+       "type": 1,
+       "data": "64000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: @junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n@x=\"d\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: @@",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n@@=\"d\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: empty name",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"\"=\"d\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "",
+       "type": 1,
+       "data": "64000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "data: dword then value data same",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:1;\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4,
+       "data": "01000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(1) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(1) empty",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": ""
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(1) nul nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00,00,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "410000000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(1) odd",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00,42\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "410042"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(1) odd1",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "41"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(2) empty",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": ""
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(2) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(2) nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(2) odd",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):41,00,42\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "410042"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(7) empty",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": ""
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(7) one nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,00,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(7) no nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "41000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(7) odd",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,00,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "410000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(6)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(6):41,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 6,
+       "data": "4100"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(4)short",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(4):01,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 4,
+       "data": "0100"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: hex(0)",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(0):01,00\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 0,
+       "data": "0100"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str empty",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "0000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str nul escape",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\0y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\n",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\ny\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\r",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\ry\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\t",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\ty\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\q",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\qy\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\\\y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78005c0079000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str \\quote",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\\"y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "7800220079000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str ends \\\"",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str quote inside",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\"y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str two strings",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\"\"y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name \\0",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\\0b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name \\n",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\\nb\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name \\q",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\\qb\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name quote",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\\\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a\"b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name \\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\\\\b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a\\b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name unterminated",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a=dword:1\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterminated",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterminated + 2 lines",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\nline2\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterminated + key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "c",
+       "type": 1,
+       "data": "64000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterm, 3 lines",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\nl2\r\nl3\" ;c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterm, end junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\nl2\" junk\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str unterm eof",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\nl2\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str lf in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\ny\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str cr in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\ry\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str crlf blank",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\n\r\ny\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str escaped newline",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\\\r\ny\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name with newline",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\r\nb\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str eof no quote",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str eof no newline",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\"",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str ;in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x;y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78003b0079000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: str tab",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\ty\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "7800090079000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name ;in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a;b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a;b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name [in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"[a]\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "[a]",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: name  = in",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a=b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a=b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: real nul in str",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\u0000y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "7800000079000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: real nul in name",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\u0000b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: nul after line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\"\u0000\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: surrogate",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\ud800y\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "780000d879000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: emoji",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"\ud83d\ude00\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "3dd800de0000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: long str",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078007800780078000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: del with str",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=\"-\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "2d000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: del missing",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"nope\"=-\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: seed = - space before",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=  -\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: junk line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\njunk\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: # line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n#c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: // line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n//c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: 'c line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n'c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: ; line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n;c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text:   ; line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n  \t;c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: ; line \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n;c \\\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: \\ line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\\\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: junk \\ line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\njunk\\\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "text: sp junk [",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n  [{K}\\Sub]\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 5b",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,00,42,00,43\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "4100420043"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 5b nz",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(1):41,42,43,44,45\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "4142434445"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 7b nz",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):41,42,43,44,45,46,47\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "41424344454647"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 3b nz",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,42,43\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "414243"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 4b nz",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,42,43,44\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "414243440000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 5b mid nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(7):41,42,00,00,45\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 7,
+       "data": "4142000045"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "size: 1b",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex(2):45\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 2,
+       "data": "45"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: end \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\\]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: end \\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\\\\]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: end \\\\\\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\\\\\\\\]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: middle \\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: middle \\\\ deep",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\X\\\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "X",
+     "values": []
+    },
+    {
+     "path": "X\\Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: lead \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[\\{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: del end \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[-{K}\\Sub\\]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: del end \\\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[-{K}\\Sub\\\\]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: - space",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[- {K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: space -",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[ -{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: lead space",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[ {K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: trail space",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub ]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub ",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: space before \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub \\T]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub ",
+     "values": []
+    },
+    {
+     "path": "Sub \\T",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: a]b",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a]b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a]b",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: a]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a]]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a]",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: [x]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\[x]]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "[x]",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: a[b",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a[b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a[b",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] ;c\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ];c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub];c\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] ;[c]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] ;[c]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub] ;[c",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] ;c]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] ;c]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub] ;c",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] junk\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ]junk",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]junk\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] #c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] #c\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] \"v\"=",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] \"v\"=\"1\"\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ] trailing ws",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub] \t \r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: no ]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: no ] after good",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[{K}\\Sub\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: no ] ;]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub ;]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub ;",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: unknown root",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[HKEY_NOPE\\Sub]\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: HKCU short",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[HKCU\\{P}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: HKEY_USERS",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_PERFORMANCE_DATA\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: lower root",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[hkey_current_user\\{P}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: Computer\\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[Computer\\{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: / sep",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}/Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: empty []",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[]\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: empty [-]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[-]\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: root only",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[HKEY_CURRENT_USER]\r\n[{K}\\Two]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    },
+    {
+     "path": "Two",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: root \\ only",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[HKEY_CURRENT_USER\\]\r\n[{K}\\Two]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    },
+    {
+     "path": "Two",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: del missing",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[-{K}\\Nope]\r\n\"b\"=\"y\"\r\n[{K}\\Two]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Two",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: del then values",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[-{K}\\Sub]\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: del, values, key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[-{K}\\Sub]\r\n\"c\"=\"d\"\r\n[{K}\\Two]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Two",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: good del bad values",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[-{K}\\Nope]\r\n\"c\"=\"d\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: dot",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\.]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": ".",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: dotdot",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\..\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "..",
+     "values": []
+    },
+    {
+     "path": "..\\Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: 255",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: 256",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: 257",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Good]\r\n\"b\"=\"y\"\r\n[{K}\\kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk]\r\n\"c\"=\"d\"\r\n[{K}\\Two]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Good",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    },
+    {
+     "path": "Two",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: quote in key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a\"b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a\"b",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: nul in key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a\u0000b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ; in key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a;b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a;b",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: ws before [",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n \t[{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: surrogate key",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a\ud800b]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "a\ud800b",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: [ in new line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\r\nX]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "key: --",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\r\n\"b\"=\"y\"\r\n[--{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: sp header",
+   "encoding": "utf-16le-bom",
+   "text": "  Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: tab header",
+   "encoding": "utf-16le-bom",
+   "text": "\tWindows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: nl header",
+   "encoding": "utf-16le-bom",
+   "text": "\r\nWindows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: nl nl sp header",
+   "encoding": "utf-16le-bom",
+   "text": "\r\n \r\n Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: comment header",
+   "encoding": "utf-16le-bom",
+   "text": ";c\r\nWindows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header trail sp",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00 \r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header trail tab",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\t\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header trail text",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00 x\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header trail ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00 ;x\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header ;c",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00;x\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header lower",
+   "encoding": "utf-16le-bom",
+   "text": "windows registry editor version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header upper",
+   "encoding": "utf-16le-bom",
+   "text": "WINDOWS REGISTRY EDITOR VERSION 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header 5.0",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.0\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header 5.000",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.000\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header 6.00",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 6.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header 4.00",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 4.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header 2sp",
+   "encoding": "utf-16le-bom",
+   "text": "Windows  Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT4",
+   "encoding": "cp1252",
+   "text": "REGEDIT4\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT4 sp",
+   "encoding": "cp1252",
+   "text": "REGEDIT4 \r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header:  REGEDIT4",
+   "encoding": "cp1252",
+   "text": " REGEDIT4\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT4x",
+   "encoding": "cp1252",
+   "text": "REGEDIT4x\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT4 ;c",
+   "encoding": "cp1252",
+   "text": "REGEDIT4 ;c\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT4;c",
+   "encoding": "cp1252",
+   "text": "REGEDIT4;c\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT",
+   "encoding": "cp1252",
+   "text": "REGEDIT\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT3",
+   "encoding": "cp1252",
+   "text": "REGEDIT3\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT5",
+   "encoding": "cp1252",
+   "text": "REGEDIT5\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: regedit4",
+   "encoding": "cp1252",
+   "text": "regedit4\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: REGEDIT 4",
+   "encoding": "cp1252",
+   "text": "REGEDIT 4\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header cr only",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\r[{K}]\r\"b\"=\"y\"\r",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header lf only",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\n\n[{K}]\n\"b\"=\"y\"\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header lfcr",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\n\r\n\r[{K}]\n\r\"b\"=\"y\"\n\r",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header crcrlf",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\r\n\r\r\n[{K}]\r\r\n\"b\"=\"y\"\r\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header then header",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\nWindows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header [key] same line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: header sp [key] same line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00 [{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: nbsp header",
+   "encoding": "utf-16le-bom",
+   "text": "\u00a0Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: vt ws",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\u000b\"b\"=\"y\"\r\n\f\"c\"=\"y\"\r\n\u00a0\"d\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: ls sep",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\u2028\"c\"=\"z\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: ctrl-z",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n\u001a\r\n\"c\"=\"z\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "c",
+       "type": 1,
+       "data": "7a000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: nul line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n\u0000\r\n\"c\"=\"z\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "c",
+       "type": 1,
+       "data": "7a000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: nul begin",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n\u0000\"c\"=\"z\"\r\n\"d\"=\"z\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      },
+      {
+       "name": "d",
+       "type": 1,
+       "data": "7a000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: utf8 bom v5",
+   "encoding": "utf-8-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"\u00e9\u4e00\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: utf8 bom sp header",
+   "encoding": "utf-8-bom",
+   "text": "  Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "header: utf8 bom nl header",
+   "encoding": "utf-8-bom",
+   "text": "\r\nWindows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 1,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: lone \\ line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n\\\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: first \\ then \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:\\\r\n\\\r\n01\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: lone \\;c line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n  \\;c\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: comment that ends with \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n;c \\\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "0102"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: continued line only comma",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: first \\ then value",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:\\\r\n\"b\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: continued then trailing comma",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n02,\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "0102"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: continued then note",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n02 ;c\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "0102"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: trailing comma then line",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "01"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: nul after \\",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\u0000\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: value then nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=dword:1\u0000\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: string then nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\"\u0000 y\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: hex then nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01\u0000,02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: delete then nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"seed\"=-\u0000\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: nul in blank line of hex",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n\u0000\r\n02\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: key then nul",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub]\u0000\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: nul before ]",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\Sub\u0000]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": "Sub",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "79000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: nul before [",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n\u0000[{K}\\Sub]\r\n\"b\"=\"y\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: nul before =",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"\u0000=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: cr at end of a comment",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n;c\r\"a\"=\"x\"\r\n\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "edge: lf cr",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\n\r\"a\"=hex:01,\\\n\r02\n\r\"after\"=\"ok\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 3,
+       "data": "0102"
+      },
+      {
+       "name": "after",
+       "type": 1,
+       "data": "6f006b000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "regedit4: ansi hex",
+   "encoding": "cp1252",
+   "text": "REGEDIT4\r\n\r\n[{K}]\r\n\"m\"=hex(7):61,00,00\r\n\"m2\"=hex(7):61\r\n\"e\"=hex(2):61,62\r\n\"e0\"=hex(2):61,62,00\r\n\"s\"=hex(1):e9\r\n\"s2\"=hex(1):41,00,42,00,00,00\r\n\"z\"=hex(2):\r\n\"z7\"=hex(7):\r\n\"q\"=hex(3):61\r\n\"t\"=\"\u00e9\"\r\n\"\u00e9\"=\"n\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "e",
+       "type": 2,
+       "data": "610062000000"
+      },
+      {
+       "name": "e0",
+       "type": 2,
+       "data": "610062000000"
+      },
+      {
+       "name": "m",
+       "type": 7,
+       "data": "610000000000"
+      },
+      {
+       "name": "m2",
+       "type": 7,
+       "data": "61000000"
+      },
+      {
+       "name": "q",
+       "type": 3,
+       "data": "61"
+      },
+      {
+       "name": "s",
+       "type": 1,
+       "data": "e9"
+      },
+      {
+       "name": "s2",
+       "type": 1,
+       "data": "410042000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "t",
+       "type": 1,
+       "data": "e9000000"
+      },
+      {
+       "name": "z",
+       "type": 2,
+       "data": ""
+      },
+      {
+       "name": "z7",
+       "type": 7,
+       "data": ""
+      },
+      {
+       "name": "\u00e9",
+       "type": 1,
+       "data": "6e000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "regedit4: utf-16",
+   "encoding": "utf-16le-bom",
+   "text": "REGEDIT4\r\n\r\n[{K}]\r\n\"b\"=\"\u00e9\u4e00\"\r\n\"m\"=hex(7):61,00,00\r\n\"e\"=hex(2):61,62\r\n\"s\"=hex(1):41,00,42,00,00,00\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "e900004e0000"
+      },
+      {
+       "name": "e",
+       "type": 2,
+       "data": "610062000000"
+      },
+      {
+       "name": "m",
+       "type": 7,
+       "data": "610000000000"
+      },
+      {
+       "name": "s",
+       "type": 1,
+       "data": "410042000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "regedit4: v5 ansi",
+   "encoding": "cp1252",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"m\"=hex(7):61,00,00,00,00,00\r\n\"e\"=hex(2):61,62\r\n\"t\"=\"\u00e9\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "e",
+       "type": 2,
+       "data": "61620000"
+      },
+      {
+       "name": "m",
+       "type": 7,
+       "data": "610000000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      },
+      {
+       "name": "t",
+       "type": 1,
+       "data": "e9000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "more: key line inside an open string",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"x\r\n[-{K}\\Sub]\r\ny\"\r\n\"b\"=\"kept\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "more: key names from the format",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a]b]\r\n\"v\"=\"1\"\r\n[{K}\\a]]\r\n\"v\"=\"2\"\r\n[{K}\\[x]]\r\n\"v\"=\"3\"\r\n[{K}\\.]\r\n\"v\"=\"4\"\r\n[{K}\\..]\r\n\"v\"=\"5\"\r\n[-{K}\\a]]\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    },
+    {
+     "path": ".",
+     "values": [
+      {
+       "name": "v",
+       "type": 1,
+       "data": "34000000"
+      }
+     ]
+    },
+    {
+     "path": "..",
+     "values": [
+      {
+       "name": "v",
+       "type": 1,
+       "data": "35000000"
+      }
+     ]
+    },
+    {
+     "path": "[x]",
+     "values": [
+      {
+       "name": "v",
+       "type": 1,
+       "data": "33000000"
+      }
+     ]
+    },
+    {
+     "path": "a]b",
+     "values": [
+      {
+       "name": "v",
+       "type": 1,
+       "data": "31000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "more: delete a name with a bracket",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}\\a]b]\r\n\"v\"=\"1\"\r\n[-{K}\\a]b]\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "more: comment after everything",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=\"1\" ; one\r\n\"b\"=dword:2;two\r\n\"c\"=hex:03;three\r\n\"d\"=hex(2):41,00,\\ ; four\r\n; between\r\n\r\n  42,00,00,00 ;five\r\n\"seed\"=- ; six\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "a",
+       "type": 1,
+       "data": "31000000"
+      },
+      {
+       "name": "b",
+       "type": 4,
+       "data": "02000000"
+      },
+      {
+       "name": "c",
+       "type": 3,
+       "data": "03"
+      },
+      {
+       "name": "d",
+       "type": 2,
+       "data": "410042000000"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "more: key line lost in a continuation",
+   "encoding": "utf-16le-bom",
+   "text": "Windows Registry Editor Version 5.00\r\n\r\n[{K}]\r\n\"a\"=hex:01,\\\r\n[{K}\\Next]\r\n\"b\"=\"x\"\r\n",
+   "exitCode": 0,
+   "keys": [
+    {
+     "path": "",
+     "values": [
+      {
+       "name": "b",
+       "type": 1,
+       "data": "78000000"
+      },
+      {
+       "name": "seed",
+       "type": 1,
+       "data": "73000000"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

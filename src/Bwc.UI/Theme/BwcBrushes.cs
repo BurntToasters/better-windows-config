@@ -1,7 +1,6 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
-using Windows.UI;
 
 namespace Bwc.UI.Theme;
 
@@ -31,7 +30,6 @@ internal static class BwcBrushes
     private const string TreeSelectionBorderKey = "BwcTreeSelectionBorderBrush";
     private const string ListSelectionKey = "BwcListSelectionBrush";
     private const string ListSelectionTextKey = "BwcListSelectionTextBrush";
-    private const string ListFocusRectKey = "BwcListFocusRectBrush";
     private const string ListSelectionBorderKey = "BwcListSelectionBorderBrush";
 
     private static readonly Dictionary<string, SolidColorBrush> Cache = new(StringComparer.Ordinal);
@@ -81,9 +79,6 @@ internal static class BwcBrushes
     /// <summary>List selection border, one device pixel. Transparent on the classic list.</summary>
     public static SolidColorBrush ListSelectionBorder => Get(ListSelectionBorderKey);
 
-    /// <summary>List focus rectangle: shown only with one selected row and list focus.</summary>
-    public static SolidColorBrush ListFocusRect => Get(ListFocusRectKey);
-
     /// <summary>Writes every brush for a palette and the current pane states.</summary>
     public static void Apply(BwcPalette palette, BwcPaneState tree, BwcPaneState list)
     {
@@ -105,21 +100,19 @@ internal static class BwcBrushes
         BwcSelection selection = pane == BwcPane.Tree
             ? (state.HasFocus ? palette.TreeFocused : palette.TreeInactive)
             : (state.HasFocus ? palette.ListFocused : palette.ListInactive);
-        Color focusRect = state.HasFocus && state.ShowFocusRect ? selection.Text : Microsoft.UI.Colors.Transparent;
 
         if (pane == BwcPane.Tree)
         {
             TreeSelection.Color = selection.Fill;
             TreeSelectionText.Color = selection.Text;
             TreeSelectionBorder.Color = selection.Border;
-            TreeFocusRect.Color = focusRect;
+            TreeFocusRect.Color = state.HasFocus && state.ShowFocusRect ? selection.Text : Microsoft.UI.Colors.Transparent;
         }
         else
         {
             ListSelection.Color = selection.Fill;
             ListSelectionText.Color = selection.Text;
             ListSelectionBorder.Color = selection.Border;
-            ListFocusRect.Color = focusRect;
         }
     }
 

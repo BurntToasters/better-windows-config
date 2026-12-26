@@ -4,11 +4,10 @@ using Bwc.Registry;
 namespace Bwc.Regedit.CommandLine;
 
 /// <summary>
-/// E2E-only whole-registry source for the command line export. The five classic roots are present,
-/// HKEY_CURRENT_USER and everything below it map to the run sandbox, and the other roots contribute no
+/// E2E-only whole-registry source for the export of the window and of the command line. The five classic roots
+/// are present, HKEY_CURRENT_USER and everything below it map to the run sandbox, and the other roots contribute no
 /// keys. A GUI test must not read the machine's whole registry into an artifact, so the E2E build
-/// exports the sandbox instead. The ship build uses the live reader. Mirrors the source the window's
-/// Export uses under the same guard.
+/// exports the sandbox instead. The ship build uses the live reader.
 /// </summary>
 internal sealed class SandboxExportSource : IRegistryExportSource
 {

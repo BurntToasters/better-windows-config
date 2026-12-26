@@ -2,16 +2,19 @@ using System.Runtime.InteropServices;
 
 namespace Bwc.UI.Interop;
 
-/// <summary>Hand-written Win32 surface used by the menu keyboard router.</summary>
+/// <summary>Hand-written Win32 surface used by the menu keyboard router and the window helpers.</summary>
 internal static unsafe partial class Win32
 {
     public const uint GW_CHILD = 5;
     public const uint GW_HWNDNEXT = 2;
 
+    public const uint WM_CLOSE = 0x0010;
+    public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_ACTIVATE = 0x0006;
     public const uint WM_SIZE = 0x0005;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_RBUTTONDOWN = 0x0204;
+    public const uint WM_MBUTTONDOWN = 0x0207;
     public const uint WM_KEYDOWN = 0x0100;
     public const uint WM_KEYUP = 0x0101;
     public const uint WM_SYSKEYDOWN = 0x0104;
@@ -32,6 +35,14 @@ internal static unsafe partial class Win32
 
     [LibraryImport("user32.dll")]
     public static partial short GetKeyState(int nVirtKey);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetForegroundWindow(nint hWnd);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool PostMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);
 
     [LibraryImport("comctl32.dll")]
     public static partial int SetWindowSubclass(

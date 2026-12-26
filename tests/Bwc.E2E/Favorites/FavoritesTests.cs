@@ -370,7 +370,7 @@ public sealed class FavoritesTests
         return names;
     }
 
-    private static bool InvokeFavoriteEntry(
+    internal static bool InvokeFavoriteEntry(
         AppSession session,
         EditingDriver driver,
         UIA3Automation automation,

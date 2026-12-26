@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EXIT } from "./cli.js";
-import { resolveRepo, tagForVersion, isPrereleaseVersion } from "./github-release.js";
-import { loadReleaseBundle } from "./release-bundle.js";
+import { EXIT, parseArguments } from "./cli.js";
+import { draftTargetCommit, isPrereleaseVersion, resolveRepo, tagForVersion } from "./github-release.js";
+import { loadReleaseBundle, readUploadInventory, verifyUploadInventory } from "./release-bundle.js";
 import {
   currentCommit,
   embeddedReleaseKeys,
@@ -15,10 +15,11 @@ import {
   sessionPath,
   verifySessionFile,
 } from "./release-policy.js";
-import { stableReleaseOverrideProblems } from "../release-policy.js";
+import { stableReleaseOverrideProblems, stableRepositoryProblem } from "../release-policy.js";
 import { readTrustedKeysFile } from "./trusted-keys.js";
 import { channelForVersion, tryParseSemVer } from "./semver.js";
 
+const DEFAULT_MANIFEST_HOURS = 24;
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 /** One manifest per channel: artifacts/release/<version>/<channel>/. */
@@ -42,6 +43,116 @@ function resolveCommit(root, value) {
     return null;
   }
   return resolved.toLowerCase();
+}
+
+/**
+ * The refusals of a run with --apply that the environment and --repo cause for a stable version. A beta may use another
+ * repository.
+ */
+export function stableOverrideErrors(version, repo) {
+  const problems = stableReleaseOverrideProblems(process.env, version);
+  const target = repo ? stableRepositoryProblem(repo, version) : null;
+  if (target) problems.push(target);
+  return problems.map((detail) => ({ reason: "stable-override", detail, exitCode: EXIT.REFUSED }));
+}
+
+/** The installer entries of a manifest whose URL is not the download address of that file in this release. */
+function installerUrlErrors(manifest, { repo, tag }) {
+  const folder = `https://github.com/${repo.slug}/releases/download/${tag}/`;
+  return Object.entries(manifest?.installers ?? {})
+    .filter(([, entry]) => {
+      const name = String(entry?.url ?? "").split("/").at(-1);
+      return !name || entry.url !== `${folder}${name}`;
+    })
+    .map(([architecture, entry]) => ({
+      reason: "installer-url-mismatch",
+      detail: `${architecture}: the signed manifest names ${entry?.url ?? "no URL"}, which is not in ${folder}; assemble the bundle again`,
+      exitCode: EXIT.REFUSED,
+    }));
+}
+
+/**
+ * The options that draft, verify, and publish share, with the flags of one script added. A plan-only flag together with
+ * --apply is a usage error. The result has every shared option and `parsed` for the rest.
+ */
+export function parseReleaseOptions(argv, { flags = [], planOnly = [] } = {}) {
+  const planOnlyFlags = ["skip-preflight", "skip-session", ...planOnly];
+  const parsed = parseArguments(argv, {
+    values: ["root", "version", "channel", "dir", "session", { name: "trusted-key", multi: true }, "repo", "commit", "max-age-hours"],
+    flags: ["apply", "dry-run", ...planOnlyFlags, "allow-detached", ...flags, "json", "help"],
+  });
+  if (parsed.has("help")) return { help: true };
+  if (parsed.positionals.length > 0) throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
+  const apply = parsed.has("apply");
+  if (apply && parsed.has("dry-run")) throw new Error("--apply and --dry-run cannot be combined");
+  for (const flag of planOnlyFlags) {
+    if (apply && parsed.has(flag)) throw new Error(`--${flag} is dry-run only`);
+  }
+  const channel = parsed.get("channel");
+  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
+    throw new Error("--channel must be stable or beta");
+  }
+  const maxAgeHours = parsed.get("max-age-hours");
+  if (maxAgeHours !== undefined && (!Number.isFinite(Number(maxAgeHours)) || Number(maxAgeHours) <= 0)) {
+    throw new Error("--max-age-hours must be a positive number");
+  }
+  return {
+    parsed,
+    root: parsed.get("root"),
+    version: parsed.get("version"),
+    channel,
+    dir: parsed.get("dir"),
+    session: parsed.get("session"),
+    trustedKeys: parsed.all("trusted-key"),
+    repo: parsed.get("repo"),
+    commit: parsed.get("commit"),
+    maxAgeHours: maxAgeHours === undefined ? undefined : Number(maxAgeHours),
+    apply,
+    skipPreflight: parsed.has("skip-preflight"),
+    skipSession: parsed.has("skip-session"),
+    allowDetached: parsed.has("allow-detached"),
+    json: parsed.has("json"),
+  };
+}
+
+/** What identifies the release that an upload inventory belongs to. */
+export function inventoryOptions(context) {
+  return { version: context.version, channel: context.channel, tag: context.tag, commit: context.commit };
+}
+
+/**
+ * Loads the inventory that release:draft froze and checks every local file against it. It fills context.uploadInventory,
+ * or adds the refusals to context.errors.
+ */
+export async function loadFrozenInventory(context) {
+  const refuse = (errors) => context.errors.push(...errors.map((error) => ({ ...error, exitCode: EXIT.REFUSED })));
+  const saved = readUploadInventory(context.bundle);
+  if (!saved.exists) {
+    refuse([{ reason: "asset-inventory-missing", detail: "release:draft has not frozen the upload inventory" }]);
+    return;
+  }
+  if (saved.errors.length > 0) {
+    refuse(saved.errors);
+    return;
+  }
+  const verified = await verifyUploadInventory(context.bundle, saved.inventory, inventoryOptions(context));
+  if (!verified.ok) refuse(verified.errors);
+  else context.uploadInventory = { file: saved.file, inventory: saved.inventory };
+}
+
+/** Why a release on GitHub is not the one this checkout describes (its target commit or its channel flag), or null. */
+export function releaseMismatch(release, { commit, prerelease }, kind = "draft") {
+  const target = draftTargetCommit(release?.target_commitish);
+  if (target === null || target !== commit) {
+    return {
+      reason: "draft-target-mismatch",
+      detail: `${kind} release targets ${release?.target_commitish ?? "(unknown)"}, not HEAD ${commit}`,
+    };
+  }
+  if (Boolean(release.prerelease) !== Boolean(prerelease)) {
+    return { reason: "prerelease-mismatch", detail: `${kind} prerelease=${release.prerelease}, expected ${Boolean(prerelease)}` };
+  }
+  return null;
 }
 
 /**
@@ -71,12 +182,6 @@ export async function prepareReleaseContext(options) {
     const embedded = embeddedReleaseKeys(root);
     trustedKeySource = embedded.ok ? "embedded" : "none";
     trustedKeys = embedded.ok ? embedded.keys : [];
-  }
-  // A stable draft, verify, or publish refuses the beta overrides and non-canonical GitHub targets.
-  if (options.apply) {
-    for (const problem of stableReleaseOverrideProblems(process.env, version)) {
-      errors.push({ reason: "stable-override", detail: problem, exitCode: EXIT.REFUSED });
-    }
   }
   if (!tryParseSemVer(version)) {
     return {
@@ -126,6 +231,8 @@ export async function prepareReleaseContext(options) {
   } catch (error) {
     errors.push({ reason: "repo-invalid", detail: error instanceof Error ? error.message : String(error), exitCode: EXIT.USAGE });
   }
+  // A stable draft, verify, or publish refuses the beta overrides and non-canonical GitHub targets.
+  if (options.apply) errors.push(...stableOverrideErrors(version, repo));
 
   if (options.skipPreflight) {
     if (options.apply) {
@@ -159,7 +266,7 @@ export async function prepareReleaseContext(options) {
     const verified = verifySessionFile(root, sessionFile, {
       version,
       channel,
-      maxAgeHours: options.maxAgeHours ?? 24,
+      maxAgeHours: options.maxAgeHours,
     });
     if (!verified.ok && !options.requireSession && !options.apply) {
       warnings.push(...verified.errors);
@@ -181,13 +288,15 @@ export async function prepareReleaseContext(options) {
         trustedKeys,
         embeddedKeys: embedded.ok ? embedded.embedded : undefined,
         requireArches: options.requireArches ?? ["win-x64", "win-arm64"],
-        maxAgeHours: options.maxAgeHours,
+        // The age of the signed manifest, which is not the age of the session.
+        maxAgeHours: options.maxAgeHours ?? DEFAULT_MANIFEST_HOURS,
       });
       if (!bundle.ok) {
         errors.push(...bundle.errors);
       } else {
         checks.push(...bundle.checks);
       }
+      if (options.apply && repo) errors.push(...installerUrlErrors(bundle.manifest, { repo, tag: tagForVersion(version) }));
 
       if (bundle.testKey) {
         if (options.apply) {

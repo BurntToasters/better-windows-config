@@ -1,7 +1,9 @@
+using Bwc.Core;
 using Bwc.Scm;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Services.Properties.ServicePropertiesControls;
 
 namespace Bwc.Services.Properties;
 
@@ -14,7 +16,7 @@ internal sealed class ServicePropertiesLogOnPage
 
     private readonly ServicePropertiesSheet _sheet;
     private ServicePropertiesData _data;
-    private readonly bool _isRemoteReadOnly;
+    private readonly bool _isReadOnly;
     private readonly RadioButton _localSystem;
     private readonly RadioButton _thisAccount;
     private readonly CheckBox _interactWithDesktop;
@@ -25,14 +27,15 @@ internal sealed class ServicePropertiesLogOnPage
     private string _initialAccount;
     private bool _initialInteractWithDesktop;
     private bool _validationFailed;
+    private bool _passwordNotSaved;
     private bool _suppressEdits;
 
-    internal ServicePropertiesLogOnPage(ServicePropertiesSheet sheet, ServicePropertiesData data, bool isRemoteReadOnly)
+    internal ServicePropertiesLogOnPage(ServicePropertiesSheet sheet, ServicePropertiesData data, bool isReadOnly)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         _sheet = sheet;
         _data = data ?? throw new ArgumentNullException(nameof(data));
-        _isRemoteReadOnly = isRemoteReadOnly;
+        _isReadOnly = isReadOnly;
 
         _localSystem = sheet.RequireSheetControl<RadioButton>("ServicesLogOnLocalSystem");
         _thisAccount = sheet.RequireSheetControl<RadioButton>("ServicesLogOnThisAccount");
@@ -60,14 +63,8 @@ internal sealed class ServicePropertiesLogOnPage
             AutomationProperties.SetName(status, message);
         }
 
-        _localSystem.IsEnabled = !unavailable && !isRemoteReadOnly;
-        _thisAccount.IsEnabled = !unavailable && !isRemoteReadOnly;
-        _account.IsEnabled = !unavailable && !isRemoteReadOnly && !isLocalSystem;
-        _browse.IsEnabled = !unavailable && !isRemoteReadOnly && !isLocalSystem;
-        _password.IsEnabled = !unavailable && !isRemoteReadOnly && !isLocalSystem;
-        _confirmation.IsEnabled = !unavailable && !isRemoteReadOnly && !isLocalSystem;
-        _interactWithDesktop.IsEnabled = !unavailable && !isRemoteReadOnly && isLocalSystem;
-
+        _localSystem.IsEnabled = !unavailable && !isReadOnly;
+        _thisAccount.IsEnabled = !unavailable && !isReadOnly;
         _localSystem.Checked += (_, _) => OnAccountModeChanged();
         _thisAccount.Checked += (_, _) => OnAccountModeChanged();
         _interactWithDesktop.Checked += (_, _) => OnEdited();
@@ -79,13 +76,13 @@ internal sealed class ServicePropertiesLogOnPage
         UpdateEnablement();
     }
 
-    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isRemoteReadOnly = false)
+    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isReadOnly)
     {
         ArgumentNullException.ThrowIfNull(data);
         bool unavailable = data.Configuration is null;
         bool localSystem = IsLocalSystem(data.Configuration?.Account);
         bool thisAccount = !localSystem;
-        bool remote = isRemoteReadOnly || unavailable;
+        bool disabled = isReadOnly || unavailable;
         return new ClassicDialogDefinition(
             "Log On",
             "filemgmt.dll.mui RT_DIALOG 212",
@@ -93,15 +90,15 @@ internal sealed class ServicePropertiesLogOnPage
             218,
             [
                 Control(ClassicControlKind.Label, -1, "ServicesLogOnAsLabel", ServicePropertiesStrings.Get("LogOnAs"), 7, 7, 238, 8),
-                Control(ClassicControlKind.RadioButton, LocalSystemId, "ServicesLogOnLocalSystem", ServicePropertiesStrings.Get("LogOnLocalSystem"), 7, 22, 238, 10, tabStop: true, isChecked: localSystem, disabled: remote),
-                Control(ClassicControlKind.CheckBox, 228, "ServicesLogOnInteractDesktop", ServicePropertiesStrings.Get("LogOnInteractDesktop"), 18, 34, 227, 10, tabStop: true, isChecked: data.Configuration?.InteractWithDesktop == true, disabled: remote || !localSystem),
-                Control(ClassicControlKind.RadioButton, ThisAccountId, "ServicesLogOnThisAccount", ServicePropertiesStrings.Get("LogOnThisAccount"), 7, 52, 80, 10, tabStop: true, isChecked: thisAccount, disabled: remote),
-                Edit(234, "ServicesLogOnAccount", ServicePropertiesStrings.Get("LogOnThisAccount"), 87, 50, 103, 14, tabStop: true, disabled: remote || localSystem),
-                Control(ClassicControlKind.Button, BrowseId, "ServicesLogOnBrowse", ServicePropertiesStrings.Get("LogOnBrowse"), 195, 50, 50, 14, tabStop: true, disabled: remote || localSystem),
+                Control(ClassicControlKind.RadioButton, LocalSystemId, "ServicesLogOnLocalSystem", ServicePropertiesStrings.Get("LogOnLocalSystem"), 7, 22, 238, 10, tabStop: true, isChecked: localSystem, disabled: disabled),
+                Control(ClassicControlKind.CheckBox, 228, "ServicesLogOnInteractDesktop", ServicePropertiesStrings.Get("LogOnInteractDesktop"), 18, 34, 227, 10, tabStop: true, isChecked: data.Configuration?.InteractWithDesktop == true, disabled: disabled || !localSystem),
+                Control(ClassicControlKind.RadioButton, ThisAccountId, "ServicesLogOnThisAccount", ServicePropertiesStrings.Get("LogOnThisAccount"), 7, 52, 80, 10, tabStop: true, isChecked: thisAccount, disabled: disabled),
+                Edit(234, "ServicesLogOnAccount", ServicePropertiesStrings.Get("LogOnThisAccount"), 87, 50, 103, 14, tabStop: true, disabled: disabled || localSystem),
+                Control(ClassicControlKind.Button, BrowseId, "ServicesLogOnBrowse", ServicePropertiesStrings.Get("LogOnBrowse"), 195, 50, 50, 14, tabStop: true, disabled: disabled || localSystem),
                 Control(ClassicControlKind.Label, 303, "ServicesLogOnPasswordLabel", ServicePropertiesStrings.Get("LogOnPassword"), 18, 71, 69, 8),
-                Password(230, "ServicesLogOnPassword", ServicePropertiesStrings.Get("LogOnPassword"), 87, 68, 104, 14, disabled: remote || localSystem),
+                Password(230, "ServicesLogOnPassword", ServicePropertiesStrings.Get("LogOnPassword"), 87, 68, 104, 14, disabled: disabled || localSystem),
                 Control(ClassicControlKind.Label, 304, "ServicesLogOnConfirmPasswordLabel", ServicePropertiesStrings.Get("LogOnConfirmPassword"), 18, 89, 69, 8),
-                Password(231, "ServicesLogOnConfirmPassword", ServicePropertiesStrings.Get("LogOnConfirmPassword"), 87, 86, 104, 14, disabled: remote || localSystem),
+                Password(231, "ServicesLogOnConfirmPassword", ServicePropertiesStrings.Get("LogOnConfirmPassword"), 87, 86, 104, 14, disabled: disabled || localSystem),
                 Control(ClassicControlKind.Label, -2, "ServicesLogOnStatus", unavailable ? ServicePropertiesStrings.Get("LogOnConfigurationUnavailable") : string.Empty, 7, 106, 238, 10),
             ])
         {
@@ -118,6 +115,7 @@ internal sealed class ServicePropertiesLogOnPage
             bool selectedInteract = _localSystem.IsChecked == true && _interactWithDesktop.IsChecked == true;
             bool thisAccountSelected = _thisAccount.IsChecked == true;
             return _validationFailed
+                || _passwordNotSaved
                 || !AccountEquals(selectedAccount, _initialAccount)
                 || selectedInteract != _initialInteractWithDesktop
                 || (thisAccountSelected && (_password.Password.Length > 0 || _confirmation.Password.Length > 0));
@@ -126,7 +124,7 @@ internal sealed class ServicePropertiesLogOnPage
 
     internal async Task<bool> ApplyAsync()
     {
-        if (_isRemoteReadOnly)
+        if (_isReadOnly)
         {
             return false;
         }
@@ -137,22 +135,30 @@ internal sealed class ServicePropertiesLogOnPage
         }
 
         string accountName = SelectedAccount();
+        bool thisAccountSelected = _thisAccount.IsChecked == true;
+        string password = thisAccountSelected ? _password.Password : string.Empty;
+        string confirmation = thisAccountSelected ? _confirmation.Password : string.Empty;
+
+        // Every way out without a write empties the boxes. Windows accepts an account without a password, so only this
+        // page can tell that the typed one is not saved.
+        _passwordNotSaved |= password.Length > 0 || confirmation.Length > 0;
         if (!IsValidAccount(accountName))
         {
             return await RejectAsync(ServicePropertiesStrings.Get("LogOnInvalidAccount"));
         }
 
-        bool thisAccountSelected = _thisAccount.IsChecked == true;
-        string password = thisAccountSelected ? _password.Password : string.Empty;
-        string confirmation = thisAccountSelected ? _confirmation.Password : string.Empty;
         if (!string.Equals(password, confirmation, StringComparison.Ordinal))
         {
             return await RejectAsync(ServicePropertiesStrings.Get("LogOnPasswordsMismatch"));
         }
 
+        if (_passwordNotSaved && password.Length == 0 && await Task.Run(() => NeedsPassword(accountName)))
+        {
+            return await RejectAsync(ServicePropertiesStrings.Get("LogOnPasswordNotSaved"));
+        }
+
         bool interact = _localSystem.IsChecked == true && _interactWithDesktop.IsChecked == true;
         bool accountChanged = !AccountEquals(accountName, _initialAccount);
-        bool interactionChanged = interact != _initialInteractWithDesktop;
         ServiceAccountChange account = password.Length == 0
             ? ServiceAccountChange.WithoutPasswordChange(accountName, interact)
             : new ServiceAccountChange(accountName, password.AsMemory(), interact);
@@ -163,7 +169,7 @@ internal sealed class ServicePropertiesLogOnPage
         }
         catch (ScmException exception) when (ServicePropertiesData.IsPartialUpdate(exception))
         {
-            await _sheet.ReloadAfterPartialUpdateAsync(exception);
+            await _sheet.ReloadAfterPartialUpdateAsync(exception, Reload);
             return false;
         }
         catch (ScmException exception)
@@ -175,7 +181,7 @@ internal sealed class ServicePropertiesLogOnPage
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services logon configuration failed ({exception.GetType().Name}).");
+            Log.Warn($"Services logon configuration failed ({exception.GetType().Name}).");
             _validationFailed = true;
             _sheet.OnLogOnChanged();
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("LogOnApplyFailed"), "ServicesPropertiesErrorText");
@@ -186,19 +192,7 @@ internal sealed class ServicePropertiesLogOnPage
             ClearPasswords();
         }
 
-        ServiceConfigurationRecord? current = _data.Configuration;
-        if (current is not null)
-        {
-            _data = _data with
-            {
-                Configuration = current with { Account = accountName, InteractWithDesktop = interact },
-            };
-        }
-
-        _initialAccount = accountName;
-        _initialInteractWithDesktop = interact;
-        _validationFailed = false;
-        _sheet.OnLogOnChanged();
+        Show(await ReadStoredConfigurationAsync(accountName, interact));
 
         if (accountChanged)
         {
@@ -206,7 +200,7 @@ internal sealed class ServicePropertiesLogOnPage
                 ServicePropertiesStrings.Get("LogOnRestartRequired"),
                 "ServicesLogOnRestartText",
                 isError: false);
-            if (!IsBuiltInAccount(accountName))
+            if (await Task.Run(() => ServiceAccounts.NeedsLogonRight(accountName)))
             {
                 bool grantSucceeded = false;
                 try
@@ -225,7 +219,7 @@ internal sealed class ServicePropertiesLogOnPage
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
-                    Bwc.Core.Log.Warn($"Services logon right grant failed ({exception.GetType().Name}).");
+                    Log.Warn($"Services logon right grant failed ({exception.GetType().Name}).");
                     await _sheet.ShowPropertiesMessageAsync(
                         ServicePropertiesStrings.Get("LogOnRightGrantFailed"),
                         "ServicesLogOnRightErrorText");
@@ -241,7 +235,6 @@ internal sealed class ServicePropertiesLogOnPage
             }
         }
 
-        _ = interactionChanged;
         return true;
     }
 
@@ -255,6 +248,27 @@ internal sealed class ServicePropertiesLogOnPage
             return;
         }
 
+        Show(configuration);
+    }
+
+    /// <summary>Windows can store an account in another spelling than the written one, so the page reads it again.</summary>
+    private async Task<ServiceConfigurationRecord> ReadStoredConfigurationAsync(string writtenAccount, bool writtenInteract)
+    {
+        try
+        {
+            return await Task.Run(() => _sheet.ServiceManager.GetConfiguration(_data.Service.ServiceName));
+        }
+        catch (ScmException exception)
+        {
+            Log.Warn($"The saved service account could not be read again (Win32 error {exception.NativeErrorCode}).");
+            return _data.Configuration! with { Account = writtenAccount, InteractWithDesktop = writtenInteract };
+        }
+    }
+
+    /// <summary>Shows one stored configuration, which is then the state without edits.</summary>
+    private void Show(ServiceConfigurationRecord configuration)
+    {
+        _data = _data with { Configuration = configuration };
         _initialAccount = configuration.Account;
         _initialInteractWithDesktop = configuration.InteractWithDesktop;
         bool isLocalSystem = IsLocalSystem(_initialAccount);
@@ -273,6 +287,7 @@ internal sealed class ServicePropertiesLogOnPage
         }
 
         _validationFailed = false;
+        _passwordNotSaved = false;
         UpdateEnablement();
         _sheet.OnLogOnChanged();
     }
@@ -288,19 +303,24 @@ internal sealed class ServicePropertiesLogOnPage
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            Bwc.Core.Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
+            Log.Warn($"Services {name} failed ({exception.GetType().Name}).");
             await _sheet.ShowPropertiesMessageAsync(ServicePropertiesStrings.Get("PageActionFailed"), "ServicesPropertiesErrorText");
         }
     }
 
     private void OnAccountModeChanged()
     {
+        if (_suppressEdits)
+        {
+            return;
+        }
+
         if (_localSystem.IsChecked == true)
         {
             ClearPasswords();
+            _passwordNotSaved = false;
         }
 
-        _validationFailed = false;
         UpdateEnablement();
         OnEdited();
     }
@@ -319,7 +339,7 @@ internal sealed class ServicePropertiesLogOnPage
     private void UpdateEnablement()
     {
         bool localSystem = _localSystem.IsChecked == true;
-        bool canEdit = !_isRemoteReadOnly && _data.Configuration is not null;
+        bool canEdit = !_isReadOnly && _data.Configuration is not null;
         _account.IsEnabled = canEdit && !localSystem;
         _browse.IsEnabled = canEdit && !localSystem;
         _password.IsEnabled = canEdit && !localSystem;
@@ -329,7 +349,7 @@ internal sealed class ServicePropertiesLogOnPage
 
     private async Task BrowseAsync()
     {
-        if (_isRemoteReadOnly || _data.Configuration is null || _localSystem.IsChecked == true)
+        if (_isReadOnly || _data.Configuration is null || _localSystem.IsChecked == true)
         {
             return;
         }
@@ -394,49 +414,17 @@ internal sealed class ServicePropertiesLogOnPage
     private static bool IsLocalSystem(string? accountName) => accountName is not null
         && (accountName.Equals("LocalSystem", StringComparison.OrdinalIgnoreCase)
             || accountName.Equals("Local System", StringComparison.OrdinalIgnoreCase)
-            || accountName.Equals("NT AUTHORITY\\LocalSystem", StringComparison.OrdinalIgnoreCase));
+            || accountName.Equals(".\\LocalSystem", StringComparison.OrdinalIgnoreCase)
+            || accountName.Equals("NT AUTHORITY\\LocalSystem", StringComparison.OrdinalIgnoreCase)
+            || accountName.Equals("NT AUTHORITY\\SYSTEM", StringComparison.OrdinalIgnoreCase));
 
-    private static bool IsBuiltInAccount(string accountName) => IsLocalSystem(accountName)
-        || accountName.Equals("NT AUTHORITY\\LocalService", StringComparison.OrdinalIgnoreCase)
-        || accountName.Equals("NT AUTHORITY\\NetworkService", StringComparison.OrdinalIgnoreCase)
-        || accountName.Equals("LocalService", StringComparison.OrdinalIgnoreCase)
-        || accountName.Equals("NetworkService", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Built-in, virtual and managed service accounts have no password that a user can type.</summary>
+    private static bool NeedsPassword(string accountName) =>
+        !accountName.EndsWith('$') && ServiceAccounts.NeedsLogonRight(accountName);
 
     private static bool AccountEquals(string left, string right) =>
-        string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
-
-    private static ClassicControlDefinition Control(
-        ClassicControlKind kind,
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop = false,
-        bool isChecked = false,
-        bool disabled = false) => new(kind, id, automationId, text, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        Checked = isChecked,
-        Disabled = disabled,
-    };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string name,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop = false,
-        bool disabled = false) => new(ClassicControlKind.Edit, id, automationId, name, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        Disabled = disabled,
-    };
+        (IsLocalSystem(left) && IsLocalSystem(right))
+        || string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private static ClassicControlDefinition Password(
         int id,

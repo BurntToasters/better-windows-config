@@ -6,7 +6,8 @@ capture can damage the machine or leave state behind, and what the session code 
 It was written before the session, the probe and the dispatcher. Every later gpedit capture command
 runs inside `GpeditSession.Run`, so the rules below hold for all of them.
 
-Commands: `gpedit probe [--dry-run]`, `gpedit restore`, `gpedit status`, `gpedit selftest`.
+Commands: `gpedit probe [--dry-run]`, `gpedit ops <file.json> [--dry-run]`, `gpedit matrix` (its own document,
+`oracle-gpedit-matrix.md`), `gpedit restore`, `gpedit status`, `gpedit selftest`.
 Output folder: `artifacts/oracle/gpedit/` (git-ignored). The backup lives in
 `artifacts/oracle/gpedit/backup/` and the manifest is `backup/manifest.json`.
 
@@ -19,7 +20,8 @@ What a session may change, and nothing else:
   `HKLM\Software\BWC-Oracle-Gpedit`, `HKCU\Software\BWC-Oracle-Gpedit`.
 - Files under `artifacts/oracle/gpedit/`.
 
-The VM snapshot taken by the user before the run is the final backstop for everything not listed.
+The VM snapshot taken by the user before the run is the final backstop for everything not listed. The tool cannot tell
+a VM from another computer and does not ask. That the captures belong on a VM is advice in the usage text and here.
 
 ## 1. Crash of the tool mid-run
 
@@ -33,12 +35,20 @@ An unhandled exception, an out-of-memory, or a bug skips the normal flow.
 
 ## 2. Ctrl+C, Ctrl+Break, console window closed, logoff, shutdown
 
-- `Console.CancelKeyPress` cancels the default termination, sets a cancellation flag and returns. The
-  session checks the flag between steps and unwinds into the `finally` restore.
-- `SetConsoleCtrlHandler` covers CLOSE, LOGOFF and SHUTDOWN events, which cannot be cancelled. The
+- One handler, set with `SetConsoleCtrlHandler`, gets all of these events. For Ctrl+C and Ctrl+Break it sets a
+  cancellation flag and returns, and the process goes on. The session checks the flag between steps and unwinds into
+  the `finally` restore.
+- CLOSE, LOGOFF and SHUTDOWN cannot be cancelled. The
   handler runs the same restore directly, under the restore lock, so the main thread's `finally` and
   the handler never restore at the same time. Windows allows only a few seconds there; if the
   process is killed first the manifest remains and case 3 applies.
+- The main thread goes on while the handler restores, so its next step could change the folders that were just
+  restored. If that came after the manifest was deleted, `gpedit restore` would find nothing to do, and the next session
+  would delete the backup. Every step of the main thread that changes a live folder or starts mmc.exe (the template
+  copy, the matrix reset before a case, the start of classic) therefore takes the restore lock. Inside the lock it
+  first checks the cancellation flag and that the manifest still exists, and changes nothing otherwise. The reset also
+  checks the flag between its deletes, so the handler does not wait for a whole reset. The self test starts a restore
+  in the middle of a reset and compares the folder with the backup.
 - `Stop-Process` or Task Manager gives the tool no chance to run anything. Case 3 applies.
 
 ## 3. Power loss, kill, blue screen, VM reset (the process dies with no restore)
@@ -60,8 +70,9 @@ An mmc.exe from a failed run can keep `Registry.pol` open or recreate state when
 - Restore closes only the mmc.exe processes the session started. Each is recorded in the manifest as
   pid plus process start time, so a pid that was reused by another program is never touched.
 - Closing is `CloseMainWindow`, a wait of 5 seconds, then `Kill` of that one process, then a wait for
-  exit before any file is touched. An mmc.exe the user started by hand is never closed. If it holds a
-  file, restore fails on that file with a clear message (case 6) and the manifest stays.
+  exit before any file is touched. The matrix closes a stray console with the same code and a wait of 3 seconds.
+  An mmc.exe the user started by hand is never closed. If it holds a file, restore fails on that file with a clear
+  message (case 6) and the manifest stays.
 - MMC writes its console state on exit. Restore closes MMC first and restores the console state
   after, so the state it writes while closing is also undone.
 
@@ -142,8 +153,12 @@ MMC saves per-user console changes (column widths, tree width, view mode, last s
 - The session never calls `gpupdate`, `RefreshPolicyEx`, or any refresh API. Classic may refresh on its
   own after OK; the probe records, after each OK, whether `HKLM\Software\Policies\BWC-Oracle\Probe`
   appeared (this answers matrix group G). Restore deletes the keys (case 9).
-- The templates write only to `BWC-Oracle`, never to a key a program reads, so a refresh cannot change
+- The templates write only to `BWC-Oracle`, never to a key a program reads, so what a capture adds cannot change
   machine behavior in the meantime.
+- What a capture takes away can. The matrix empties the GroupPolicy folder before every case (matrix document, section 6).
+  A refresh in that time drops the policies of the machine from the live registry. The restore puts the files back but
+  runs no refresh, so those policies are applied again only by the next one. On a computer that has local policies of
+  its own, run `gpupdate /force` after a matrix run, or go back to the VM snapshot.
 
 ## 12. Run unelevated
 
@@ -180,7 +195,7 @@ without write access.
   refuses. `gpedit restore` takes the mutex too, so it cannot run while a capture is active. It
   never closes a process it did not record.
 - A shared restore lock inside the process stops the Ctrl handler and `finally` from running restore
-  at the same time.
+  at the same time, and the steps of the body from changing a live folder during or after a restore (case 2).
 
 ## 16. Classic UI differs from expectations
 
@@ -221,10 +236,10 @@ type, with Windows version and language differences possible.
 
 - `gpedit selftest` runs the same session code against a sandbox folder under
   `artifacts/oracle/gpedit/selftest/` (fake GroupPolicy, PolicyDefinitions and MMC state) and one
-  registry key, `HKCU\Software\BWC-Oracle-Gpedit-Selftest`. It never reads or writes the real
+  registry key, `HKCU\Software\BWC-E2E\oracle-gpedit-selftest`. It never reads or writes the real
   folders, never starts mmc.exe, and needs no elevation. It mutates the sandbox in each way listed
   above (edit, delete, add, template collision, leftover registry value, re-run with a manifest,
-  crash simulated by skipping the restore, then `restore`) and writes
+  crash simulated by skipping the restore, then `restore`, a restore during a matrix reset) and writes
   `artifacts/oracle/gpedit/selftest.json` with a pass or fail line per case.
 - The sandbox is selected only by this command, never by an environment variable or an option of the
   real commands, so a capture cannot be redirected by accident.

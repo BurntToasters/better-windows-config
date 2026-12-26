@@ -3,7 +3,7 @@
 
   <h1>Better Windows Config</h1>
 
-  <p>Modern versions of the classic Windows Registry Editor, Local Group Policy Editor, and Services console.</p>
+  <p>Modern versions of the classic Windows Registry Editor, Local Group Policy Editor, Services console, and Local Security Policy.</p>
 
   <p>
     <a href="https://github.com/BurntToasters/better-windows-config/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/BurntToasters/better-windows-config?label=release" /></a>
@@ -29,7 +29,8 @@ Config keeps the classic layout and behavior and rebuilds the tools on .NET 10 a
 proper light, dark, and high contrast themes.
 
 The **Registry Editor** and **Local Group Policy Editor** follow `regedit.exe` and `gpedit.msc`.
-Version 0.3.0 added **Services**, with `services.msc` as its reference.
+Version 0.3.0 added **Services**, with `services.msc` as its reference, and version 0.4.0 added **Local Security Policy**,
+with `secpol.msc` as its reference.
 
 > [!WARNING]
 > Better Windows Config is early and unstable. Keep a backup (`File` > `Export`) before you change
@@ -130,12 +131,12 @@ those with [my public key](https://tuxedo.rosie.run/GPG/BurntToasters_0xF2FBC20F
 
 ## Use
 
-- Open **Better Windows Config** from the Start menu to get the Hub, or open
-  **Registry Editor (BWC)** or **Local Group Policy Editor (BWC)** directly.
+- Open **Better Windows Config** from the Start menu to get the Hub, or open a tool directly. The Start menu names of the
+  tools end with **(BWC)**, for example **Registry Editor (BWC)** or **Local Security Policy (BWC)**.
 - From a development checkout, run `npm run run:services` from the repository root to open Services.
-- To change a policy, start the Local Group Policy Editor as an administrator. Saving needs
+- To change a policy, start the Local Group Policy Editor or Local Security Policy as an administrator. Saving needs
   administrator rights, and the policy files are written only then.
-- Without administrator rights, or on Windows Home, the editor opens read-only. It shows the current
+- Without administrator rights, or on Windows Home, both open read-only. They show the current
   policy and a notice, so you can browse settings but not save them.
 - The Registry Editor also works from the command line the way classic regedit does:
 
@@ -161,7 +162,7 @@ showed. Logs are in `%LOCALAPPDATA%\BetterWindowsConfig\<tool>\logs`.
 ## Contributing
 
 Read [`AGENTS.md`](AGENTS.md) first. Run `npm run validate` before you
-send a change. Commit subjects follow BCLS kind `commit` (for example `UI: Fix splitter drag.`), and
+send a change. Commit subjects use the form `type(area): change` (for example `fix(regedit): keep the caret after a paste`), and
 release notes in [`CHANGELOG.md`](CHANGELOG.md) follow BCLS kind `binary`.
 
 <details>

@@ -15,8 +15,10 @@ public static partial class RegeditPolicy
 {
     private const string PolicyKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
     private const string ValueName = "DisableRegistryTools";
+#if BWC_E2E
     private const string E2EOverrideVariable = "BWC_E2E_DISABLE_REGISTRY_TOOLS";
     private const string E2EHiveOverrideVariable = "BWC_E2E_DISABLE_REGISTRY_TOOLS_HIVES";
+#endif
 
     private const uint MbOk = 0x00000000;
     private const uint MbIconError = 0x00000010;

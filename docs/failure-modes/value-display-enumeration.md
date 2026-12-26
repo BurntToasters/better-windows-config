@@ -7,6 +7,9 @@ whether `RegistryReader.EnumerateValues` returns the right values:
 - `RegistryReader.EnumerateValues` (the native `RegEnumValueW` loop), plus the export guard in
   `RegFileExporter`, which depends on the same names.
 
+Sections 3 to 6 describe `RegistryValueDisplay.FormatData`. The list of the Registry Editor has its own rules
+since 0.1.2, and section 18 overrides those four sections for the list.
+
 Each section lists the failure, the intended behavior, and where the test lives. Oracle ids refer
 to the en-US string table in `docs/parity/oracle/regedit-resources.md`. Strings 29, 30, 32, and
 33 were also read back from the installed `regedit.exe` and `en-US\regedit.exe.mui` with
@@ -278,7 +281,8 @@ Each run writes its compared rows, from both lists, to `artifacts/e2e/value-disp
 - **A difference is a failed check** unless this document names it. The check fails with the counts and
   the artifact path. Every other case (types, long values, long data) is a plain check.
 - **A documented difference is a known gap**, recorded with its id through `RecordOrKnownGap`, so a later
-  fix turns it into a pass. The only one today is `valuedisplay.longname` (RF1, section 18).
+  fix turns it into a pass. The only one today is `valuedisplay.longname` (RF1, section 18). The test names the rows of
+  both lists. Any other difference in that case, for example a wrong type, is a failed check.
 - **Classic shows no rows** (its list cannot be read, or it stays empty for the whole read window) is not a
   difference. The case is Inconclusive with the reason, and no check or gap is recorded for it. A BWC list
   with no rows still fails, because an empty comparison proves nothing.

@@ -50,7 +50,8 @@ integrity); a token that cannot be read counts as elevated.
 | Elevation cannot be determined (token query fails) | Treated as elevated. |
 | Not elevated, any flavor | No link checks and no change from the behavior before this fix. |
 | Elevated, a folder from the data root down to the log or settings folder is a junction or symlink | No file log is opened and settings live in memory only. Nothing is created, written, moved, or deleted, and the link target is untouched. |
-| Elevated, the tool folder is replaced by a junction after start | The folders are opened once and held without delete sharing for the process lifetime, so they cannot be renamed or replaced while held. A replacement before the open is the junction case above. |
+| Elevated, the tool folder is replaced by a junction after start | The folders are opened once and held without delete sharing for the process lifetime, so they cannot be renamed, deleted, or replaced by another folder while held. A replacement before the open is the junction case above. |
+| Elevated, a held folder is empty and a non-elevated process sets a mount point on it in place | Holding the folder does not prevent this: Windows accepts `FSCTL_SET_REPARSE_POINT` on an empty folder through a handle that asks only for `FILE_WRITE_ATTRIBUTES`. A path through that folder then leads into the target, and an open that creates the file leaves an empty file there before the final path check refuses it. So every file, and every child folder, is opened relative to the held folder handle (`NtCreateFile` with `RootDirectory`), never through a path. Nothing is created, written, or deleted in the target. The entry is refused, or it goes into the held folder itself. Test: `HeldFolderTurnedIntoAMountPointWritesNothingInTheTarget`. |
 | Elevated, the final path of a folder handle is not the expected path | Treated as unsafe, same as a junction. The expected path is the final path of the parent plus the folder name, so a profile relocated by a junction above the data root still works. |
 | Elevated, an ancestor junction is retargeted after the data root is held | Requested-path I/O can create a file (`OpenAlways`, including append) or child (`OpenHeld` via `OpenChild`) in the redirect target before final-path validation refuses, and `Names` enumerates that target. Use the held folder `FinalPath` for file and enumeration I/O and `expectedFinal` for child open/create; operations continue in the original resolved tree and leave the redirected target untouched. A profile junction above the root remains supported when opened before retargeting. |
 | Elevated, the log file (daily or part) is a hard link (link count above 1) or a symlink | That file is not appended to and not deleted; logging stops for the process. |
@@ -97,7 +98,17 @@ daily file as the first. When the next part would be index `MaxFilesPerDay` or h
 one final WARN line ("Log cap reached ...") to the current file, even if that file is over its size, and
 then drops every later entry for that day. The flag resets when the UTC day changes. A process restarted on
 a capped day sees the full part list, reaches the cap on its first write, and drops entries the same way.
-Drops are silent by design: the final line says so, and no entry is written through `Trace`.
+It repeats the final line once. Drops are silent by design: the final line says so, and no entry is written
+through `Trace`.
+
+### Second start on a day with part files
+
+A start must continue the newest part of the day, not the daily file. If it selects the daily file, and that file is
+full, its first entry takes the next free part. Each start then uses up one part for a few lines, and logging stops
+after `MaxFilesPerDay` minus one starts, far below the daily cap. So a start, and a day change, select the last part
+that exists in the unbroken row of part numbers, and the daily file when there is none. The next free part is used only
+when the selected file has no room for the entry. Tests: `LaterStartContinuesTheNewestPartOfTheDay` and
+`LaterElevatedStartContinuesTheNewestPartOfTheDay`.
 
 ### Retention
 
@@ -116,6 +127,16 @@ tests and diagnostic tools read `CurrentFile` with an ordinary file read instead
 sharing violation. The UTC day is checked before every entry; the first entry after midnight
 creates the new day's file and runs retention. A system clock moving backwards can reopen an
 earlier day's file, which is acceptable because files are append-only.
+
+### Two processes write one log file
+
+The lock works only inside one process. Two Registry Editor windows with `/m`, or two copies of a tool that has no single
+instance, write the same daily file. A writer that looks up the end of the file and then writes there can overwrite an
+entry that another process added in between, and that entry is lost. So the file is opened with append access only
+(`FILE_APPEND_DATA` without `FILE_WRITE_DATA`), and each entry is one write. Windows then puts the write at the end of the
+file as one step. This holds for the elevated path (`SafeDataFolder.Append`) and for the normal path. Entries of the two
+processes can alternate, and no entry is lost. Two processes can both see room in a full file, so a file can pass its
+size by one entry for each process. Tests: `TwoWritersOfOneFileLoseNoEntry` and `TwoElevatedWritersOfOneFileLoseNoEntry`.
 
 ### Day change after a failed open
 
@@ -246,14 +267,20 @@ read.
 
 When `Load` throws, the store remembers that the settings file could not be read. From then on,
 `Save` on that same instance writes nothing: no temporary file, no move, and the user's bytes are
-unchanged. It logs one line through the safe trace helper for the first refused save, not one per
-call, and it returns without throwing, so the apps' catch-and-use-defaults code needs no change.
+unchanged. It logs one WARN line for the first refused save, not one per call. The line goes to the log
+file, and to the safe trace helper when there is no log file, because the user cannot see a refused save
+in any other place. `Save` does not throw, so a save at close needs no change. It returns `false` when
+nothing was written to disk: after a failed load, and when an elevated store keeps its values in memory
+only. It returns `true` after the file was replaced. A dialog that saves a choice of the user must check the
+result and say that the choice was not saved. The store does not load the file again by itself in `Save`:
+the caller's values are defaults at that point, and they would replace the user's real settings.
 The state clears when a later `Load` succeeds, and then `Save` writes again. A `Load` of a missing
 file is a success, so it never blocks `Save`. A `Load` of corrupt JSON also succeeds: the file is
 moved aside as described above and `Save` writes the defaults at the path. The state is per store
 instance, and it applies to elevated stores too. Tests: `FailedLoadKeepsTheUnreadableFileAndBlocksSave`,
-`SaveWritesAgainOnceALaterLoadSucceeds`, `MissingFileLoadDoesNotBlockSave`, and
-`MissingFileLoadAfterFailedLoadUnblocksSave`. The elevated branch is not covered by a test.
+`RefusedSaveReturnsFalseAndIsWrittenToTheLogFile`, `SaveWritesAgainOnceALaterLoadSucceeds`,
+`MissingFileLoadDoesNotBlockSave`, `MissingFileLoadAfterFailedLoadUnblocksSave`, and, for elevated stores,
+`ElevatedSaveAfterAFailedLoadIsRefused` and `MemoryOnlySaveReturnsFalse`.
 
 ### Atomic save
 
@@ -323,7 +350,7 @@ messages are legal and raise an empty string.
 `Failed`. A missing or non-accepting server ends as `TimedOut`, a rejected ACL as `AccessDenied`,
 and a broken pipe as `ServerUnavailable`. Every failure therefore has a name, throws no
 exception, and has no retry loop of its own. `SendMessage` remains as a compatibility wrapper
-that returns true only for `Sent`. The Hub retries `activate` three times with 200 ms gaps. A
+that returns true only for `Sent`. The Hub retries its message three times with 200 ms gaps. A
 server that is between accept iterations has a small window where a client waits inside
 `Connect`; the timeout and retries cover it.
 
@@ -393,6 +420,12 @@ answers, the launch starts as the first instance: it serves the pipe without own
 logs that the mutex was held without an answering instance. Disposal then does not release a mutex it
 never owned.
 
+The name can also be taken in a way that makes the mutex itself unusable: another kind of object (an
+event, a semaphore) has the name, or a mutex with an access list that denies this user. `new Mutex` then
+throws `WaitHandleCannotBeOpenedException` or `UnauthorizedAccessException`. That must not end the start
+with a crash report. The launch goes on without a mutex, asks the pipe as above, and is the first instance
+when nobody answers.
+
 | ID | Case | Risk | Required result | Test |
 |----|------|------|-----------------|------|
 | SI-I1 | Client integrity level below the server's | Non-elevated process drives the elevated window | Refused: disconnected, no message delivered, one log line | `ClientBelowServerLevelIsRefusedAndNothingIsDelivered`, `Accepts_ClientBelowServer_IsRefused` |
@@ -400,6 +433,8 @@ never owned.
 | SI-I3 | Client at the same level, or higher | Legitimate second launch refused | Accepted and delivered, as today | `ClientAtOrAboveServerLevelIsAccepted`, `Accepts_ClientAtOrAboveServer_IsAccepted`, `MessageRoundTripsToTheFirstInstance` |
 | SI-M1 | Mutex held by a process that serves no pipe | Real tool refuses to start | Starts as the first instance after the connect timeout; logs the held mutex | `MutexHeldWithoutAnswerDoesNotBlockTheStart` |
 | SI-M2 | Real second instance (mutex held, pipe answers) | Two windows | Not first; message delivered; the caller exits | `MutexHeldWithoutAnswerDoesNotBlockTheStart` (third start), `MessageRoundTripsToTheFirstInstance` |
+| SI-M3 | An event or a semaphore has the mutex name | The start ends in the crash report | Starts as the first instance without a mutex; logs a warning; a later launch finds the pipe and is a second instance | `NameTakenByAnEventDoesNotBlockTheStart` |
+| SI-M4 | A mutex with the name denies this user | The start ends in the crash report | Same as SI-M3 | `MutexThatDeniesTheUserDoesNotBlockTheStart` |
 
 ### Dispose while accepting
 
@@ -453,8 +488,8 @@ logging.
 ### Second instance
 
 After setting the AppUserModelID the Hub acquires the single-instance key. A second instance
-sends `activate` up to three times, disposes its own instance object, and calls `Exit` without
-creating a window. The first instance receives the message on the thread pool, marshals it with
+sends `activate`, or `update-result:<code>` when the update helper started it, up to three times,
+disposes its own instance object, and calls `Exit` without creating a window. The first instance receives the message on the thread pool, marshals it with
 `DispatcherQueue.TryEnqueue`, activates the window, and restores it if it is minimized. Unknown
 messages are ignored.
 
@@ -462,14 +497,15 @@ messages are ignored.
 
 Window bounds are loaded from `AppPaths.SettingsFile("hub")` using the source-generated
 `HubSettingsContext`. A corrupt file is moved aside by `SettingsStore`; an IO error is logged and
-the Hub opens with default bounds. Saving during `AppWindow.Closing` is best effort. A minimized
-window does not overwrite the last normal bounds. A failed save is logged and does not block the
-close.
+the Hub opens with default bounds. Saving during `AppWindow.Closing` is best effort. A window
+that is closed while it is minimized saves its last normal rectangle. A failed save is logged and
+does not block the close.
 
 ### Bounds off screen or too small
 
-Restored bounds are clamped to the display work area that contains the window, falling back to
-the primary display. Width and height are at least 640 by 480, and at most the work area size. X
+Restored bounds are clamped to the work area of the display that contains the window, or of the
+nearest display when none does. The width is at least 420 and the height at least 160 times the
+Windows text size, and both are at most the work area size. X
 and Y are clamped so the window remains fully visible. A work area smaller than the minimum size
 wins over the minimum, which avoids an invalid rectangle. The defaults are used if the display
 cannot be queried.
@@ -502,7 +538,7 @@ immediately, before anything is started.
 initialization, relative log directory fallback, throwing trace listeners, settings round trips,
 corrupt file preservation, oversized file rejection without a large allocation, temporary file
 cleanup, single instance behavior, message size rejection, named send results, disposal and
-recreation, pipe-name conflict backoff with a CPU-time bound, server read timeout, abnormal
+recreation, pipe-name conflict backoff with a bound on the attempts, server read timeout, abnormal
 client disconnects, and crash report logging after shutdown. The tests use a per-run temporary
 folder and unique tool ids, and they clean up files, pipes, and mutexes. Release builds with
 `-p:Platform=ARM64` must have zero warnings.

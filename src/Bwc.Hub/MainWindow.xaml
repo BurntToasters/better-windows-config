@@ -7,7 +7,6 @@
         <Grid
             x:Name="HubRoot"
             AutomationProperties.AutomationId="HubRoot"
-            AutomationProperties.Name="Better Windows Config"
             Background="{StaticResource BwcFaceBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
@@ -20,7 +19,6 @@
                 x:Name="HubMenuBar"
                 Grid.Row="0"
                 AutomationProperties.AutomationId="HubMenuBar"
-                AutomationProperties.Name="Menu bar"
                 Style="{StaticResource BwcMenuBarStyle}" />
 
             <Border
@@ -33,7 +31,6 @@
                 <ListView
                     x:Name="ToolList"
                     AutomationProperties.AutomationId="ToolList"
-                    AutomationProperties.Name="Tools"
                     Padding="0"
                     Margin="0"
                     BorderThickness="0"
@@ -53,7 +50,6 @@
                     MinHeight="23"
                     Padding="10,1"
                     AutomationProperties.AutomationId="LaunchSelected"
-                    AutomationProperties.Name="Launch selected tool"
                     FontFamily="Segoe UI"
                     FontSize="{StaticResource BwcFontSize}" />
             </Grid>
@@ -75,6 +71,7 @@
                         Grid.Column="0"
                         HorizontalAlignment="Stretch"
                         AutomationProperties.AutomationId="HubStatus"
+                        AutomationProperties.LiveSetting="Polite"
                         FontFamily="Segoe UI"
                         FontSize="{StaticResource BwcFontSize}"
                         Foreground="{StaticResource BwcWindowTextBrush}"

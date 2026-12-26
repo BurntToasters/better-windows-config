@@ -229,7 +229,7 @@ public sealed class ElevatedApplier
                 return Outcome<string>.Fail(UpdateFailure.PathRejected, "installer cannot be opened for the copy");
             }
 
-            var finalPath = InstallerPaths.FinalPathOf(source.SafeFileHandle);
+            var finalPath = ResolvedPath.Of(source.SafeFileHandle);
             if (finalPath is null || !InstallerPaths.InFolder(stagingHandle, finalPath))
             {
                 return Outcome<string>.Fail(UpdateFailure.PathRejected, "installer is not in the folder that was checked");

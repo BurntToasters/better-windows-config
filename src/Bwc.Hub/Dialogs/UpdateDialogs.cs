@@ -7,6 +7,7 @@ using Bwc.Hub.Updates;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -25,6 +26,7 @@ internal sealed class UpdateProgressDialog : ClassicDialog
     private readonly TextBlock _text;
     private readonly Button _cancel;
     private int _finishRequested;
+    private int _announcedQuarter;
 
     public UpdateProgressDialog(string text)
         : base(HubStrings.Get("UpdateCheckTitle"), ClassicFontSpec.MessageFont)
@@ -39,6 +41,7 @@ internal sealed class UpdateProgressDialog : ClassicDialog
         };
         AutomationProperties.SetAutomationId(_text, "UpdateProgressText");
         AutomationProperties.SetName(_text, text);
+        AutomationProperties.SetLiveSetting(_text, AutomationLiveSetting.Polite);
 
         var layout = new StackPanel { Padding = new Thickness(12), Spacing = 8, MinWidth = 380 };
         layout.Children.Add(_text);
@@ -70,11 +73,20 @@ internal sealed class UpdateProgressDialog : ClassicDialog
     /// <summary>True once the worker has closed the window itself.</summary>
     public bool Finished { get; private set; }
 
-    /// <summary>Shows the download percentage text. Call only on the UI thread.</summary>
-    public void SetProgress(string text)
+    /// <summary>
+    /// Shows the download percentage text. A screen reader gets it once for each 25 percent, not for every step. Call only
+    /// on the UI thread.
+    /// </summary>
+    public void SetProgress(string text, int percent)
     {
         _text.Text = text;
         AutomationProperties.SetName(_text, text);
+        int quarter = percent / 25;
+        if (quarter > _announcedQuarter)
+        {
+            _announcedQuarter = quarter;
+            LiveText.Announce(_text);
+        }
     }
 
     /// <summary>Closes the window from the worker's result. Call only on the UI thread, once.</summary>

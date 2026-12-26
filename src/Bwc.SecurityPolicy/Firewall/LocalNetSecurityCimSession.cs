@@ -1,11 +1,10 @@
 using System.Collections.Immutable;
-using System.Runtime.ExceptionServices;
 using Microsoft.Management.Infrastructure;
 using Microsoft.Management.Infrastructure.Options;
 
 namespace Bwc.SecurityPolicy.Firewall;
 
-internal sealed class LocalNetSecurityCimSession : IDisposable
+internal sealed class LocalNetSecurityCimSession : NetSecuritySession
 {
     internal const string NamespaceName = "root/StandardCimv2";
     private const string PolicyStore = "localhost";
@@ -28,6 +27,9 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
     private const string SecurityFilterClass = "MSFT_NetNetworkLayerSecurityFilter";
     private const string ServiceFilterClass = "MSFT_NetServiceFilter";
 
+    // A read of the whole store takes under a second. The limit only ends a provider that does not answer at all.
+    private static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(30);
+
     private readonly CimSession _session;
     private readonly List<CimInstance> _ownedInstances = [];
 
@@ -42,22 +44,22 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         _session = CimSession.Create("localhost", options);
     }
 
-    internal ImmutableArray<CimInstance> ReadProfiles() => Query(FirewallProfileClass);
+    internal override ImmutableArray<CimInstance> ReadProfiles() => Query(FirewallProfileClass);
 
-    internal ImmutableArray<CimInstance> ReadActiveProfiles() => Query(FirewallProfileClass, ActivePolicyStore);
+    internal override ImmutableArray<CimInstance> ReadActiveProfiles() => Query(FirewallProfileClass, ActivePolicyStore);
 
-    internal ImmutableArray<CimInstance> ReadFirewallRules() => Query(FirewallRuleClass);
+    internal override ImmutableArray<CimInstance> ReadFirewallRules() => Query(FirewallRuleClass);
 
-    internal ImmutableArray<CimInstance> ReadConnectionSecurityRules() => Query(ConnectionSecurityRuleClass);
+    internal override ImmutableArray<CimInstance> ReadConnectionSecurityRules() => Query(ConnectionSecurityRuleClass);
 
-    internal ImmutableArray<CimInstance> ReadActiveConnectionSecurityRules() => Query(ConnectionSecurityRuleClass, ActivePolicyStore);
+    internal override ImmutableArray<CimInstance> ReadActiveConnectionSecurityRules() => Query(ConnectionSecurityRuleClass, ActivePolicyStore);
 
-    internal ImmutableArray<CimInstance> ReadAssociatedInstances(
+    internal override ImmutableArray<CimInstance> ReadAssociatedInstances(
         CimInstance source,
         string associationClass,
         string resultClass)
     {
-        using var options = CreatePolicyStoreOptions();
+        using var options = CreateReadOptions(PolicyStore);
         return ReadAssociatedInstances(source, associationClass, resultClass, options);
     }
 
@@ -70,25 +72,40 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(options);
         ValidateAssociation(associationClass, resultClass);
-        var instances = ImmutableArray.CreateBuilder<CimInstance>();
-        foreach (var instance in _session.EnumerateAssociatedInstances(
+        return Collect(_session.EnumerateAssociatedInstances(
             NamespaceName,
             source,
             associationClass,
             resultClass,
             "GroupComponent",
             "PartComponent",
-            options))
+            options));
+    }
+
+    /// <summary>Takes ownership of every returned instance. A read that was cancelled gives no partial list.</summary>
+    private ImmutableArray<CimInstance> Collect(IEnumerable<CimInstance> source)
+    {
+        var instances = ImmutableArray.CreateBuilder<CimInstance>();
+        try
         {
-            _ownedInstances.Add(instance);
-            instances.Add(instance);
+            foreach (var instance in source)
+            {
+                _ownedInstances.Add(instance);
+                instances.Add(instance);
+            }
+        }
+        catch (CimException error) when (ReadCancellation.IsCancellationRequested)
+        {
+            // CIM reports a cancelled read as a general failure.
+            throw new OperationCanceledException(error.Message, error, ReadCancellation);
         }
 
+        ReadCancellation.ThrowIfCancellationRequested();
         return instances.ToImmutable();
     }
 
 #if !BWC_E2E
-    internal void ModifyFirewallProfile(CimInstance profile, IReadOnlyCollection<ProfilePropertyChange> changes)
+    internal override void ModifyFirewallProfile(CimInstance profile, IReadOnlyCollection<ProfilePropertyChange> changes)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(changes);
@@ -138,7 +155,7 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         using var result = _session.ModifyInstance(NamespaceName, modified, options);
     }
 
-    internal void ModifyFirewallRule(
+    internal override void ModifyFirewallRule(
         CimInstance rule,
         IReadOnlyCollection<FirewallNativeValue> ruleChanges,
         IReadOnlyCollection<FirewallNativeValue> filterChanges)
@@ -163,14 +180,14 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         using var result = _session.ModifyInstance(NamespaceName, modified, options);
     }
 
-    internal void ModifyConnectionSecurityRuleDescription(CimInstance rule, string description)
+    internal override void ModifyConnectionSecurityRuleDescription(CimInstance rule, string description)
     {
         using var modified = CreateConnectionSecurityDescriptionUpdate(rule, description);
         using var options = CreatePolicyStoreOptions();
         using var result = _session.ModifyInstance(NamespaceName, modified, options);
     }
 
-    internal CimInstance CreateFirewallRule(
+    internal override CimInstance CreateFirewallRule(
         string nativeName,
         IReadOnlyCollection<FirewallNativeValue> ruleValues,
         IReadOnlyCollection<FirewallNativeValue> filterValues)
@@ -183,11 +200,6 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         foreach (var value in ruleValues)
         {
             ValidateRuleProperty(value);
-            if (string.Equals(value.Name, "InstanceID", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("The rule identity is supplied separately from editable properties.");
-            }
-
             instance.CimInstanceProperties.Add(CimProperty.Create(value.Name, value.Value, value.Type, CimFlags.Property));
         }
 
@@ -198,7 +210,7 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         return created;
     }
 
-    internal void DeleteRule(CimInstance rule)
+    internal override void DeleteRule(CimInstance rule)
     {
         ArgumentNullException.ThrowIfNull(rule);
         using var options = CreatePolicyStoreOptions();
@@ -210,29 +222,15 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
     /// MI providers report a failed method through <see cref="CimException"/>, so an absent status is unknown, not an
     /// error, and the caller must prove the result by rereading the rule.
     /// </summary>
-    internal uint? InvokeRuleMethod(CimInstance rule, string methodName, string? argumentName = null, string? argumentValue = null)
+    internal override uint? InvokeRuleMethod(CimInstance rule, string methodName)
     {
         ArgumentNullException.ThrowIfNull(rule);
-        if (methodName is not ("Enable" or "Disable" or "Rename"))
+        if (methodName is not ("Enable" or "Disable"))
         {
             throw new ArgumentOutOfRangeException(nameof(methodName), "Only documented rule methods are supported.");
         }
 
         using var parameters = new CimMethodParametersCollection();
-        if (methodName == "Rename")
-        {
-            if (!string.Equals(argumentName, "NewName", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(argumentValue))
-            {
-                throw new ArgumentException("Rename requires a non-empty NewName value.", nameof(argumentValue));
-            }
-
-            parameters.Add(CimMethodParameter.Create("NewName", argumentValue, CimType.String, CimFlags.In));
-        }
-        else if (argumentName is not null || argumentValue is not null)
-        {
-            throw new ArgumentException("Enable and Disable do not accept parameters.");
-        }
-
         using var options = CreatePolicyStoreOptions();
         using var result = _session.InvokeMethod(NamespaceName, rule, methodName, parameters, options);
         var returnValue = result.ReturnValue?.Value;
@@ -242,48 +240,28 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
     }
 #endif
 
-    public void Dispose()
+    protected override void CloseNative()
     {
-        Exception? disposalError = null;
         foreach (var instance in _ownedInstances)
         {
             try
             {
                 instance.Dispose();
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not OutOfMemoryException)
             {
-                disposalError ??= error;
+                // One instance that does not close must not keep the others and the session open.
             }
         }
 
         _ownedInstances.Clear();
-        try
-        {
-            _session.Dispose();
-        }
-        catch (Exception error)
-        {
-            disposalError ??= error;
-        }
-
-        if (disposalError is not null)
-        {
-            ExceptionDispatchInfo.Capture(disposalError).Throw();
-        }
+        _session.Dispose();
     }
 
     private ImmutableArray<CimInstance> Query(string className, string policyStore = PolicyStore)
     {
-        using var options = CreatePolicyStoreOptions(policyStore);
-        var instances = ImmutableArray.CreateBuilder<CimInstance>();
-        foreach (var instance in _session.QueryInstances(NamespaceName, "WQL", $"SELECT * FROM {className}", options))
-        {
-            _ownedInstances.Add(instance);
-            instances.Add(instance);
-        }
-
-        return instances.ToImmutable();
+        using var options = CreateReadOptions(policyStore);
+        return Collect(_session.QueryInstances(NamespaceName, "WQL", $"SELECT * FROM {className}", options));
     }
 
     private static CimInstance CreateKeyOnlyRule(CimInstance rule)
@@ -300,7 +278,7 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         }
 
         ArgumentNullException.ThrowIfNull(description);
-        if (description.Length > 32768 || description.Any(char.IsControl))
+        if (description.Length > 32768 || FirewallRuleValidator.HasForbiddenControlCharacter("description", description))
         {
             throw new ArgumentException("The local connection-security description is outside the supported text range.", nameof(description));
         }
@@ -347,12 +325,7 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
     {
         if (value.Name is not ("ElementName" or "Description" or "RuleGroup" or "Profiles" or "Direction" or
             "Action" or "EdgeTraversalPolicy" or "LooseSourceMapping" or "LocalOnlyMapping" or "Owner" or
-            "Platforms" or "PackageFamilyName" or "PolicyAppId" or "RemoteDynamicKeywordAddresses" or
-            "Mode" or "InboundSecurity" or "OutboundSecurity" or "Profiles" or "RequireAuthorization" or
-            "Users" or "Machines" or "LocalTunnelEndpoint" or "RemoteTunnelEndpointDNSName" or
-            "RemoteTunnelEndpoint" or "BypassTunnelIfEncrypted" or "AllowSetKey" or "AllowWatchKey" or
-            "MaxReturnPathLifetimeSeconds" or "MainModeCryptoSet" or "QuickModeCryptoSet" or
-            "Phase1AuthSet" or "Phase2AuthSet" or "LimitNegotiation" or "TunnelType"))
+            "Platforms" or "PackageFamilyName" or "PolicyAppId" or "RemoteDynamicKeywordAddresses"))
         {
             throw new InvalidOperationException($"The native firewall update field '{value.Name}' is not in the allowlist.");
         }
@@ -363,8 +336,8 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         var names = new HashSet<string>(StringComparer.Ordinal)
         {
             "LocalAddress", "RemoteAddress", "Protocol", "LocalPort", "RemotePort", "IcmpType",
-            "DynamicTransport", "Program", "Package", "Service", "InterfaceAlias", "InterfaceType",
-            "LocalUser", "RemoteUser", "RemoteMachine", "Authentication", "Encryption", "OverrideBlockRules"
+            "Program", "Package", "Service", "InterfaceAlias", "InterfaceType",
+            "Authentication", "Encryption", "OverrideBlockRules"
         };
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var value in values)
@@ -392,6 +365,14 @@ internal sealed class LocalNetSecurityCimSession : IDisposable
         {
             throw new ArgumentOutOfRangeException(nameof(associationClass), "The association is not an allowlisted firewall rule filter.");
         }
+    }
+
+    private CimOperationOptions CreateReadOptions(string policyStore)
+    {
+        CimOperationOptions options = CreatePolicyStoreOptions(policyStore);
+        options.Timeout = ReadLimit;
+        options.CancellationToken = ReadCancellation;
+        return options;
     }
 
     private static CimOperationOptions CreatePolicyStoreOptions(string policyStore = PolicyStore)

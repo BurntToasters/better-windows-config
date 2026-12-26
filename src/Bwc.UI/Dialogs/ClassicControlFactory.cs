@@ -1,10 +1,12 @@
+using System.Globalization;
+using System.Security;
 using Bwc.UI.Hex;
 using Bwc.UI.Theme;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 
@@ -32,7 +34,7 @@ internal sealed class ClassicHostedControl
     internal FrameworkElement Element { get; }
 
     /// <summary>The parsed text for labels, buttons, check boxes, and radio buttons; null otherwise.</summary>
-    internal ClassicMnemonicText? Mnemonic { get; }
+    internal ClassicMnemonicText? Mnemonic { get; private set; }
 
     /// <summary>The text block that shows <see cref="Mnemonic"/>, or null for controls with no text.</summary>
     internal TextBlock? TextView { get; }
@@ -47,22 +49,12 @@ internal sealed class ClassicHostedControl
     internal FrameworkElement FocusTarget => (Element as IClassicFocusHost)?.FocusTarget ?? Element;
 
     /// <summary>
-    /// True when <paramref name="focused"/> is this control. For a control with an inner focus target it is also true for
-    /// anything inside the control; every other control keeps the exact reference comparison.
+    /// True when <paramref name="focused"/> is this control or something inside it. In a list box, a tree or a grid a row or
+    /// a cell has the focus, and Tab must still know which control it leaves.
     /// </summary>
     internal bool OwnsFocus(object? focused)
     {
-        if (ReferenceEquals(Element, focused))
-        {
-            return true;
-        }
-
-        if (Element is not IClassicFocusHost || focused is not DependencyObject node)
-        {
-            return false;
-        }
-
-        for (DependencyObject? current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+        for (DependencyObject? current = focused as DependencyObject; current is not null; current = VisualTreeHelper.GetParent(current))
         {
             if (ReferenceEquals(current, Element))
             {
@@ -73,13 +65,32 @@ internal sealed class ClassicHostedControl
         return false;
     }
 
-    /// <summary>Shows or hides the access-key underline.</summary>
+    /// <summary>
+    /// Shows or hides the access-key underline. A text without an access key has nothing to underline and is left alone, so
+    /// a text that the dialog set later is not replaced by the text of the template.
+    /// </summary>
     internal void RenderMnemonic(bool cue)
     {
-        if (Mnemonic is not null && TextView is not null)
+        if (Mnemonic?.Mnemonic is not null && TextView is not null)
         {
             Mnemonic.Render(TextView.Inlines, cue);
         }
+    }
+
+    /// <summary>
+    /// Replaces a static text and its UI Automation name. The new text has no access key, and it is the text that is drawn
+    /// from now on.
+    /// </summary>
+    internal void SetStaticText(string text)
+    {
+        if (Definition.Kind != ClassicControlKind.Label || TextView is null)
+        {
+            throw new InvalidOperationException($"'{Definition.AutomationId}' is not a static text.");
+        }
+
+        Mnemonic = ClassicMnemonicText.Literal(text);
+        TextView.Text = text;
+        AutomationProperties.SetName(Element, text);
     }
 }
 
@@ -175,7 +186,9 @@ internal static class ClassicControlFactory
                     FontFamily = new FontFamily(font.Face),
                     FontSize = font.DipSize,
                     IsChecked = definition.Checked,
-                    IsTabStop = definition.TabStop,
+                    // WinUI gives focus, and the arrow keys of the group, only to a tab stop. Which button Tab reaches is
+                    // decided by ClassicDialogSurface.TabStops.
+                    IsTabStop = true,
                 };
                 element = radio;
                 break;
@@ -192,6 +205,7 @@ internal static class ClassicControlFactory
                     Background = BwcBrushes.Window,
                     Foreground = BwcBrushes.WindowText,
                     ItemContainerStyle = StyleOf(styles, "BwcClassicListBoxItemStyle"),
+                    ItemTemplate = TextRow(font),
                     FontFamily = new FontFamily(font.Face),
                     FontSize = font.DipSize,
                     IsTabStop = definition.TabStop,
@@ -297,6 +311,18 @@ internal static class ClassicControlFactory
         return new ClassicHostedControl(definition, element, mnemonic, textView);
     }
 
+    /// <summary>
+    /// The row of a list box. The template of a WinUI item sets a face and a size of its own on the text, and only an
+    /// element inside it can have another font.
+    /// </summary>
+    private static DataTemplate TextRow(ClassicFontSpec font) => (DataTemplate)XamlReader.Load(string.Create(
+        CultureInfo.InvariantCulture,
+        $$"""
+        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+            <TextBlock Text="{Binding}" FontFamily="{{SecurityElement.Escape(font.Face)}}" FontSize="{{font.DipSize}}" />
+        </DataTemplate>
+        """));
+
     private static ClassicMnemonicText RequireText(ClassicMnemonicText? mnemonic, ClassicControlDefinition definition) =>
         mnemonic ?? throw new InvalidOperationException($"Control '{definition.AutomationId}' needs parsed text.");
 
@@ -378,23 +404,12 @@ internal static class ClassicControlFactory
     private static void SetClassicSingleLineHeight(Control control) =>
         control.Resources[TextControlThemeMinHeight] = 0d;
 
-    /// <summary>Fills a static text field. Its UI Automation Name follows the text, so the field reads as filled.</summary>
-    internal static void SetStaticText(FrameworkElement element, string text)
-    {
-        ArgumentNullException.ThrowIfNull(element);
-        TextBlock block = element as TextBlock ?? (element as ClassicDisabledText)?.View
-            ?? throw new InvalidOperationException("The control is not a static text.");
-        block.Text = text;
-        AutomationProperties.SetName(element, text);
-    }
-
     internal static Style? StyleOf(ResourceDictionary styles, string key) =>
         styles.TryGetValue(key, out object? value) ? value as Style : null;
 }
 
 /// <summary>
-/// A hosted control that focuses a part inside itself. The dialog focuses <see cref="FocusTarget"/> for Tab and mnemonics,
-/// and treats focus anywhere inside the control as the control having focus.
+/// A hosted control that focuses a part inside itself. The dialog focuses <see cref="FocusTarget"/> for Tab and mnemonics.
 /// </summary>
 internal interface IClassicFocusHost
 {

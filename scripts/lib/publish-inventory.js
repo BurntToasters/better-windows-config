@@ -2,23 +2,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-const SHA256 = /^[0-9a-f]{64}$/;
+import { sha256File } from "./cli.js";
 
-function sha256File(filePath) {
-  const hash = createHash("sha256");
-  const descriptor = fs.openSync(filePath, "r");
-  const buffer = Buffer.allocUnsafe(1024 * 1024);
-  try {
-    let bytesRead = 0;
-    do {
-      bytesRead = fs.readSync(descriptor, buffer, 0, buffer.length, null);
-      if (bytesRead > 0) hash.update(buffer.subarray(0, bytesRead));
-    } while (bytesRead > 0);
-  } finally {
-    fs.closeSync(descriptor);
-  }
-  return hash.digest("hex");
-}
+const SHA256 = /^[0-9a-f]{64}$/;
 
 function plainInventoryPath(value) {
   return (
@@ -45,9 +31,8 @@ function validInventory(inventory) {
   return true;
 }
 
-/** Lists publish files in the legacy release-dry-run shape. */
-export function listFiles(directory) {
-  if (!fs.existsSync(directory)) return [];
+/** Lists every regular file in a publish tree. Links, special files, and case collisions are refused. */
+function listFiles(directory) {
   const resolvedRoot = path.resolve(directory);
   const rootInfo = fs.lstatSync(resolvedRoot);
   if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || rootInfo.isReparsePoint?.()) {
@@ -70,7 +55,7 @@ export function listFiles(directory) {
       if (info.isDirectory()) {
         walk(absolute, rel);
       } else if (info.isFile()) {
-        files.push({ rel, absolute, size: info.size });
+        files.push({ rel, absolute });
       } else {
         throw new Error(`${rel} is not a regular file or directory`);
       }
@@ -80,56 +65,28 @@ export function listFiles(directory) {
   return files.sort((left, right) => (left.rel < right.rel ? -1 : left.rel > right.rel ? 1 : 0));
 }
 
-/** Lists and hashes every regular file in a publish tree. Links, special files, and case collisions are refused. */
-export function inventoryPublishTree(root) {
-  const resolvedRoot = path.resolve(root);
-  const rootInfo = fs.lstatSync(resolvedRoot);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink()) {
-    throw new Error(`publish folder is not a real directory: ${resolvedRoot}`);
-  }
-
-  const files = [];
-  const names = new Set();
-  function walk(directory, relative) {
-    for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
-      const absolute = path.join(directory, item.name);
-      const rel = relative ? `${relative}/${item.name}` : item.name;
-      const info = fs.lstatSync(absolute);
-      const folded = rel.toLocaleLowerCase("en-US");
-      if (names.has(folded)) throw new Error(`${rel} collides with another publish path ignoring case`);
-      names.add(folded);
-      if (info.isSymbolicLink() || info.isReparsePoint?.()) {
-        throw new Error(`${rel} is a symbolic link or reparse point; publish output must contain regular files only`);
-      }
-      if (info.isDirectory()) {
-        walk(absolute, rel);
-      } else if (info.isFile()) {
-        const before = fs.statSync(absolute);
-        const sha256 = sha256File(absolute);
-        const after = fs.statSync(absolute);
-        if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
-          throw new Error(`${rel} changed while its publish inventory was being computed`);
-        }
-        files.push({ path: rel, size: after.size, sha256 });
-      } else {
-        throw new Error(`${rel} is not a regular file or directory`);
-      }
+function hashFiles(listed) {
+  return listed.map(({ rel, absolute }) => {
+    const before = fs.statSync(absolute);
+    const sha256 = sha256File(absolute);
+    const after = fs.statSync(absolute);
+    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+      throw new Error(`${rel} changed while its publish inventory was being computed`);
     }
-  }
+    return { path: rel, size: after.size, sha256 };
+  });
+}
 
-  walk(resolvedRoot, "");
-  files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
-  if (!validInventory(files)) throw new Error(`publish folder has no valid file inventory: ${resolvedRoot}`);
+/** Lists and hashes every regular file in a publish tree. A tree without a file is refused. */
+export function inventoryPublishTree(root) {
+  const files = hashFiles(listFiles(root));
+  if (!validInventory(files)) throw new Error(`publish folder has no valid file inventory: ${path.resolve(root)}`);
   return files;
 }
 
 /** Complete compatibility report used by the offline release dry-run. */
 export async function publishInventory(directory) {
-  let rootInfo;
-  try {
-    rootInfo = fs.lstatSync(directory);
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
+  if (fs.lstatSync(directory, { throwIfNoEntry: false }) === undefined) {
     return {
       present: false,
       directory,
@@ -140,11 +97,7 @@ export async function publishInventory(directory) {
     };
   }
 
-  const resolvedRoot = path.resolve(directory);
-  if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || rootInfo.isReparsePoint?.()) {
-    throw new Error(`publish folder is not a real directory: ${resolvedRoot}`);
-  }
-  const files = inventoryPublishTreeAllowEmpty(resolvedRoot);
+  const files = hashFiles(listFiles(directory));
   let bytes = 0;
   for (const file of files) bytes += file.size;
   const tree = createHash("sha256");
@@ -156,12 +109,6 @@ export async function publishInventory(directory) {
     bytes,
     treeSha256: tree.digest("hex"),
   };
-}
-
-function inventoryPublishTreeAllowEmpty(root) {
-  const listed = listFiles(root);
-  if (listed.length === 0) return [];
-  return inventoryPublishTree(root);
 }
 
 /** Exact ordered comparison of complete name, size, and SHA-256 inventories. */

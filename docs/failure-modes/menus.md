@@ -354,8 +354,8 @@ Win32 gives the focus back to the window that had it before the menu was entered
 - Handling: `InvokeLeaf` keeps the saved focus element, collapses the popup as before, and queues one task that first
   focuses the saved element (programmatic focus, as `Deactivate` does) and then runs the action, so a command that sets its
   own focus (a dialog, the address bar) still wins. A saved element that left the tree or cannot take the focus is left
-  alone (`Focus` returns false; the existing section 9 of `ui-shell.md` applies). A leaf opened by the pointer has no saved
-  element and behaves as before. The registry menu tests do not read the focus after a mnemonic command; the full regedit
+  alone (`Focus` returns false; the existing section 9 of `ui-shell.md` applies). A menu opened with the mouse is in "The focus
+  stays on the menu bar after a menu opened with the mouse" below. The registry menu tests do not read the focus after a mnemonic command; the full regedit
   E2E suite is the check that nothing else moved.
 - Detector: `Menus_ActionLookupSurvivesWrapperCollection` also reads the focused pane after each view mode command (it must
   be the result pane, where the focus was before Alt+V), which the console list tests used to get from a host workaround
@@ -376,9 +376,10 @@ this batch (HEAD 661e0f7, built separately) failed in the same way, so the race 
 attached-property lookup or the focus return in `InvokeLeaf` (none of them is on this path; the loop also fails with the
 Standard tab). The exact owner of the late dismissal inside XAML was not isolated; the click being the trigger was.
 
-- Handling: product code is unchanged. A user cannot send a click and a chord a few milliseconds apart, and a popup opened
-  by the keyboard after a completed click stays open. The test no longer clicks: Escape already returns the focus to the
-  tree, so it waits for the tree focus and only clicks (then waits two seconds) when the focus is somewhere else.
+- Handling: a user cannot send a click and a chord a few milliseconds apart, and a popup opened by the keyboard after a
+  completed click stays open. The test no longer clicks: Escape already returns the focus to the tree, so it waits for the
+  tree focus and only clicks (then waits two seconds) when the focus is somewhere else. Since 0.4.2 menu mode also ends
+  when a popup is closed this way (see "Menu mode stays on after a menu command").
 - Detector: `Console_Shell_MenuKeyboard` (`altFOpensFile`) run five times in a row with the filter
   `Console_Shell|Console_Extended` and once inside the full suite.
 
@@ -506,3 +507,156 @@ menu holds two items with T, so `unique` fails.
 The test opens every top-level menu of each application, reads the access key of each item (UI Automation AccessKey,
 the letter after the last plus sign), and fails on any key that two items of one menu share. `keysRead` fails when a
 menu shows no access key at all, so an unreadable property cannot pass as unique. The bar itself is not checked.
+
+## 0.4.2: the end of menu mode, the size of a popup, and the button press during Alt
+
+Scope: `ClassicMenuKeyboard` (when menu mode ends), the popup presenter in `Themes/Dense.xaml` (a popup taller than the
+screen), and `ClassicMenuMetrics` (one sizing helper for every bar popup and context menu). All five applications use
+this code.
+
+### Menu mode stays on after a menu command
+
+Failure mode: only Escape, a letter that ran a command, a button press seen by the window hook, and a deactivation ended
+menu mode. The router was not told about these three ways a popup closes:
+
+- A command is run with the arrow keys and Enter (Alt, V, Down, Enter). XAML runs the item and closes the popup.
+- A command is run with the mouse in a popup that the keyboard opened. The popup is a window of its own, so its button
+  press does not reach the hooked windows.
+- The popup is closed by a click outside it.
+
+The router then stayed in popup mode with no popup open, and the focus stayed on the menu bar item. Typed letters did
+nothing, Down opened the menu again, Left and Right moved along the bar, and Escape had to be pressed twice. A Win32 menu
+gives the focus back to the window that had it before the menu.
+
+Rule: when the popup of a top-level item closes, the router waits until the work that is already queued has run, and then
+looks at the state. If it is still in popup mode and no top-level popup is open, menu mode ends and the underlines go
+away. If the focus is still on the bar (or nowhere), it goes back to the element that had it before the bar was entered.
+
+The ways this rule can go wrong, each with its guard:
+
+- Left and Right close one popup and open the next. The check runs after both, so it finds the next popup open and does
+  nothing (`Menus_LetterAfterRightRunsItemOfNewMenu`).
+- Escape closes the popup but must leave the bar active. The hook sets bar mode when it sees the Escape, so the check
+  finds bar mode and does nothing. Escape in a submenu closes only the submenu, which has no part in the check
+  (`Menus_EscapeInSubmenuKeepsParentPopup`).
+- A command moves the focus itself (the rename box, the splitter in View > Split, the address bar) or opens a dialog. The
+  focus is then not on the bar, so it is left where it is. View > Split focuses the splitter in a queued task of the same
+  low priority that was queued earlier, so it runs first.
+- XAML opens the popup itself (Enter on a bar item that the hook did not see, or a pointer while the bar is active). The
+  router goes to popup mode when the popup opens, not only when it opened the popup itself.
+- A key arrives between the close of the popup and the queued check. Escape must not put the router in bar mode when no
+  popup is open: it ends menu mode.
+- The saved element has left the tree (a command replaced the list rows). `Focus` returns false and the focus stays where
+  it is. Menu mode has still ended, so the letters go to the window.
+- The template of a bar item is built after the router. The popup is looked up when the item is loaded, not only when the
+  router is created, and the subscriptions are removed when the router is disposed.
+- The popup is not found, so nothing is subscribed: menu mode never ends and no popup is sized. `MenuBarItem` has no
+  public property for its popup. WinUI sets it as the `ContextFlyout` of the template part `ContentButton`; the `Flyout` of
+  that button stays empty. Both features depend on it, so the popup size checks and the menu mode checks fail together
+  when a later WinUI version keeps the popup somewhere else.
+
+Detector: `Menus_ModeEndsAfterCommandByArrowsAndEnter`, `Menus_ModeEndsAfterClickOutsidePopup` and
+`Menus_ModeEndsAfterClickOnItem` (tests/Bwc.E2E/Menus), and `Console_Shell_MenuCommandByArrowsReturnsFocus`
+(tests/Bwc.E2E/Console). Each looks at the focused element after the command and then types a letter that opens a menu when
+menu mode is still on.
+
+### The focus stays on the menu bar after a menu opened with the mouse
+
+Failure mode: when the popup of View opens, WinUI puts the focus on the View item of the bar, and it goes back to that item
+when the popup closes. Menu mode was never on, so no element was saved, and after a command, a click outside or an access key the arrow keys
+and typed letters went to the bar and not to the tree. A Win32 menu never takes the focus from the pane.
+
+Rule: when the focus moves onto a bar item outside menu mode and not with Tab, the element that had it is saved
+(`OnItemGettingFocus`). The end of the menu gives it back, by the same code as after the keyboard.
+
+Ways the change itself can fail:
+
+- The popup gives the focus back to the bar item before the end of the menu is seen, and the popup item is saved in place of
+  the pane. Only the first element is saved, and never an item of a menu.
+- A command sets the focus itself (Address Bar, Rename, a dialog) and loses it. The focus goes back only when it is still on
+  the bar or nowhere.
+- WinUI names the move "programmatic", also when the mouse opened the popup. A rule for moves by the pointer alone saves
+  nothing (seen in the first form of this change).
+- Tab moves the focus onto the bar. Nothing opens and nothing is saved, so the focus stays where Tab put it.
+- The mouse goes from one open menu to the next. The menu has not ended, so the first saved element stays.
+- The saved element is gone when the menu ends, for example after Refresh. `Focus` returns false and nothing else happens.
+
+Test: `Menus_ModeEndsAfterClickOnItem`, `mouseOnly.focusBack`.
+
+### A test clicks an item and nothing happens
+
+Failure mode of the test, not of the product. WinUI uses one set of event data for the movement onto a menu item and for the
+press, and the popup marks the movement as handled. When a press is the first event the item gets, it is taken as handled too
+and the item ignores it. That needs a cursor that arrives without a movement: `SetCursorPos`, which FlaUI uses for a click,
+sends none. The first opening of a menu in a session works by chance and every later one loses its first click. A mouse always
+moves before it presses. Tests that click an item of a menu opened with the mouse go there with `RealMouse`
+(`tests/Bwc.E2E/Harness`), which sends movements.
+
+### A popup taller than the screen cannot be scrolled
+
+Failure mode: the presenter template had no scroll viewer, so a popup grew with its items. With 60 favorites it was
+1847 px tall, the items below the edge of the screen could not be seen, and Up from the first item moved the focus to an item off the
+screen. A Win32 menu of that size gets scroll arrows. An older comment in the template says that a scroll viewer was
+removed because it scrolled the first item out of view.
+
+Rule: the items sit in a scroll viewer inside the border. It scrolls only when the popup is taller than the room it has, so
+a normal popup looks and measures the same. The first item is in view when a tall popup opens, and the item that gets the
+keyboard focus is brought into view.
+
+The ways this can go wrong, each with its guard:
+
+- A normal popup scrolls by a part of a pixel and cuts its first item, because the content is rounded up and the viewport
+  is rounded down. The popup metrics and corner checks compare the item rectangles and the pixels of the normal popups.
+- The scroll viewer is a tab stop or an element of the automation tree, so a screen reader reports one more level. It is
+  not a tab stop, and it is in the raw view only.
+- The scroll bar covers the accelerator text. It is shown only while the popup scrolls, and it lies over the right inset.
+
+Detector: `Menus_TallPopupScrollsToTheLastItem` (tests/Bwc.E2E/Menus) opens Favorites with 60 entries. The first item is on
+the screen, Up goes round to the last item and brings it on the screen, and Down brings the first one back.
+
+### Three copies of the popup sizing
+
+Failure mode: the Registry Editor shell, the console shell and the console context menu each had their own copy of the
+code that gives every item of a popup one width and height. The copies differed: only the first watched items that become
+visible or hidden, and none of them sized an item that is added after the menu is built. The Favorites popup kept the
+width of its first two items, so a long favorite was cut or made one row wider than the rest, and new rows had the style
+height (22 DIP, 33 px) between rows of the measured height (35 px).
+
+Rule: one helper (`ClassicMenuMetrics.SizePopup`) sizes the items of one popup and its submenus. A bar popup is sized each
+time it opens, from the items that are visible then. An item that was added, removed, hidden or shown since the last time
+is counted correctly, and no visibility callback is kept.
+
+The ways this can go wrong: an item that is added while its popup is open (the Load Hive and favorites commands close the
+popup first) keeps its own size until the next open. A popup sized to a narrower width must also shrink, so the width is
+set on every item and not only raised.
+
+Detector: `Menus_FavoritesPopupFollowsItsItems` (tests/Bwc.E2E/Menus) adds a long and a short favorite in the application,
+compares the rectangles of all items, removes the long one, and expects a narrower popup with equal rows again.
+
+### A button press during Alt
+
+Failure mode: Alt is pressed, a row is clicked, and Alt is released. The router saw no other key during the chord, so the
+release activated the menu bar and took the focus from the row that was just clicked. In a Win32 window a button press
+while Alt is down cancels the menu activation.
+
+Rule: a button press anywhere in the window counts as a part of the chord, as a letter does.
+
+Second failure mode: the release of Alt then goes on to XAML. XAML does not count a button press as a part of the chord, so
+it shows its own access key boxes, and the next plain letter opens a menu or runs a command. The first version of the fix
+did that: after Alt with a click, a plain F opened File.
+
+Rule: the release is consumed after a button press, as it is after Alt alone. After Alt with a letter it still goes on,
+as before; `Console_Shell_MenuCommandByArrowsReturnsFocus` types a plain letter after such a chord, and no menu opens.
+
+Detector: `Menus_ClickDuringAltDoesNotActivateBar` (tests/Bwc.E2E/Menus). The same steps are run against the classic
+Registry Editor first, and the state of its GUI thread (in menu mode or not) is the expected result.
+
+The test clicks a row that is not selected. A second click on the selected row starts its rename after the double-click
+time, and the letters that follow go into the rename box and not to the menu bar.
+
+### A test that proves nothing when no key arrives
+
+Failure mode: `Menus_AltGrDoesNotActivateMenuBar` passes when "no menu opens". It also passed when the window was not in
+the foreground and no key reached it.
+
+Rule: the test records that the window is in the foreground, and it ends with a plain Alt+F that must open File.

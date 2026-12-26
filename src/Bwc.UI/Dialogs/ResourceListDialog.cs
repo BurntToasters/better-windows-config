@@ -44,12 +44,6 @@ public sealed class ResourceListDialog : ClassicDialog
     /// <summary>The selected full descriptor, or null when no row is selected.</summary>
     public ResourceFullView? SelectedRow => _list.SelectedIndex >= 0 && _list.SelectedIndex < _rows.Count ? _rows[_list.SelectedIndex] : null;
 
-    /// <summary>Number of rows in the list.</summary>
-    public int RowCount => _list.RowCount;
-
-    /// <summary>Selects one row by index, as a click would.</summary>
-    public void SelectRow(int index) => _list.SelectRow(index);
-
     protected override void OnCommand(int id, string automationId)
     {
         if (id == DisplayId)

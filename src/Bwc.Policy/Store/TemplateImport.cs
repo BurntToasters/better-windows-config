@@ -4,11 +4,12 @@ using Bwc.Policy.Admx;
 namespace Bwc.Policy.Store;
 
 /// <summary>
-/// Checks a chosen ADMX (with its ADML from the UI culture's language chain), copies the pair into the import store through
-/// <see cref="TemplateStoreWriter"/>, and removes an imported template. The check loads the file through the hardened
-/// <see cref="TemplateLoader"/> together with the system folder and the store, so a using reference resolves the way it
-/// will after the copy. A refusal is a list of typed problems, never an exception; only cancellation throws.
-/// Classic <c>.adm</c> files are refused (a declared difference). docs/failure-modes/template-store.md, C to E.
+/// Checks a chosen ADMX (with its ADML from the UI culture's language chain), copies the pair and the en-US ADML of the
+/// source into the import store through <see cref="TemplateStoreWriter"/>, and removes an imported template. The check
+/// loads the file through the hardened <see cref="TemplateLoader"/> together with the system folder and the store, so a
+/// using reference resolves the way it will after the copy. A refusal is a list of typed problems, never an exception;
+/// only cancellation throws. Classic <c>.adm</c> files are refused (a declared difference).
+/// docs/failure-modes/template-store.md, C to E and L.
 /// </summary>
 public sealed class TemplateImport
 {
@@ -113,25 +114,32 @@ public sealed class TemplateImport
 
         cancellationToken.ThrowIfCancellationRequested();
         var admxFile = check.AdmxFileName!;
-        var culture = check.Culture!;
+        var languages = new List<TemplateLanguageFile> { new(check.Culture!, check.Adml!) };
+        if (check.FallbackAdml is not null)
+        {
+            languages.Add(new TemplateLanguageFile(AdmlLanguageChain.Fallback, check.FallbackAdml));
+        }
+
         TemplateStoreWriter writer;
         TemplateStoreWriteReceipt receipt;
         try
         {
             writer = new TemplateStoreWriter(sources.StoreFolder, sources.SystemFolder, sources.Acl);
-            receipt = writer.WriteTemplateForImport(admxFile, check.Admx!, culture, check.Adml!);
+            receipt = writer.WriteTemplateForImport(admxFile, check.Admx!, languages);
         }
         catch (TemplateStoreException e)
         {
             return new TemplateImportResult(false, FromStoreExceptions(e), check.Namespace);
         }
 
+        var writtenAdmx = receipt.Admx.Path;
+        var writtenAdml = receipt.Admls[0].Path;
         TemplateImportProblem? verify;
         try
         {
             afterWrite?.Invoke();
             cancellationToken.ThrowIfCancellationRequested();
-            verify = Verify(check.Namespace!, receipt.AdmxPath, receipt.AdmlPath, uiCulture, cancellationToken);
+            verify = Verify(check.Namespace!, writtenAdmx, writtenAdml, uiCulture, cancellationToken);
         }
         catch (OperationCanceledException e)
         {
@@ -175,7 +183,7 @@ public sealed class TemplateImport
             return new TemplateImportResult(false, rollback, check.Namespace);
         }
 
-        return new TemplateImportResult(true, [], check.Namespace, receipt.AdmxPath, receipt.AdmlPath);
+        return new TemplateImportResult(true, [], check.Namespace, writtenAdmx, writtenAdml);
     }
 
     /// <summary>Removes an imported template by its namespace.</summary>
@@ -217,23 +225,22 @@ public sealed class TemplateImport
         var file = set.FindFile(templateNamespace);
         return file is null
             ? new TemplateRemoveResult(false, [new TemplateImportProblem(TemplateImportProblemCode.NotImported, sources.StoreFolder, templateNamespace)], [])
-            : RemoveFileCore(Path.GetFileName(file.AdmxPath), uiCulture, cancellationToken);
+            : RemoveFileCore(Path.GetFileName(file.AdmxPath), cancellationToken);
     }
 
-    /// <summary>Removes a template by its ADMX file name, even if it does not load, and retries orphan ADML cleanup.</summary>
+    /// <summary>
+    /// Removes a template and its ADML of every language by the ADMX file name, even if it does not load, and retries orphan
+    /// ADML cleanup.
+    /// </summary>
     /// <param name="admxFileName">The file name in the store.</param>
-    /// <param name="uiCulture">The UI culture name, or null for en-US.</param>
     /// <param name="cancellationToken">Checked while the store loads.</param>
-    public TemplateRemoveResult RemoveFile(
-        string admxFileName,
-        string? uiCulture = null,
-        CancellationToken cancellationToken = default)
+    public TemplateRemoveResult RemoveFile(string admxFileName, CancellationToken cancellationToken = default)
     {
         try
         {
             using (TemplateStoreSynchronization.Acquire(sources.StoreFolder, sources.Acl, cancellationToken))
             {
-                return RemoveFileCore(admxFileName, uiCulture, cancellationToken);
+                return RemoveFileCore(admxFileName, cancellationToken);
             }
         }
         catch (TemplateStoreException e)
@@ -242,10 +249,7 @@ public sealed class TemplateImport
         }
     }
 
-    private TemplateRemoveResult RemoveFileCore(
-        string admxFileName,
-        string? uiCulture,
-        CancellationToken cancellationToken)
+    private TemplateRemoveResult RemoveFileCore(string admxFileName, CancellationToken cancellationToken)
     {
         if (!TemplateFileNames.IsSafeAdmxFileName(admxFileName))
         {
@@ -302,6 +306,7 @@ public sealed class TemplateImport
         // bytes that are written are these bytes (template-store.md, I1 and I2).
         var beforeAdmx = TryRead(full);
         var (beforeAdmlPath, beforeAdml) = ReadPredictedAdml(sourceFolder, Path.GetFileNameWithoutExtension(full), uiCulture);
+        var fallback = ReadFallbackAdml(full, beforeAdmlPath, cancellationToken);
         var set = TemplateLoader.Load(folders, uiCulture, cancellationToken);
         observer?.Invoke(TemplateImportStage.Loaded);
         var candidate = set.Files.FirstOrDefault(f => f.SourceIndex == sourceIndex && TemplateStoreChecks.IsSame(f.AdmxPath, full));
@@ -349,6 +354,10 @@ public sealed class TemplateImport
             {
                 problems.Add(new TemplateImportProblem(TemplateImportProblemCode.SourceChanged, candidate.AdmlPath));
             }
+            else if (fallback is { } english && !english.Bytes.AsSpan().SequenceEqual(TryRead(english.Path)))
+            {
+                problems.Add(new TemplateImportProblem(TemplateImportProblemCode.SourceChanged, english.Path));
+            }
         }
 
         return new TemplateImportCheck(problems)
@@ -358,7 +367,28 @@ public sealed class TemplateImport
             Culture = candidate.Culture,
             Admx = again,
             Adml = adml,
+            FallbackAdml = fallback?.Bytes,
         };
+    }
+
+    /// <summary>
+    /// The en-US ADML beside the chosen ADMX when the check loads another language and the loader finds nothing wrong with it.
+    /// The loader falls back to en-US, so without this file the template is gone for every other display language
+    /// (docs/failure-modes/template-store.md, section L). A bad file is left out: the import does not need it.
+    /// </summary>
+    private static (string Path, byte[] Bytes)? ReadFallbackAdml(string admxPath, string? usedAdml, CancellationToken cancellationToken)
+    {
+        var folder = Path.GetDirectoryName(admxPath)!;
+        var (path, bytes) = ReadPredictedAdml(folder, Path.GetFileNameWithoutExtension(admxPath), AdmlLanguageChain.Fallback);
+        if (path is null || bytes is null || usedAdml is null || TemplateStoreChecks.IsSame(path, usedAdml))
+        {
+            return null;
+        }
+
+        // The loader keeps a file only when nothing was wrong with it or its ADML. A reference to a template outside this
+        // folder is no such fault, so the folder alone is enough here.
+        var set = TemplateLoader.Load([folder], AdmlLanguageChain.Fallback, cancellationToken);
+        return set.Files.Any(f => TemplateStoreChecks.IsSame(f.AdmlPath, path)) ? (path, bytes) : null;
     }
 
     private static TemplateImportProblem? CheckSourceFolder(string folder)

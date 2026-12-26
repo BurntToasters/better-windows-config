@@ -1234,6 +1234,11 @@ public sealed class ServicesPropertiesTests
             AutomationElement? tree = driver.WaitForElement("ServicesDependenciesPrerequisites");
             bool errorShown = WaitForOwnedForegroundMessage(driver, "ServicesPropertiesErrorText", TimeSpan.FromSeconds(5));
             bool errorOwned = errorShown && driver.IsForegroundDialogOwnedByElement("ServicesPropertySheetCancel");
+            string errorText = errorOwned
+                ? driver.FindElementInWindow(Win32.RootWindowOf(Win32.GetForegroundWindow()), "ServicesPropertiesErrorText")?.Name ?? string.Empty
+                : string.Empty;
+            bool errorNamesService = errorText.Contains(sandbox.ServiceNames[2], StringComparison.Ordinal)
+                && errorText.Contains("Error 5:", StringComparison.Ordinal);
             bool noPartialNodes = tree is not null
                 && FindTreeItem(tree, "Readable Dependency") is null
                 && FindTreeItem(tree, "Denied Dependency") is null
@@ -1248,6 +1253,14 @@ public sealed class ServicesPropertiesTests
                     && !dependenciesSelectedInitially && noErrorBeforePage && pageSelected && errorShown && errorOwned
                     && noPartialNodes && errorDismissed && laterNavigation && noWrites,
                 $"Initial page General/Dependencies={generalSelectedInitially}/{dependenciesSelectedInitially}, child config reads before open/selection={childReadsBeforeOpen}/{dependencyReadsBeforePage}, error shown before selection={noErrorBeforePage == false}; page/error/owned-by-sheet={pageSelected}/{errorShown}/{errorOwned}, partial prerequisite nodes absent={noPartialNodes}, navigation recovered={laterNavigation}, no write operations={noWrites}.");
+            bool secondVisit = laterNavigation && SelectPropertyPage(driver, 3);
+            bool errorAgain = secondVisit && WaitForOwnedForegroundMessage(driver, "ServicesPropertiesErrorText", TimeSpan.FromSeconds(5));
+            bool secondDismissed = errorAgain && DismissNestedMessage(driver, "ServicesPropertiesErrorText")
+                && SelectPropertyPage(driver, 0);
+            E2EResults.Record(
+                "services.properties.dependencies-read-failure-names-service-and-reads-again",
+                errorNamesService && errorAgain && secondDismissed,
+                $"The message names the service that could not be read, and a second visit reads again; message='{errorText}', shown again={errorAgain}.");
             bool canceledOnGeneral = CancelOwnedSheetWithoutWrites(sandbox, driver, out string cancelDetail);
             E2EResults.Record(
                 "services.properties.dependencies-read-failure-cancel-closes-without-writes",
@@ -1259,7 +1272,7 @@ public sealed class ServicesPropertiesTests
         Assert.AreEqual(0, failures.Count, $"Services Properties dependency read failure failed:{Environment.NewLine}{string.Join(Environment.NewLine, failures)}");
     }
 
-    private static bool OpenPropertiesFromSelectedFakeRow(ServicesRun run, EditingDriver driver, string serviceName)
+    internal static bool OpenPropertiesFromSelectedFakeRow(ServicesRun run, EditingDriver driver, string serviceName)
     {
         bool selected = run.SelectService(serviceName);
         bool foregrounded = selected && run.Session.EnsureForeground(TimeSpan.FromSeconds(3));
@@ -1549,7 +1562,7 @@ public sealed class ServicesPropertiesTests
         return bounds.IsEmpty ? null : bounds;
     }
 
-    private static bool Choose(EditingDriver driver, string automationId, string choice)
+    internal static bool Choose(EditingDriver driver, string automationId, string choice)
     {
         try
         {
@@ -1596,7 +1609,7 @@ public sealed class ServicesPropertiesTests
         File.WriteAllText(sandbox.SeedPath, JsonSerializer.Serialize(new { services }));
     }
 
-    private static bool SelectPropertyPage(EditingDriver driver, int index)
+    internal static bool SelectPropertyPage(EditingDriver driver, int index)
     {
         AutomationElement? tab = driver.WaitForElement("ClassicDialogTab_" + index, TimeSpan.FromSeconds(3));
         if (tab?.Patterns.SelectionItem.IsSupported != true)
@@ -1624,7 +1637,7 @@ public sealed class ServicesPropertiesTests
     private static bool RadioSelected(AutomationElement? element, bool expected) =>
         element?.Patterns.SelectionItem.PatternOrDefault?.IsSelected.ValueOrDefault == expected;
 
-    private static bool SelectRadio(EditingDriver driver, string automationId)
+    internal static bool SelectRadio(EditingDriver driver, string automationId)
     {
         AutomationElement? element = driver.WaitForElement(automationId);
         if (element?.Patterns.SelectionItem.IsSupported != true)
@@ -1669,7 +1682,7 @@ public sealed class ServicesPropertiesTests
     private static bool SetCheckBox(EditingDriver driver, string automationId, bool expected) =>
         SetToggled(driver.WaitForElement(automationId), expected);
 
-    private static bool TypePassword(EditingDriver driver, string automationId, string password, out string evidence)
+    internal static bool TypePassword(EditingDriver driver, string automationId, string password, out string evidence)
     {
         AutomationElement? element = driver.WaitForElement(automationId);
         if (element is null || element.IsEnabled != true || !driver.IsForegroundOwnedDialog())
@@ -1782,16 +1795,16 @@ public sealed class ServicesPropertiesTests
             + $"app windows: {driver.DescribeProcessWindows("DialogRoot", automationId, "DialogPrimary", "ServicesPropertySheetCancel")}";
     }
 
-    private static bool WaitForOwnedForegroundMessage(EditingDriver driver, string automationId, TimeSpan timeout) =>
+    internal static bool WaitForOwnedForegroundMessage(EditingDriver driver, string automationId, TimeSpan timeout) =>
         WaitUntil(
             () => driver.IsForegroundDialogOwnedByElement("ServicesPropertySheetCancel")
                 && driver.FindElementInWindow(Win32.GetForegroundWindow(), automationId) is not null,
             timeout);
 
-    private static bool DismissNestedMessage(EditingDriver driver, string automationId) =>
+    internal static bool DismissNestedMessage(EditingDriver driver, string automationId) =>
         DismissNestedMessage(driver, automationId, out _);
 
-    private static bool DismissNestedMessage(
+    internal static bool DismissNestedMessage(
         EditingDriver driver,
         string automationId,
         out string diagnostic,
@@ -1832,7 +1845,7 @@ public sealed class ServicesPropertiesTests
         return childClosed && transitionComplete;
     }
 
-    private static AutomationElement? FindTreeItem(AutomationElement? tree, string name) =>
+    internal static AutomationElement? FindTreeItem(AutomationElement? tree, string name) =>
         tree?.FindAllDescendants(cf => cf.ByControlType(ControlType.TreeItem))
             .FirstOrDefault(item => string.Equals(item.Name, name, StringComparison.Ordinal));
 
@@ -1894,7 +1907,7 @@ public sealed class ServicesPropertiesTests
         return sheetOpen && owned && invoked && closed && unchanged;
     }
 
-    private static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
+    internal static bool WaitUntil(Func<bool> condition, TimeSpan timeout)
     {
         DateTime deadline = DateTime.UtcNow + timeout;
         do

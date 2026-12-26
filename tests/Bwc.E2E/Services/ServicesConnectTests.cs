@@ -197,6 +197,7 @@ public sealed class ServicesConnectTests
                 && HasRoot(run, ServicesRun.LocalRootName)
                 && HasNames(run, "Local service")
                 && run.SelectedServiceName() == "Local service";
+            _ = E2EResults.CaptureScreenshot("services.connect.unreachable-error", run.Session);
             E2EResults.Record(
                 "services.connect.unreachable-error-retains-local",
                 localViewRetained,
@@ -265,6 +266,122 @@ public sealed class ServicesConnectTests
         E2EResults.Record("services.connect.loopback-evidence", Directory.Exists(evidence), $"The repeatable loopback seed and journal are saved at {evidence}.");
         AssertNoFailures(checkStart, "Services loopback checks failed");
     }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesConnect_SlowComputerShowsProgressAndCanBeCanceled()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        const string slowComputer = "bwc-e2e-slow";
+        ServicesSandbox sandbox = ServicesSandbox.CreateWithRemote(
+            "connect-slow",
+            [new ServicesFixture("Local service")],
+            new ServicesRemoteComputerFixture(slowComputer, [new ServicesFixture("Slow remote service")]) { EnumerateMs = 6000 });
+
+        using (ServicesRun run = ServicesRun.Open("connect-slow", sandbox, slowComputer))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool selected = run.SelectService("Local service");
+            string statusBefore = run.Session.Find("StatusBar.Pane0")?.Name ?? string.Empty;
+            bool accepted = OpenConnectDialog(run, driver) && SelectConnectChoice(driver, "ServicesConnectAnother")
+                && InvokeConnectDialogAccept(driver);
+            bool progressShown = accepted && ControlTestSupport.WaitUntil(
+                () => driver.TextOf("ProgressStatus").Contains(slowComputer, StringComparison.Ordinal),
+                TimeSpan.FromSeconds(4));
+            DateTime answerAt = DateTime.UtcNow + TimeSpan.FromSeconds(7);
+            bool canceled = progressShown && driver.Invoke("DialogSecondary") && driver.WaitForNoDialog(TimeSpan.FromSeconds(3));
+            bool beforeAnswer = DateTime.UtcNow < answerAt - TimeSpan.FromSeconds(3);
+            E2EResults.Record(
+                "services.connect.slow-computer-cancel",
+                selected && progressShown && canceled && beforeAnswer,
+                $"The progress window names the computer, and Cancel closes it before the computer answers; shown={progressShown}, closed={canceled}, before the answer={beforeAnswer}.");
+
+            bool usable = canceled && run.ToolbarEnabled("Properties") && run.InvokeToolbar("Properties")
+                && driver.WaitForElement("ServicesGeneralServiceName", TimeSpan.FromSeconds(3)) is not null;
+            bool propertiesClosed = usable && driver.Invoke("ServicesPropertySheetCancel") && driver.WaitForNoDialog(TimeSpan.FromSeconds(5));
+            TimeSpan untilAnswer = answerAt - DateTime.UtcNow;
+            if (untilAnswer > TimeSpan.Zero)
+            {
+                Thread.Sleep(untilAnswer);
+            }
+
+            bool localKept = HasRoot(run, ServicesRun.LocalRootName)
+                && HasNames(run, "Local service")
+                && run.SelectedServiceName() == "Local service"
+                && run.Session.Find("ServicesLoadError") is null
+                && (run.Session.Find("StatusBar.Pane0")?.Name ?? string.Empty) == statusBefore;
+            E2EResults.Record(
+                "services.connect.late-answer-ignored",
+                propertiesClosed && localKept,
+                $"Properties works right after Cancel, and the late answer does not change the target; Properties={usable}/{propertiesClosed}, local view kept={localKept}, status before='{statusBefore}'.");
+
+            bool connected = OpenConnectDialog(run, driver) && SelectConnectChoice(driver, "ServicesConnectAnother")
+                && InvokeConnectDialogAccept(driver)
+                && ControlTestSupport.WaitUntil(() => HasNames(run, "Slow remote service"), TimeSpan.FromSeconds(20))
+                && driver.WaitForNoDialog(TimeSpan.FromSeconds(3));
+            E2EResults.Record(
+                "services.connect.slow-computer-connects",
+                connected && HasRoot(run, @"Services (\\" + slowComputer + ")"),
+                $"The same computer connects when the user waits; connected={connected}.");
+        }
+
+        // Properties of the local service was opened, which reads two more things.
+        bool readsOnly = sandbox.JournalCalls().All(call =>
+            IsReadOperation(call.Operation) || call.Operation is "QueryServiceFailureActions" or "QueryServiceAccess");
+        E2EResults.Record("services.connect.slow-computer-reads-only", readsOnly, "All calls are reads.");
+        string evidence = sandbox.PublishEvidence("connect-slow");
+        E2EResults.Record("services.connect.slow-evidence", Directory.Exists(evidence), $"Seed and journal evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services slow connection checks failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesList_RefreshOverlapAndCloseDuringLoadKeepTheShellUsable()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        const string computer = "bwc-e2e-refresh";
+        ServicesSandbox sandbox = ServicesSandbox.CreateWithRemote(
+            "list-refresh-overlap",
+            [new ServicesFixture("Local service")],
+            new ServicesRemoteComputerFixture(computer, [new ServicesFixture("Remote service")]) { EnumerateMs = 2500 });
+
+        using (ServicesRun run = ServicesRun.Open("list-refresh-overlap", sandbox, computer))
+        using (var driver = new EditingDriver(run.Session))
+        {
+            bool connected = OpenConnectDialog(run, driver) && SelectConnectChoice(driver, "ServicesConnectAnother")
+                && InvokeConnectDialogAccept(driver)
+                && ControlTestSupport.WaitUntil(() => HasNames(run, "Remote service"), TimeSpan.FromSeconds(15))
+                && driver.WaitForNoDialog(TimeSpan.FromSeconds(3));
+            bool rowSelected = connected && run.SelectService("Remote service");
+            int before = RemoteEnumerations(sandbox);
+            bool refreshedTwice = rowSelected && run.InvokeToolbar("Refresh") && run.InvokeToolbar("Refresh");
+            bool bothStarted = refreshedTwice && ControlTestSupport.WaitUntil(
+                () => RemoteEnumerations(sandbox) == before + 2,
+                TimeSpan.FromSeconds(12));
+            Thread.Sleep(3000);
+            bool kept = HasNames(run, "Remote service") && run.SelectedServiceName() == "Remote service"
+                && run.Session.Find("ServicesLoadError") is null;
+            E2EResults.Record(
+                "services.list.refresh-overlap",
+                bothStarted && kept,
+                $"A second refresh during the first leaves one complete list and the selection; connected={connected}, enumerations before/after={before}/{RemoteEnumerations(sandbox)}, list kept={kept}.");
+
+            // The session ends here with a read in progress. A crash on the way out fails the session check.
+            bool started = run.InvokeToolbar("Refresh");
+            E2EResults.Record("services.list.close-during-load", started, "The window closes while the list is being read; the session check reports a crash.");
+        }
+
+        string evidence = sandbox.PublishEvidence("list-refresh-overlap");
+        E2EResults.Record("services.list.refresh-overlap-evidence", Directory.Exists(evidence), $"Seed and journal evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services refresh overlap checks failed");
+    }
+
+    private static int RemoteEnumerations(ServicesSandbox sandbox) =>
+        sandbox.JournalCalls().Count(call => call.Operation == "EnumerateServices" && call.ComputerName is not null);
 
     private static bool OpenConnectDialog(ServicesRun run, EditingDriver driver)
     {

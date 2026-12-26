@@ -66,6 +66,34 @@ public sealed class RegistryWriterHardeningTests
     }
 
     [TestMethod]
+    public void UnterminatedStringDataDoesNotDependOnTheMemoryBehindIt()
+    {
+        string runId = NewRunId();
+        string top = TopOf(runId);
+
+        try
+        {
+            RegistryWriter writer = WriterFor(top);
+            writer.CreateKey(Hkcu(top));
+
+            // The same four bytes of data, once with a zero unit behind them and once with a letter.
+            byte[] withZeroBehind = Utf16("AB\0");
+            byte[] withLetterBehind = Utf16("ABC");
+            writer.SetValue(Hkcu(top), "Zero", 1, withZeroBehind.AsSpan(0, 4));
+            writer.SetValue(Hkcu(top), "Letter", 1, withLetterBehind.AsSpan(0, 4));
+            writer.SetValue(Hkcu(top), "Binary", 3, withZeroBehind.AsSpan(0, 4));
+
+            CollectionAssert.AreEqual(Utf16("AB\0"), Reader.ReadValue(Hkcu(top), "Zero")!.Data);
+            CollectionAssert.AreEqual(Utf16("AB\0"), Reader.ReadValue(Hkcu(top), "Letter")!.Data);
+            CollectionAssert.AreEqual(Utf16("AB"), Reader.ReadValue(Hkcu(top), "Binary")!.Data);
+        }
+        finally
+        {
+            CleanupRun(runId);
+        }
+    }
+
+    [TestMethod]
     public void SetKeySecurityPropagationRefusesLinkedSubtreeAndChangesNothing()
     {
         string runId = NewRunId();

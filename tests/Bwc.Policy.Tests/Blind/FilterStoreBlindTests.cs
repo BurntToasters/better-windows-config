@@ -361,11 +361,11 @@ public sealed class FilterBlindTests
     [DataRow("a real comment", FilterTriState.No, false)]
     [DataRow("", FilterTriState.Yes, false)]
     [DataRow("", FilterTriState.No, true)]
-    [DataRow("   \t\r\n", FilterTriState.Yes, false)]
-    [DataRow("   \t\r\n", FilterTriState.No, true)]
+    [DataRow("   \t\r\n", FilterTriState.Yes, true)]
+    [DataRow("   \t\r\n", FilterTriState.No, false)]
     [DataRow(null, FilterTriState.Yes, false)]
     [DataRow(null, FilterTriState.No, true)]
-    public void B6_B7_Commented_NeedsANonBlankComment(string? comment, FilterTriState value, bool expected)
+    public void B6_B7_Commented_AnyTextIsAComment(string? comment, FilterTriState value, bool expected)
     {
         var set = Build(new Spec("P"));
         Assert.AreEqual(expected, Make(Tri(commented: value)).Matches(Subject(set.Policies[0], PolicyState.NotConfigured, comment)));
@@ -447,15 +447,13 @@ public sealed class FilterBlindTests
     }
 
     [TestMethod]
-    public void C2_E10_AStaleKeyMatchesNothing_ButDoesNotBlockAnyWithAValidKey_AndPruneDropsIt()
+    public void C2_E10_AStaleKeyMatchesNothing_ButDoesNotBlockAnyWithAValidKey()
     {
         var set = Build(new Spec("P1", Sup: "SUP"));
         var p1 = Subject(set.Policies[0]);
         Assert.IsFalse(Make(Req(PlatformMatchMode.Any, "Other.Ns:Gone")).Matches(p1));
         Assert.IsTrue(Make(Req(PlatformMatchMode.Any, "Other.Ns:Gone", FilterNs + ":SUP")).Matches(p1));
-        var pruned = PlatformList.Prune(["Other.Ns:Gone", FilterNs + ":SUP", FilterNs + ":SUP2"], set);
-        CollectionAssert.AreEquivalent(new[] { FilterNs + ":SUP", FilterNs + ":SUP2" }, pruned.ToArray());
-        CollectionAssert.AreEqual(Array.Empty<string>(), PlatformList.Prune([], set).ToArray());
+        Assert.IsFalse(Make(Req(PlatformMatchMode.All, "Other.Ns:Gone", FilterNs + ":SUP")).Matches(p1));
     }
 
     [TestMethod]
@@ -463,7 +461,7 @@ public sealed class FilterBlindTests
     {
         var set = Build(new Spec("P1", Sup: "SUP"));
         Assert.IsTrue(Make(Req(PlatformMatchMode.Any, "BLIND.F:sup")).Matches(Subject(set.Policies[0])));
-        Assert.AreEqual(1, PlatformList.Prune(["blind.f:SUP"], set).Count, "a key in other case is still defined by the set");
+        Assert.IsTrue(Make(Req(PlatformMatchMode.All, "BLIND.F:sup")).Matches(Subject(set.Policies[0])));
     }
 
     [TestMethod]
@@ -507,7 +505,7 @@ public sealed class FilterBlindTests
     // ---------------------------------------------------------------- D. Aggregates, All Settings, misc
 
     [TestMethod]
-    public void D1_D2_E6_CountApplyAndTotalAgree_AndKeepInputOrder()
+    public void D1_D2_E6_ShownAndTotalAgree_AndKeepInputOrder()
     {
         var set = Build(new Spec("P1", Title: "alpha"), new Spec("P2", Title: "beta"), new Spec("P3", Title: "alpha two"));
         var subjects = set.Policies.Select(p => Subject(p)).ToList();
@@ -515,12 +513,9 @@ public sealed class FilterBlindTests
         var result = filter.Apply(subjects);
         Assert.AreEqual(3, result.Total);
         CollectionAssert.AreEqual(new[] { "P1", "P3" }, result.Shown.Select(s => s.Policy.Name).ToArray());
-        var count = filter.Count(subjects);
-        Assert.AreEqual(new FilterCount(2, 3), count);
-        Assert.AreEqual(count.Shown, result.Shown.Count);
-        var none = Make(Kw("nomatch")).Count(subjects);
-        Assert.AreEqual(new FilterCount(0, 3), none, "a category with zero matches reports 0 of N");
-        Assert.AreEqual(new FilterCount(0, 0), filter.Count([]));
+        var none = Make(Kw("nomatch")).Apply(subjects);
+        Assert.AreEqual(0, none.Shown.Count, "a category with zero matches reports 0 of N");
+        Assert.AreEqual(3, none.Total);
         Assert.AreEqual(0, filter.Apply([]).Total);
         Assert.AreEqual(0, filter.Apply([]).Shown.Count);
     }
@@ -534,7 +529,6 @@ public sealed class FilterBlindTests
         cts.Cancel();
         var filter = Make(FilterOptions.None);
         Assert.Throws<OperationCanceledException>(() => filter.Apply(subjects, cts.Token));
-        Assert.Throws<OperationCanceledException>(() => filter.Count(subjects, cts.Token));
     }
 
     [TestMethod]
@@ -559,7 +553,6 @@ public sealed class FilterBlindTests
         var filter = Make(FilterOptions.None);
         Assert.Throws<ArgumentNullException>(() => filter.Matches(new FilterSubject(null!, null, null)));
         Assert.Throws<ArgumentNullException>(() => filter.Apply(null!));
-        Assert.Throws<ArgumentNullException>(() => filter.Count(null!));
         Assert.Throws<ArgumentNullException>(() => AllSettings.List(null!, GpoSide.Machine));
         Assert.Throws<ArgumentNullException>(() => PolicyFilter.TryCreate(null!, out _, out _));
         Assert.IsNotNull(set);

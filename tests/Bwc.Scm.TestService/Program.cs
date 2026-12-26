@@ -113,7 +113,9 @@ internal static class Program
         uint StartError,
         uint StartExitCode,
         HangTarget HangOn,
-        bool AcceptsPauseContinue)
+        bool AcceptsPauseContinue,
+        uint ReportDelayMs,
+        bool FixedCheckpoint)
     {
         private const uint MaxDelayMs = 2000;
         private const uint MinWaitHintMs = 100;
@@ -129,13 +131,15 @@ internal static class Program
             uint startError = 0;
             uint startExitCode = 0;
             bool acceptsPauseContinue = true;
+            uint reportDelayMs = 0;
+            bool fixedCheckpoint = false;
             HangTarget hangOn = HangTarget.None;
             var seen = new HashSet<string>(StringComparer.Ordinal);
 
             for (int i = 0; i < args.Length; i++)
             {
                 string option = args[i];
-                if (option == "--no-pause")
+                if (option is "--no-pause" or "--fixed-checkpoint")
                 {
                     if (!seen.Add(option))
                     {
@@ -143,7 +147,8 @@ internal static class Program
                         return false;
                     }
 
-                    acceptsPauseContinue = false;
+                    acceptsPauseContinue &= option != "--no-pause";
+                    fixedCheckpoint |= option == "--fixed-checkpoint";
                     continue;
                 }
 
@@ -185,7 +190,15 @@ internal static class Program
                         break;
                     case "--wait-hint-ms":
                         if (!TryParseBoundedNumber(value, MaxWaitHintMs, out waitHintMs)
-                            || waitHintMs < MinWaitHintMs)
+                            || waitHintMs is not 0 and < MinWaitHintMs)
+                        {
+                            configuration = null;
+                            return false;
+                        }
+
+                        break;
+                    case "--report-delay-ms":
+                        if (!TryParseBoundedNumber(value, MaxDelayMs, out reportDelayMs))
                         {
                             configuration = null;
                             return false;
@@ -237,7 +250,9 @@ internal static class Program
                 startError,
                 startExitCode,
                 hangOn,
-                acceptsPauseContinue);
+                acceptsPauseContinue,
+                reportDelayMs,
+                fixedCheckpoint);
             return true;
         }
 
@@ -506,54 +521,48 @@ internal static class Program
                 return ErrorServiceCannotAcceptControl;
             }
 
-            _transitionVersion++;
-            _currentState = ServiceStopPending;
-            _checkpoint = 1;
-            if (!ReportStatusLocked(ServiceStopPending, 0, 0, _checkpoint))
-            {
-                return GetLastErrorOrInvalidParameter();
-            }
-
-            if (configuration.HangOn == HangTarget.Stop)
-            {
-                return 0;
-            }
-
-            return QueueTransitionLocked(
-                _transitionVersion,
+            return BeginTransitionLocked(
+                ServiceStopPending,
                 ServiceStopped,
                 configuration.StopDelayMs,
-                0,
-                0);
+                HangTarget.Stop);
         }
 
         private uint BeginTransitionLocked(uint pendingState, uint finalState, uint delayMs, HangTarget target)
         {
-            if (!ReportStatusLocked(pendingState, 0, 0, 1))
+            _transitionVersion++;
+            bool hangs = configuration.HangOn == target;
+            if (configuration.ReportDelayMs == 0)
             {
-                return GetLastErrorOrInvalidParameter();
+                if (!ReportPendingLocked(pendingState))
+                {
+                    return GetLastErrorOrInvalidParameter();
+                }
+
+                if (hangs)
+                {
+                    return 0;
+                }
             }
 
+            return QueueTransitionLocked(_transitionVersion, pendingState, finalState, delayMs, hangs);
+        }
+
+        private bool ReportPendingLocked(uint pendingState)
+        {
             _currentState = pendingState;
             _checkpoint = 1;
-            _transitionVersion++;
-
-            if (configuration.HangOn == target)
-            {
-                return 0;
-            }
-
-            return QueueTransitionLocked(_transitionVersion, finalState, delayMs, 0, 0);
+            return ReportStatusLocked(pendingState, 0, 0, _checkpoint);
         }
 
         private uint QueueTransitionLocked(
             int version,
+            uint pendingState,
             uint finalState,
             uint delayMs,
-            uint win32ExitCode,
-            uint serviceSpecificExitCode)
+            bool hangs)
         {
-            var work = new TransitionWork(this, version, finalState, delayMs, win32ExitCode, serviceSpecificExitCode);
+            var work = new TransitionWork(this, version, pendingState, finalState, delayMs, hangs);
             if (ThreadPool.QueueUserWorkItem(static state =>
                 {
                     var transition = (TransitionWork)state!;
@@ -582,6 +591,22 @@ internal static class Program
 
         private void RunTransition(TransitionWork transition)
         {
+            if (configuration.ReportDelayMs > 0)
+            {
+                // The control handler has returned. Until now the SCM still shows the old state.
+                Thread.Sleep(checked((int)configuration.ReportDelayMs));
+                lock (_gate)
+                {
+                    if (_stopped
+                        || transition.Version != _transitionVersion
+                        || !ReportPendingLocked(transition.PendingState)
+                        || transition.Hangs)
+                    {
+                        return;
+                    }
+                }
+            }
+
             uint remaining = transition.DelayMs;
             while (remaining > 0)
             {
@@ -616,11 +641,7 @@ internal static class Program
                 {
                     _stopped = true;
                     _checkpoint = 0;
-                    if (ReportStatusLocked(
-                        ServiceStopped,
-                        transition.Win32ExitCode,
-                        transition.ServiceSpecificExitCode,
-                        0))
+                    if (ReportStatusLocked(ServiceStopped, 0, 0, 0))
                     {
                         Monitor.PulseAll(_gate);
                     }
@@ -635,7 +656,7 @@ internal static class Program
 
         private uint CheckpointIntervalMs()
         {
-            return Math.Max(1, Math.Min(1000, configuration.WaitHintMs / 4));
+            return configuration.WaitHintMs == 0 ? 250 : Math.Min(1000, configuration.WaitHintMs / 4);
         }
 
         private bool ReportStopped(uint win32ExitCode, uint serviceSpecificExitCode)
@@ -678,7 +699,7 @@ internal static class Program
                 ControlsAccepted = AcceptedControlsFor(state),
                 Win32ExitCode = win32ExitCode,
                 ServiceSpecificExitCode = serviceSpecificExitCode,
-                CheckPoint = checkpoint,
+                CheckPoint = configuration.FixedCheckpoint ? 0 : checkpoint,
                 WaitHint = state is ServiceStartPending or ServiceStopPending or ServicePausePending or ServiceContinuePending
                     ? configuration.WaitHintMs
                     : 0,
@@ -726,10 +747,10 @@ internal static class Program
         private sealed record TransitionWork(
             TestService Service,
             int Version,
+            uint PendingState,
             uint FinalState,
             uint DelayMs,
-            uint Win32ExitCode,
-            uint ServiceSpecificExitCode);
+            bool Hangs);
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

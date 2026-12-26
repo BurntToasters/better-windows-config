@@ -17,7 +17,7 @@ namespace Bwc.E2E.Harness;
 public static class E2EResults
 {
     /// <summary>Work package ids a known gap may cite. The parity plan owns this list.</summary>
-    public static readonly IReadOnlyList<string> KnownGapWorkPackages = ["E1", "E2", "RF1", "RF4", "RF8", "UF7"];
+    public static readonly IReadOnlyList<string> KnownGapWorkPackages = ["RF1"];
 
     private static readonly object Sync = new();
     private static readonly List<Check> Checks = [];

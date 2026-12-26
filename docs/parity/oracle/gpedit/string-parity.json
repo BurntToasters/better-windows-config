@@ -12,10 +12,11 @@
     "src/Bwc.UI/Console/**/*.cs (excluding bin and obj)"
   ],
   "counts": {
-    "equal": 267,
+    "equal": 265,
+    "unused": 0,
     "differs": 0,
     "template": 32,
-    "absent": 1927
+    "absent": 1929
   },
   "strings": [
     {
@@ -4480,7 +4481,7 @@
     },
     {
       "id": "mmcbase.dll:14113",
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": "mmcbase.dll:14114",
@@ -6212,7 +6213,7 @@
     },
     {
       "id": "mmcbase.dll.mui:14113",
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": "mmcbase.dll.mui:14114",

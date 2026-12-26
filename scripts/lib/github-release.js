@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { EXIT, describeError, formatCommand, writeJson } from "./cli.js";
+import { EXIT, describeError, formatCommand, refuse, writeJson } from "./cli.js";
 
 export const DEFAULT_REPO_OWNER = "BurntToasters";
 export const DEFAULT_REPO_NAME = "better-windows-config";
@@ -109,6 +109,19 @@ export function ghDeleteReleaseArgs(repo, releaseId) {
 
 export function ghDownloadAssetArgs(repo, assetId) {
   return ["api", "-H", "Accept: application/octet-stream", `${repo.api}/releases/assets/${assetId}`];
+}
+
+/**
+ * Lists the refs that start with this tag name. GitHub answers with the refs in name order, so the exact tag, which is
+ * the shortest match, is always on the first page.
+ */
+export function ghMatchingTagsArgs(repo, tag) {
+  return ["api", `${repo.api}/git/matching-refs/tags/${encodeURIComponent(tag)}`];
+}
+
+/** Reads one annotated tag object. */
+export function ghTagObjectArgs(repo, sha) {
+  return ["api", `${repo.api}/git/tags/${sha}`];
 }
 
 export function displayGh(args) {
@@ -220,6 +233,19 @@ export function runGhJson(args, { cwd } = {}) {
   }
 }
 
+/** Runs the GitHub part of a release step. An exception becomes a refusal with the reason and exit code it carries. */
+export async function runGhStep(script, step) {
+  try {
+    return await step();
+  } catch (error) {
+    return refuse(script, {
+      reason: error?.reason ?? "gh-failed",
+      detail: describeError(error),
+      exitCode: error?.exitCode ?? EXIT.EXTERNAL,
+    });
+  }
+}
+
 export function listReleases(repo, { cwd } = {}) {
   const pages = runGhJson(ghListReleasesArgs(repo), { cwd });
   if (!Array.isArray(pages)) return [];
@@ -228,6 +254,42 @@ export function listReleases(repo, { cwd } = {}) {
 
 export function getRelease(repo, releaseId, { cwd } = {}) {
   return runGhJson(ghGetReleaseArgs(repo, releaseId), { cwd });
+}
+
+// An annotated tag can name another tag object. More levels than this are not a release tag.
+const MAX_TAG_DEPTH = 5;
+
+/**
+ * Where a tag on GitHub leads: { exists, commit }. An annotated tag is followed to its commit. commit is null when the tag
+ * leads to something that is not a commit. A failed lookup throws, so it never looks like a missing tag.
+ */
+export function resolveTag(repo, tag, { cwd } = {}) {
+  const refs = runGhJson(ghMatchingTagsArgs(repo, tag), { cwd });
+  const ref = (Array.isArray(refs) ? refs : []).find((entry) => entry?.ref === `refs/tags/${tag}`);
+  if (!ref) return { exists: false, commit: null };
+  let object = ref.object;
+  for (let depth = 0; object?.type === "tag" && depth < MAX_TAG_DEPTH; depth += 1) {
+    object = runGhJson(ghTagObjectArgs(repo, object.sha), { cwd })?.object;
+  }
+  return { exists: true, commit: object?.type === "commit" ? draftTargetCommit(object.sha) : null };
+}
+
+/**
+ * Why a tag does not fit a release of this commit, or null when it does. GitHub ignores target_commitish when the tag
+ * exists, so a tag at another commit gives a release of that commit. Before a publish a missing tag is fine, because the
+ * publish creates it. `required` is for a published release.
+ */
+export function tagProblem(state, { tag, commit, required = false }) {
+  if (!state.exists) {
+    return required ? { reason: "tag-missing", detail: `the release is published, but GitHub has no tag ${tag}` } : null;
+  }
+  if (state.commit === commit) return null;
+  return {
+    reason: "tag-commit-mismatch",
+    detail:
+      `tag ${tag} on GitHub is at ${state.commit ?? "an object that is not a commit"}, not HEAD ${commit}. ` +
+      "GitHub would release the source of the existing tag. This tool never deletes or moves a tag",
+  };
 }
 
 export function deleteRelease(repo, releaseId, { cwd } = {}) {
@@ -325,18 +387,6 @@ export function createTempDirectory(prefix = "bwc-release-") {
 
 export function removeDirectory(directory) {
   fs.rmSync(directory, { recursive: true, force: true });
-}
-
-export function assetNameFromUrl(url) {
-  try {
-    return decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).at(-1) ?? "");
-  } catch {
-    return "";
-  }
-}
-
-export function releaseAssetNames(release) {
-  return (release?.assets ?? []).map((asset) => asset.name).filter(Boolean);
 }
 
 export function assetByName(release, name) {

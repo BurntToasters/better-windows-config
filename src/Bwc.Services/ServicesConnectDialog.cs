@@ -1,6 +1,7 @@
 using Bwc.Core;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using WinRT.Interop;
 
@@ -10,13 +11,12 @@ namespace Bwc.Services;
 internal sealed class ServicesConnectDialog : ClassicDialog
 {
     private const int BrowseCommand = 3;
-    private const string ConnectTargetVariable = "BWC_E2E_CONNECT_TARGET";
     private readonly RadioButton _local;
     private readonly RadioButton _another;
     private readonly TextBox _computerName;
     private readonly TextBlock _validationError;
 
-    internal ServicesConnectDialog(string? initialComputerName)
+    internal ServicesConnectDialog()
         : base(CreateTemplate())
     {
         _local = RequireControl<RadioButton>("ServicesConnectLocal");
@@ -24,17 +24,25 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         _computerName = RequireControl<TextBox>("ServicesConnectComputer");
         _validationError = RequireControl<TextBlock>("ServicesConnectValidationError");
 
-        if (!string.IsNullOrWhiteSpace(initialComputerName))
+#if BWC_E2E
+        if (SeededTarget is { } target)
         {
             _another.IsChecked = true;
-            _computerName.Text = initialComputerName.Trim();
+            _computerName.Text = target;
         }
+#endif
 
         _local.Checked += OnChoiceChanged;
         _another.Checked += OnChoiceChanged;
         UpdateInputAvailability();
         ComputerName = null;
     }
+
+#if BWC_E2E
+    /// <summary>The computer of a test. The box starts with it, and Browse gives it instead of the system picker.</summary>
+    private static string? SeededTarget =>
+        Environment.GetEnvironmentVariable("BWC_E2E_CONNECT_TARGET") is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : null;
+#endif
 
     /// <summary>Null selects Local; otherwise this is the explicit target accepted by the user.</summary>
     internal string? ComputerName { get; private set; }
@@ -78,6 +86,7 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         if (error is not null)
         {
             _validationError.Text = error;
+            AutomationProperties.SetName(_validationError, error);
             _validationError.Visibility = Visibility.Visible;
             _ = _computerName.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
             _computerName.SelectAll();
@@ -109,10 +118,9 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         }
 
 #if BWC_E2E
-        string? seededTarget = Environment.GetEnvironmentVariable(ConnectTargetVariable);
-        if (!string.IsNullOrWhiteSpace(seededTarget))
+        if (SeededTarget is { } target)
         {
-            _computerName.Text = seededTarget.Trim();
+            _computerName.Text = target;
             return;
         }
 #endif

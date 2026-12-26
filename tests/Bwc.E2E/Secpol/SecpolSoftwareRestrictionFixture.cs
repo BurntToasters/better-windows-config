@@ -119,6 +119,39 @@ internal static class SecpolSoftwareRestrictionFixture
         return new FixturePaths(root, gpoRoot, policyPath, effectivePath, outsideValue, string.Empty);
     }
 
+    /// <summary>Changes the policy file as another program would, for example another administrator.</summary>
+    internal static void Edit(string registryPolPath, Action<PolDocument> change)
+    {
+        PolDocument document = PolDocument.Parse(File.ReadAllBytes(registryPolPath));
+        change(document);
+        File.WriteAllBytes(registryPolPath, document.ToBytes());
+    }
+
+    /// <summary>Writes a path rule under any security level.</summary>
+    internal static void AddPathRule(PolDocument document, uint level, string guid, string description, string path)
+    {
+        string key = $@"{SaferKey}\{level}\Paths\{{{guid}}}";
+        document.SetValue(key, "Description", PolValueType.String, StringData(description));
+        document.SetValue(key, "ItemData", PolValueType.String, StringData(path));
+        document.SetValue(key, "LastModified", PolValueType.QWord, BitConverter.GetBytes(0x01DEC9A4B07C0000L));
+        SetDword(document, key, "SaferFlags", 0);
+    }
+
+    /// <summary>Puts every value of a rule under another key, as a change of the level does.</summary>
+    internal static void MoveRule(PolDocument document, string from, string to, string friendlyName)
+    {
+        foreach (PolRecord record in document.GetRecords(from).ToArray())
+        {
+            document.SetValue(to, record.ValueName, (PolValueType)record.Type, record.Data.ToArray());
+        }
+
+        document.RemoveKey(from);
+        document.SetValue(to, "FriendlyName", PolValueType.String, StringData(friendlyName));
+    }
+
+    internal static string Text(PolDocument document, string key, string name) =>
+        document.GetValue(key, name) is { } record ? Encoding.Unicode.GetString(record.Data.Span).TrimEnd('\0') : string.Empty;
+
     private static void SetDword(PolDocument document, string key, string name, uint value) =>
         document.SetValue(key, name, PolValueType.DWord, BitConverter.GetBytes(value));
 

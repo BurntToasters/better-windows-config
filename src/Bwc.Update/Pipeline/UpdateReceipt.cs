@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace Bwc.Update;
 
@@ -9,7 +8,7 @@ namespace Bwc.Update;
 /// What the check reports as ready, written as receipt.json beside the installer. The helper
 /// reads it and verifies the installer again; the receipt itself is not trusted.
 /// </summary>
-public sealed partial record UpdateReceipt(
+public sealed record UpdateReceipt(
     string Version,
     UpdateChannel Channel,
     string Architecture,
@@ -23,9 +22,6 @@ public sealed partial record UpdateReceipt(
     public const string FileName = "receipt.json";
 
     private const int MaxCommentLength = 1024;
-
-    [GeneratedRegex("^[0-9a-f]{64}\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex Sha256Pattern();
 
     public static void Write(string path, UpdateReceipt receipt)
     {
@@ -118,7 +114,7 @@ public sealed partial record UpdateReceipt(
         }
 
         var sha = Text(root, "sha256");
-        if (sha is null || !Sha256Pattern().IsMatch(sha))
+        if (sha is null || !Sha256Text.IsValid(sha))
         {
             return Refuse("receipt sha256 is not 64 lowercase hex characters");
         }

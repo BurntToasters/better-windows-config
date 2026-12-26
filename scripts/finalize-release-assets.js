@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { EXIT, describeError, parseArguments, printRefusals, relativeTo, repoRootFrom, sha256FileStream } from "./lib/cli.js";
+import { EXIT, describeError, parseOptionsOnly, printRefusals, relativeTo, repoRootFrom, runScript, sha256FileStream } from "./lib/cli.js";
 import { LEGACY_GH_REQUEST_DIR } from "./lib/github-release.js";
 import { artifactDirectory } from "./lib/release-context.js";
 import { readPackageVersion } from "./lib/release-policy.js";
@@ -311,27 +311,10 @@ Options:
 Exit codes: 0 mirrored and verified, or a beta skip; 1 refused; 2 usage; 3 missing input; 4 copy failed.`);
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  let parsed;
-  try {
-    parsed = parseArguments(argv, { values: ["dir", "version"], flags: ["json", "help"] });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
-  if (parsed.positionals.length > 0) {
-    console.error(`${SCRIPT}: unexpected argument: ${parsed.positionals[0]}`);
-    return EXIT.USAGE;
-  }
-
-  const version = parsed.get("version") ?? readPackageVersion(REPO_ROOT);
-  const json = parsed.has("json");
-  const decision = mirrorDecision({ version, env });
+async function run(options) {
+  const version = options.get("version") ?? readPackageVersion(REPO_ROOT);
+  const json = options.has("json");
+  const decision = mirrorDecision({ version, env: process.env });
   if (decision.action === "refuse") {
     printRefusals(SCRIPT, [decision.error]);
     return decision.error.exitCode;
@@ -342,8 +325,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     return EXIT.OK;
   }
 
-  const releaseDir = parsed.get("dir")
-    ? path.resolve(parsed.get("dir"))
+  const releaseDir = options.get("dir")
+    ? path.resolve(options.get("dir"))
     : artifactDirectory(REPO_ROOT, version, decision.channel);
   const result = await mirrorReleaseAssets({
     releaseDir,
@@ -366,5 +349,6 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  const parse = (argv) => parseOptionsOnly(argv, { values: ["dir", "version"], flags: ["json", "help"] });
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse, help: printHelp, run });
 }

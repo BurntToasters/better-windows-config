@@ -404,9 +404,9 @@ The plan rule: a capture is the specification, and a difference from classic nee
   platform match box precedes it, which is the template order.
 - **The current node opens after a filter change.** A new filter rebuilds the tree, and the node that is current is expanded
   again, so its matching children show (the folder tests read Basics in the tree with BWC Oracle selected). Not captured.
-- **Engine rule `FilterRules.EmptyCategoryStaysVisible`.** It says a category with no match stays in the tree. That contradicts
-  the captures, and the editor hides empty folders (section 7). The rule and its Bwc.Policy test are left as they are; the
-  engine fix belongs to the audit.
+- **A comment of spaces.** The Comment column says Yes for a comment that is only spaces, and the filter Commented Yes hid it
+  (until 0.4.1). One rule now: any text is a comment (`policy-filter.md` B6). `Gpedit_Filter_CommentOfSpaces` compares the column
+  with the filter.
 
 ## Safety and repeatability
 

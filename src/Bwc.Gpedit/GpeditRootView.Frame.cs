@@ -1,6 +1,5 @@
 using Bwc.Core;
 using Bwc.UI.Console.Extended;
-using Bwc.UI.Console.Frame;
 using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
@@ -34,8 +33,6 @@ public sealed partial class GpeditRootView : IConsoleFrameHost
     private void RunColumns() => _frameCommands.RunColumns();
 
     private void RunCustomize() => _frameCommands.RunCustomize();
-
-    private void ApplySwitches(ConsoleViewSwitches switches) => _frameCommands.ApplySwitches(switches);
 
     private void RunExport() => _frameCommands.RunExport();
 

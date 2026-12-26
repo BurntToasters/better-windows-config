@@ -20,7 +20,7 @@ Rule identity is the level, rule type, and GUID. Deleting by display caption, du
 
 ## F5. A rule record is typed incorrectly
 
-The documented SRP layouts use a GUID child under a level's `Paths`, `Hashes`, or `UrlZones` key. Path `ItemData` may be `REG_SZ` or `REG_EXPAND_SZ`; hash data is binary with independent length and algorithm fields; zone `ItemData` is a DWORD. Wrong type, invalid UTF-16, empty GUID, impossible hash length, or an unknown level must be visible and read-only rather than coerced.
+The documented SRP layouts use a GUID child under a level's `Paths`, `Hashes`, or `UrlZones` key. Path `ItemData` may be `REG_SZ` or `REG_EXPAND_SZ`; hash data is binary with independent length and algorithm fields; zone `ItemData` is a DWORD. The Microsoft page on the registry layout says `REG_BINARY` for the zone, but the Safer functions of Windows write a DWORD and leave a zone rule with `REG_BINARY` data out of their rule list (F40), so that form stays unsupported and read-only. Wrong type, invalid UTF-16, empty GUID, impossible hash length, or an unknown level must be visible and read-only rather than coerced.
 
 ## F6. Unknown rule layouts are silently dropped or misread
 
@@ -44,7 +44,7 @@ Designated file types are ordered `REG_MULTI_SZ` policy data. A malformed `REG_M
 
 ## F11. A stale editor overwrites a concurrent GPO update
 
-Another process may change `Registry.pol` after the page loads. Revision the full local file and native observations; compare the expected revision under the normal store lock and return stale rather than replaying the editor's old snapshot.
+Another process may change `Registry.pol` after the page loads. Revision the full local file and native observations as two separate parts; compare the local part of the expected revision under the normal store lock and return stale rather than replaying the editor's old snapshot. A policy refresh changes only the native part and must not refuse the next edit (AC21 in `secpol-account-policies.md`).
 
 ## F12. A completed write is reported as success without readback
 
@@ -161,3 +161,51 @@ The 2026-12-03 focused replay added these failure cases before further SRP edits
   PartialFailure, the wrapped error, and the reread snapshot. An unchanged hash keeps Cancelled with
   `wrote: false`. Test: none in a non-GUI project; the E2E case belongs in `SecpolSoftwareRestrictionTests`
   and is pending for the manager. Existing E2E: none.
+- **F39. An allow rule and a block rule look the same in the list.** The text of a rule had no security level, and a
+  zone rule did not name its zone. The text now holds the level and, for a zone rule, the zone. The level names are
+  Disallowed (0), Untrusted (0x1000), Constrained (0x10000), Basic User (0x20000) and Unrestricted (0x40000), the
+  values of `WinSafer.h`. Any other level is shown as an unknown level with its number, never as Disallowed. A zone
+  number outside 0 to 4 is shown as a number. The sheet can use the same two name calls. Test:
+  `SecpolProvider_SoftwareRestrictionRuleTextNamesLevelAndZone`.
+- **F40. A path with a variable is stored with a type that does not say so.** An edit kept the old type of `ItemData`,
+  so `%ProgramFiles%\App` could stay `REG_SZ`. Windows itself writes `REG_EXPAND_SZ` for a path with `%` and
+  `REG_SZ` for a path without it, on a new rule and on a change (checked with the Safer functions on a private registry
+  key). The provider now does the same and still reads both types. The readback must compare the text and the type that
+  was written. A save that does not change the rule keeps the stored type. The zone stays a DWORD, see F5.
+  Test: `SecpolProvider_SoftwareRestrictionEditWritesTypeAndTime`.
+- **F41. An edited rule keeps its old "last modified" time.** Windows sets `LastModified` on every change of a rule. The
+  provider set it only when it was missing, and an E2E case expected the old time after an edit. Every saved change of
+  a rule now writes the current UTC time as a file time in a QWORD. Other rules keep their time, and a save that
+  changes nothing writes nothing. Test: the same, and
+  `SecpolSoftwareRestriction_SparsePathEditCreateRemovePreservesUnknownRecords` now expects the time of the edit.
+- **F42. The list of designated file types is refused in the form that Windows uses.** Windows stores `EXE`, but the
+  check asked for `.EXE`. Both forms are accepted, and the value is written without the dot. Two items that differ
+  only in the dot are duplicates. An empty item, a lone dot, a second dot, a space and a character that a file name
+  cannot have are refused, because no file could match. The readback also compared the two lists by reference, so
+  every accepted list was reported as a partial save; it now compares the items. Test:
+  `SecpolProvider_DesignatedFileTypesHaveNoDot`.
+
+## The rule sheet
+
+- **F43. The sheet does not show whether a hash or a zone rule allows or blocks.** Only a path rule had a level box, and a
+  new hash or zone rule was saved as Disallowed without a word. All three kinds show the level now, and a new rule uses
+  the shown level. Test: `SecpolSoftwareRestriction_LevelIsShownAndCanBeChangedForEveryKind`.
+- **F44. The level of a saved rule cannot be changed.** The level is a part of the registry key. A changed level removes
+  the old key and writes the rule under the new level with the same id in one change set, so the policy never has two
+  rules or none. A rule with data that the app does not know, or with flags, cannot be moved without a loss, so its level
+  box is off and the status says why. Test: the same.
+- **F45. A rule with another level is shown as Disallowed.** The sheet knew three levels and showed any other one as
+  Disallowed. The box now has the name of the stored level, for example Untrusted, or "Unknown level" with its number, as
+  an extra choice. An edit of another field keeps that level. The extra choice is not offered for other rules. Test:
+  `SecpolSoftwareRestriction_OtherLevelIsShownByNameAndKept`.
+- **F46. A rule that the sheet has just created cannot be removed there.** The right to remove was decided once, when the
+  sheet opened. After a save the sheet now holds the saved rule, as if it had been opened with it. Test:
+  `SecpolSoftwareRestriction_CreatedRuleCanBeRemovedInTheSameSheet`.
+- **F47. A save writes values that the user did not change.** The same fault as AL26 in `secpol-applocker.md`, with the
+  same rules: only edited fields are sent, a refused save shows the latest rule in the other fields, a save without an
+  edit writes nothing and keeps the "last modified" time, and a rule that is gone is not made again in silence. The rule
+  is found by its id, because another administrator can have moved it to another level. Test:
+  `SecpolSoftwareRestriction_RefusedSaveKeepsTheChangeOfTheOtherAdministrator`.
+- **F48. A failed command, a close during a save, internal names and late events.** AL34 to AL38 in `secpol-applocker.md`
+  apply here in the same way. Both sheets share the code for it. The raw details of a read-only rule say "bytes" and
+  "type" in texts of the app and not in fixed words.

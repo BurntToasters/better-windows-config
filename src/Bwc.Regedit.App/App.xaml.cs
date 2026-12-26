@@ -1,6 +1,5 @@
 using Bwc.Core;
 using Bwc.Regedit.CommandLine;
-using Bwc.Regedit.Controllers;
 using Bwc.Regedit.Dialogs;
 using Bwc.Regedit.Registry;
 using Bwc.UI.Shell;

@@ -67,11 +67,14 @@ gate passed. Out of scope: every other user right, every other family, and any w
     edit is never typed into.
 11. **Confirm does not close the picker, or resolves another principal.** The picker can reject the name, keep a
     message box, or resolve a different SID. Detection: `BM_CLICK` goes to the validated `IDOK` button only, the
-    picker window must disappear, the staged row `SecpolUserRightsPrincipal_S_1_5_32_544` must appear, and the list
-    must hold exactly one principal. Containment: the case fails before any write with the picker title and the sheet
+    picker window must disappear, the status must say that one duplicate was ignored, the row
+    `SecpolUserRightsPrincipal_S_1_5_32_544` must be there, and the list must hold exactly one principal. The list starts
+    with the accounts that have the right now (UR1 in `secpol-user-rights-ui.md`), so Administrators are in it before Add,
+    and only the status proves what the picker returned. Containment: the case fails before any write with the picker title and the sheet
     status.
-12. **Apply is not enabled for the effect-neutral draft, or reports another status.** Detection: the Apply enabled
-    state is read after the principal is staged, and the status must read `Applied and verified`. Containment: the case
+12. **Apply is not enabled for the effect-neutral draft, or reports another status.** The picked account changes nothing
+    in the list, so the case ticks "Define this policy setting", which makes the same list an override. Detection: the
+    Apply enabled state is read after that, and the status must read `Applied and verified`. Containment: the case
     fails before a write is claimed, the artifact records the attempted input and the observed status, and no other
     apply path is used.
 13. **The save writes another value, extra records, or another file.** The override is not

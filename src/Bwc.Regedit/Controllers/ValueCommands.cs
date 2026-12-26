@@ -1,10 +1,7 @@
 using System.Globalization;
-using System.Threading;
 using Bwc.Core;
-using Bwc.Regedit.Registry;
 using Bwc.Registry;
 using Bwc.UI.Dialogs;
-using Bwc.Regedit.Dialogs;
 using WinRT.Interop;
 using Bwc.UI.List;
 using Microsoft.UI.Dispatching;
@@ -252,11 +249,7 @@ internal sealed class ValueCommands
         }
 
         var dialog = new HexEditorDialog(Get("DialogHexEditTitle"));
-        dialog.SetValue(
-            activatedRow.Name,
-            key.ToDisplayString(),
-            value.Data,
-            RegistryValueTypeExtensions.ToDisplayName(value.Type));
+        dialog.SetValue(activatedRow.Name, value.Data);
 
         bool accepted = await _context.ShowDialogAsync(dialog);
         _ = _context.Shell.ListContent.Focus(FocusState.Programmatic);
@@ -266,6 +259,11 @@ internal sealed class ValueCommands
         }
 
         byte[] editedData = dialog.Data;
+        if (editedData.AsSpan().SequenceEqual(value.Data))
+        {
+            return;
+        }
+
         try
         {
             await _context.RunRegistryWriteAsync(
@@ -440,7 +438,6 @@ internal sealed class ValueCommands
     {
         var dialog = new StringValueDialog(
             Get("DialogEditStringTitle"),
-            multiline: false,
             string.Empty,
             RegistryValueDisplay.FormatName(string.Empty));
 
@@ -463,33 +460,26 @@ internal sealed class ValueCommands
         await _context.RefreshWrittenValuesAsync(key, store, string.Empty);
     }
 
+    // The four editors below return false, with no write, after OK without an edit: the editor can show less than the
+    // stored data holds, and another program can have changed the value while the editor was open.
+
     private async Task<bool> EditStringValueAsync(
         RegistryPath key, RegistryStore store,
         string rawName,
         RegistryValueInfo value,
         bool expandable)
     {
-        // The editor shows the text up to the first NUL, so the text it opened with is kept to recognize an unchanged edit.
-        string initialText = RegistryValueCodec.DecodeString(value.Data);
         var dialog = new StringValueDialog(
             Get(expandable ? "DialogEditExpandableTitle" : "DialogEditStringTitle"),
-            multiline: expandable,
-            initialText,
+            RegistryValueCodec.DecodeString(value.Data),
             RegistryValueDisplay.FormatName(rawName));
 
-        if (!await _context.ShowDialogAsync(dialog))
+        if (!await _context.ShowDialogAsync(dialog) || !dialog.Changed)
         {
             return false;
         }
 
         string editedValue = dialog.Value;
-
-        // Writing the shown text would drop the bytes after an embedded NUL. An unchanged text writes nothing.
-        if (string.Equals(editedValue, initialText, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
         try
         {
             await _context.RunRegistryWriteAsync(() =>
@@ -523,11 +513,12 @@ internal sealed class ValueCommands
             return false;
         }
 
+        uint storedValue = RegistryValueCodec.DecodeDword(value.Data);
         var dialog = new DwordValueDialog(
             Get("DialogEditDwordTitle"),
-            RegistryValueCodec.DecodeDword(value.Data).ToString(CultureInfo.InvariantCulture),
+            storedValue.ToString(CultureInfo.InvariantCulture),
             RegistryValueDisplay.FormatName(rawName));
-        if (!await _context.ShowDialogAsync(dialog))
+        if (!await _context.ShowDialogAsync(dialog) || dialog.Value == storedValue)
         {
             return false;
         }
@@ -555,11 +546,12 @@ internal sealed class ValueCommands
             return false;
         }
 
+        ulong storedValue = RegistryValueCodec.DecodeQword(value.Data);
         var dialog = new QwordValueDialog(
             Get("DialogEditQwordTitle"),
-            RegistryValueCodec.DecodeQword(value.Data).ToString(CultureInfo.InvariantCulture),
+            storedValue.ToString(CultureInfo.InvariantCulture),
             RegistryValueDisplay.FormatName(rawName));
-        if (!await _context.ShowDialogAsync(dialog))
+        if (!await _context.ShowDialogAsync(dialog) || dialog.Value == storedValue)
         {
             return false;
         }
@@ -586,7 +578,7 @@ internal sealed class ValueCommands
             Environment.NewLine,
             RegistryValueCodec.DecodeMultiString(value.Data).Strings);
         var dialog = new MultiStringValueDialog(Get("DialogEditMultiStringTitle"), initialText, ValueLabel(rawName));
-        if (!await _context.ShowDialogAsync(dialog))
+        if (!await _context.ShowDialogAsync(dialog) || !dialog.Changed)
         {
             return false;
         }
@@ -594,8 +586,8 @@ internal sealed class ValueCommands
         byte[] editedData = RegistryValueCodec.EncodeMultiString(dialog.Value, value.Data);
         try
         {
-            // Encoding against the bytes that were read keeps an odd trailing byte, and an unchanged edit
-            // writes the original data back exactly. The UI result is captured before the worker starts.
+            // Encoding against the bytes that were read keeps an odd trailing byte. The UI result is captured before
+            // the worker starts.
             await _context.RunRegistryWriteAsync(() => store.SetValue(
                     key, rawName, RegistryValueType.MultiString, editedData));
             return true;
@@ -633,21 +625,31 @@ internal sealed class ValueCommands
             return;
         }
 
-        string valueName = MessageCatalog.NewValueNamePrefix + "1";
+        string? valueName = null;
         try
         {
             // The unique-name reads can be remote too, so find and create off the UI thread as one gated operation.
             // The key and store captured above remain the target even if the command's caller changes later.
             valueName = await _context.RunRegistryWriteAsync(() =>
             {
-                string uniqueName = NextUniqueValueName(key, store);
-                WriteDefaultValue(key, store, uniqueName, kind);
+                string? uniqueName = NextUniqueValueName(key, store);
+                if (uniqueName is not null)
+                {
+                    WriteDefaultValue(key, store, uniqueName, kind);
+                }
+
                 return uniqueName;
             });
         }
         catch (RegistryOperationException ex)
         {
-            await _context.ShowRegistryErrorAsync(ex, RegistryAction.CreateValue, ValueLabel(valueName));
+            await _context.ShowRegistryErrorAsync(ex, RegistryAction.CreateValue, string.Empty);
+            return;
+        }
+
+        if (valueName is null)
+        {
+            await _context.ShowMessageAsync(Get("MsgCaptionCreateValueError"), Get("MsgCreateValueNoUniqueName"));
             return;
         }
 
@@ -850,7 +852,7 @@ internal sealed class ValueCommands
             return invalid;
         }
 
-        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase))
+        if (RegistryNameComparer.Instance.Equals(oldName, newName))
         {
             return null;
         }
@@ -885,9 +887,10 @@ internal sealed class ValueCommands
         return _context.Messages.ForRegistryError(action, ex, subject).Text;
     }
 
-    private string NextUniqueValueName(RegistryPath key, RegistryStore store)
+    /// <summary>The first unused classic name, or null when the key has all of them.</summary>
+    private static string? NextUniqueValueName(RegistryPath key, RegistryStore store)
     {
-        for (var index = 1; index < 10000; index += 1)
+        for (var index = 1; index <= MessageCatalog.MaxNewNameIndex; index += 1)
         {
             string candidate = MessageCatalog.NewValueNamePrefix + index.ToString(CultureInfo.InvariantCulture);
             if (!store.Reader.ValueExists(key, candidate))
@@ -896,6 +899,6 @@ internal sealed class ValueCommands
             }
         }
 
-        return MessageCatalog.NewValueNamePrefix + Environment.TickCount64.ToString(CultureInfo.InvariantCulture);
+        return null;
     }
 }

@@ -3,14 +3,12 @@ using System.Globalization;
 using System.Reflection;
 using Bwc.Core;
 using Bwc.Scm;
-using Bwc.Scm.Operations;
+using Bwc.Update;
 using Bwc.UI.Console.Extended;
-using Bwc.UI.Console.Frame;
 using Bwc.UI.Console.Host;
 using Bwc.UI.Console.List;
 using Bwc.UI.Console.Shell;
 using Bwc.UI.Dialogs;
-using Bwc.UI.Menu;
 using Bwc.UI.Theme;
 using Bwc.UI.Tree;
 using Microsoft.UI;
@@ -18,7 +16,6 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using WinRT.Interop;
 
 namespace Bwc.Services;
 
@@ -26,20 +23,13 @@ namespace Bwc.Services;
 public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
 {
     private const string ServicesNodeKey = "Services (Local)";
-    private const uint WmClose = 0x0010;
 
     private IServiceManager _serviceManager = new ServiceManager(writePolicy: ServicesScmPolicy.Create());
     private readonly ConsoleList _list = new();
     private readonly ConsoleExtendedView _extended = new();
     private readonly Grid _result = new();
-    private readonly TextBlock _loadError = new()
-    {
-        HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center,
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(16),
-        Visibility = Visibility.Collapsed,
-    };
+    private readonly TextBlock _loadError = new();
+    private readonly Border _loadErrorFrame = new() { Visibility = Visibility.Collapsed };
     private readonly ConsoleFrameCommands _frameCommands;
     private readonly ConsoleViewStateBinder _viewStateBinder;
     private readonly ConsoleSortStacks _sortStacks = new();
@@ -94,7 +84,10 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         ]);
         AutomationProperties.SetAutomationId(_loadError, "ServicesLoadError");
         _result.Children.Add(_list);
-        _result.Children.Add(_loadError);
+        _loadError.Style = (Style)Resources["LoadErrorTextStyle"];
+        _loadErrorFrame.Style = (Style)Resources["LoadErrorFrameStyle"];
+        _loadErrorFrame.Child = _loadError;
+        _result.Children.Add(_loadErrorFrame);
         _extended.ViewContent = _result;
         _extended.ContentFocusTarget = _list;
         AutomationProperties.SetAutomationId(_extended, "ServicesExtendedView");
@@ -117,6 +110,9 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
 
     /// <summary>Raised by File &gt; Exit so the window owns close and persistence.</summary>
     public event EventHandler? ExitRequested;
+
+    /// <summary>Raised after a view setting changed. The window saves the settings a short time later.</summary>
+    public event EventHandler? SettingsChanged;
 
     /// <summary>Raised when the accepted SCM target changes the main window title.</summary>
     public event EventHandler? WindowTitleChanged;
@@ -186,7 +182,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         }
 
         _closed = false;
-        _ = RefreshServicesAsync();
+        StartRefresh();
     }
 
     private void OnViewUnloaded(object sender, RoutedEventArgs args)
@@ -196,24 +192,28 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         CancellationTokenSource? cancellation = _enumerationCancellation;
         _enumerationCancellation = null;
         cancellation?.Cancel();
+        _connectCancellation?.Cancel();
     }
 
     private void OnThemeChanged(object? sender, EventArgs args) => ApplyTheme();
 
     private void ShowEnumerationError(int errorCode)
     {
-        string target = _targetComputerName is null
-            ? ServicesStrings.Get("ServicesLocalRoot")
-            : RootNameForTarget(_targetComputerName);
-        _loadError.Text = string.Format(
+        ShowLoadError(string.Format(
             CultureInfo.CurrentCulture,
-            ServicesConnectStrings.Get("ServicesConnectFailedStatus"),
-            target,
+            ServicesStrings.Get("ServicesEnumerationError"),
             errorCode,
-            new Win32Exception(errorCode).Message);
-        _loadError.Visibility = Visibility.Visible;
+            new Win32Exception(errorCode).Message));
         Log.Warn($"Services enumeration failed with Win32 error {errorCode}.");
     }
+
+    private void ShowLoadError(string text)
+    {
+        _loadError.Text = text;
+        _loadErrorFrame.Visibility = Visibility.Visible;
+    }
+
+    private void HideLoadError() => _loadErrorFrame.Visibility = Visibility.Collapsed;
 
     private void RequestClose() => ExitRequested?.Invoke(this, EventArgs.Empty);
 
@@ -247,9 +247,9 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
 
     bool IConsoleFrameHost.TryReserveModal() => _modalSlot.TryReserve(() => !_closed);
 
-    void IConsoleFrameHost.ReleaseModal() => _ = _modalSlot.Release();
+    void IConsoleFrameHost.ReleaseModal() => ReleaseModalSlot();
 
-    void IConsoleFrameHost.ScheduleViewSettingsSave() => CaptureSettings();
+    void IConsoleFrameHost.ScheduleViewSettingsSave() => ScheduleSettingsSave();
 
     void IConsoleFrameHost.Warn(string message) => Log.Warn(message);
 
@@ -265,14 +265,46 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
 
     string IConsoleFrameHost.ApplicationTitle => WindowTitle;
 
+    /// <summary>Properties is off while a dialog is open, so its button is set again after every release.</summary>
+    private void ReleaseModalSlot()
+    {
+        _ = _modalSlot.Release();
+        if (!_closed)
+        {
+            SyncPropertiesCommandState();
+        }
+    }
+
     private void ScheduleSettingsSave()
     {
         if (!_closed && !_applyingSettings)
         {
-            CaptureSettings();
+            SettingsChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
+#if BWC_E2E
+    private void RunHelpTopics() => Shell.StatusText = "Help Topics requested";
+
+    private void RunWebSite() => Shell.StatusText = "Project site requested";
+#else
+    private void RunHelpTopics() => OpenLinkAsync("ServicesHelpUri").Forget("Services Help Topics");
+
+    private void RunWebSite() => OpenLinkAsync("ServicesProjectUri").Forget("Services project site");
+
+    private async Task OpenLinkAsync(string uriKey)
+    {
+        string text = ServicesStrings.Commands(uriKey);
+        if (!await Task.Run(() => TryStartUri(text)))
+        {
+            ShowOperationError(ServicesStrings.Commands("ServicesHelpOpenFailed"));
+        }
+    }
+
+    /// <summary>
+    /// Opens a link in the browser of the user. This app runs as administrator for most users, and a browser that it
+    /// starts itself would too, so the desktop shell starts it then. Without the shell nothing is opened.
+    /// </summary>
     private static bool TryStartUri(string text)
     {
         if (!Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps)
@@ -280,41 +312,24 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
             return false;
         }
 
+        if (Environment.IsPrivilegedProcess)
+        {
+            return ShellLaunch.TryStartUnelevated(uri.AbsoluteUri, [], string.Empty);
+        }
+
         try
         {
-            using System.Diagnostics.Process? process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-            return process is not null;
+            // No process comes back when a browser that runs already takes the link. That is no failure.
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+            return true;
         }
-        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or IOException)
         {
             Log.Warn("Services Help could not open its link: " + exception.Message);
             return false;
         }
     }
-
-    private void RunHelpTopics()
-    {
-#if BWC_E2E
-        Shell.StatusText = "Help Topics requested";
-#else
-        if (!TryStartUri(ServicesStrings.Commands("ServicesHelpUri")))
-        {
-            ShowOperationError(ServicesStrings.Commands("ServicesHelpOpenFailed"));
-        }
 #endif
-    }
-
-    private void RunWebSite()
-    {
-#if BWC_E2E
-        Shell.StatusText = "Project site requested";
-#else
-        if (!TryStartUri(ServicesStrings.Commands("ServicesProjectUri")))
-        {
-            ShowOperationError(ServicesStrings.Commands("ServicesHelpOpenFailed"));
-        }
-#endif
-    }
 
     private void ShowOperationError(string text)
     {
@@ -324,7 +339,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
             return;
         }
 
-        _ = ShowOperationErrorAsync(owner, text);
+        ShowOperationErrorAsync(owner, text).Forget("Services error message");
     }
 
     private async Task ShowOperationErrorAsync(nint owner, string text)
@@ -346,7 +361,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         }
         finally
         {
-            _ = _modalSlot.Release();
+            ReleaseModalSlot();
         }
     }
 
@@ -358,7 +373,7 @@ public sealed partial class ServicesRootView : UserControl, IConsoleFrameHost
         }
 
         e.Handled = true;
-        _ = RefreshServicesAsync();
+        StartRefresh();
     }
 }
 

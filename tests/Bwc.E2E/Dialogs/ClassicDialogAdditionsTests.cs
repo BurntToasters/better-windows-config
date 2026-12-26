@@ -640,6 +640,124 @@ public sealed class ClassicDialogAdditionsTests
         Finish(start, "one column grid");
     }
 
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("E2EOnly")]
+    public void Additions_EditableGridKeepsLineBreaks()
+    {
+        int start = E2EResults.CheckCount;
+        const string untouched = "name\r\none|1;beta|two\nlines\r\nand three";
+        using (Host host = Host.Start("grid-lines"))
+        {
+            bool closed = host.Driver.Invoke(PrimaryId) && host.Driver.WaitForNoDialog();
+            string rows = RowsOf(host.Report());
+            E2EResults.Record(
+                "additions.grid-lines.untouched",
+                closed && rows == untouched,
+                $"OK with no edit, closed={closed}, rows='{Visible(rows)}', expected '{Visible(untouched)}'.");
+        }
+
+        using (Host host = Host.Start("grid-lines"))
+        {
+            if (!EnsureForeground(host.Hwnd))
+            {
+                Assert.Fail("The grid dialog is not the foreground window.");
+            }
+
+            // Escape in an edit gives the whole stored text back, and an edit at the end keeps the lines before it.
+            _ = ControlTestSupport.WaitUntil(() => FocusedId(host.Automation) == "GridMain.R0C0", TimeSpan.FromSeconds(3));
+            Press(host, VirtualKeyShort.F2);
+            TypeText("zz");
+            Press(host, VirtualKeyShort.ESCAPE);
+            Press(host, VirtualKeyShort.DOWN);
+            Press(host, VirtualKeyShort.RIGHT);
+            ExpectFocus(host, "GridMain.R1C1", "Down and Right reach the cell with three lines");
+            Press(host, VirtualKeyShort.F2);
+            Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.END);
+            TypeText("X");
+            Press(host, VirtualKeyShort.RETURN);
+            bool closed = host.Driver.Invoke(PrimaryId) && host.Driver.WaitForNoDialog();
+            string rows = RowsOf(host.Report());
+            E2EResults.Record(
+                "additions.grid-lines.edited",
+                closed && rows == untouched + "X",
+                $"rows='{Visible(rows)}', expected '{Visible(untouched + "X")}': Escape kept the first cell, the edit added one letter to the last.");
+        }
+
+        Finish(start, "grid with line breaks");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("E2EOnly")]
+    public void Additions_EditableGridMenuKeepsTheEdit()
+    {
+        int start = E2EResults.CheckCount;
+        using Host host = Host.Start("grid2");
+        if (!EnsureForeground(host.Hwnd))
+        {
+            Assert.Fail("The grid dialog is not the foreground window.");
+        }
+
+        // F2 selects the text of the cell. Delete in the context menu of the cell removes it, and the edit stays open.
+        _ = ControlTestSupport.WaitUntil(() => FocusedId(host.Automation) == "GridMain.R0C0", TimeSpan.FromSeconds(3));
+        Press(host, VirtualKeyShort.F2);
+        System.Drawing.Rectangle cell = host.Driver.WaitForElement("GridMain.R0C0")?.BoundingRectangle ?? default;
+        Mouse.RightClick(new System.Drawing.Point(cell.Left + 12, cell.Top + (cell.Height / 2)));
+        AutomationElement? delete = host.Driver.WaitForElement("ContextMenuCommand_771", TimeSpan.FromSeconds(3));
+        Thread.Sleep(300);
+        bool enabled = delete?.IsEnabled == true;
+        bool invoked = enabled && host.Driver.Invoke("ContextMenuCommand_771");
+        bool emptied = invoked && ControlTestSupport.WaitUntil(() => Value(host, 0, 0).Length == 0, TimeSpan.FromSeconds(2));
+        E2EResults.Record(
+            "additions.grid-menu.delete",
+            enabled && invoked && emptied,
+            $"Delete in the menu enabled={enabled}, invoked={invoked}, cell text='{Value(host, 0, 0)}', expected empty.");
+
+        // The edit is still open: typed text goes into the cell, and Enter commits it.
+        Thread.Sleep(300);
+        TypeText("menu");
+        Press(host, VirtualKeyShort.RETURN);
+        E2EResults.Record("additions.grid-menu.typed", Value(host, 0, 0) == "menu", $"cell text after typing='{Value(host, 0, 0)}', expected 'menu'.");
+
+        // A menu that is closed with a click on another control ends the edit, as a lost focus does.
+        Press(host, VirtualKeyShort.LEFT);
+        Press(host, VirtualKeyShort.F2);
+        TypeText("done");
+        Mouse.RightClick(new System.Drawing.Point(cell.Left + 12, cell.Top + (cell.Height / 2)));
+        _ = host.Driver.WaitForElement("ContextMenuCommand_771", TimeSpan.FromSeconds(3));
+        Press(host, VirtualKeyShort.ESCAPE);
+        bool closed = host.Driver.Invoke(PrimaryId) && host.Driver.WaitForNoDialog();
+        string rows = RowsOf(host.Report());
+        E2EResults.Record("additions.grid-menu.report", closed && rows == "done|1;beta|2", $"rows='{rows}', expected 'done|1;beta|2'.");
+        Finish(start, "grid cell menu");
+    }
+
+    [TestMethod]
+    [TestCategory("Dialogs")]
+    [TestCategory("E2EOnly")]
+    public void Additions_EditableGridRowsFollowTheTextSize()
+    {
+        int start = E2EResults.CheckCount;
+        double normal = RowHeight("1.0");
+        double large = RowHeight("2.0");
+        E2EResults.Record(
+            "additions.grid.row-height",
+            normal > 0 && Math.Abs(large - (2 * normal)) <= 3,
+            $"cell height at text size 100 percent={normal:0} px, at 200 percent={large:0} px, expected twice as high.");
+        Finish(start, "grid row height");
+    }
+
+    private static double RowHeight(string textScale)
+    {
+        using ClassicDialogHostTestSupport host = ClassicDialogHostTestSupport.Start("grid2", textScale: textScale);
+        double height = host.Driver.WaitForElement("GridMain.R0C0", TimeSpan.FromSeconds(3))?.BoundingRectangle.Height ?? 0;
+        _ = host.Driver.Invoke(SecondaryId) && host.Driver.WaitForNoDialog();
+        return height;
+    }
+
+    private static string Visible(string text) => text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+
     private static void Finish(int start, string what)
     {
         IReadOnlyList<string> failures = E2EResults.FailedChecksSince(start);

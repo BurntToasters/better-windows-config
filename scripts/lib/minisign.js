@@ -9,13 +9,11 @@
 //     unencrypted. Dry runs only. The release tooling never trusts a key because of its comment.
 //   - Minisign secret key files: a 158-byte packet ("Ed", kdf, checksum algorithm, salt,
 //     opslimit, memlimit, and keynum_sk = key id, 64-byte secret key, 32-byte checksum). kdf "Sc"
-//     derives a 32-byte key with scrypt and encrypts keynum_sk with XSalsa20 (zero nonce);
-//     kdf "\0\0" is unencrypted. The checksum is BLAKE2b-256 over "Ed" || key id || secret key.
+//     derives a mask as long as keynum_sk with scrypt and XORs it over keynum_sk; kdf "\0\0" is unencrypted. The checksum is BLAKE2b-256 over "Ed" || key id || secret key.
 //
-// The encrypted layout was written from the minisign format description and is checked here
-// only against keys this module creates. It has not been checked against a key that the minisign
-// program created on this machine. docs/RELEASE.md says so, and the first real-key test is part
-// of the user's release checklist.
+// The self-test checks the encrypted layout only against keys this module creates. A real key is checked with
+// npm run release:embed-key -- --from-env --check, which must decrypt it and report the embedded key id
+// (docs/failure-modes/release.md, K13).
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, scryptSync, sign, verify } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -172,131 +170,6 @@ export function blake2b(input, outLength) {
     out.writeBigUInt64LE(h[i], i * 8);
   }
   return out.subarray(0, outLength);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Salsa20 / XSalsa20 keystream (for the encrypted secret key layout only).
-// ---------------------------------------------------------------------------------------------
-
-function rotl32(value, count) {
-  return ((value << count) | (value >>> (32 - count))) >>> 0;
-}
-
-function salsaRounds(x) {
-  for (let round = 0; round < 10; round += 1) {
-    x[4] ^= rotl32((x[0] + x[12]) >>> 0, 7);
-    x[8] ^= rotl32((x[4] + x[0]) >>> 0, 9);
-    x[12] ^= rotl32((x[8] + x[4]) >>> 0, 13);
-    x[0] ^= rotl32((x[12] + x[8]) >>> 0, 18);
-    x[9] ^= rotl32((x[5] + x[1]) >>> 0, 7);
-    x[13] ^= rotl32((x[9] + x[5]) >>> 0, 9);
-    x[1] ^= rotl32((x[13] + x[9]) >>> 0, 13);
-    x[5] ^= rotl32((x[1] + x[13]) >>> 0, 18);
-    x[14] ^= rotl32((x[10] + x[6]) >>> 0, 7);
-    x[2] ^= rotl32((x[14] + x[10]) >>> 0, 9);
-    x[6] ^= rotl32((x[2] + x[14]) >>> 0, 13);
-    x[10] ^= rotl32((x[6] + x[2]) >>> 0, 18);
-    x[3] ^= rotl32((x[15] + x[11]) >>> 0, 7);
-    x[7] ^= rotl32((x[3] + x[15]) >>> 0, 9);
-    x[11] ^= rotl32((x[7] + x[3]) >>> 0, 13);
-    x[15] ^= rotl32((x[11] + x[7]) >>> 0, 18);
-    x[1] ^= rotl32((x[0] + x[3]) >>> 0, 7);
-    x[2] ^= rotl32((x[1] + x[0]) >>> 0, 9);
-    x[3] ^= rotl32((x[2] + x[1]) >>> 0, 13);
-    x[0] ^= rotl32((x[3] + x[2]) >>> 0, 18);
-    x[6] ^= rotl32((x[5] + x[4]) >>> 0, 7);
-    x[7] ^= rotl32((x[6] + x[5]) >>> 0, 9);
-    x[4] ^= rotl32((x[7] + x[6]) >>> 0, 13);
-    x[5] ^= rotl32((x[4] + x[7]) >>> 0, 18);
-    x[11] ^= rotl32((x[10] + x[9]) >>> 0, 7);
-    x[8] ^= rotl32((x[11] + x[10]) >>> 0, 9);
-    x[9] ^= rotl32((x[8] + x[11]) >>> 0, 13);
-    x[10] ^= rotl32((x[9] + x[8]) >>> 0, 18);
-    x[12] ^= rotl32((x[15] + x[14]) >>> 0, 7);
-    x[13] ^= rotl32((x[12] + x[15]) >>> 0, 9);
-    x[14] ^= rotl32((x[13] + x[12]) >>> 0, 13);
-    x[15] ^= rotl32((x[14] + x[13]) >>> 0, 18);
-  }
-}
-
-const SALSA_CONSTANTS = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
-
-function salsaState(key, nonce8, counter) {
-  const x = new Array(16).fill(0);
-  x[0] = SALSA_CONSTANTS[0];
-  x[5] = SALSA_CONSTANTS[1];
-  x[10] = SALSA_CONSTANTS[2];
-  x[15] = SALSA_CONSTANTS[3];
-  for (let i = 0; i < 4; i += 1) {
-    x[1 + i] = key.readUInt32LE(i * 4);
-    x[11 + i] = key.readUInt32LE(16 + i * 4);
-  }
-  x[6] = nonce8.readUInt32LE(0);
-  x[7] = nonce8.readUInt32LE(4);
-  x[8] = counter >>> 0;
-  x[9] = Math.floor(counter / 0x100000000) >>> 0;
-  return x;
-}
-
-function hsalsa20(key, nonce16) {
-  const x = new Array(16).fill(0);
-  x[0] = SALSA_CONSTANTS[0];
-  x[5] = SALSA_CONSTANTS[1];
-  x[10] = SALSA_CONSTANTS[2];
-  x[15] = SALSA_CONSTANTS[3];
-  for (let i = 0; i < 4; i += 1) {
-    x[1 + i] = key.readUInt32LE(i * 4);
-    x[11 + i] = key.readUInt32LE(16 + i * 4);
-  }
-  x[6] = nonce16.readUInt32LE(0);
-  x[7] = nonce16.readUInt32LE(4);
-  x[8] = nonce16.readUInt32LE(8);
-  x[9] = nonce16.readUInt32LE(12);
-  salsaRounds(x);
-  const out = Buffer.alloc(32);
-  [x[0], x[5], x[10], x[15], x[6], x[7], x[8], x[9]].forEach((word, index) => out.writeUInt32LE(word >>> 0, index * 4));
-  return out;
-}
-
-/** XOR of data with the XSalsa20 keystream for key (32 bytes) and nonce (24 bytes). */
-export function xsalsa20Xor(data, key, nonce) {
-  if (key.length !== 32 || nonce.length !== 24) {
-    throw new Error("XSalsa20 needs a 32-byte key and a 24-byte nonce");
-  }
-  const subkey = hsalsa20(key, nonce.subarray(0, 16));
-  const nonce8 = nonce.subarray(16, 24);
-  const out = Buffer.alloc(data.length);
-  for (let block = 0; block * 64 < data.length; block += 1) {
-    const x = salsaState(subkey, nonce8, block);
-    const input = x.slice();
-    salsaRounds(x);
-    const stream = Buffer.alloc(64);
-    for (let i = 0; i < 16; i += 1) {
-      stream.writeUInt32LE((x[i] + input[i]) >>> 0, i * 4);
-    }
-    for (let i = 0; i < 64 && block * 64 + i < data.length; i += 1) {
-      out[block * 64 + i] = data[block * 64 + i] ^ stream[i];
-    }
-  }
-  return out;
-}
-
-/** Salsa20/20 keystream with an 8-byte nonce, exposed for the self-check against a known vector. */
-export function salsa20Keystream(key, nonce8, length) {
-  const out = Buffer.alloc(length);
-  for (let block = 0; block * 64 < length; block += 1) {
-    const x = salsaState(key, nonce8, block);
-    const input = x.slice();
-    salsaRounds(x);
-    for (let i = 0; i < 16; i += 1) {
-      const word = (x[i] + input[i]) >>> 0;
-      for (let b = 0; b < 4; b += 1) {
-        const at = block * 64 + i * 4 + b;
-        if (at < length) out[at] = (word >>> (8 * b)) & 0xff;
-      }
-    }
-  }
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------------

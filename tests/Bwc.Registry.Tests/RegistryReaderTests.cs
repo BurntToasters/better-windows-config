@@ -235,6 +235,45 @@ public sealed class RegistryReaderTests
     }
 
     [TestMethod]
+    [DataRow(1u)]
+    [DataRow(2u)]
+    [DataRow(7u)]
+    public void StringDataWithAnOddLengthIsReadAsStored(uint type)
+    {
+        string runId = NewRunId();
+        RegistryPath runRoot = RunRoot(runId);
+
+        try
+        {
+            var writer = new RegistryWriter(new SandboxWritePolicy(runRoot));
+            writer.CreateKey(runRoot);
+
+            // The long value makes the shared buffer of the enumeration larger than the odd one, and the last one
+            // shows that the buffer still grows afterwards.
+            byte[] odd = { 0x41, 0x00, 0x42 };
+            byte[] large = Enumerable.Repeat((byte)0x5A, 300).ToArray();
+            writer.SetValue(runRoot, "a", 3, large);
+            writer.SetValue(runRoot, "b", type, odd);
+            writer.SetValue(runRoot, "c", type, new byte[] { 0x43 });
+            writer.SetValue(runRoot, "d", 3, large);
+
+            var reader = new RegistryReader();
+            IReadOnlyList<RegistryValueInfo> values = reader.EnumerateValues(runRoot);
+
+            CollectionAssert.AreEqual(new[] { "a", "b", "c", "d" }, values.Select(v => v.Name).ToArray());
+            AssertValue(values[0], 3, large);
+            AssertValue(values[1], type, odd);
+            AssertValue(values[2], type, new byte[] { 0x43 });
+            AssertValue(values[3], 3, large);
+            AssertValue(reader.ReadValue(runRoot, "b")!, type, odd);
+        }
+        finally
+        {
+            DeleteRunRoot(runId);
+        }
+    }
+
+    [TestMethod]
     public void EnumerationTerminatesWhileValuesChangeSize()
     {
         string runId = NewRunId();

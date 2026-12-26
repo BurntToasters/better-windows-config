@@ -51,9 +51,8 @@ The standalone oracle performs none of those build, staging, registration, or re
 
 ## Executable acceptance
 
-`services selftest` exercises the sandbox session backend and also runs the real command parser in
-an internal observation-only test mode. That path produces an artifact under the fixed selftest
-directory and checks all E/P/M/A/C effects are explicitly unmeasured. It does not enumerate MMC
+`services selftest` runs the real command parser in an internal observation-only test mode.
+That path produces an artifact under the fixed selftest directory and checks all E/P/M/A/C effects are explicitly unmeasured. It does not enumerate MMC
 windows, query SCM, start a process, or write outside the selftest artifact tree. Its synthetic UI
 cases also exercise exact owner-chain selection, ambiguity refusal, safe-label filtering, exact
 four-page recognition, and success/unavailable status summaries without calling UI Automation.

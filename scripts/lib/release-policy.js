@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { EXIT, describeError, isPathInside } from "./cli.js";
+import { EXIT, describeError } from "./cli.js";
 import { isPlaceholderKeyText, loadKeyMaterial, parsePublicKeyText } from "./minisign.js";
 import { matchEmbeddedKey, readTrustedKeysFile } from "./trusted-keys.js";
-import { selectRelease, tagForVersion } from "./github-release.js";
+import { selectRelease, tagForVersion, tagProblem } from "./github-release.js";
 import { channelForVersion, compareSemVer, tryParseSemVer } from "./semver.js";
 import { missingSigningVariables, signingPolicy } from "../release-policy.js";
 import { signReleaseAssets } from "../gpg-sign.js";
@@ -91,7 +91,8 @@ export function branchContains(root, commit, branch) {
 }
 
 export function porcelainPaths(root) {
-  const output = execFileSync("git", ["status", "--porcelain=v1", "-z"], {
+  // The option is explicit, because the git setting status.showUntrackedFiles can hide a new source file.
+  const output = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=normal", "-z"], {
     cwd: root,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -542,42 +543,38 @@ export function sessionPath(root) {
   return path.join(root, SESSION_RELATIVE_PATH);
 }
 
-export function verifySessionFile(root, filePath, { version, channel, maxAgeHours = 24 } = {}) {
+export const DEFAULT_SESSION_HOURS = 24;
+
+/** The hours a session may be used: the shorter of its own limit and the limit the caller gives. */
+function sessionLimit(session, requested) {
+  const own = Number.isFinite(session.maxAgeHours) && session.maxAgeHours > 0 ? session.maxAgeHours : DEFAULT_SESSION_HOURS;
+  return Math.min(own, requested ?? own);
+}
+
+/** Reads a session file: { ok, session } or { ok: false, errors }. */
+export function readSessionFile(filePath) {
+  const missing = (detail) => ({ ok: false, errors: [{ reason: "missing-session", detail, exitCode: EXIT.MISSING }] });
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    return missing(`no release session at ${filePath}; run release-session.js create first`);
+  }
+  try {
+    const session = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    return session && typeof session === "object" ? { ok: true, session } : missing("release session is not a JSON object");
+  } catch (error) {
+    return missing(`release session is not valid JSON: ${describeError(error)}`);
+  }
+}
+
+/**
+ * Checks a session file against HEAD, its own lifetime, and the version and channel when they are given. maxAgeHours can
+ * only shorten the lifetime.
+ */
+export function verifySessionFile(root, filePath, { version, channel, maxAgeHours } = {}) {
+  const loaded = readSessionFile(filePath);
+  if (!loaded.ok) return { ok: false, errors: loaded.errors, checks: [], session: null };
+  const session = loaded.session;
   const errors = [];
   const checks = [];
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return {
-      ok: false,
-      errors: [
-        {
-          reason: "missing-session",
-          detail: `no release session at ${filePath}; run release-session.js create first`,
-          exitCode: EXIT.MISSING,
-        },
-      ],
-      checks,
-      session: null,
-    };
-  }
-
-  let session;
-  try {
-    session = JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch (error) {
-    return {
-      ok: false,
-      errors: [
-        {
-          reason: "missing-session",
-          detail: `release session is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
-          exitCode: EXIT.MISSING,
-        },
-      ],
-      checks,
-      session: null,
-    };
-  }
-
   if (session.schema !== 1 || typeof session.version !== "string" || typeof session.channel !== "string") {
     errors.push({ reason: "session-mismatch", detail: "session schema, version, or channel is invalid", exitCode: EXIT.REFUSED });
   }
@@ -616,7 +613,7 @@ export function verifySessionFile(root, filePath, { version, channel, maxAgeHour
   }
 
   const started = Date.parse(session.startedUtc);
-  const limit = maxAgeHours ?? session.maxAgeHours ?? 24;
+  const limit = sessionLimit(session, maxAgeHours);
   if (!Number.isFinite(started)) {
     errors.push({ reason: "session-mismatch", detail: "session has no valid startedUtc", exitCode: EXIT.REFUSED });
   } else {
@@ -635,10 +632,6 @@ export function verifySessionFile(root, filePath, { version, channel, maxAgeHour
   }
 
   return { ok: errors.length === 0, errors, checks, session };
-}
-
-export function isSessionPath(root, filePath) {
-  return path.resolve(filePath) === path.resolve(sessionPath(root)) || isPathInside(path.join(root, "artifacts"), filePath);
 }
 
 export const QUALITY_GATE_RESULT_RELATIVE_PATH = "artifacts/gate/result.json";
@@ -972,7 +965,7 @@ function gpgProbe(env, runGpg) {
  * Checks everything a signing run needs before the first build. Returns { errors, checks }. Each
  * error has reason, detail, and exitCode. deps: loadUpdateKey(env), runGpg, probeDirectory(value),
  * findMakensis(env), checkSigningTools(), nodeVersion, refExists(ref), isAncestor(commit, ref),
- * ghAuthStatus(), listReleases(). Secrets are read from env and never copied into the result.
+ * ghAuthStatus(), listReleases(), resolveTag(tag). Secrets are read from env and never copied into the result.
  */
 export function checkReleaseReadiness(root, options, deps) {
   const result = readinessChecks(root, options, deps);
@@ -1089,6 +1082,15 @@ function readinessChecks(root, { version, channel, commit, env = process.env }, 
     refuse("version-not-newer", `${version} is not newer than the latest published release ${latest}`);
   } else {
     pass("version-order", latest === null ? "no published release yet" : `after ${latest}`);
+  }
+  // A tag left at another commit would stop the draft step, after the build and the signing.
+  try {
+    const existing = deps.resolveTag(tag);
+    const problem = tagProblem(existing, { tag, commit });
+    if (problem) refuse(problem.reason, problem.detail);
+    else pass("tag-commit", existing.exists ? `${tag} is at HEAD` : `${tag} does not exist yet`);
+  } catch (error) {
+    refuse(error?.reason ?? "gh-failed", describeError(error), EXIT.EXTERNAL);
   }
   return { errors, checks, networkSkipped: false };
 }

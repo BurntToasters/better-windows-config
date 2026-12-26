@@ -1,6 +1,5 @@
 using Bwc.Core;
 using Bwc.UI.Shell;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 
 namespace Bwc.Hub;
@@ -9,8 +8,10 @@ public partial class App : Application
 {
     private const string ToolId = "hub";
     private const string ActivateMessage = "activate";
+    private const string UpdateResultMessagePrefix = "update-result:";
+    private const string UpdateResultArgument = "--update-result";
 
-    private Window? _window;
+    private MainWindow? _window;
     private SingleInstance? _instance;
     private bool _shutdown;
     private IDisposable? _crashReporting;
@@ -27,6 +28,8 @@ public partial class App : Application
         // Must run before the first window is created.
         AppIdentity.SetCurrentProcessAppUserModelId(AppIdentity.HubAppUserModelId);
 
+        // The update helper relaunches the Hub with --update-result <code> when it did not install.
+        string? updateResult = ReadUpdateResult(Environment.GetCommandLineArgs());
         _instance = SingleInstance.Create(ToolId);
         if (!_instance.IsFirstInstance)
         {
@@ -34,7 +37,7 @@ public partial class App : Application
             // Its messages go to Trace until a log is initialized.
             Log.Info("Another Hub instance is running. Requesting activation.");
             ForegroundGrant.AllowRunningInstance("Hub instance");
-            SendActivate();
+            SendToRunningInstance(updateResult is null ? ActivateMessage : UpdateResultMessagePrefix + updateResult);
             Shutdown();
             Exit();
             return;
@@ -48,32 +51,32 @@ public partial class App : Application
         _window.Closed += OnWindowClosed;
         _window.Activate();
 
-        // The update helper relaunches the Hub with --update-result <code> when it did not install.
-        if (ReadUpdateResult(Environment.GetCommandLineArgs()) is { } updateResult)
+        if (updateResult is not null)
         {
-            window.DispatcherQueue.TryEnqueue(() =>
-            {
-                window.ShowUpdateResultAsync(updateResult).Forget("Hub update result message");
-            });
+            _ = window.DispatcherQueue.TryEnqueue(() => ShowUpdateResult(window, updateResult));
         }
     }
 
-    private const string UpdateResultArgument = "--update-result";
+    private static void ShowUpdateResult(MainWindow window, string code) =>
+        window.ShowUpdateResultAsync(code).Forget("Hub update result message");
 
-    /// <summary>The failure code after --update-result, or null. Only a short run of letters and digits is accepted.</summary>
+    /// <summary>The failure code after --update-result, or null when there is none or it is not a plain name.</summary>
     private static string? ReadUpdateResult(string[] args)
     {
         for (int i = 0; i + 1 < args.Length; i++)
         {
             if (string.Equals(args[i], UpdateResultArgument, StringComparison.Ordinal))
             {
-                string code = args[i + 1];
-                return code.Length is > 0 and <= 64 && code.All(char.IsAsciiLetterOrDigit) ? code : null;
+                return IsUpdateResultCode(args[i + 1]) ? args[i + 1] : null;
             }
         }
 
         return null;
     }
+
+    /// <summary>A code can come from another program, so only a short run of letters and digits is accepted.</summary>
+    private static bool IsUpdateResultCode(string code) =>
+        code.Length is > 0 and <= 64 && code.All(char.IsAsciiLetterOrDigit);
 
     private void Shutdown()
     {
@@ -102,11 +105,11 @@ public partial class App : Application
         Shutdown();
     }
 
-    private void SendActivate()
+    private void SendToRunningInstance(string message)
     {
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            if (_instance is not null && _instance.SendMessage(ActivateMessage))
+            if (_instance is not null && _instance.SendMessage(message))
             {
                 return;
             }
@@ -114,29 +117,41 @@ public partial class App : Application
             Thread.Sleep(200);
         }
 
-        Log.Warn("Another Hub instance is running but did not accept the activate message.");
+        Log.Warn("Another Hub instance is running but did not accept the message.");
     }
 
+    /// <summary>
+    /// Brings the window to the front. A second Hub that the update helper started also hands over why the update did not
+    /// install, because the user sees only this window.
+    /// </summary>
     private void OnMessageReceived(string message)
     {
-        if (!string.Equals(message, ActivateMessage, StringComparison.Ordinal))
+        string? updateResult = null;
+        if (message.StartsWith(UpdateResultMessagePrefix, StringComparison.Ordinal))
+        {
+            updateResult = message[UpdateResultMessagePrefix.Length..];
+            if (!IsUpdateResultCode(updateResult))
+            {
+                return;
+            }
+        }
+        else if (!string.Equals(message, ActivateMessage, StringComparison.Ordinal))
         {
             return;
         }
 
-        Window? window = _window;
+        MainWindow? window = _window;
         if (window is null)
         {
             return;
         }
 
-        window.DispatcherQueue.TryEnqueue(() =>
+        _ = window.DispatcherQueue.TryEnqueue(() =>
         {
-            window.Activate();
-            if (window.AppWindow.Presenter is OverlappedPresenter presenter &&
-                presenter.State == OverlappedPresenterState.Minimized)
+            WindowActivation.BringToFront(window);
+            if (updateResult is not null)
             {
-                presenter.Restore();
+                ShowUpdateResult(window, updateResult);
             }
         });
     }

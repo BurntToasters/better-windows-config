@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 
 # Failure inventory before extending the disposable lockout checks:
 # - An initially absent template must remain NotConfigured for Administrator lockout.
@@ -32,7 +33,7 @@ if (-not $resolvedArtifactRoot.Equals($AllowedArtifactRoot, [StringComparison]::
 $ArtifactRoot = $resolvedArtifactRoot
 
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\E2E\x64\Debug\net10.0-windows\Bwc.SecurityPolicy.dll"
+    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\E2E\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll"
 }
 
 $resolvedAssemblyPath = [System.IO.Path]::GetFullPath($AssemblyPath)
@@ -59,6 +60,7 @@ $artifact = [ordered]@{
     runId = $runId
     startedAtUtc = [DateTime]::UtcNow.ToString("O")
     assemblyPath = [System.IO.Path]::GetRelativePath($RepositoryRoot, $AssemblyPath)
+    assembly = Get-TestedAssembly $AssemblyPath
     sandboxRelativeRoot = [System.IO.Path]::GetRelativePath($RepositoryRoot, $runRoot)
     operations = @()
     snapshots = @()
@@ -193,7 +195,7 @@ function Assert-ConfiguredValue {
     $actualStatus = $entry.Configured.Status.ToString()
     $actualCanonical = Convert-PolicyValue $entry.Configured.Value | ConvertTo-Json -Compress -Depth 4
     $passed = $actualStatus -eq "Configured" -and $actualCanonical -eq $ExpectedCanonical
-    Add-Comparison -Name "$($Snapshot.Family):$EntryId:configured" -Expected $ExpectedCanonical -Actual "$actualStatus $actualCanonical" -Passed $passed
+    Add-Comparison -Name "$($Snapshot.Family):${EntryId}:configured" -Expected $ExpectedCanonical -Actual "$actualStatus $actualCanonical" -Passed $passed
 }
 
 function Get-SnapshotRecord {

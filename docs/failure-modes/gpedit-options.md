@@ -3,7 +3,7 @@
 Scope: piece G3b of release 0.2.0. The Options pane of the policy-setting dialog (`src/Bwc.Gpedit.Editor/Options`, hosted by
 `src/Bwc.Gpedit.Editor/Dialog/PolicySettingDialog.cs` of piece G3a, see `docs/failure-modes/gpedit-dialog.md`): one control per
 presentation element, the "Show Contents" list dialog, and the validation messages of Apply and OK. Nothing is written to disk
-here: the values go through `PolicySettingDialog.ElementValues` to the same in-memory apply seam as G3a (G4 saves).
+here: the dialog reads the values with `PolicyOptionsView.ReadValues` and saves them (`gpedit-dialog.md`, section 15).
 
 Evidence (untracked, local): `docs/parity/oracle/gpedit/gpedit-forms.json` (the Editor form and the `ListBoxDialog` form of the
 WinForms assembly, and the message resources of the assembly) and `artifacts/oracle/gpedit/probe.json` (step `options-dialog`,
@@ -39,11 +39,15 @@ Unknown (recorded, not guessed). Each has the BWC choice that is made until the 
 
 - OQ-O1: whether a drop-down list is sorted by display name unless `noSort` is true. BWC sorts (culture, ignore case) and keeps
   the original item index as the value; the ADMX schema says items are alphabetized unless `noSort`.
-- OQ-O2: which item a drop-down without `defaultItem` selects when it is sorted. BWC selects the item with the original index 0.
-- OQ-O3: what a number box does with empty or non-numeric text, and whether it validates when it loses the focus. BWC accepts
-  only digits (and a minus sign when the minimum is negative), validates at Apply, OK and a move, and takes the last valid
-  value for empty text. The "has been reset" messages of classic say the number is reset, so BWC resets it to the limit, shows
-  the message, puts the focus on the field and applies nothing.
+- OQ-O2: settled. A drop-down without `defaultItem` selects nothing (`policy-defaults.md` F7), and OK is refused until an item is
+  chosen.
+- OQ-O3: settled for an empty box (section 19). An empty box of a required number is refused with the message of a required field
+  (`E/Decimal_Required_Empty`, `E/LongDecimal_Required_Empty`). An empty box of any other number saves the number the box had
+  before the edit (`E/Decimal_Empty` saves the default 25), never the last key press. BWC accepts only digits and validates at
+  Apply, OK and a move, not when the box loses the focus. The "has been reset" messages of classic say the number is reset, so
+  BWC resets it to the limit, shows the message, puts the focus on the field and applies nothing. Not captured: a required number
+  with spin buttons. By the code of the classic form it takes the last number back when the box loses the focus; BWC refuses it
+  like the plain box, so what is saved is always what the box shows.
 - OQ-O4: whether a plain (one column) list rejects equal values when the list has a value prefix. BWC rejects them in every
   plain list.
 - OQ-O5: where the focus goes after a validation message. BWC puts it on the offending control (the cell for a list entry), as
@@ -53,10 +57,11 @@ Unknown (recorded, not guessed). Each has the BWC choice that is made until the 
 - OQ-O8: the text of the label above the Show Contents grid (the form has no text). BWC shows the label of the list element.
 - OQ-O9: whether a number box with `spin="false"` and a long decimal box have spin buttons. BWC gives spin buttons to a
   decimal (or long decimal) box whose presentation says `spin` is not false, and a plain text box otherwise.
-- OQ-O10: the height of a multi-line box (`defaultHeight` lines) and whether empty lines inside it are an error. BWC uses
-  `defaultHeight` (3 when absent) lines of 15 DIP plus 8, and drops empty lines as the engine does.
-- OQ-O11: whether the length limit of a multi-text element is per line (the message says so) or for the whole text (the engine
-  says so). BWC checks what the engine checks and quotes its limit.
+- OQ-O10: the height of a multi-line box (`defaultHeight` lines). BWC uses `defaultHeight` (3 when absent) lines of 15 DIP
+  plus 8. An empty line inside the box is not an open question: classic refuses it with a message and this product drops it
+  (`policy-state.md` 3.4), which is a declared difference.
+- OQ-O11: settled. The length limit of a multi-text element is per line: under a limit of 20, two lines of 15 characters are
+  saved and one line of 25 is refused.
 
 This file was written before the code. Each section lists how a behavior can fail, the design choice that prevents it and the
 E2E check that catches it. Every `Gpedit_Options_*` test writes its checks to the E2E result artifact under the ids
@@ -90,10 +95,11 @@ taken as an index into the sorted list, a long decimal default above 32 bits is 
 
 - Handling: when the policy is not Enabled, or the Enabled policy has no stored value for the element, the control shows the
   presentation default: `DefaultValue` (number: clamped into the minimum and maximum of the element; text and combo box: as
-  given), `DefaultChecked` (false when absent), `DefaultItem` as the zero-based index in the element's item order (0 when
-  absent). A number box without a default shows the minimum (0 when the element has none). A stored value always wins.
+  given), `DefaultChecked` (false when absent), `DefaultItem` as the zero-based index in the element's item order (nothing is
+  selected when absent). A number box without a default shows 1, clamped into the range of the element
+  (`policy-defaults.md` F2). A stored value always wins.
 - E2E: `Gpedit_Options_Defaults` opens policies that are Not Configured and checks the readout: `MinMaxNumber` 25 (default and
-  range), `RequiredNumber` 0, `LongNumber` 123456789012, `PlainText` "plain default", `ComboText` "Oslo", `StringCheck`
+  range), `RequiredNumber` 1, `LongNumber` 123456789012, `PlainText` "plain default", `ComboText` "Oslo", `StringCheck`
   checked, `UnsortedChoice` item 1, `AmpText` "Fish & Chips".
 
 ## 3. The current value is not shown
@@ -134,8 +140,8 @@ soft ranges treated as soft, a thousands separator shown, or a typed or pasted n
   0..`ulong.MaxValue`; an explicit element range narrows those bounds. Stepping uses a wide intermediate and clamps to that full
   range. Other classic spinner callers retain their signed `long` range and automation behavior. Without spin buttons the field is
   a plain text box with the same digit filter. Proposed text is at most 20 ASCII digits; nonempty text must parse as an invariant
-  `ulong`, while blank text remains allowed during editing and retains the last valid number. The text is the plain invariant
-  number. `soft` does not change the range (the engine ignores it, `PolicyRules.SoftIgnoredByValidation`).
+  `ulong`, while blank text remains allowed during editing (section 19 says what it saves). The text is the plain invariant
+  number. `soft` does not change the range (the engine ignores it, `E/Decimal_Soft_OutOfRange`).
 - E2E: `Gpedit_Options_Numbers` checks range and step boundaries; `Gpedit_Options_UnsignedLongDecimalSpinner` checks the
   real policy field above `long.MaxValue`, at `ulong.MaxValue`, and with a full-width step. `Additions_UnsignedSpinnerFullRange`
   checks unsigned bounds and clamping, while `Additions_SpinnerRangeKeysAndText` keeps covering signed keys, buttons and
@@ -164,7 +170,7 @@ Failure mode: `defaultItem` is ignored, the sorted list changes which item is st
 of the item), a sorted list is shown in document order, `noSort` is ignored, a required list has no selection.
 
 - Handling: the control holds the display strings sorted unless `noSort`, with the original item index as the tag. The stored
-  value is `ChoiceValue(original index)`. The default is `DefaultItem` or 0 (OQ-O2).
+  value is `ChoiceValue(original index)`. The default is `DefaultItem`, or nothing selected (OQ-O2).
 - E2E: `Gpedit_Options_Choices` on `Pol_Enum_NoSortDefaultItem` (Zulu, Alpha, Mike; noSort; defaultItem 1): items in document
   order, selected item Alpha (index 1); on `Pol_Enum_DecimalItems` (Zero, One, Two, Three) the items are sorted (One, Three,
   Two, Zero) and choosing "Two" stores index 2.
@@ -192,7 +198,7 @@ changed after OK.
   plain list, "Value name" and "Value" for an `explicitValue` list, the rows of the current list. OK rejects an empty plain-list
   value and an empty explicit-list name, but accepts empty data for an explicit row with a nonempty name. It still rejects the
   same explicit name twice (`DuplicateName`) and the same value twice in a plain list (`DuplicateValue`), keeping focus on the
-  offending cell. Cancel changes nothing. OK with a changed list calls `MarkOptionsDirty`. A list that is not changed is not
+  offending cell. Cancel changes nothing. OK with a changed list raises the change event of the pane. A list that is not changed is not
   marked.
 - E2E: `Gpedit_Options_List` on `Pol_List_Plain`, `Pol_List_ExplicitValue`: columns and names, add rows by typing, delete
   one, OK, Apply, reopen and see the rows; Cancel keeps the old list; duplicate names still show the message and focus the cell;
@@ -251,6 +257,11 @@ entries. The current assembly's semantic and allocation checks always run. Setti
 assembly adds the optional old-versus-current allocation comparison. `artifacts/policy-list-0.2.1/list-benchmark.json` records
 the measured row inputs, their hashes, assembly hashes and results.
 
+The write of a large list can be quadratic too: when the write plan searches all planned writes for every new row, the save of
+4,000 rows takes hundreds of milliseconds. The dialog is locked during a save, so an OK that is pressed right after Apply does
+nothing and the dialog stays open. `PolicyStateWriter` searches only for a slot that the plan has already. `Gpedit_Options_List`
+presses OK as soon as Apply is grey and opens the policy again.
+
 ## 11. An ampersand becomes a mnemonic
 
 Failure mode: "Name & address:" shows "Name  address:" with a letter underlined, "Fish && Chips:" collapses to one
@@ -264,13 +275,13 @@ item loses its ampersand.
 
 ## 12. Apply and dirty wiring
 
-Failure mode: changing an option does not enable Apply, Apply is enabled at open, a typed value is lost by a move, `ElementValues`
+Failure mode: changing an option does not enable Apply, Apply is enabled at open, a typed value is lost by a move, `ReadValues`
 returns the values of the previous policy, Apply writes the pane defaults when the policy is switched from Disabled to Enabled
 without touching the pane (the defaults must be written), a comment-only change writes the option values, an unchanged OK writes
 anything, or a successful Apply of an all-unchecked boolean policy resets the open dialog to Disabled and blocks a following
 option edit.
 
-- Handling: every control calls `MarkOptionsDirty` on its change event (not while loading). `ElementValues` reads the
+- Handling: every control raises the change event of the pane (not while loading). `PolicyOptionsView.ReadValues` reads the
   controls (an element without a control keeps its read value). Switching to Enabled is a state change, so the values (the
   defaults) are written by Apply. A comment-only change builds no edit (G3a). After a successful Apply, the fresh snapshot is
   used for the stored option values and conflict baseline, while the dialog keeps the state the user submitted as its clean
@@ -307,9 +318,12 @@ focus is lost or stays on OK, the dirty state is lost, a second message hides th
   | TooLong (text, combo box), InvalidCharacter, EntryEmpty, EntryNameMissing, DuplicateEntry | the matching `ListBoxDialog.Validate` text when a list entry; otherwise the neutral text of G3a |
 
   The dialog stays open, keeps its state and stays dirty; after the message is closed the focus is on the offending control.
+  Classic shows no message for BelowMinimum and AboveMaximum: it writes the limit and closes. The message is a declared
+  difference (`policy-save.md` V8).
 - E2E: `Gpedit_Options_Validation`: `Pol_Text_Required` (empty: caption and focus on `textBoxRequired text:`), `Pol_Decimal_MinMax`
   (5: minimum message, box shows 10, focus on the number box; 600: maximum message, box shows 500), `Pol_MultiText_Limits`
-  (empty: empty message; four lines: count message), `Pol_Text_ComboBoxNoSortRequired` (empty: required). Each checks the
+  (empty: empty message; four lines: count message; one line of 25 characters: length message; two lines of 15 characters: saved,
+  because the limit of 20 is per line), `Pol_Text_ComboBoxNoSortRequired` (empty: required). Each refusal checks the
   list State is still Not configured and Apply is still enabled. The fixture has no required list element, so the
   `ListBoxControl` message is not driven (gap, recorded in the audit).
 
@@ -354,7 +368,7 @@ values of the old one, the values typed for one policy appear in the next, a val
 Failure mode: a resource entry is missing and the message shows the key name; text of classic is copied into code.
 
 - Handling: `OptionsStrings` returns the key name when an entry is missing, so a blank message shows in review. All messages
-  are in `Strings/en-US/Options.resw`; `npm run validate` regenerates `string-parity.json`.
+  are in `Strings/en-US/Options.resw`; `npm run validate` compares the texts with `string-parity.json`.
 - E2E: the validation test compares the message caption and text with the expected resource text.
 
 ## 18. Findings of the first E2E runs
@@ -381,3 +395,44 @@ fixes below): 11 of 11 passed, 252 checks, none failed. What the runs showed:
   policies in its list (no tab stops, so no effect except a few kilobytes per move).
 - Gaps (no fixture element drives them): a required list (the message of `ListBoxControl.Validate`), a list with a
   `valuePrefix`, a `noSort` combo box whose document order is not alphabetic, and a text box longer than its limit pasted at once.
+
+## 19. An edit that saves something else than the pane shows (0.4.2)
+
+This section was written before the change. The tests are `Gpedit_Options_EmptyNumber`, `Gpedit_Options_StoredLineBreaks` and
+`Gpedit_Options_SharedValueName`.
+
+An empty number box. Ways it fails:
+
+- A required number is cleared by keys (100, then Backspace three times). Each key press was kept as the last valid number, so the
+  empty box saved 1, a number nobody chose, and the dialog closed. Expected: the message of a required field, the focus on the
+  box, nothing written, the dialog open and dirty.
+- The stored value of the element is taken for the missing one, so clearing a required number that is stored saves the old
+  number without a word. The pane must leave the element out of the edit when the box is empty.
+- A number that is not required is cleared and the save writes the rest of the last key press. Expected: the number the box had
+  before the edit (the stored one, or the default). Nothing changed then, so Apply is disabled when nothing else was edited.
+- After such a save the box stays empty while the file holds a number. Expected: the box shows the saved number again.
+- The refusal names no field, or a second try with a typed number is still refused.
+
+A stored text that the box cannot show as it is. A one-line WinUI box cuts a text at its first line break, and a box with
+more lines returns CR for every line end. Another program can store a line break in a text (REG_SZ) option, and a comment can hold
+LF. Ways it fails:
+
+- The text option of a policy holds two lines. The user changes another option of the same policy, or only opens the policy and
+  presses OK: the text is saved cut at the first line break. The same for the inner box of an editable combo box, which exists only
+  after the pane has loaded.
+- The policy opens with Apply enabled, because the text of the box differs from the stored text.
+- An edit at one end of the text rewrites every line end of the rest.
+- A line of a multi-line value that holds a line break itself (REG_MULTI_SZ allows it) becomes two lines when something else is
+  saved.
+- The one-line box takes line breaks for every text, so Enter no longer presses OK. The box may take them only while its stored
+  text has one.
+- The stored text is longer than the limit of the box, and showing it cuts it.
+
+Handling: the text boxes, the inner box of a combo box and the multi-line box give the stored value back until the user edits
+them (`ClassicEditText`). A changed text keeps the stored line ends of the part that was not edited.
+
+A policy that shares its value name with its own option (81 policies of Windows, for example the time of the daily scan of
+Microsoft Defender). It read Not configured right after it was saved as Enabled. The rule is the engine's (`policy-state.md`); the
+test here is the whole way: Enabled, 120, OK, the list says Enabled, and the policy opens again as Enabled with 120. The number 0
+is saved too, but it reads as Disabled, because the file holds one number for both (`policy-state.md`, section 1). Disabled
+over any other number removes it.

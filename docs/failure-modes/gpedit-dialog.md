@@ -219,7 +219,7 @@ control labels.
 
 - Handling: the dialog accessor (`DialogStrings`) returns the key when an entry is missing, so a blank control cannot pass
   review. `Strings/en-US/Dialog.resw` holds only the control labels of the form and the two messages above; the checker
-  `npm run validate` regenerates `string-parity.json`.
+  `npm run validate` compares the texts with `string-parity.json`.
 - E2E: the frame test compares the UIA names of the controls with the expected labels.
 
 ## 14. Findings of the first E2E runs
@@ -232,8 +232,7 @@ control labels.
    cannot find that canvas, so this cannot fail silently again. All other rectangles matched the expected layout.
 3. The final run of the 10 tests passed (145 checks passed, 0 failed).
 4. For piece G3b: the Options pane (`OptionsPane`) is outside the tab order of the dialog base, which follows the template controls
-   only. G3b must either add its controls to the template or extend the tab order. `MarkOptionsDirty` and `ElementValues` are the
-   hooks for a changed option and for the values of an Enabled edit.
+   only. G3b must either add its controls to the template or extend the tab order.
 5. For piece G4: replace `InMemoryPolicyEditStore` with a store that saves; `PolicySettingDialog` and the wiring in
    `GpeditRootView.Editor.cs` need no other change.
 
@@ -297,6 +296,10 @@ The contract the code must meet (the names are the ones the tests look for):
 | W24 | An `Applied` handler throws after a save has finished, so the finished save looks failed: the dialog reports an error, stays dirty and the user saves again. | The exception of the handler is logged through `UiDiagnostics.Warn`. The save counts as applied: the dialog is clean, OK closes it and the list shows the saved state. | none in piece P22. |
 | W25 | F1 does nothing before the first model load, while the same key opens Help after the load. | F1 before the load runs the same command as after it: the Help request is counted in the E2E flavor, and the About box opens in the ship flavor. | Not testable here: no seam delays the first model load (`GpeditModel.Load` does not call `GpeditTemplateStore.ReadRows`, the only place the E2E read delay applies), so F1 cannot be pressed before the load in E2E. Containment: `GpeditRootView.Modals.cs` reserves the modal slot only after the load. |
 | W26 | A save writes the wrong record (another key, value name, type or data), and a test passes because the file hash changed. | The test reads the sandbox policy file with its own parser (`GpeditSandbox.ReadRecords`, which does not use the product parser) and checks the exact record. A Disabled class flag is `**del.MachineFlag` (REG_SZ, data `" "` and its terminator) under `Software\Policies\BWC-Oracle\Basics`; an Enabled one is `MachineFlag` (REG_DWORD 1) under the same key. | `Gpedit_Dialog_OkSaves` (`machineFlagRecord`), `Gpedit_Save_ModelReplaced` (`machineRecord`), `Gpedit_Save_PreviousNextSavesPending` (`pendingRecord`). `GpeditInterop_BwcWrites_ClassicReads` (`bwc.applied.enabled`, `bwc.applied.removed`) checks the live ModeNumber value, which the real folder does not expose to the sandbox parser. |
+| W27 | `comment.cmtx` of a side cannot be read (empty, cut off, not XML) and the dialog shows an empty comment box that takes text. The user believes that there is no comment, types one, and every save is refused; or a save of the state alone is refused or sends the empty comment. | The comment box is read-only, `DialogReadOnlyNotice` names the comment file of the side (`Machine\comment.cmtx`) on up to two lines, so the text is not cut at the buttons, and the state and the options can still be changed. Such a save sends the state only, and the damaged file keeps its bytes. The comment of the other side can be edited as usual, also after Previous Setting and Next Setting. A comment file that becomes unreadable or readable with a save is seen after that save. | `Gpedit_Integrity_DamagedCommentFile` |
+| W28 | A comment holds a character that the comment file cannot hold (a pasted control character such as U+0001, or half of a surrogate pair). The save fails and the message blames the policy template. | A message that names the comment, before anything is written. The focus goes to the comment box, the text and the pending state stay, and the save works once the character is gone. | `Gpedit_Dialog_CommentCharacter` |
+| W29 | A save of the state also sends the comment that nobody touched: the comment of another program is overwritten, or a comment with LF or CR line ends is written again with other line ends. | The save sends only what the user changed (`State: true, Comment: false`). The dialog opens clean on a comment with any line ends or line separators, and the comment file keeps its bytes. The comment box shows the comment of another program after the save. An edited comment is written with CR LF, as classic writes it (`C/Comment_MultiLine`). | `Gpedit_Dialog_StoredCommentLineBreaks` |
+| W30 | The user presses Alt and the policy name or the notice disappears, because a text that changes while the window is open keeps an access key layout of its own. | Both texts are set through `ClassicDialog.SetStaticText`. | `Gpedit_Dialog_AltKeepsLabels` |
 
 Cases that are not replayed through the window, and why: no case is on `awaiting-recapture.txt` now, because the CAP-4 cases (classic did not notice a
 number box edit made without key presses) were recaptured; groups C, D, E and K stay engine

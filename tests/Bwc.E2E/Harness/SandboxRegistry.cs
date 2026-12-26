@@ -196,11 +196,20 @@ public sealed partial class SandboxRegistry
     /// Non matching names, the current run id, and keys with unreadable timestamps are left alone. A matching key
     /// that is left in place (unreadable timestamp, or in use) is returned in the result with its reason.
     /// </summary>
-    public SandboxSweep SweepStale(TimeSpan olderThan)
+    public SandboxSweep SweepStale(TimeSpan olderThan) => SweepStale(ParentPath, _config.RunId, olderThan);
+
+    /// <summary>The sweep of one parent key below HKCU, which must be the harness parent or a key under it.</summary>
+    internal static SandboxSweep SweepStale(string parentPath, string currentRunId, TimeSpan olderThan)
     {
+        if (!string.Equals(parentPath, ParentPath, StringComparison.OrdinalIgnoreCase) &&
+            !parentPath.StartsWith(ParentPath + @"\", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"'{parentPath}' is not a key of the test sandbox.", nameof(parentPath));
+        }
+
         var removed = 0;
         var skipped = new List<string>();
-        using var parent = Registry.CurrentUser.OpenSubKey(ParentPath, writable: true);
+        using var parent = Registry.CurrentUser.OpenSubKey(parentPath, writable: true);
         if (parent is null)
         {
             return new SandboxSweep(removed, skipped);
@@ -210,7 +219,7 @@ public sealed partial class SandboxRegistry
         foreach (var name in parent.GetSubKeyNames())
         {
             if (!StaleRunIdPattern().IsMatch(name) ||
-                string.Equals(name, _config.RunId, StringComparison.Ordinal))
+                string.Equals(name, currentRunId, StringComparison.Ordinal))
             {
                 continue;
             }

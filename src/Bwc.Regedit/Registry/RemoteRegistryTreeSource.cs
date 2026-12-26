@@ -109,12 +109,18 @@ public sealed class RemoteRegistryTreeSource : ITreeNodeSource
                 localMachine,
                 _prefix + "\\" + localMachine,
                 hasChildren: true,
-                source: this),
+                source: this)
+            {
+                CanRename = false,
+            },
             new TreeNode(
                 users,
                 _prefix + "\\" + users,
                 hasChildren: true,
-                source: this),
+                source: this)
+            {
+                CanRename = false,
+            },
         };
     }
 

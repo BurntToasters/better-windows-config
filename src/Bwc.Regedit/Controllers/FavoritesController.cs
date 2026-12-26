@@ -108,18 +108,18 @@ internal sealed class FavoritesController
     private FavoriteNameRejection? ValidateFavoriteName(string name)
     {
         string title = Get("DialogFavoriteAddTitle");
-        string candidate = name.Trim();
-        if (candidate.Length == 0)
+        if (string.IsNullOrWhiteSpace(name))
         {
             return new FavoriteNameRejection(title, Get("DialogFavoriteEmptyName"));
         }
 
-        if (candidate.Length > RegeditContext.MaxValueNameLength || candidate.Contains('\0'))
+        if (name.Length > RegeditContext.MaxValueNameLength || name.Contains('\0'))
         {
             return new FavoriteNameRejection(title, Get("DialogInvalidValueName"));
         }
 
-        return _context.Favorites.ContainsName(candidate)
+        // Not trimmed: a space at the end is a part of the name, and the store writes the name as it was typed.
+        return _context.Favorites.ContainsName(name)
             ? new FavoriteNameRejection(Get("DialogErrorAddingFavorite"), Get("DialogFavoriteDuplicate"))
             : null;
     }

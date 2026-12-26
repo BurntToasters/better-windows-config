@@ -389,14 +389,3 @@ export async function validateManifestBuffer(bytes, options = {}) {
     version: versionText,
   };
 }
-
-export function readManifestFile(filePath, options = {}) {
-  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    return {
-      ok: false,
-      reason: "manifest-missing",
-      detail: `manifest file is missing: ${filePath}`,
-    };
-  }
-  return { ok: true, bytes: fs.readFileSync(filePath) };
-}

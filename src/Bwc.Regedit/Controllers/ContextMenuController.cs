@@ -1,6 +1,5 @@
 using Bwc.Core;
 using Bwc.Regedit.Commands;
-using Bwc.Regedit.Dialogs;
 using Bwc.Registry;
 using Bwc.UI.List;
 using Bwc.UI.Menu;
@@ -42,7 +41,7 @@ internal sealed class ContextMenuController
 
     /// <summary>
     /// The root that Go to HKEY_LOCAL_MACHINE (command 918, Ctrl+T) navigates to. Under HKEY_LOCAL_MACHINE
-    /// the same command goes to HKEY_CURRENT_USER, and the menu text changes to match.
+    /// the same command goes to HKEY_CURRENT_USER.
     /// </summary>
     public static string GoToRootPath(RegeditContext context) =>
         IsUnderLocalMachine(context) ? "Computer\\HKEY_CURRENT_USER" : "Computer\\HKEY_LOCAL_MACHINE";

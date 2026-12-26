@@ -8,7 +8,6 @@ IShellItem
 SIGDN
 COMDLG_FILTERSPEC
 FILEOPENDIALOGOPTIONS
-CoCreateInstance
 CoTaskMemFree
 GetSysColor
 LoadLibraryEx

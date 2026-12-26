@@ -13,12 +13,12 @@
   <data name="SoftwareRestriction.EvaluateUserScope" xml:space="preserve"><value>Evaluate user scope</value></data>
   <data name="SoftwareRestriction.ScopeFlags" xml:space="preserve"><value>Scope flags</value></data>
   <data name="SoftwareRestriction.DefaultLevelFlags" xml:space="preserve"><value>Default security level flags</value></data>
-  <data name="SoftwareRestriction.DeprecatedReadOnlyEffective" xml:space="preserve"><value>Software Restriction Policies are deprecated. Effective SAFER values are read only.</value></data>
-  <data name="SoftwareRestriction.LocalStateUnavailable" xml:space="preserve"><value>Local Software Restriction Policy state is unavailable. Creation and rule commands are disabled.</value></data>
-  <data name="SoftwareRestriction.NoPolicyCreateDisabled" xml:space="preserve"><value>No Software Restriction Policies Defined. SRP is deprecated; creation is disabled until the complete MMC default set is verified.</value></data>
-  <data name="SoftwareRestriction.NoPolicySandboxStatus" xml:space="preserve"><value>No Software Restriction Policies Defined. Only documented defaults can be written to the isolated sandbox; the full MMC default set remains unverified.</value></data>
-  <data name="SoftwareRestriction.SandboxCreateComplete" xml:space="preserve"><value>The sandbox saved the documented Unrestricted and skip-DLL defaults. Other MMC defaults remain unverified.</value></data>
-  <data name="SoftwareRestriction.CreateNotCompleted" xml:space="preserve"><value>Software Restriction Policies were not created. Review the local state and error before retrying.</value></data>
+  <data name="SoftwareRestriction.DeprecatedReadOnlyEffective" xml:space="preserve"><value>Software Restriction Policies are deprecated in Windows. The effective values can only be viewed.</value></data>
+  <data name="SoftwareRestriction.LocalStateUnavailable" xml:space="preserve"><value>The Software Restriction Policies of this computer could not be read, so they cannot be created or changed here.</value></data>
+  <data name="SoftwareRestriction.NoPolicyCreateDisabled" xml:space="preserve"><value>No Software Restriction Policies Defined. They cannot be created here, because Windows also needs defaults that this app does not know. Create them with secpol.msc.</value></data>
+  <data name="SoftwareRestriction.NoPolicySandboxStatus" xml:space="preserve"><value>No Software Restriction Policies Defined. This test build can create them with the documented defaults only.</value></data>
+  <data name="SoftwareRestriction.SandboxCreateComplete" xml:space="preserve"><value>The policies were created with the documented defaults: programs are Unrestricted, and DLL files are not checked.</value></data>
+  <data name="SoftwareRestriction.CreateNotCompleted" xml:space="preserve"><value>Software Restriction Policies were not created. Refresh the page before you try again.</value></data>
   <data name="SoftwareRestriction.CreatePolicies" xml:space="preserve"><value>New Software Restriction Policies</value></data>
   <data name="SoftwareRestriction.NewPathRule" xml:space="preserve"><value>New Path Rule</value></data>
   <data name="SoftwareRestriction.NewHashRule" xml:space="preserve"><value>New Hash Rule</value></data>
@@ -46,6 +46,7 @@
   <data name="SoftwareRestriction.HashAlgorithm" xml:space="preserve"><value>Hash algorithm</value></data>
   <data name="SoftwareRestriction.InternetZone" xml:space="preserve"><value>Internet zone</value></data>
   <data name="SoftwareRestriction.RuleDetails" xml:space="preserve"><value>Rule details</value></data>
+  <data name="SoftwareRestriction.RawValueFormat" xml:space="preserve"><value>{0}: type {1}, {2} bytes</value></data>
   <data name="SoftwareRestriction.LevelDisallowed" xml:space="preserve"><value>Disallowed</value></data>
   <data name="SoftwareRestriction.LevelBasicUser" xml:space="preserve"><value>Basic User</value></data>
   <data name="SoftwareRestriction.LevelUnrestricted" xml:space="preserve"><value>Unrestricted</value></data>
@@ -59,12 +60,15 @@
   <data name="SoftwareRestriction.RuleStatusReady" xml:space="preserve"><value>Review the rule. Apply saves the local GPO change.</value></data>
   <data name="SoftwareRestriction.RuleStatusReadOnly" xml:space="preserve"><value>This record is read only because its layout is not verified.</value></data>
   <data name="SoftwareRestriction.RuleStatusStaged" xml:space="preserve"><value>Changes are staged and have not been applied.</value></data>
+  <data name="SoftwareRestriction.RuleStatusNoChanges" xml:space="preserve"><value>There are no changes to save.</value></data>
   <data name="SoftwareRestriction.RuleStatusApplied" xml:space="preserve"><value>Applied and verified</value></data>
-  <data name="SoftwareRestriction.RuleStatusStale" xml:space="preserve"><value>The local policy changed elsewhere. Review the latest values before editing again.</value></data>
+  <data name="SoftwareRestriction.RuleStatusStale" xml:space="preserve"><value>The local policy was changed elsewhere, so nothing was saved. The sheet shows the latest values and keeps your edits. Check them and apply again.</value></data>
+  <data name="SoftwareRestriction.RuleStatusStaleUnread" xml:space="preserve"><value>The local policy was changed elsewhere, so nothing was saved. The latest values could not be read. Close this sheet and open it again.</value></data>
+  <data name="SoftwareRestriction.RuleStatusRemovedElsewhere" xml:space="preserve"><value>This rule was removed elsewhere. Apply creates it again with the values shown here.</value></data>
   <data name="SoftwareRestriction.RuleStatusInvalid" xml:space="preserve"><value>One or more rule fields are invalid.</value></data>
-  <data name="SoftwareRestriction.RuleStatusAccessDenied" xml:space="preserve"><value>Access was denied. No successful update was verified.</value></data>
-  <data name="SoftwareRestriction.RuleStatusReadbackFailed" xml:space="preserve"><value>The save started, but independent readback could not verify it.</value></data>
-  <data name="SoftwareRestriction.RuleStatusApplyFailedFormat" xml:space="preserve"><value>Apply did not complete ({0}).</value></data>
+  <data name="SoftwareRestriction.RuleStatusReadbackFailed" xml:space="preserve"><value>The rule was written, but it could not be read again to check it.</value></data>
   <data name="SoftwareRestriction.RuleStatusRemoveConfirm" xml:space="preserve"><value>Remove this exact rule from the local policy?</value></data>
-  <data name="SoftwareRestriction.RuleStatusRemoveUnsupported" xml:space="preserve"><value>This rule contains unrecognized Registry.pol data and cannot be removed safely.</value></data>
+  <data name="SoftwareRestriction.RuleStatusRemovePrompt" xml:space="preserve"><value>Confirm the removal, then choose Confirm Remove.</value></data>
+  <data name="SoftwareRestriction.RuleStatusRemoveUnsupported" xml:space="preserve"><value>This rule contains unrecognized Registry.pol data, so it cannot be removed or moved to another level safely.</value></data>
+  <data name="SoftwareRestriction.RuleStatusLevelUnsupported" xml:space="preserve"><value>This rule has flags that a move to another level would lose, so its level cannot be changed here.</value></data>
 </root>

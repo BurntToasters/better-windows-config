@@ -268,8 +268,8 @@ public sealed class GpoFileWriter
     /// point is removed as a link only. A folder that cannot be removed does not stop the others.
     /// </summary>
     /// <param name="keep">How many to keep, newest first.</param>
-    /// <returns>The first removal failure, or null.</returns>
-    /// <exception cref="GpoStoreException">The policy refuses a removal.</exception>
+    /// <returns>The first failure to list or remove a folder, or null.</returns>
+    /// <exception cref="GpoStoreException">The policy refuses the backup folder or a removal.</exception>
     public GpoStoreException? PruneBackups(int keep = BackupsToKeep)
     {
         (_policy as SystemGpoStorePolicy)?.VerifyBackupRoot("Prune");
@@ -279,13 +279,24 @@ public sealed class GpoFileWriter
             return null;
         }
 
+        string[] directories;
+        try
+        {
+            directories = Directory.GetDirectories(backupRoot);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return GpoStoreException.FromIo("Prune", backupRoot, e, GpoStoreFailure.Io);
+        }
+
         var candidates = new List<(string Path, string Stamp, int Suffix)>();
-        foreach (var directory in Directory.GetDirectories(backupRoot))
+        foreach (var directory in directories)
         {
             var match = BackupFolderName.Match(System.IO.Path.GetFileName(directory));
-            if (match.Success)
+            var suffix = 0;
+            if (match.Success &&
+                (!match.Groups[2].Success || int.TryParse(match.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out suffix)))
             {
-                var suffix = match.Groups[2].Success ? int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) : 0;
                 candidates.Add((directory, match.Groups[1].Value, suffix));
             }
         }
@@ -341,7 +352,7 @@ public sealed class GpoFileWriter
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 var code = GpoStoreException.Win32Of(e);
-                if (code is 32 or 33 && attempt < RetryCount)
+                if (GpoStoreException.IsInUse(code) && attempt < RetryCount)
                 {
                     Thread.Sleep(RetryDelay);
                     continue;

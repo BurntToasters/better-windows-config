@@ -13,38 +13,22 @@ public enum RegistryExportScope
 }
 
 /// <summary>
-/// UI-facing export facade over one exporter source and, for hive files, one writer. Every method
-/// uses <see cref="RegFileFormat.V5"/> unless the caller asks for another format.
+/// UI-facing export facade over one exporter source. A hive file is written with
+/// <see cref="RegistryStore.SaveKey"/>. Every method uses <see cref="RegFileFormat.V5"/> unless the caller
+/// asks for another format.
 /// </summary>
 public sealed class RegistryExportService
 {
     private readonly IRegistryExportSource _source;
-    private readonly RegistryWriter? _writer;
 
-    public RegistryExportService(IRegistryExportSource source, RegistryWriter? writer = null)
+    public RegistryExportService(IRegistryExportSource source)
     {
         ArgumentNullException.ThrowIfNull(source);
         _source = source;
-        _writer = writer;
     }
 
     public RegistryExportService(RegistryReader reader)
         : this(new RegistryReaderExportSource(reader))
-    {
-    }
-
-    public RegistryExportService(RegistryReader reader, RegistryWriter writer)
-        : this(new RegistryReaderExportSource(reader), writer)
-    {
-    }
-
-    public RegistryExportService(RegistryWriter writer)
-        : this(new RegistryReader(), writer)
-    {
-    }
-
-    public RegistryExportService(RegistryStore store)
-        : this(store.Reader, store.Writer)
     {
     }
 
@@ -68,7 +52,11 @@ public sealed class RegistryExportService
             progress);
     }
 
-    public void WriteRegFile(
+    /// <summary>
+    /// Writes a .reg file, key section by key section. A subkey that cannot be read is skipped with its subtree and
+    /// counted in the result, so the caller can say that the file is not complete.
+    /// </summary>
+    public RegistryExportSummary WriteRegFile(
         RegistryPath? startKey,
         Stream stream,
         RegFileFormat format = RegFileFormat.V5,
@@ -84,16 +72,12 @@ public sealed class RegistryExportService
         RegistryPath? start = scope == RegistryExportScope.WholeRegistry ? null : RequireStartKey(startKey);
         var writer = new RegFileStreamWriter(stream, format);
 
-        if (start is null)
-        {
-            RegFileExporter.ExportWholeRegistryKeys(_source, cancellationToken, progress, writer.WriteKey);
-        }
-        else
-        {
-            RegFileExporter.ExportSubtree(_source, start, cancellationToken, progress, writer.WriteKey);
-        }
+        RegistryExportSummary summary = start is null
+            ? RegFileExporter.ExportWholeRegistryKeys(_source, cancellationToken, progress, writer.WriteKey)
+            : RegFileExporter.ExportSubtree(_source, start, cancellationToken, progress, writer.WriteKey);
 
         writer.Finish();
+        return summary;
     }
 
     /// <summary>
@@ -101,7 +85,7 @@ public sealed class RegistryExportService
     /// skip rules: a root or subkey that cannot be read is skipped with its subtree. A connected computer's
     /// HKEY_LOCAL_MACHINE and HKEY_USERS use it, so the remote export streams like the local one.
     /// </summary>
-    public void WriteRegFileRoots(
+    public RegistryExportSummary WriteRegFileRoots(
         IReadOnlyList<RegistryPath> roots,
         Stream stream,
         RegFileFormat format = RegFileFormat.V5,
@@ -112,15 +96,16 @@ public sealed class RegistryExportService
         ArgumentNullException.ThrowIfNull(stream);
 
         var writer = new RegFileStreamWriter(stream, format);
-        RegFileExporter.ExportRootKeys(_source, roots, cancellationToken, progress, writer.WriteKey);
+        RegistryExportSummary summary = RegFileExporter.ExportRootKeys(_source, roots, cancellationToken, progress, writer.WriteKey);
         writer.Finish();
+        return summary;
     }
 
     /// <summary>
     /// Writes the text layout. <paramref name="keyDisplay"/> names each key in its Key Name line; null is the local form.
     /// The whole-registry scope always uses the local form.
     /// </summary>
-    public void ExportTextFile(
+    public RegistryExportSummary ExportTextFile(
         RegistryPath? startKey,
         TextWriter writer,
         RegistryExportScope scope = RegistryExportScope.Selection,
@@ -132,11 +117,10 @@ public sealed class RegistryExportService
 
         if (scope == RegistryExportScope.WholeRegistry)
         {
-            RegistryTextExporter.ExportWholeRegistry(_source, writer, cancellationToken, progress);
-            return;
+            return RegistryTextExporter.ExportWholeRegistry(_source, writer, cancellationToken, progress);
         }
 
-        RegistryTextExporter.Export(
+        return RegistryTextExporter.Export(
             _source,
             RequireStartKey(startKey),
             writer,
@@ -149,7 +133,7 @@ public sealed class RegistryExportService
     /// Writes text as UTF-16LE with a BOM and CRLF line endings, the stable encoding documented in
     /// <c>docs/failure-modes/export.md</c>. The stream stays open.
     /// </summary>
-    public void ExportTextFile(
+    public RegistryExportSummary ExportTextFile(
         RegistryPath? startKey,
         Stream stream,
         RegistryExportScope scope = RegistryExportScope.Selection,
@@ -163,24 +147,7 @@ public sealed class RegistryExportService
             new UnicodeEncoding(bigEndian: false, byteOrderMark: true),
             bufferSize: 4096,
             leaveOpen: true);
-        ExportTextFile(startKey, writer, scope, cancellationToken, progress);
-    }
-
-    public void ExportHiveFile(
-        RegistryPath key,
-        string filePath,
-        CancellationToken cancellationToken = default,
-        IProgress<ExportProgress>? progress = null)
-    {
-        ArgumentNullException.ThrowIfNull(key);
-        ArgumentNullException.ThrowIfNull(filePath);
-
-        if (_writer is null)
-        {
-            throw new InvalidOperationException("A hive export requires a RegistryWriter.");
-        }
-
-        RegistryHiveExporter.Save(_writer, key, filePath, cancellationToken, progress);
+        return ExportTextFile(startKey, writer, scope, cancellationToken, progress);
     }
 
     private static RegistryPath RequireStartKey(RegistryPath? startKey)

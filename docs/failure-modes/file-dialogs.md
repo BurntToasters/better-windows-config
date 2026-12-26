@@ -2,7 +2,7 @@
 
 This document covers the COM common item dialogs that back File > Import and File > Export in
 the Registry Editor. The dialog code lives in `src/Bwc.UI/Dialogs/CommonFileDialogs.cs`; the
-commands and refresh behavior live in `src/Bwc.Regedit/Controllers/ImportExportCommands.cs`. The
+commands and refresh behavior live in `src/Bwc.Regedit/Controllers/ImportExportCommands*.cs`. The
 registry and `.reg` engine behavior stays in `import-export.md` and `reg-files.md`.
 
 ## 1. Why COM instead of a WinRT picker
@@ -41,14 +41,18 @@ change the current selection.
 
 ## 4. Filters
 
-The open dialog registers one filter pair and the save dialog registers three:
+The open dialog registers three filters and the save dialog five, in the order of strings 302 and 305:
 
 | Dialog | Name | Pattern |
 | --- | --- | --- |
 | Open | `Registration Files (*.reg)` | `*.reg` |
+| Open | `Registry Hive Files (*.*)` | `*.*` |
+| Open | `All Files` | `*.*` |
 | Save | `Registration Files (*.reg)` | `*.reg` |
+| Save | `Registry Hive Files (*.*)` | `*.` |
 | Save | `Text Files (*.txt)` | `*.txt` |
 | Save | `Win9x/NT4 Registration Files (*.reg)` | `*.reg` |
+| Save | `All Files` | `*.*` |
 
 The first filter is selected by default through `SetFileTypeIndex(1)`. The strings are passed as
 `COMDLG_FILTERSPEC` pairs and freed with `CoTaskMemFree` after `Show` returns. They are not the
@@ -56,7 +60,7 @@ Win32 `Name|Pattern` string form.
 
 The filter is a convenience, not a validation gate. Import parses whatever file the user types and
 reports string 133 when it is not a registry file. On Export, the selected save filter chooses the
-writer: v5, text, or REGEDIT4. See `import-export.md` section 14.
+writer: v5, hive, text, or REGEDIT4. See `import-export.md` section 14.
 
 ## 5. Paths with Unicode and spaces
 
@@ -90,8 +94,8 @@ dialog ownership assertions are the same at either integrity level.
 
 ## 8. Import partial writes
 
-`RegFileImporter.ApplyFile` parses the whole file before it writes anything. A malformed file, a
-missing file, an unreadable file, or a bad key path in the file causes no registry change.
+`RegFileImporter.ApplyFile` parses the whole file before it writes anything. A file without the header, a hive file, a
+missing file, or an unreadable file causes no registry change. A malformed line is skipped.
 
 Once applying starts, the import is not transactional. A native failure in the middle of a
 section leaves the calls that already succeeded applied, and the importer continues with the next
@@ -103,9 +107,8 @@ roll back.
 
 ## 9. Import parse errors
 
-`RegFileParseException` carries a one-based line and column. Import shows the file path and the
-message including that position. Because parsing finishes before applying, a parse error means
-nothing was written.
+A malformed line is skipped, with its line number in the log, and the user sees no message for it, as in classic
+(`import-export.md`, section 4). Only a problem with the whole file refuses the import.
 
 An unrelated `IOException`, `UnauthorizedAccessException`, or argument error is also reported
 with the file path. The tree and list are left as they were.
@@ -114,9 +117,7 @@ with the file path. The tree and list are left as they were.
 
 The parse and apply call runs on the thread pool. The UI thread is not blocked while a large file
 is imported, so the window remains responsive for repaint and input. A classic owned progress
-dialog shows completed key sections out of the total. Cancel stops between sections, keeps the
-sections that already finished, and closes the dialog. The window then refreshes the tree and the
-list and shows string 132.
+dialog shows completed key sections out of the total. It has no Cancel, as in classic, so an import always runs to its end.
 
 On success the view rebuilds the tree source and selects the key that was selected before the
 import when that key still exists. If the import deleted it, the view falls back to Computer. The
@@ -200,7 +201,7 @@ only its own `basic` folder; the range artifacts remain for review. No test writ
 The E2E assembly cleanup sweeps stale run keys and the shared gate ensures one GUI test assembly
 runs at a time.
 
-## 5. Parity filters and the Load Hive dialog (parity package)
+## 16A. Filters and the Load Hive dialog
 
 Oracle strings 302 (Import) and 305 (Export) and 180 (All Files) define the filters. Each name
 and pattern comes from `Bwc.UI` resources, so the English text stays out of code.
@@ -255,3 +256,27 @@ any dialog.
 ### Load Hive filter drift
 
 Failure mode: the Load Hive dialog offers a filter other than string 180, "All Files" with `*.*`.
+
+## 18. Working directory
+
+A process that has a folder as its working directory keeps it open: the folder cannot be deleted or renamed, and a
+removable drive cannot be ejected. The documentation of `FOS_NOCHANGEDIR` suggests that a common file dialog without this
+flag changes the working directory. Only the general open dialog sets it. A run on Windows 11 (build 26200) shows that the
+other dialogs do not change the directory either, so they are as they were, and two tests watch it.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| After Export List the working directory is the target folder | It is the one from before. E2E: `FileDialog_ExportListKeepsTheWorkingDirectory` (host scenario `save-dialog`) |
+| After Import the app holds the folder of the file open | The folder can be renamed while the app runs. E2E: `FileDialog_ImportReleasesTheFolder` |
+
+## 19. Directory object picker
+
+`DirectoryObjectPicker.ShowMultiple` asks Windows for the SID of each picked object.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| One picked object has no SID (a contact, or an object the user may not read), and the whole selection is refused as "not available" | The other objects are returned, and the object without a SID is returned with an empty SID, so the caller can name it |
+| Windows returns no attribute block at all | The same: every object is returned with an empty SID |
+
+The picker is a Windows dialog over a real directory, so no E2E test drives it. The callers in Local Security Policy
+handle an entry without a SID one by one.

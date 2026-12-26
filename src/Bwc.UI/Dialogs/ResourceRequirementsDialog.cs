@@ -21,9 +21,9 @@ public sealed class ResourceRequirementsDialog : ClassicDialog
         : base(ClassicDialogTemplates.ResourceRequirements(RequireText(caption), RequireText(okText), RequireText(displayText)))
     {
         _view = view ?? throw new ArgumentNullException(nameof(view));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("InterfaceTypeValue"), ResourceText.InterfaceType(view.InterfaceType));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("BusNumberValue"), ResourceText.Signed(view.BusNumber));
-        ClassicControlFactory.SetStaticText(RequireControl<FrameworkElement>("SlotNumberValue"), ResourceText.Signed(view.SlotNumber));
+        SetStaticText(RequireControl<FrameworkElement>("InterfaceTypeValue"), ResourceText.InterfaceType(view.InterfaceType));
+        SetStaticText(RequireControl<FrameworkElement>("BusNumberValue"), ResourceText.Signed(view.BusNumber));
+        SetStaticText(RequireControl<FrameworkElement>("SlotNumberValue"), ResourceText.Signed(view.SlotNumber));
 
         _list = RequireControl<ClassicColumnList>("RequirementColumns");
         _display = RequireControl<Button>("RequirementDisplay");
@@ -38,12 +38,6 @@ public sealed class ResourceRequirementsDialog : ClassicDialog
         _list.SelectionChanged += (_, _) => _display.IsEnabled = _list.SelectedIndex >= 0;
         _list.RowActivated += (_, _) => OpenSelectedAsync().Forget("resource requirements row activation");
     }
-
-    /// <summary>Number of requirement rows.</summary>
-    public int RowCount => _list.RowCount;
-
-    /// <summary>Selects one row by index, as a click would.</summary>
-    public void SelectRow(int index) => _list.SelectRow(index);
 
     protected override void OnCommand(int id, string automationId)
     {

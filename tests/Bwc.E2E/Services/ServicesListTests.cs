@@ -74,7 +74,7 @@ public sealed class ServicesListTests
             bool populated = run.WaitForCell(sandbox.DisplayNames[0], 1, "Zulu description", TimeSpan.FromSeconds(10))
                 && run.WaitForCell(sandbox.DisplayNames[0], 2, "Stopped", TimeSpan.FromSeconds(10))
                 && run.WaitForCell(sandbox.DisplayNames[0], 3, "Manual", TimeSpan.FromSeconds(10))
-                && run.WaitForCell(sandbox.DisplayNames[0], 4, "NT AUTHORITY\\LocalService", TimeSpan.FromSeconds(10));
+                && run.WaitForCell(sandbox.DisplayNames[0], 4, "Local Service", TimeSpan.FromSeconds(10));
             E2EResults.Record(
                 "services.list.configuration-cells",
                 populated,
@@ -264,6 +264,123 @@ public sealed class ServicesListTests
         string evidence = sandbox.PublishEvidence("list-settings");
         E2EResults.Record("services.list.settings-evidence", Directory.Exists(evidence), $"Seed, journal, and settings evidence: {evidence}.");
         AssertNoFailures(checkStart, "Services view settings checks failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesList_AccountsAndTriggersHaveTheClassicTexts()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "list-classic-texts",
+            new ServicesFixture("Row A") { StartMode = "Manual", HasStartTrigger = true, Account = "LocalSystem" },
+            new ServicesFixture("Row B") { StartMode = "Automatic", HasStartTrigger = true, Account = "NT AUTHORITY\\LocalService" },
+            new ServicesFixture("Row C") { StartMode = "Automatic", DelayedStart = true, HasStartTrigger = true, Account = "nt authority\\networkservice" },
+            new ServicesFixture("Row D") { StartMode = "Disabled", HasStartTrigger = true, Account = ".\\bwc-e2e-account" },
+            new ServicesFixture("Row E") { StartMode = "Automatic", DelayedStart = true, Account = "NT SERVICE\\bwc-e2e" },
+            new ServicesFixture("Row F") { StartMode = "Manual", DelayedStart = true });
+        (string Startup, string Account)[] expected =
+        [
+            ("Manual (Trigger Start)", "Local System"),
+            ("Automatic (Trigger Start)", "Local Service"),
+            ("Automatic (Delayed Start, Trigger Start)", "Network Service"),
+            ("Disabled", ".\\bwc-e2e-account"),
+            ("Automatic (Delayed Start)", "NT SERVICE\\bwc-e2e"),
+            ("Manual", "Local Service"),
+        ];
+
+        using (ServicesRun run = ServicesRun.Open("list-classic-texts", sandbox))
+        {
+            (string Startup, string Account)[] shown = sandbox.DisplayNames
+                .Select(name => (run.CellTextFor(name, 3), run.CellTextFor(name, 4)))
+                .ToArray();
+            E2EResults.Record(
+                "services.list.classic-startup-and-account-texts",
+                shown.SequenceEqual(expected),
+                $"Startup type and account of each row: [{string.Join("; ", shown.Select(row => row.Startup + " | " + row.Account))}].");
+            bool described = run.SelectService("Row A") && ControlTestSupport.WaitUntil(
+                () => run.DescriptionText("ConsoleDescriptionText_startup") == expected[0].Startup
+                    && run.DescriptionText("ConsoleDescriptionText_account") == expected[0].Account,
+                TimeSpan.FromSeconds(3));
+            E2EResults.Record(
+                "services.list.classic-texts-in-description",
+                described,
+                $"The description pane has the same texts; startup='{run.DescriptionText("ConsoleDescriptionText_startup")}', account='{run.DescriptionText("ConsoleDescriptionText_account")}'.");
+        }
+
+        string evidence = sandbox.PublishEvidence("list-classic-texts");
+        E2EResults.Record("services.list.classic-texts-evidence", Directory.Exists(evidence), $"Seed and journal evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services list texts failed");
+    }
+
+    [TestMethod]
+    [TestCategory("Services")]
+    [TestCategory("E2EOnly")]
+    public void ServicesList_BadSettingsAndEdgeTextsKeepTheListUsable()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string longName = "Long " + new string('n', 251);
+        string longDescription = "Starts " + string.Join(' ', Enumerable.Repeat("a very long description", 60)) + " end";
+        ServicesSandbox sandbox = ServicesSandbox.Create(
+            "list-bad-settings",
+            new ServicesFixture("Empty description") { Description = string.Empty },
+            new ServicesFixture(longName) { Description = longDescription });
+        Directory.CreateDirectory(Path.GetDirectoryName(sandbox.SettingsPath)!);
+        File.WriteAllText(
+            sandbox.SettingsPath,
+            """
+            {
+              "TreePaneWidth": -20,
+              "ColumnWidths": { "name": -5, "status": 0, "nosuch": 100 },
+              "ColumnOrder": [ "nosuch", "status" ],
+              "HiddenColumns": [ "nosuch" ],
+              "ViewMode": "Sideways",
+              "ExtendedTab": "Nosuch",
+              "Sorts": { "Services (Local)": [ "nosuch:Ascending", "status:Sideways" ], "Other": [ "name:Ascending" ] }
+            }
+            """);
+
+        using (ServicesRun run = ServicesRun.Open("list-bad-settings", sandbox))
+        {
+            string[] headers = run.HeaderNames().ToArray();
+            bool rows = run.ServiceNames().Count == 2;
+            bool oneTab = run.IsTabSelected("Extended") != run.IsTabSelected("Standard");
+            E2EResults.Record(
+                "services.list.bad-settings-ignored",
+                rows && oneTab && headers.All(header => header.Length > 0),
+                $"Unknown columns, sorts, tabs and widths are ignored; rows={rows}, one tab selected={oneTab}, headers=[{string.Join(", ", headers)}].");
+
+            bool emptySelected = run.SelectService("Empty description") && ControlTestSupport.WaitUntil(
+                () => run.DescriptionText("ConsoleDescriptionTitle") == "Empty description",
+                TimeSpan.FromSeconds(3));
+            // The saved order is valid for Status, so Description is the third column here.
+            string emptyCell = run.CellTextFor("Empty description", 2);
+            bool descriptionColumn = run.CellTextFor(longName, 2) == longDescription;
+            string emptyPane = run.DescriptionText("ConsoleDescriptionText_description");
+            E2EResults.Record(
+                "services.list.empty-description",
+                emptySelected && descriptionColumn && emptyCell.Length == 0 && emptyPane.Length == 0,
+                $"A missing description stays empty; description column found={descriptionColumn}, cell='{emptyCell}', pane='{emptyPane}'.");
+
+            bool longSelected = run.SelectService(longName) && ControlTestSupport.WaitUntil(
+                () => run.DescriptionText("ConsoleDescriptionTitle") == longName
+                    && run.DescriptionText("ConsoleDescriptionText_description") == longDescription,
+                TimeSpan.FromSeconds(3));
+            FlaUI.Core.AutomationElements.AutomationElement? list = run.Session.Find(ServicesRun.ListId);
+            bool commands = run.ToolbarEnabled("ServicesStart") && run.ToolbarEnabled("Properties");
+            _ = E2EResults.CaptureScreenshot("services.list.long-texts", run.Session);
+            E2EResults.Record(
+                "services.list.long-texts",
+                longSelected && list is not null && commands,
+                $"A very long name and description are shown in full in the pane and the commands work; selected={longSelected}, commands={commands}.");
+        }
+
+        string evidence = sandbox.PublishEvidence("list-bad-settings");
+        E2EResults.Record("services.list.bad-settings-evidence", Directory.Exists(evidence), $"Seed, journal and settings evidence: {evidence}.");
+        AssertNoFailures(checkStart, "Services list with bad settings failed");
     }
 
     private static bool TryReadSettings(string path, out JsonDocument? document)

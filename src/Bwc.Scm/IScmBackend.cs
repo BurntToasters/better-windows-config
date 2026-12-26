@@ -1,7 +1,7 @@
 namespace Bwc.Scm;
 
 /// <summary>
-/// The internal read/write boundary shared by the E2E fake and the later native SCM backend.
+/// The internal read/write boundary shared by the E2E fake and the native SCM backend.
 /// A native backend requires the manager-issued ticket on every mutation.
 /// </summary>
 internal interface IScmBackend
@@ -15,6 +15,8 @@ internal interface IScmBackend
     ServiceRecoveryConfiguration GetRecoveryConfiguration(string serviceName, CancellationToken cancellationToken);
 
     IReadOnlyList<ServiceRecord> GetDependents(string serviceName, CancellationToken cancellationToken);
+
+    bool CanChangeConfiguration(string serviceName, CancellationToken cancellationToken);
 
     void Start(
         ServiceManager.WriteTicket ticket,

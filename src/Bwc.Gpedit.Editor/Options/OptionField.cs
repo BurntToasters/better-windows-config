@@ -75,9 +75,8 @@ internal static class OptionsMetrics
     /// <summary>The length limit of a text element that gives none (the engine uses the same number).</summary>
     internal const ulong DefaultTextMaxLength = 1023;
 
-    /// <summary>The height of one line of a multi-line box, and what its frame adds.</summary>
-    internal const double LineHeight = 15;
-    internal const double MultiFrame = 8;
+    /// <summary>The height of a multi-line box: 15 DIP for each line, and 8 for its frame.</summary>
+    internal static double MultiHeight(double lines) => (lines * 15) + 8;
 
     /// <summary>The size in dialog units of a placeholder: the layout sets the exact size in DIP.</summary>
     internal static int Dlu(double dip) => Math.Max(1, (int)Math.Round(dip * 2.0 / 3.0));
@@ -132,11 +131,12 @@ internal abstract class OptionField
     /// <summary>Shows a value: the stored one, or the default of <see cref="PolicyDefaults.For"/>. Null shows none.</summary>
     internal abstract void Load(ElementValue? stored);
 
-    /// <summary>The value of the control, or null for a static text.</summary>
+    /// <summary>The value of the control, or null when it has none: a static text, a drop-down with nothing selected, the empty
+    /// box of a required number.</summary>
     internal abstract ElementValue? Read();
 
-    /// <summary>Takes what is stored now as the base of the next read (the list fields use it for the removed
-    /// entries).</summary>
+    /// <summary>Takes what is stored now as the base of the next read: the removed entries of a list, the number that an empty
+    /// box stands for.</summary>
     internal virtual void Rebase(ElementValue? stored)
     {
     }

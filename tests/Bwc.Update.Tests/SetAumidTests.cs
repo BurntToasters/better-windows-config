@@ -192,7 +192,16 @@ public sealed class SetAumidTests
         Assert.IsNotNull(
             ShortcutAumidRules.FileProblem(Path.Combine(linkedFolder, "Better Windows Config.lnk")),
             "a shortcut reached through a junction folder");
+    }
 
+    // SA6
+    [TestMethod]
+    public void SetAumid_Symbolic_Link_Refused()
+    {
+        using var dir = new TempDir();
+        var folder = dir.Sub("programs");
+        var good = Path.Combine(folder, "Better Windows Config.lnk");
+        File.WriteAllText(good, "not a real shortcut, only a plain file");
         var fileLink = Path.Combine(folder, "linked.lnk");
         try
         {
@@ -200,7 +209,7 @@ public sealed class SetAumidTests
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
         {
-            return;
+            Assert.Inconclusive("this user may not create a symbolic link here (it needs developer mode or administrator rights)");
         }
 
         Assert.IsNotNull(ShortcutAumidRules.FileProblem(fileLink), "a symbolic link to a shortcut");

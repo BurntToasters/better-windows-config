@@ -5,8 +5,7 @@ namespace Bwc.Policy.Model;
 
 /// <summary>
 /// Applies a <see cref="PolicyEdit"/> to a Registry.pol model the way classic writes it. It only calls
-/// <see cref="PolDocument"/> and never does file I/O. The rules are in docs/failure-modes/policy-state.md and the
-/// unconfirmed ones in <see cref="PolicyRules"/>.
+/// <see cref="PolDocument"/> and never does file I/O. The rules are in docs/failure-modes/policy-state.md.
 /// </summary>
 public static class PolicyStateWriter
 {
@@ -102,60 +101,73 @@ public static class PolicyStateWriter
 
         foreach (var slot in PolicyLayout.ListSlots(policy.DisabledList))
         {
-            plan.Remove(slot, PolicyRules.EnabledClearsDisabledListWithDelete);
+            // Without an instruction. No capture enables a policy that holds its disabled items.
+            plan.Clear(slot, removeInstructions: true);
         }
 
-        foreach (var element in PolicyRules.WriteOrder(policy.Elements))
+        // In the order of the template: B/Pol_Shared_ElementsReverseOrder, C/Elements_ReverseOrder and C/Booleans_ReverseOrder.
+        foreach (var element in policy.Elements)
         {
-            edit.Elements.TryGetValue(element.Id, out var value);
-            var keepsRemoved = value is ListValue { Removed.Count: > 0 };
-
             // An optional text or multi-text left empty is saved as an empty value: B/Pol_Amp_LabelDouble, B/Pol_Text_MaxLength,
             // B/Pol_Element_KeyOverride and B/Pol_Shared_ElementsReverseOrder (an empty string), B/Pol_MultiText_Basic (one NUL).
-            var savedWhenEmpty = value is TextValue or MultiTextValue;
-            PlanElement(plan, element, PolicyEditValidator.IsEmpty(value) && !keepsRemoved && !savedWhenEmpty ? null : value, document);
+            // An empty list and an empty drop-down never get here: the validator refuses them.
+            edit.Elements.TryGetValue(element.Id, out var value);
+            PlanElement(plan, element, value, document);
         }
     }
 
     private static void PlanDisabled(WritePlan plan, PolicyDefinition policy)
     {
-        // The delete instruction of the policy value goes in before the disabled list: B/Pol_Value_BothLists step 2.
-        if (policy.ValueName is not null && PolicyLayout.DisabledLiteral(policy) is null)
+        // With no disabled value the policy value leaves with an instruction, also for a policy that declares no value at all
+        // (A/Machine_Disabled, A/User_Disabled). It goes in before the disabled list: B/Pol_Value_BothLists step 2.
+        if (policy.ValueName is not null && policy.DisabledValue is null)
         {
             plan.Delete(new Slot(policy.Key, policy.ValueName));
         }
 
         foreach (var write in PolicyLayout.DisabledWrites(policy))
         {
-            plan.AddWrite(write);
+            plan.AddWrite(write, deleteInPlace: false);
         }
 
-        // The enabled list gets its delete instructions only when the policy has no value name to carry the state:
-        // B/Pol_Value_EnabledListOnly step 2 against B/Pol_Value_BothLists step 2, where the enabled items stay.
-        if (policy.ValueName is null)
+        if (PolicyLayout.EnabledListLeaves(policy))
         {
-            foreach (var slot in PolicyLayout.ListSlots(policy.EnabledList))
+            // An item that both lists name keeps the value of the disabled list.
+            foreach (var slot in PolicyLayout.ListSlots(policy.EnabledList).Where(s => !plan.Writes(s)))
             {
-                plan.Remove(slot, PolicyRules.DisabledClearsElementsWithDelete);
+                plan.Delete(slot);
             }
+        }
+
+        // A declared disabled value stays when an element or one of its lists uses the value name of the policy. Classic deletes
+        // it and then shows Not Configured (DataCollection.admx); keeping it leaves the state readable.
+        if (policy.ValueName is not null && policy.DisabledValue is not null)
+        {
+            plan.Keep(new Slot(policy.Key, policy.ValueName));
         }
 
         foreach (var element in policy.Elements)
         {
+            if (element is BooleanElement boolean)
+            {
+                // Classic clears the box and then saves it, so a declared false value or false list is written: the firewall
+                // logging policy holds DWORD 0 for both boxes after Disabled. An instruction goes to the end of the key
+                // (B/Pol_Amp_LabelSingle step 4).
+                PlanBoolean(plan, boolean, new BooleanValue(false), deleteInPlace: false);
+                continue;
+            }
+
             if (element is ListElement list)
             {
+                // B/Pol_List_Additive step 5 and B/Pol_List_Plain step 5: one instruction for the whole key is what is left.
                 plan.ClearListValues(list.EffectiveKey, includeDeleteValues: false);
-                if (PolicyRules.DisabledListWritesDelvals)
-                {
-                    plan.WriteDeleteValues(list.EffectiveKey);
-                }
-
+                plan.WriteDeleteValues(list.EffectiveKey);
                 continue;
             }
 
             foreach (var slot in PolicyLayout.ElementClearSlots(element))
             {
-                plan.Remove(slot, PolicyRules.DisabledClearsElementsWithDelete);
+                plan.Delete(slot);
             }
         }
     }
@@ -165,18 +177,16 @@ public static class PolicyStateWriter
         // A policy that shows Not Configured keeps its delete instructions: B/Pol_Value_EnabledOnly and
         // B/Pol_Value_EnabledListOnly step 3 (the lone instruction reads Not Configured and a second Not Configured writes
         // nothing). A policy that shows Disabled loses them (every other group B step 'not-configured').
-        var removeInstructions = PolicyRules.NotConfiguredClearsInstructions && current != PolicyState.NotConfigured;
+        var removeInstructions = current != PolicyState.NotConfigured;
         foreach (var slot in PolicyLayout.NotConfiguredSlots(policy))
         {
             plan.Clear(slot, removeInstructions);
         }
 
-        if (PolicyRules.NotConfiguredClearsWholeListKey)
+        // Every value of a list key, also when another policy shares the key (C/SharedList_DisableAndShrink step 6).
+        foreach (var key in PolicyLayout.ListKeys(policy))
         {
-            foreach (var key in PolicyLayout.ListKeys(policy))
-            {
-                plan.ClearListValues(key, includeDeleteValues: true);
-            }
+            plan.ClearListValues(key, includeDeleteValues: true);
         }
     }
 
@@ -205,15 +215,17 @@ public static class PolicyStateWriter
         }
     }
 
+    // An element that the edit leaves out: its value leaves without an instruction. The dialog of classic always has a value
+    // to save (E/Decimal_Empty: an emptied number box saves a number), so no capture shows this.
     private static void ClearEmpty(WritePlan plan, PolicyElement element)
     {
         foreach (var slot in PolicyLayout.ElementSlots(element))
         {
-            plan.Remove(slot, PolicyRules.EmptyOptionalElementWritesDeleteInstruction);
+            plan.Clear(slot, removeInstructions: true);
         }
     }
 
-    private static void PlanBoolean(WritePlan plan, BooleanElement element, BooleanValue? value)
+    private static void PlanBoolean(WritePlan plan, BooleanElement element, BooleanValue? value, bool deleteInPlace = true)
     {
         if (value is null)
         {
@@ -221,24 +233,27 @@ public static class PolicyStateWriter
             return;
         }
 
-        var written = PolicyLayout.BooleanSide(element, value.Checked);
-        foreach (var write in written)
+        if (!value.Checked && element.ValueName is not null && !PolicyLayout.HasLiteralFor(element, isTrue: false))
         {
-            plan.AddWrite(write, inPlace: true);
+            // Nothing to write at the value name: it leaves with an instruction, also when the false side is a list.
+            // B/Pol_Bool_NoFalseValue steps 1 and 3, B/Pol_Bool_TrueFalseLists steps 1 and 3 and B/Pol_Amp_LabelSingle step 3.
+            plan.Delete(new Slot(element.EffectiveKey, element.ValueName), deleteInPlace);
         }
 
-        if (element.ValueName is null || PolicyLayout.HasLiteralFor(element, value.Checked))
+        foreach (var write in PolicyLayout.BooleanSide(element, value.Checked))
         {
-            return;
+            plan.AddWrite(write, inPlace: true, deleteInPlace: deleteInPlace);
         }
 
-        // The side has nothing to write at the value name. Unchecked deletes it with an instruction, also when the false side
-        // is a list: B/Pol_Bool_NoFalseValue steps 1 and 3, B/Pol_Bool_TrueFalseLists steps 1 and 3 and B/Pol_Amp_LabelSingle
-        // step 3. The value lists of the other side stay: B/Pol_Bool_TrueFalseLists step 3 keeps the true list entries.
-        plan.Remove(
-            new Slot(element.EffectiveKey, element.ValueName),
-            !value.Checked && PolicyRules.FalseBooleanWithoutFalseValueWritesDeleteInstruction,
-            inPlace: true);
+        // The value list of the other side stays (B/Pol_Bool_TrueFalseLists step 3 keeps the true list entries). With no false
+        // list an unchecked box takes its true list away instead.
+        if (!value.Checked && element.FalseList is null)
+        {
+            foreach (var slot in PolicyLayout.ListSlots(element.TrueList))
+            {
+                plan.Delete(slot, deleteInPlace);
+            }
+        }
     }
 
     private static void PlanNumber(WritePlan plan, DecimalElement element, NumberValue? value)
@@ -326,26 +341,15 @@ public static class PolicyStateWriter
             }
             else
             {
-                plan.Remove(slot, false);
+                plan.Clear(slot, removeInstructions: true);
             }
         }
 
+        // The value lists of the other items stay: B/Pol_Enum_ItemValueList steps 3 and 4 keep the list of the first item while
+        // the second and third items are chosen.
         foreach (var write in PolicyLayout.ListWrites(selected.ValueList))
         {
             plan.AddWrite(write);
-        }
-
-        if (!PolicyRules.EnumClearsOtherItemLists)
-        {
-            return;
-        }
-
-        foreach (var item in element.Items.Where(i => !ReferenceEquals(i, selected)))
-        {
-            foreach (var slot in PolicyLayout.ListSlots(item.ValueList))
-            {
-                plan.Remove(slot, false);
-            }
         }
     }
 
@@ -360,22 +364,9 @@ public static class PolicyStateWriter
             desired.Add((PolicyRules.ListEntryName(element, i, entries[i]), PolData.FromString(entries[i].Data)));
         }
 
-        if (element.Additive && PolicyRules.AdditiveListKeepsOtherValues)
+        if (element.Additive)
         {
             PlanAdditiveList(plan, key, type, value, desired);
-            return;
-        }
-
-        var replaceWritesDelvals = PolicyRules.ListReplaceWritesDelvals;
-        if (desired.Count == 0)
-        {
-            var keepDelvals = PolicyRules.EnabledEmptyListWritesDelvals && replaceWritesDelvals;
-            plan.ClearListValues(key, includeDeleteValues: !keepDelvals);
-            if (keepDelvals)
-            {
-                plan.WriteDeleteValues(key);
-            }
-
             return;
         }
 
@@ -390,11 +381,9 @@ public static class PolicyStateWriter
             plan.ClearListValues(key, includeDeleteValues: false);
         }
 
-        if (replaceWritesDelvals)
-        {
-            plan.WriteDeleteValues(key);
-        }
-
+        // The instruction in front of the entries is how Group Policy says "replace the values of the key": B/Pol_List_Plain,
+        // B/Pol_List_ValuePrefix, B/Pol_SharedList_One and C/SharedList_OneThenTwo.
+        plan.WriteDeleteValues(key);
         if (same)
         {
             return;
@@ -406,12 +395,12 @@ public static class PolicyStateWriter
         }
     }
 
+    // An additive list keeps the values of its key that it does not own, and the key must not say "replace" any more. No
+    // capture starts with a foreign value or with the instruction at an additive key: gaps GAP-03 and GAP-04 of
+    // docs/parity/gpedit-audit.md. B/Pol_List_Additive shows the entries alone.
     private static void PlanAdditiveList(WritePlan plan, string key, PolValueType type, ListValue? value, List<(string Name, byte[] Data)> desired)
     {
-        if (PolicyRules.AdditiveListRemovesDelvals)
-        {
-            plan.RemoveDeleteValues(key);
-        }
+        plan.RemoveDeleteValues(key);
 
         // Ordinal, so a removed name that differs only in case from a new name is removed. The removals run before the writes,
         // so the old spelling is gone before the new one is written.
@@ -441,6 +430,7 @@ public static class PolicyStateWriter
         private readonly List<(Slot Slot, bool RemoveInstructions)> clears = [];
         private readonly List<(Slot Slot, bool IsDelete, PolValueType Type, byte[] Data, bool InPlace, bool Soft, bool Move)> writes = [];
         private readonly HashSet<string> claimed = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> kept = new(StringComparer.OrdinalIgnoreCase);
 
         public void ClearListValues(string key, bool includeDeleteValues) => listClears.Add((key, includeDeleteValues));
 
@@ -452,46 +442,81 @@ public static class PolicyStateWriter
 
         public void Clear(Slot slot, bool removeInstructions) => clears.Add((slot, removeInstructions));
 
+        /// <summary>Tells whether the plan already writes a value or an instruction at a slot.</summary>
+        public bool Writes(Slot slot) => claimed.Contains(slot.Id);
+
+        /// <summary>Lets nothing that is planned later change what the plan has for a slot.</summary>
+        public void Keep(Slot slot) => kept.Add(slot.Id);
+
+        /// <summary>
+        /// Plans a value. When the plan already has something for the slot, the new value replaces it, so a policy value and an
+        /// element at one name are one write and a repeated save changes nothing.
+        /// </summary>
         public void Set(Slot slot, PolValueType type, byte[] data, bool inPlace = false, bool soft = false, bool move = false)
         {
-            claimed.Add(slot.Id);
+            if (kept.Contains(slot.Id))
+            {
+                return;
+            }
+
+            var last = claimed.Add(slot.Id) ? -1 : LastWriteOf(slot);
+            if (last >= 0 && !writes[last].IsDelete && writes[last].Soft == soft)
+            {
+                writes[last] = writes[last] with { Type = type, Data = data };
+                return;
+            }
+
+            if (last >= 0 && writes[last].IsDelete && !soft)
+            {
+                writes.RemoveAt(last);
+            }
+
             writes.Add((slot, false, type, data, inPlace, soft, move));
         }
 
+        /// <summary>
+        /// Plans a delete instruction. It replaces a value that the plan set before: classic saves the elements after the
+        /// lists of the policy.
+        /// </summary>
         public void Delete(Slot slot, bool inPlace = false)
         {
-            if (claimed.Add(slot.Id))
+            if (kept.Contains(slot.Id))
             {
-                writes.Add((slot, true, PolValueType.String, [], inPlace, false, false));
+                return;
             }
+
+            var last = claimed.Add(slot.Id) ? -1 : LastWriteOf(slot);
+            if (last >= 0 && writes[last].IsDelete)
+            {
+                return;
+            }
+
+            if (last >= 0 && !writes[last].Soft)
+            {
+                writes.RemoveAt(last);
+            }
+
+            writes.Add((slot, true, PolValueType.String, [], inPlace, false, false));
         }
 
-        public void Remove(Slot slot, bool withDeleteInstruction, bool inPlace = false)
-        {
-            if (withDeleteInstruction)
-            {
-                Delete(slot, inPlace);
-            }
-            else
-            {
-                Clear(slot, true);
-            }
-        }
+        // Only for a slot that is claimed already: a search for every row makes the save of a long list slow.
+        private int LastWriteOf(Slot slot) =>
+            writes.FindLastIndex(w => string.Equals(w.Slot.Id, slot.Id, StringComparison.OrdinalIgnoreCase));
 
-        public void AddWrite(ValueWrite write, bool inPlace = false, bool move = false)
+        /// <summary>
+        /// Plans what the template asks for: a value, or the instruction of a delete element. The instruction keeps its place
+        /// unless Disabled writes it, so an Enabled policy that is saved again changes nothing.
+        /// </summary>
+        public void AddWrite(ValueWrite write, bool inPlace = false, bool move = false, bool deleteInPlace = true)
         {
             if (write.Value.Kind != PolicyValueKind.Delete)
             {
                 var (type, data) = PolicyEncoding.Encode(write.Value);
                 Set(write.Slot, type, data, inPlace, move: move);
             }
-            else if (PolicyRules.DeleteLiteralWritesDeleteInstruction)
-            {
-                Delete(write.Slot);
-            }
             else
             {
-                Clear(write.Slot, true);
+                Delete(write.Slot, deleteInPlace);
             }
         }
 

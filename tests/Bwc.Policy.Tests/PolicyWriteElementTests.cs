@@ -47,7 +47,6 @@ public sealed class PolicyWriteElementTests
 
         // B/Pol_Bool_NoFalseValue step 3: the value goes and the delete instruction takes its place.
         AssertBytes(document, Del(Bool, "NoFalseCheck"));
-        Assert.IsTrue(PolicyRules.FalseBooleanWithoutFalseValueWritesDeleteInstruction);
     }
 
     [TestMethod]
@@ -292,7 +291,7 @@ public sealed class PolicyWriteElementTests
         Apply("Pol_List_Plain", document, PolicyEdit.Enabled(("PlainList", ElementValue.FromList(ListEntry.Of("a"), ListEntry.Of("c")))));
 
         AssertBytes(document, delvals, RecSz(key, "a", "a"), RecSz(key, "c", "c"));
-        Assert.AreEqual(PolicyRules.ListReplaceWritesDelvals, document.GetValue(key, "**delvals.") is not null);
+        Assert.IsNotNull(document.GetValue(key, "**delvals."));
     }
 
     [TestMethod]

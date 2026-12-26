@@ -17,25 +17,29 @@ import { spawnSync } from "node:child_process";
 
 import {
   EXIT,
-  describeError,
-  parseArguments,
+  parseOptionsOnly,
   printRefusals,
+  refuse,
   relativeTo,
   repoRootFrom,
+  runScript,
   sha256FileStream,
   writeJson,
 } from "./lib/cli.js";
 import { generateKeyPair } from "./lib/minisign.js";
 import { publishInventory } from "./lib/publish-inventory.js";
+import { captureSourceState, readPackageVersion } from "./lib/release-policy.js";
 import { channelForVersion, tryParseSemVer } from "./lib/semver.js";
 import { validateUrl } from "./lib/url-policy.js";
-import { passwordArgumentGiven } from "./lib/secret-input.js";
+import { PASSWORD_ARGUMENT, passwordArgumentGiven } from "./lib/secret-input.js";
 import {
   assembleBundle,
   defaultDownloadBaseUrl,
   defaultNotesUrl,
   normalizePubDate,
 } from "./assemble-bundle.js";
+import { publishIsGood } from "./build-installer.js";
+import { isDirectExecutionOf } from "./direct-execution.mjs";
 import { parsePackageVersion } from "./sync-version-helpers.js";
 import { resolveKeyPassword, secretKeyFromPath } from "./sign-update-manifest.js";
 
@@ -76,8 +80,8 @@ Options:
   --password-env <NAME>        Environment variable with the password of an encrypted --secret-key.
                                A password is never a command-line argument.
   --installer-<rid> <path>     Use an explicit installer file for one RID.
-  --current-version <semver>   Also check that the generated version is newer.
-  --max-age-hours <n>          Manifest freshness limit for the validation report. Default 24.
+  --current-version <semver>   Refuse the bundle unless its version is newer than this one.
+  --max-age-hours <n>          Refuse a manifest whose publish time is older than this. Default: no limit.
   --out <dir>                  Output root. Default artifacts/release/dry-run. A folder that holds a signed
                                release (publish-result.json, draft-result.json, *.asc, or an assembly.json
                                whose key.testKey is not true) is refused, and nothing is deleted.
@@ -87,6 +91,9 @@ Options:
 Output: <out>/<version>/<channel>/ with bwc-<channel>-v2.json, its .minisig and .sig, installer copies with
 signatures, publish hashes, assembly.json, release-plan.json, and validation-report.json. Also <out>/<version>/publish-<rid>.json.
 Before a run, only the files this tool wrote earlier are removed from the channel folder.
+
+A publish folder is reused only when its build receipt names the current clean commit. Otherwise it is built again, or,
+with --dry-run or --no-build, described and reported as not matching the current commit.
 
 Exit codes: 0 pass, 1 validation refused, 2 usage, 3 input missing, 4 build failed.`);
 }
@@ -111,8 +118,8 @@ function normalizeBaseUrl(value, optionName = "--download-base-url") {
   return url.replace(/\/+$/, "");
 }
 
-function numericOption(value, name, fallback) {
-  if (value === undefined) return fallback;
+function numericOption(value, name) {
+  if (value === undefined) return undefined;
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) {
     throw new Error(`--${name} must be a non-negative number`);
@@ -120,25 +127,36 @@ function numericOption(value, name, fallback) {
   return number;
 }
 
-function publishRecordGood(rid) {
-  const recordPath = path.join(REPO_ROOT, "artifacts", "build", `${rid}.json`);
-  if (!fs.existsSync(recordPath)) return false;
-  try {
-    const record = JSON.parse(fs.readFileSync(recordPath, "utf8"));
-    return record.pass === true && record.flavor === "ship" && record.rid === rid;
-  } catch {
-    return false;
-  }
+/**
+ * "current": the publish folder is a clean build of HEAD, by the rule of build-installer.js. "stale": a build of another
+ * commit, or files that changed after the build. "missing": no published app.
+ */
+export function publishState(root, rid) {
+  const publishDir = path.join(root, "publish", rid);
+  if (!fs.existsSync(path.join(publishDir, "BetterWindowsConfig.exe"))) return "missing";
+  const good = publishIsGood({
+    rid,
+    flavor: "ship",
+    publishDir,
+    buildArtifactDir: path.join(root, "artifacts", "build"),
+    packageVersion: readPackageVersion(root),
+    sourceState: captureSourceState(root),
+  });
+  return good ? "current" : "stale";
 }
 
 function ensurePublish(rid, dryRun, noBuild) {
   const publishDir = path.join(REPO_ROOT, "publish", rid);
-  const good = publishRecordGood(rid) && fs.existsSync(path.join(publishDir, "BetterWindowsConfig.exe"));
-  if (good) {
-    return { ok: true, built: false, publishDir };
+  const state = publishState(REPO_ROOT, rid);
+  if (state === "current") {
+    return { ok: true, built: false, publishDir, state };
   }
   if (dryRun || noBuild) {
-    return { ok: true, built: false, publishDir, detail: "publish is missing but the build was skipped" };
+    const detail =
+      state === "missing"
+        ? "publish is missing but the build was skipped"
+        : "the publish folder does not match the current commit, and the build was skipped";
+    return { ok: true, built: false, publishDir, state, detail };
   }
 
   const args = [path.join(REPO_ROOT, "scripts", "dotnet-build.js"), "--rid", rid];
@@ -152,7 +170,7 @@ function ensurePublish(rid, dryRun, noBuild) {
       detail: result.error ? result.error.message : `dotnet-build exited ${result.status}`,
     };
   }
-  return { ok: true, built: true, publishDir };
+  return { ok: true, built: true, publishDir, state: publishState(REPO_ROOT, rid) };
 }
 
 function setupRecordPath(version, rid) {
@@ -303,44 +321,29 @@ function removeIfEmpty(directory) {
 }
 
 async function run(options) {
-  let parsedVersion;
-  try {
-    parsedVersion = parsePackageVersion(options.version);
-  } catch (error) {
-    console.error(`${SCRIPT}: REFUSED [version-invalid]: ${describeError(error)}`);
-    return EXIT.USAGE;
-  }
   const channel = options.channel ?? channelForVersion(options.version);
   if (channel !== "stable" && channel !== "beta") {
-    console.error(`${SCRIPT}: REFUSED [channel-invalid]: ${options.version} has no supported channel`);
-    return EXIT.USAGE;
+    return refuse(SCRIPT, { reason: "channel-invalid", detail: `${options.version} has no supported channel`, exitCode: EXIT.USAGE });
   }
   if (options.channel && options.channel !== channelForVersion(options.version)) {
-    console.error(
-      `${SCRIPT}: REFUSED [channel-mismatch]: version ${options.version} is ${channelForVersion(options.version)}, not ${options.channel}`,
-    );
-    return EXIT.USAGE;
+    const detail = `version ${options.version} is ${channelForVersion(options.version)}, not ${options.channel}`;
+    return refuse(SCRIPT, { reason: "channel-mismatch", detail, exitCode: EXIT.USAGE });
   }
   if (options.currentVersion && !tryParseSemVer(options.currentVersion)) {
-    console.error(`${SCRIPT}: REFUSED [version-invalid]: --current-version is not SemVer`);
-    return EXIT.USAGE;
+    return refuse(SCRIPT, { reason: "version-invalid", detail: "--current-version is not SemVer", exitCode: EXIT.USAGE });
   }
 
   const key = await signingKey(options);
-  if (key.error) {
-    console.error(`${SCRIPT}: REFUSED [${key.error.reason}]: ${key.error.detail}`);
-    return key.error.exitCode;
-  }
+  if (key.error) return refuse(SCRIPT, key.error);
 
   const artifactRoot = path.join(options.out, options.version);
   const artifactDir = path.join(artifactRoot, channel);
   const signed = realReleaseFiles(artifactDir);
   if (signed.length > 0) {
-    console.error(
-      `${SCRIPT}: REFUSED [real-release-folder]: ${relativeTo(REPO_ROOT, signed[0])} belongs to a signed release; ` +
-        "nothing was deleted. Use another --out (the default is artifacts/release/dry-run).",
-    );
-    return EXIT.REFUSED;
+    const detail =
+      `${relativeTo(REPO_ROOT, signed[0])} belongs to a signed release; ` +
+      "nothing was deleted. Use another --out (the default is artifacts/release/dry-run).";
+    return refuse(SCRIPT, { reason: "real-release-folder", detail });
   }
   removeOwnedFiles(artifactDir);
   for (const rid of RIDS) {
@@ -385,6 +388,7 @@ async function run(options) {
     });
     publishReports[rid] = {
       present: inventory.present,
+      matchesHead: built.state === "current",
       files: inventory.files.length,
       bytes: inventory.bytes,
       treeSha256: inventory.treeSha256,
@@ -399,10 +403,7 @@ async function run(options) {
       explicitPath: options.explicitInstallers[rid],
       publish: inventory,
     });
-    if (!chosen.ok) {
-      console.error(`${SCRIPT}: REFUSED [${chosen.reason}]: ${chosen.detail}`);
-      return EXIT.MISSING;
-    }
+    if (!chosen.ok) return refuse(SCRIPT, { ...chosen, exitCode: EXIT.MISSING });
     installerFiles[rid] = chosen.path;
     installerSources[rid] = chosen;
   }
@@ -420,6 +421,8 @@ async function run(options) {
     notesUrl: options.notesUrl,
     out: artifactRoot,
     installers: installerFiles,
+    currentVersion: options.currentVersion,
+    maxAgeHours: options.maxAgeHours,
   });
 
   const installers = {};
@@ -485,6 +488,7 @@ async function run(options) {
     dryRun: options.dryRun,
     network: "none",
     published: false,
+    publish: publishReports,
     artifactDir: relativeTo(REPO_ROOT, artifactDir),
     buildCommands,
     installers: Object.fromEntries(
@@ -533,86 +537,69 @@ async function run(options) {
   return EXIT.OK;
 }
 
-function main(argv = process.argv.slice(2)) {
-  if (passwordArgumentGiven(argv)) {
-    console.error(`${SCRIPT}: REFUSED [password-argument]: passwords are never command-line arguments; use --password-env <NAME>`);
-    return EXIT.USAGE;
+function parseOptions(argv) {
+  const parsed = parseOptionsOnly(argv, {
+    values: [
+      "rid",
+      "version",
+      "channel",
+      "pub-date",
+      "expires-hours",
+      "download-base-url",
+      "notes-url",
+      "installer-win-x64",
+      "installer-win-arm64",
+      "current-version",
+      "max-age-hours",
+      "out",
+      "secret-key",
+      "password-env",
+    ],
+    flags: ["dry-run", "no-build", "json", "help"],
+  });
+  if (parsed.help) return parsed;
+  if (parsed.has("dry-run") && parsed.has("no-build")) {
+    throw new Error("--dry-run and --no-build cannot be combined");
   }
-  let options;
-  try {
-    const parsed = parseArguments(argv, {
-      values: [
-        "rid",
-        "version",
-        "channel",
-        "pub-date",
-        "expires-hours",
-        "download-base-url",
-        "notes-url",
-        "installer-win-x64",
-        "installer-win-arm64",
-        "current-version",
-        "max-age-hours",
-        "out",
-        "secret-key",
-        "password-env",
-      ],
-      flags: ["dry-run", "no-build", "json", "help"],
-    });
-    if (parsed.has("help")) {
-      printHelp();
-      return EXIT.OK;
-    }
-    if (parsed.positionals.length > 0) {
-      throw new Error(`unexpected argument: ${parsed.positionals[0]}`);
-    }
-    if (parsed.has("dry-run") && parsed.has("no-build")) {
-      throw new Error("--dry-run and --no-build cannot be combined");
-    }
-    const packageVersion = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")).version;
-    const version = parsed.get("version") ?? packageVersion;
-    try {
-      parsePackageVersion(version);
-    } catch (error) {
-      throw new Error(describeError(error));
-    }
-    const channel = parsed.get("channel");
-    if (channel !== undefined && channel !== "stable" && channel !== "beta") {
-      throw new Error("--channel must be stable or beta");
-    }
-    const expiresText = parsed.get("expires-hours");
-    const expiresHours = expiresText === undefined ? DEFAULT_EXPIRES_HOURS : Number(expiresText);
-    if (!Number.isInteger(expiresHours) || expiresHours < 1) {
-      throw new Error("--expires-hours must be a positive whole number");
-    }
-    options = {
-      rids: parseRids(parsed.get("rid")),
-      version,
-      channel,
-      pubDate: normalizePubDate(parsed.get("pub-date")),
-      expiresHours,
-      baseUrl: normalizeBaseUrl(parsed.get("download-base-url") ?? defaultDownloadBaseUrl(version)),
-      notesUrl: normalizeBaseUrl(parsed.get("notes-url") ?? defaultNotesUrl(version), "--notes-url"),
-      explicitInstallers: {
-        "win-x64": parsed.get("installer-win-x64"),
-        "win-arm64": parsed.get("installer-win-arm64"),
-      },
-      secretKey: parsed.get("secret-key"),
-      passwordEnv: parsed.get("password-env"),
-      currentVersion: parsed.get("current-version"),
-      maxAgeHours: numericOption(parsed.get("max-age-hours"), "max-age-hours", 24),
-      out: path.resolve(REPO_ROOT, parsed.get("out") ?? DEFAULT_OUT),
-      dryRun: parsed.has("dry-run"),
-      noBuild: parsed.has("no-build"),
-      json: parsed.has("json"),
-    };
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
+  const version = parsed.get("version") ?? readPackageVersion(REPO_ROOT);
+  parsePackageVersion(version);
+  const channel = parsed.get("channel");
+  if (channel !== undefined && channel !== "stable" && channel !== "beta") {
+    throw new Error("--channel must be stable or beta");
   }
-
-  return run(options);
+  const expiresText = parsed.get("expires-hours");
+  const expiresHours = expiresText === undefined ? DEFAULT_EXPIRES_HOURS : Number(expiresText);
+  if (!Number.isInteger(expiresHours) || expiresHours < 1) {
+    throw new Error("--expires-hours must be a positive whole number");
+  }
+  return {
+    rids: parseRids(parsed.get("rid")),
+    version,
+    channel,
+    pubDate: normalizePubDate(parsed.get("pub-date")),
+    expiresHours,
+    baseUrl: normalizeBaseUrl(parsed.get("download-base-url") ?? defaultDownloadBaseUrl(version)),
+    notesUrl: normalizeBaseUrl(parsed.get("notes-url") ?? defaultNotesUrl(version), "--notes-url"),
+    explicitInstallers: {
+      "win-x64": parsed.get("installer-win-x64"),
+      "win-arm64": parsed.get("installer-win-arm64"),
+    },
+    secretKey: parsed.get("secret-key"),
+    passwordEnv: parsed.get("password-env"),
+    currentVersion: parsed.get("current-version"),
+    maxAgeHours: numericOption(parsed.get("max-age-hours"), "max-age-hours"),
+    out: path.resolve(REPO_ROOT, parsed.get("out") ?? DEFAULT_OUT),
+    dryRun: parsed.has("dry-run"),
+    noBuild: parsed.has("no-build"),
+    json: parsed.has("json"),
+  };
 }
 
-process.exitCode = await main();
+async function main(argv = process.argv.slice(2)) {
+  if (passwordArgumentGiven(argv)) return refuse(SCRIPT, PASSWORD_ARGUMENT);
+  return runScript({ script: SCRIPT, argv, parse: parseOptions, help: printHelp, run });
+}
+
+if (isDirectExecutionOf(import.meta.url)) {
+  process.exitCode = await main();
+}

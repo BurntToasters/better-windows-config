@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.System.Registry;
@@ -9,12 +8,12 @@ namespace Bwc.Registry;
 /// <summary>
 /// Link checks for policies that set <see cref="IRegistryWritePolicy.RejectsSymbolicLinks"/>. Every
 /// key on the path is opened without following links, so a link at any component is seen before
-/// the write runs. Probes never create keys. Shipping writes never reach this code.
+/// the write runs. Probes never create keys. The links that the shipping policy meets are handled in
+/// RegistryWriter.Links.cs.
 /// </summary>
 public sealed partial class RegistryWriter
 {
     private const uint RegOptionOpenLink = 0x00000008;
-    private const uint KeyWow64_64Key = 0x0100;
     private const int ErrorBadFormat = 11;
     private const int MaxSubtreeDepth = 512;
 
@@ -22,8 +21,8 @@ public sealed partial class RegistryWriter
     /// Opens <paramref name="path"/> from its predefined root, one component at a time. Every
     /// component, including the last, is opened as a link node and refused when it is a link.
     /// A missing component fails with the native not-found error. Ancestors are opened with read
-    /// rights; the last component gets the rights the caller asked for plus query and enumerate
-    /// rights, so the link check and the child-name check can run on the same handle the write uses.
+    /// rights; the last component gets the rights the caller asked for plus the query right, so the
+    /// link check can run on the same handle the write uses.
     /// </summary>
     private SafeRegistryKeyHandle OpenGuardedKey(
         RegistryPath path,
@@ -42,16 +41,14 @@ public sealed partial class RegistryWriter
             for (int index = 0; index < components.Count; index += 1)
             {
                 bool last = index == components.Count - 1;
-                // The final handle also gets enumerate rights: the guard lists its children to confirm
-                // a name before it opens the link node, and the caller's write rights do not include them.
                 REG_SAM_FLAGS childAccess = last
-                    ? access | REG_SAM_FLAGS.KEY_QUERY_VALUE | REG_SAM_FLAGS.KEY_ENUMERATE_SUB_KEYS
+                    ? access | REG_SAM_FLAGS.KEY_QUERY_VALUE
                     : REG_SAM_FLAGS.KEY_READ;
 
                 SafeRegistryKeyHandle parent = current!;
                 current = null;
 
-                error = OpenLinkNode(parent, components[index], childAccess, out SafeRegistryKeyHandle? child);
+                error = NativeRegistry.TryOpenNode(parent, components[index], childAccess, out SafeRegistryKeyHandle? child);
                 parent.Dispose();
                 ThrowIfFailed(error, operation, errorPath);
 
@@ -86,57 +83,6 @@ public sealed partial class RegistryWriter
         return WIN32_ERROR.ERROR_SUCCESS;
     }
 
-    /// <summary>
-    /// Opens the child <paramref name="name"/> of <paramref name="parent"/> as the link node itself.
-    /// The ordinary Win32 open and the NT relative open both follow a link, and the NT open ignores
-    /// the open-link option in this build, so the child is opened with RegCreateKeyEx and
-    /// REG_OPTION_OPEN_LINK. That call creates a key when none exists, so the name is confirmed first
-    /// by enumerating the parent. A missing child returns ERROR_FILE_NOT_FOUND. If the child is removed
-    /// between the check and the open, the call creates an empty normal key; that is the one residual
-    /// write of the probe (failure mode D2).
-    /// </summary>
-    private static WIN32_ERROR OpenLinkNode(
-        SafeRegistryKeyHandle parent,
-        string name,
-        REG_SAM_FLAGS access,
-        out SafeRegistryKeyHandle? child)
-    {
-        child = null;
-
-        WIN32_ERROR error = NativeLinkGuard.TryFindChildName(parent, name, out bool exists);
-        if (error != WIN32_ERROR.ERROR_SUCCESS)
-        {
-            return error;
-        }
-
-        if (!exists)
-        {
-            return WIN32_ERROR.ERROR_FILE_NOT_FOUND;
-        }
-
-        REG_OPEN_CREATE_OPTIONS options = (REG_OPEN_CREATE_OPTIONS)RegOptionOpenLink;
-        error = PInvoke.RegCreateKeyEx(
-            parent,
-            name,
-            default,
-            options,
-            access | (REG_SAM_FLAGS)KeyWow64_64Key,
-            null,
-            out SafeRegistryHandle opened);
-
-        if (error != WIN32_ERROR.ERROR_SUCCESS)
-        {
-            opened.Dispose();
-            return error;
-        }
-
-        // The wrapper takes ownership of the raw handle. The CsWin32 handle is detached so it is not
-        // closed twice.
-        child = SafeRegistryKeyHandle.FromOwned(opened.DangerousGetHandle());
-        opened.SetHandleAsInvalid();
-        return WIN32_ERROR.ERROR_SUCCESS;
-    }
-
     /// <summary>Opens and closes <paramref name="path"/> through the guard so a link or a missing key fails first.</summary>
     private void EnsureKeyIsReachable(RegistryPath path, string operation)
     {
@@ -158,7 +104,7 @@ public sealed partial class RegistryWriter
     {
         string childText = parentText + @"\" + name;
 
-        WIN32_ERROR error = OpenLinkNode(parent, name, REG_SAM_FLAGS.KEY_READ, out SafeRegistryKeyHandle? child);
+        WIN32_ERROR error = NativeRegistry.TryOpenNode(parent, name, REG_SAM_FLAGS.KEY_READ, out SafeRegistryKeyHandle? child);
         if (error is WIN32_ERROR.ERROR_FILE_NOT_FOUND or WIN32_ERROR.ERROR_PATH_NOT_FOUND)
         {
             return;
@@ -173,6 +119,12 @@ public sealed partial class RegistryWriter
         {
             EnsureSubtreeHasNoSymbolicLinks(handle, childText, operation, errorPath, depth: 0);
         }
+    }
+
+    private void EnsureSubtreeHasNoSymbolicLinks(RegistryPath path, string operation)
+    {
+        using SafeRegistryKeyHandle root = OpenKey(path, REG_SAM_FLAGS.KEY_READ, operation, path);
+        EnsureSubtreeHasNoSymbolicLinks(root, path.ToAbbreviatedString(), operation, path, depth: 0);
     }
 
     /// <summary>
@@ -206,7 +158,13 @@ public sealed partial class RegistryWriter
             ThrowIfFailed(error, operation, errorPath);
 
             string childText = nodeText + @"\" + name;
-            error = OpenLinkNode(node, name!, REG_SAM_FLAGS.KEY_READ, out SafeRegistryKeyHandle? child);
+            error = NativeRegistry.TryOpenNode(node, name!, REG_SAM_FLAGS.KEY_READ, out SafeRegistryKeyHandle? child);
+            if (error == WIN32_ERROR.ERROR_FILE_NOT_FOUND)
+            {
+                // The name holds a NUL. No Win32 call can open the key, so none can follow it.
+                continue;
+            }
+
             ThrowIfFailed(error, operation, errorPath);
 
             using SafeRegistryKeyHandle handle = child!;

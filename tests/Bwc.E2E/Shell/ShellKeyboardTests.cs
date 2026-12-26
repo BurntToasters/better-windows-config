@@ -331,7 +331,7 @@ public sealed class ShellKeyboardTests
         bool sizeWe = false;
         for (var attempt = 0; attempt < 10 && !sizeWe; attempt++)
         {
-            MoveCursor(new Point(grip.X + (attempt % 2), grip.Y));
+            RealMouse.MoveTo(new Point(grip.X + (attempt % 2), grip.Y));
             Thread.Sleep(200);
             sizeWe = CursorIsSizeWestEast();
         }
@@ -668,36 +668,14 @@ public sealed class ShellKeyboardTests
     }
 
     /// <summary>
-    /// Presses the left button on the splitter and moves it in steps, leaving the button down. The steps use
-    /// mouse_event on the virtual desktop. FlaUI's MoveTo does not send move messages while the button is held,
-    /// so the splitter thumb saw one move at the start point and never raised DragDelta.
+    /// Presses the left button on the splitter and moves it, leaving the button down. The movements are real ones: without
+    /// them the splitter thumb sees one move at the start point and never raises DragDelta.
     /// </summary>
     private static void DragSplitter(Point start, int dx)
     {
-        MoveCursor(start);
-        Thread.Sleep(150);
-        Mouse.Down(MouseButton.Left);
-        Thread.Sleep(150);
-        const int steps = 12;
-        for (var i = 1; i <= steps; i++)
-        {
-            MoveCursor(new Point(start.X + (dx * i / steps), start.Y));
-            Thread.Sleep(40);
-        }
-
+        RealMouse.Press(start);
+        RealMouse.Glide(start, new Point(start.X + dx, start.Y));
         Thread.Sleep(200);
-    }
-
-    /// <summary>Moves the cursor to a screen point with an absolute mouse_event, which generates move messages.</summary>
-    private static void MoveCursor(Point target)
-    {
-        int left = GetSystemMetrics(SmXVirtualScreen);
-        int top = GetSystemMetrics(SmYVirtualScreen);
-        int width = Math.Max(1, GetSystemMetrics(SmCxVirtualScreen) - 1);
-        int height = Math.Max(1, GetSystemMetrics(SmCyVirtualScreen) - 1);
-        double x = Math.Clamp((target.X - left) * 65535.0 / width, 0, 65535);
-        double y = Math.Clamp((target.Y - top) * 65535.0 / height, 0, 65535);
-        mouse_event(MouseEventfMove | MouseEventfAbsolute | MouseEventfVirtualDesk, (uint)Math.Round(x), (uint)Math.Round(y), 0, UIntPtr.Zero);
     }
 
     /// <summary>True when the global cursor is the system east-west resize cursor (IDC_SIZEWE).</summary>
@@ -1025,9 +1003,6 @@ public sealed class ShellKeyboardTests
     private static extern bool ClientToScreen(IntPtr hwnd, ref POINT point);
 
     [DllImport("user32.dll")]
-    private static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
-
-    [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);
 
     [DllImport("user32.dll")]
@@ -1046,13 +1021,6 @@ public sealed class ShellKeyboardTests
         public POINT ptScreenPos;
     }
 
-    private const uint MouseEventfMove = 0x0001;
-    private const uint MouseEventfAbsolute = 0x8000;
-    private const uint MouseEventfVirtualDesk = 0x4000;
-    private const int SmXVirtualScreen = 76;
-    private const int SmYVirtualScreen = 77;
-    private const int SmCxVirtualScreen = 78;
-    private const int SmCyVirtualScreen = 79;
     private static readonly IntPtr IdcSizeWestEast = new(32644);
 #pragma warning restore SYSLIB1054
 

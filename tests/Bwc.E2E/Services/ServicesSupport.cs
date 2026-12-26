@@ -44,9 +44,50 @@ internal sealed record ServicesFixture(string DisplayName)
     internal int StartExitCode { get; init; }
 
     internal string[] HangOn { get; init; } = [];
+
+    /// <summary>The delayed flag as Windows stores it, also for a service that is not Automatic.</summary>
+    internal bool DelayedStart { get; init; }
+
+    internal bool InteractWithDesktop { get; init; }
+
+    internal bool HasStartTrigger { get; init; }
+
+    internal ServicesRecoveryFixture? Recovery { get; init; }
+
+    internal bool FixedCheckpoint { get; init; }
+
+    internal int ReportDelayMs { get; init; }
+
+    internal string[] Refuses { get; init; } = [];
+
+    /// <summary>The state changes without a control. The time starts when the stop plan lists the service.</summary>
+    internal ServicesOwnChange? ChangesItself { get; init; }
+
+    internal bool EndsOnStart { get; init; }
+
+    internal int PartialUpdateError { get; init; }
+
+    internal bool ChangeDenied { get; init; }
+
+    internal bool GrantLogonRight { get; init; }
+
+    internal string[] UnknownAccounts { get; init; } = [];
 }
 
-internal sealed record ServicesRemoteComputerFixture(string ComputerName, IReadOnlyList<ServicesFixture> Services);
+internal sealed record ServicesOwnChange(string To, int AfterMs);
+
+internal sealed record ServicesRecoveryFixture(params (string Kind, int DelayMs)[] Actions)
+{
+    internal int ResetPeriodMs { get; init; }
+
+    internal string? Command { get; init; }
+}
+
+internal sealed record ServicesRemoteComputerFixture(string ComputerName, IReadOnlyList<ServicesFixture> Services)
+{
+    /// <summary>The time one read of the service list takes. The fake does not end it early on Cancel.</summary>
+    internal int EnumerateMs { get; init; }
+}
 
 internal sealed record ServicesJournalCall(string Operation, string? ComputerName, string? ServiceName);
 
@@ -248,6 +289,7 @@ internal sealed class ServicesSandbox
             remote[computer.ComputerName] = new
             {
                 services = SeedServices(computer.Services, RemoteServiceNames[computer.ComputerName]),
+                enumerateMs = computer.EnumerateMs,
             };
         }
 
@@ -263,11 +305,21 @@ internal sealed class ServicesSandbox
             description = fixture.Description,
             state = fixture.State,
             startMode = fixture.StartMode,
-            delayed = false,
+            delayed = fixture.DelayedStart,
             account = fixture.Account,
             binaryPath = fixture.BinaryPath,
             accepts = fixture.Accepts,
             dependsOn = fixture.DependsOn,
+            interactWithDesktop = fixture.InteractWithDesktop,
+            triggers = fixture.HasStartTrigger ? new[] { new { type = 4, action = 1 } } : [],
+            recovery = fixture.Recovery is { } recovery
+                ? new
+                {
+                    actions = recovery.Actions.Select(action => new { kind = action.Kind, delayMs = action.DelayMs }).ToArray(),
+                    resetPeriodMs = recovery.ResetPeriodMs,
+                    command = recovery.Command,
+                }
+                : null,
             behavior = new
             {
                 startMs = fixture.StartMs,
@@ -280,6 +332,15 @@ internal sealed class ServicesSandbox
                 queryStatusError = fixture.StatusReadError,
                 hangOn = fixture.HangOn,
                 denied = fixture.Denied,
+                fixedCheckpoint = fixture.FixedCheckpoint,
+                reportDelayMs = fixture.ReportDelayMs,
+                refuses = fixture.Refuses,
+                changesItself = fixture.ChangesItself is { } own ? new { to = own.To, afterMs = own.AfterMs } : null,
+                endsOnStart = fixture.EndsOnStart,
+                partialUpdateError = fixture.PartialUpdateError,
+                changeDenied = fixture.ChangeDenied,
+                grantLogonRight = fixture.GrantLogonRight,
+                unknownAccounts = fixture.UnknownAccounts,
             },
         }).ToArray();
 }

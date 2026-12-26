@@ -43,7 +43,7 @@ public sealed class GuiGate
         // Before the gate is waited for: a ship run that points at an e2e publish folder fails here, with the artifact.
         string? flavorProblem = ShipFolderProblem(
             _config.Flavor,
-            () => FlavorMetadata.E2EProblem(_config.PublishDir),
+            () => FlavorMetadata.FirstE2EFile(_config.PublishDir),
             _config.PublishDir);
         if (flavorProblem is not null)
         {
@@ -54,7 +54,7 @@ public sealed class GuiGate
 
         if (string.Equals(_config.Flavor, "ship", StringComparison.Ordinal))
         {
-            E2EResults.Record("guard.flavor.ship", true, $"The publish folder '{_config.PublishDir}' is not the e2e flavor.");
+            E2EResults.Record("guard.flavor.ship", true, $"No BWC file in the publish folder '{_config.PublishDir}' is the e2e flavor.");
         }
 
         AcquireGate();
@@ -78,18 +78,18 @@ public sealed class GuiGate
     }
 
     /// <summary>
-    /// The problem with a ship run whose publish folder is the e2e flavor, or null. The folder is read the way
-    /// <see cref="E2EGuards"/> reads it: <paramref name="e2eProblem"/> returns null only when every app assembly and
-    /// BwcUpdate.exe name the e2e flavor. It is called for a ship run only.
+    /// The problem with a ship run whose publish folder holds a file of the e2e flavor, or null.
+    /// <paramref name="firstE2EFile"/> names that file, or returns null when there is none. It is called for a ship
+    /// run only.
     /// </summary>
-    internal static string? ShipFolderProblem(string flavor, Func<string?> e2eProblem, string publishDir)
+    internal static string? ShipFolderProblem(string flavor, Func<string?> firstE2EFile, string publishDir)
     {
-        if (!string.Equals(flavor, "ship", StringComparison.Ordinal) || e2eProblem() is not null)
+        if (!string.Equals(flavor, "ship", StringComparison.Ordinal) || firstE2EFile() is not { } file)
         {
             return null;
         }
 
-        return $"BWC_FLAVOR is ship, but the publish folder '{publishDir}' is the e2e flavor. " +
+        return $"BWC_FLAVOR is ship, but '{file}' in the publish folder '{publishDir}' is the e2e flavor. " +
             "Build the ship flavor with node scripts/dotnet-build.js --rid <rid> --flavor ship, " +
             "or set BWC_PUBLISH_DIR to a ship folder.";
     }

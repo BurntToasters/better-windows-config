@@ -229,8 +229,7 @@ internal static class DialogCapture
 
     private static (JsonObject Json, string Text) ControlRecord(IntPtr h, int originX, int originY)
     {
-        NativeRect screen = new();
-        Win32.GetWindowRect(h, out screen);
+        Win32.GetWindowRect(h, out NativeRect screen);
         string text = WindowText(h);
         var json = new JsonObject
         {

@@ -17,7 +17,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { EXIT, describeError, parseArguments, printRefusals, repoRootFrom } from "./lib/cli.js";
+import { EXIT, describeError, parseOptionsOnly, printRefusals, repoRootFrom, runScript } from "./lib/cli.js";
 import { resolveRepo } from "./lib/github-release.js";
 import { isPlaceholderKeyText, parsePublicKeyText } from "./lib/minisign.js";
 import { readPackageVersion } from "./lib/release-policy.js";
@@ -228,36 +228,25 @@ function resolveExpected(value) {
   return { ok: true, version };
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
-  let parsed;
-  try {
-    parsed = parseArguments(argv, {
-      values: ["expected-version", "repo", "root", { name: "require-arch", multi: true }],
-      flags: ["json", "help"],
-    });
-  } catch (error) {
-    console.error(`${SCRIPT}: ${describeError(error)}`);
-    console.error(`Try: node ${SCRIPT} --help`);
-    return EXIT.USAGE;
-  }
-  if (parsed.has("help")) {
-    printHelp();
-    return EXIT.OK;
-  }
-  if (parsed.positionals.length > 0) {
-    console.error(`${SCRIPT}: unexpected argument: ${parsed.positionals[0]}`);
-    return EXIT.USAGE;
-  }
-  const json = parsed.has("json");
+function parseOptions(argv) {
+  return parseOptionsOnly(argv, {
+    values: ["expected-version", "repo", "root", { name: "require-arch", multi: true }],
+    flags: ["json", "help"],
+  });
+}
+
+async function run(options) {
+  const env = process.env;
+  const json = options.has("json");
   const usage = (error) => {
     printRefusals(SCRIPT, [error]);
     return error.exitCode;
   };
 
-  const expected = resolveExpected(parsed.get("expected-version"));
+  const expected = resolveExpected(options.get("expected-version"));
   if (!expected.ok) return usage(expected.error);
 
-  const requireArches = parsed.all("require-arch");
+  const requireArches = options.all("require-arch");
   for (const architecture of requireArches) {
     if (!KNOWN_ARCHES.includes(architecture)) {
       return usage(refusal("usage", `--require-arch must be win-x64 or win-arm64; received ${architecture}`, EXIT.USAGE));
@@ -274,14 +263,14 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   } else {
     let repo;
     try {
-      repo = resolveRepo(parsed.get("repo"), env);
+      repo = resolveRepo(options.get("repo"), env);
     } catch (error) {
       return usage(refusal(error.reason ?? "repo-invalid", describeError(error), error.exitCode ?? EXIT.USAGE));
     }
     base = `https://github.com/${repo.slug}/releases/latest/download`;
   }
 
-  const source = loadEmbeddedKeys(path.resolve(parsed.get("root") ?? REPO_ROOT));
+  const source = loadEmbeddedKeys(path.resolve(options.get("root") ?? REPO_ROOT));
   let result;
   if (!source.ok) {
     result = { ok: false, errors: source.errors, checks: [], manifestUrl: null };
@@ -333,5 +322,5 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await runScript({ script: SCRIPT, argv: process.argv.slice(2), parse: parseOptions, help: printHelp, run });
 }

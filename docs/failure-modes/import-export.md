@@ -33,9 +33,13 @@ path. An empty file is not a useful answer for a request that could not read its
 read failures, such as a start key that no longer exists, also throw and are not treated as a
 skip.
 
-Skipping is silent in the engine because `Bwc.Registry` has no logger and no user interface. The
-command line reports success for the keys it could read; a document that is missing a protected
-subtree is indistinguishable from one whose key was deleted between enumeration and read.
+The engine has no logger and no user interface, so it returns the number of skipped keys in
+`RegistryExportSummary.KeysSkipped`. An export that passes over keys without a word is a backup that the user
+trusts and that is not complete. The window therefore shows a warning with the number of keys after the export,
+and the log has a warning in both cases. The command line has no message for a complete export and none here, and it
+still exits 0, because the file holds everything that could be read and classic does the same. A whole-registry
+export without administrator rights nearly always skips keys (`HKLM\SAM`, `HKLM\SECURITY`), so the warning is normal
+there. Check: `ExportDialogs_SkippedKeyIsReported`.
 
 ## 3. Huge trees and cancellation
 
@@ -77,8 +81,9 @@ policy runs before the native call, so a rejected entry causes no write.
 skipped and recorded as a `MalformedLine` failure, and the rest of the file is applied. Only a
 file-level problem refuses the whole file, and a refused file writes nothing. The refusal is a
 `RegFileRefusal` code: `NotRegistryFile` for a missing or wrong header or an undecodable byte
-order, `InvalidKeyPath` for a key path with an unknown root or a bad segment, and `ReadFailed` for
-a file that cannot be opened or read. A document constructed by hand is not re-validated against
+order, `BinaryHive` for a registry hive file, and `ReadFailed` for a file that cannot be opened or read. A key
+line with an unknown root or a bad segment is a malformed line, and its section is skipped. A document
+constructed by hand is not re-validated against
 the file grammar, but every key path still goes through `RegistryPath.Parse`. A path that is not
 an absolute registry path raises `ArgumentException` out of `Apply`, and the window and the
 command line report it as a failed import.
@@ -122,11 +127,10 @@ described in section 4. The E2E test proves the denied outside key does not exis
 
 ## 8. File write failures
 
-`/e` and `/a` serialize the complete document to memory first and then call `File.WriteAllBytes`.
-A registry read failure therefore never truncates an existing file. The final file write can
-still fail partway through because of a full disk, a quota, or a share violation; in that case
-the process reports the error, exits 1, and the destination may be partial or absent. Export
-does not modify the registry.
+The window and the command line write through `ExportFile`: a temporary file next to the target, moved over the target
+when it is complete. A registry read failure, a full disk, a quota, or a share violation therefore never truncates an
+existing file, and no partial file stays behind. The process reports the error and exits 1. Export does not modify the
+registry.
 
 ## 9. Encoding
 
@@ -168,9 +172,9 @@ unchanged.
 | Result | Exit code |
 | --- | --- |
 | Silent import succeeded, or skipped only malformed lines | 0 |
-| Export succeeded | 0 |
+| Export succeeded, also when keys that could not be read were passed over (section 2) | 0 |
 | Normal window launched, including `/m` alone | process stays alive |
-| Silent import refused (not a registry file, bad key path, unreadable file) | 1 |
+| Silent import refused (not a registry file, a hive file, unreadable file) | 1 |
 | Silent import with at least one rejected write, including a policy denial | 1 |
 | Export failed | 1 |
 | Unknown switch or bad argument shape | 2 |
@@ -180,7 +184,8 @@ including a file with a malformed line. It has no captured exit code for a refus
 write, or a file it refused before running, so the exit 1 rows are BWC decisions. A future oracle
 capture can confirm or change them.
 
-In the window, a refused file shows string 133, 125, or 129 with the file path. A rejected write
+In the window, a refused file shows a classic text with the file path: string 133 for a file that is not a registry
+script, 123 for a hive file, 129 when the file cannot be opened, and 130 when it opens and cannot be read. A rejected write
 shows string 132 after the rest of the file has been applied. A file that imports with only skipped
 lines shows string 228. The window does not show a message for a skipped line.
 
@@ -226,25 +231,28 @@ uses one option group with both choices enabled and Selected branch selected by 
 Export stays enabled on Computer for this reason; for a remote machine node, which has neither a
 local path nor a whole-registry meaning, the command keeps the existing selection message.
 
-The save dialog registers three filter pairs:
+The save dialog registers the five filters of string 305, in this order:
 
 | Name | Pattern | Format |
 | --- | --- | --- |
 | `Registration Files (*.reg)` | `*.reg` | v5, UTF-16LE with BOM |
+| `Registry Hive Files (*.*)` | `*.` | hive file, saved by the system (`export.md`, section 8) |
 | `Text Files (*.txt)` | `*.txt` | `RegistryTextExporter`, UTF-16LE with BOM |
 | `Win9x/NT4 Registration Files (*.reg)` | `*.reg` | `REGEDIT4`, ANSI |
+| `All Files` | `*.*` | v5, UTF-16LE with BOM |
 
 The first filter is selected when the dialog opens. The filter that is selected when the user
-accepts the dialog chooses the writer. The open dialog registers only the `.reg` filter; an import
-still parses whatever path the user types, so a non-registry file is refused with string 133 rather
-than blocked by the dialog.
+accepts the dialog chooses the writer. The open dialog has the three filters of string 302: Registration Files,
+Registry Hive Files, and All Files. The hive filter restores the file onto the selected key. The other two parse whatever
+path the user types, so a non-registry file is refused with string 133 rather than blocked by the dialog. Check:
+`FileDialogs_TitleAndFiltersMatchClassicStrings`.
 
 Classic regedit shows no success message after an export, and the oracle has no export success
-string. BWC keeps that behavior: a completed export closes the progress dialog and shows no
-message. The import result messages stay the oracle strings: 228 for success, 132 for a rejected
-write or a cancel, 133 for a file that is not a registry file, 125 for an invalid key path, and 129
-for a file that cannot be opened. String 128 is the remote-computer success text used by the
-existing import path; it is unchanged.
+string. BWC keeps that behavior: a complete export closes the progress dialog and shows no
+message. An export that passed over keys shows the warning of section 2. The import result messages stay the oracle
+strings: 228 for success, 132 for a rejected write, 133 for a file that is not a registry file, 123 for a hive file, 129 for
+a file that cannot be opened, and 130 for a file that cannot be read. String 125 belongs to the restore of a hive file, and
+128 is the success text of an import into a connected computer.
 
 The export progress dialog has a Cancel button. The import progress dialog (DLG-019) has no Cancel
 button and no default button, as the oracle shows. Both run the registry work on the thread pool and
@@ -266,7 +274,7 @@ In an E2E build with `BWC_E2E_SANDBOX_ROOT` set, "All" still calls
 test from reading the developer's whole registry into a test artifact and keeps the export bounded.
 The production build uses the live reader and exports the real registry.
 
-## 16. Import behind the write gate
+## 15. Import behind the write gate
 
 File > Import of a .reg file, and a .reg file named on the command line or sent by a second launch,
 apply the file under the write gate (`RunRegistryWriteAsync`). The gate disables the owner window and
@@ -274,15 +282,20 @@ holds a close request until the write ends, and the close then runs. Earlier bui
 plain read on the thread pool, so closing the window during a large import let the process exit with
 part of the file written.
 
-Rule: a close during an import waits for the last key and value. The import is not cancelled, because
-the DLG-019 progress window has no Cancel. A second launch that names another .reg file during the
+Rule: a close during an import waits for the last key and value, and then for the message about the result. The import is not
+cancelled, because the DLG-019 progress window has no Cancel. A second launch that names another .reg file during the
 import is queued (app-services.md, regedit file.reg).
 
-Check: `ImportWriteGateTests.Import_CloseDuringImportWaitsForEveryKey` imports a 2000-key file, closes the
-window as soon as the progress window is up, and checks that the process exits and that every key and
-value is in the sandbox. The file is inside the run's artifact folder and writes only under the sandbox.
+Failure: the held close ran as soon as the write ended, before the result was shown. The window was gone, and an import
+that was refused in part looked like a complete one. Guard: the close runs when the window is idle
+(`RegeditRootView.BecameIdle`), after the message was dismissed.
 
-## Parity package: hive import, progress, and text
+Check: `ImportWriteGateTests.Import_CloseDuringImportWaitsForEveryKey` imports a 2000-key file whose last key refuses the
+write, asks the window to close as soon as the import starts, and checks that string 132 is shown, that the process exits
+after it is dismissed, and that every other key is in the sandbox. The file is inside the run's artifact folder and writes
+only under the sandbox.
+
+## 16. Hive import, progress, and text
 
 | Way it could fail | Expected behavior |
 | --- | --- |
@@ -390,7 +403,7 @@ golden `docs/parity/oracle/exports/bwc-oracle-text.txt`. The table lists how the
 | Way it could fail | Expected behavior |
 | --- | --- |
 | The file differs from classic regedit's Text Files output | `RegistryTextGoldenTests` compares the bytes, with the BOM and CRLF, after masking `Last Write Time:` and rewriting the sandbox path. A mismatch names the first differing line and both lines |
-| A `Data Size:` line is written | Not written. The golden has none. String 8107 in `Resources.resw` still reads `Data Size:`, but the text format does not use it |
+| A `Data Size:` line is written | Not written. The golden has none. Classic has the label (string 8107) and does not print it |
 | A long string or binary value is cut or wrapped | Not cut. A string is one line, and a binary value is complete hex rows. A 5000-character REG_SZ and a 4 KB REG_BINARY are complete in the file and in the print report |
 | The export has a size cap | No cap. Text is streamed key by key to the TextWriter, with the cancellation token checked before each key, value, and subkey |
 | A backslash, tab, or NUL in a name or string is escaped | Not escaped. The golden writes names and strings as stored |
@@ -399,43 +412,43 @@ golden `docs/parity/oracle/exports/bwc-oracle-text.txt`. The table lists how the
 | A REG_QWORD, REG_LINK, REG_NONE, REG_BINARY, or REG_DWORD_BIG_ENDIAN prints as a number or a comma list | A hex dump with the classic row layout (golden). Type 5 prints as `REG_UNKNOWN` (golden) |
 | A resource value does not parse | The whole value prints as a hex dump. Not measured (`export.md` section 2, open point 4) |
 | The Last Write Time is UTC or ISO format | Local time as the short date, ` - `, and the short time of the current culture (en-US `11/14/2026 - 7:25 PM`). Not measured outside en-US (`export.md` section 2, open point 1) |
-| An unreadable subkey stops the file | It is skipped with its subtree, as in section 2. The file has no marker line for it |
+| An unreadable subkey stops the file | It is skipped with its subtree, as in section 2. The file has no marker line for it, and the window gives the number of skipped keys |
 | The file is written as UTF-8 or with a different line ending | UTF-16LE with a BOM and CRLF through `RegistryExportService.ExportTextFile(Stream)`, as the golden is. Print writes the same text as UTF-8 without a BOM, and the E2E check compares them after that normalization |
 | Labels follow the Windows UI language | The labels are text constants with the en-US wording of the golden. The text format is not localized |
 
-## 18. Command line switch without its filename (MSG-022, F2a)
+## 18A. Command line switch without its filename (MSG-022, F2a)
 
 `/s`, `/e` and `/a` each take a filename. Classic regedit reports a switch with no filename with string 43,
 "Command line argument requires a filename and none was specified." BWC writes that text to standard
 error with the usage line and exits 2, as it does for every bad argument shape. The text is the classic string
 exactly, and the exit code is unchanged.
 
-### 18.1 Missing filename prints only the usage line
+### 18A.1 Missing filename prints only the usage line
 
 Failure mode: `BwcRegedit.exe /s` prints the usage line alone, so the classic text never reaches the user.
 Guard: `RegeditCommandLine` names the switch and writes string 43 before the usage line. E2E:
 `CommandLine_SwitchWithoutFilenameReportsStringFortyThree` runs `/s`, `/e` and `/a` alone.
 
-### 18.2 Missing filename changes exit code or writes a file
+### 18A.2 Missing filename changes exit code or writes a file
 
 Failure mode: a switch with no filename exits 0 or 1, or creates an empty export file in the working directory.
 Guard: the refusal is taken before any file is opened or any registry read starts. Exit 2. E2E: `CommandLine_SwitchWithoutFilenameReportsStringFortyThree` checks the exit code is 2 for each switch alone.
 
-### 18.3 Missing filename after a valid operation
+### 18A.3 Missing filename after a valid operation
 
 Failure mode: `/e file.reg /s` (a second operation after a valid one) is read as a silent import of a file named
 `/s` and the export runs. Guard: a second operation switch is a usage error (exit 2, usage only, string 43 not
 used), as before. E2E: the same test checks that the exit code is 2 and the export file is not written.
 
-### 18.4 A switch taken as the filename
+### 18A.4 A switch taken as the filename
 
 Failure mode: `/e /m` takes the next switch as the file name, so `/m` becomes the export target `C:\m` and the whole
 registry is exported there. Guard: when the argument where a filename is expected starts with `/` or `-` and is not a
-file (18.5), `RegeditCommandLine` reports string 43 and exits 2 before any file is opened. A quoted or relative path
+file (18A.5), `RegeditCommandLine` reports string 43 and exits 2 before any file is opened. A quoted or relative path
 still works. E2E: `CommandLine_SwitchFollowedBySwitchReportsStringFortyThree` runs `/s`, `/e` and `/a` each followed by
 `/m`, and checks the exit code is 2, string 43 is on standard error, and the sandbox value is unchanged.
 
-### 18.5 A file name with a leading dash taken as a switch
+### 18A.5 A file name with a leading dash taken as a switch
 
 Failure mode: `BwcRegedit.exe /s -x.reg` takes `-x.reg` for a switch, prints string 43 with the usage line, and exits 2
 without importing the file. Guard: where a filename is expected, an argument is a file when it ends in `.reg`

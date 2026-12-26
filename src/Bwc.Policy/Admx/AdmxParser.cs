@@ -281,7 +281,6 @@ internal static class AdmxParser
                 DisabledList = disabledList,
                 Elements = elements,
                 ClientExtension = ParseContext.Attr(element, "clientExtension"),
-                PresentationId = presentationId,
             };
             if (presentationId is not null)
             {

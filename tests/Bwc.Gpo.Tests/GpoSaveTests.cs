@@ -641,6 +641,24 @@ public sealed class GpoSaveTests
         CollectionAssert.AreEqual(garbage, fx.Read(fx.CmtxPath(GpoSide.Machine)));
     }
 
+    // D9: the edit can ask about the comment file, so a save of the state alone can go on without it.
+    [TestMethod]
+    public void CommentsFailure_NamesTheUnreadableFile_WithoutAnException()
+    {
+        using var fx = new SandboxGpoFixture();
+        fx.PutRawFile(fx.CmtxPath(GpoSide.Machine), [0x3C, 0x78]);
+        GpoStoreException? damaged = null;
+        GpoStoreException? readable = null;
+
+        fx.NewStore().Save(GpoSide.Machine, s => damaged = s.CommentsFailure);
+        fx.NewStore().Save(GpoSide.User, s => readable = s.CommentsFailure);
+
+        Assert.IsNotNull(damaged);
+        Assert.AreEqual(GpoStoreFailure.Malformed, damaged.Reason);
+        Assert.AreEqual(fx.CmtxPath(GpoSide.Machine), damaged.Path);
+        Assert.IsNull(readable, "a missing comment file is an empty one");
+    }
+
     [TestMethod]
     public void Save_CreatesMissingFolders()
     {

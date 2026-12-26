@@ -10,6 +10,7 @@
     "src/Bwc.Services/**/*.cs (excluding bin, obj, and BWC_E2E regions)",
     "src/Bwc.Services.App/**/*.cs (excluding bin, obj, and BWC_E2E regions)",
     "src/Bwc.UI/Console/**/*.cs (excluding bin, obj, and BWC_E2E regions)",
+    "src/Bwc.UI/Dialogs/CancelProgressDialog.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/ClassicControlFactory.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/ClassicDialog.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/ClassicDialogDefinition.cs (shipping regions only)",
@@ -23,14 +24,16 @@
     "src/Bwc.UI/Dialogs/ComputerPicker.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/CommonFileDialogs.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/ErrorDialog.cs (shipping regions only)",
+    "src/Bwc.UI/Dialogs/TextInputDialog.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/TextPromptDialog.cs (shipping regions only)",
     "src/Bwc.UI/Dialogs/Win32Dialog.cs (shipping regions only)"
   ],
   "counts": {
-    "equal": 204,
+    "equal": 208,
+    "unused": 0,
     "differs": 0,
     "template": 50,
-    "absent": 1958
+    "absent": 1954
   },
   "strings": [
     {
@@ -403,11 +406,11 @@
     },
     {
       "id": "filemgmt.dll:161",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:162",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:200",
@@ -727,7 +730,7 @@
     },
     {
       "id": "filemgmt.dll:1010",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll:1014",
@@ -1959,11 +1962,11 @@
     },
     {
       "id": "filemgmt.dll.mui:161",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:162",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:200",
@@ -2283,7 +2286,7 @@
     },
     {
       "id": "filemgmt.dll.mui:1010",
-      "status": "absent"
+      "status": "equal"
     },
     {
       "id": "filemgmt.dll.mui:1014",
@@ -4607,7 +4610,7 @@
     },
     {
       "id": "mmcbase.dll:14113",
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": "mmcbase.dll:14114",
@@ -6339,7 +6342,7 @@
     },
     {
       "id": "mmcbase.dll.mui:14113",
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": "mmcbase.dll.mui:14114",

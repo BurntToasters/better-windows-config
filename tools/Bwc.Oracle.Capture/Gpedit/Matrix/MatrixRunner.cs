@@ -241,7 +241,7 @@ internal sealed class MatrixRunner
         try
         {
             StrayMmc.Close(ctx);
-            CaseReset.Reset(ctx.Paths, c.Start);
+            CaseReset.Reset(ctx.Paths, c.Start, ctx.Token);
             if (File.Exists(resultPath))
             {
                 File.Delete(resultPath);

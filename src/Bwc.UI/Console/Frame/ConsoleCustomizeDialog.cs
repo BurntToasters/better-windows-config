@@ -15,11 +15,7 @@ namespace Bwc.UI.Console.Frame;
 /// <param name="StatusBar">The status bar.</param>
 /// <param name="DescriptionBar">The description pane of the Extended tab.</param>
 /// <param name="SnapInToolbars">The toolbar buttons of the host (the extension buttons).</param>
-public sealed record ConsoleViewSwitches(bool ConsoleTree, bool StandardToolbar, bool StatusBar, bool DescriptionBar, bool SnapInToolbars)
-{
-    /// <summary>Everything shows. This is the state of a first start.</summary>
-    public static ConsoleViewSwitches AllShown { get; } = new(true, true, true, true, true);
-}
+public sealed record ConsoleViewSwitches(bool ConsoleTree, bool StandardToolbar, bool StatusBar, bool DescriptionBar, bool SnapInToolbars);
 
 /// <summary>
 /// The Customize View dialog of the console frame (mmcndmgr.dll RT_DIALOG 1086, DLG-073, DLG-117): nine check boxes in two
@@ -82,9 +78,6 @@ public sealed class ConsoleCustomizeDialog : ClassicDialog
             box.Unchecked += OnBoxChanged;
         }
     }
-
-    /// <summary>The switches as the boxes show them now.</summary>
-    public ConsoleViewSwitches State => _state;
 
     private void OnBoxChanged(object sender, RoutedEventArgs e)
     {

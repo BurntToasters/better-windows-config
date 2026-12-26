@@ -1,4 +1,3 @@
-using System.Linq;
 using Bwc.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -20,6 +19,7 @@ public sealed class MultiStringValueDialog : ClassicDialog
     private static string ManyEmptyStringsWarning => BwcStrings.Get("MultiStringEmptyMany");
 
     private readonly TextBox _input;
+    private readonly ClassicEditText _text;
     private bool _emptyStringsRemoved;
 
     /// <param name="title">The caption, from the caller's resource map.</param>
@@ -29,12 +29,19 @@ public sealed class MultiStringValueDialog : ClassicDialog
         : base(ClassicDialogTemplates.EditMultiString(title))
     {
         _input = RequireControl<TextBox>("ValueEditorInput");
-        _input.Text = initialText ?? string.Empty;
+        _text = new ClassicEditText(_input);
+        _text.Load(initialText);
         RequireControl<TextBox>("ValueNameInput").Text = valueName ?? string.Empty;
     }
 
     /// <summary>The strings after a successful primary action. Empty strings are removed after the warning.</summary>
     public IReadOnlyList<string> Value { get; private set; } = Array.Empty<string>();
+
+    /// <summary>
+    /// True when the user changed the text, or when the warning removed empty strings. A caller writes nothing when it is
+    /// false: a stored string with a line break is two lines here, so <see cref="Value"/> can differ without an edit.
+    /// </summary>
+    public bool Changed { get; private set; }
 
     protected override bool TryAccept()
     {
@@ -47,6 +54,7 @@ public sealed class MultiStringValueDialog : ClassicDialog
         }
 
         Value = _emptyStringsRemoved ? lines.Where(line => line.Length > 0).ToArray() : lines;
+        Changed = _text.IsChanged || _emptyStringsRemoved;
         return true;
     }
 

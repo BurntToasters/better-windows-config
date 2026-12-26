@@ -74,7 +74,10 @@ A `Registry.pol` file is a header followed by zero or more records. Everything i
   to the data it already has changes nothing.
 - Deleting a value and then creating it again appends it at the end of its key.
 - Disabled on a policy with a value name and no `disabledValue` removes the value record and appends
-  `**del.<valueName>` at the end of the key (probe, 2026-11-18).
+  `**del.<valueName>` at the end of the key (probe, 2026-11-18). Disabled writes the declared false value or false list of a
+  check box, and `**del.<valueName>` for every other option. A declared `disabledValue` stays at the value name of the policy,
+  also when an option uses that name. The other values of that option leave as usual (a declared difference to classic,
+  `policy-state.md` section 18 item 10).
 - Not Configured removes the value record and writes no delete instruction (probe, 2026-11-18).
 - Rules settled by groups B and C (E6b), each in `docs/failure-modes/policy-state.md` with its case: D6 (a `resources`
   element gets `minRequiredRevision="1.0"`, `C/Cmtx_FirstSave_*`), D7 (a lone `**del.` or the DWORD 1 of a disabledValue-only
@@ -98,8 +101,10 @@ The questions that were open are closed by captures (`docs/parity/gpedit-invento
 
 - Record order inside a key: a changed value moves to the end of its key (`C/TwoInKey_ChangeFirstAgain`); keys are in tree order.
 - A false boolean without `falseValue` is a `**del.<name>` record in place of the value (`B/Pol_Bool_NoFalseValue` step 3).
-- The state of a policy from a partial or foreign file: `docs/failure-modes/policy-state.md`, section 1 (`D/*`). A plain flag
-  reads its data as a number, a lone `**del.` reads Disabled only when the policy has no enabled or disabled value or list.
+- The state of a policy from a partial or foreign file: `docs/failure-modes/policy-state.md`, section 1 (`D/*`). A policy with a
+  value name and no declared value reads its data as a number, also when an option uses the same name. A lone `**del.` of the
+  policy value reads Disabled only when the policy declares no value. With no value name, a lone `**del.` of an option reads
+  Disabled.
 - Not Configured on a shared key removes every value and the delete-values record of the key (`C/SharedList_DisableAndShrink`).
 - A first save creates the empty 8-byte `Registry.pol` (`A/Machine_CommentOnly`, `K/KeyLeadingBackslash_Enable`), and a
   side that ends up with no records keeps the 8-byte file (`B/Pol_List_Additive` step 6, `C/Clear_LastSetting_Machine`).
@@ -109,7 +114,7 @@ The questions that were open are closed by captures (`docs/parity/gpedit-invento
   extension list of a side with no setting left and foreign pairs stay (`C/GptIni_PairRemoval`, `C/GptIni_ForeignExtensions`).
 - Instructions are kept in place and not shown (`D/Instruction_*`), and there is no Extra Registry Settings node (BEH-014).
 
-The rules that no capture reaches are the rows GAP-01 to GAP-06 of the Gaps section of `docs/parity/gpedit-audit.md`.
+The rules that no capture reaches are the GAP rows of the Gaps section of `docs/parity/gpedit-audit.md`.
 
 ## `Bwc.Gpo`: gpt.ini
 
@@ -170,6 +175,8 @@ Rules for the whole sequence:
   older ones. The backup is not repeated for later saves in the same session.
 - A failure in step 2, 3, or 4 stops the sequence and is reported with the path and Win32 code.
   Files already written stay written, as in classic; the backup holds the pre-session state.
+- A damaged `comment.cmtx` stops only a save that changes the comment. A damaged `gpt.ini` or `Registry.pol` stops every save of
+  the side.
 - Classic applies the policy to the live registry right after a save: the probe (2026-11-18) saw the
   new `HKLM` values within 4 seconds of OK. BWC therefore refreshes after every save. The exact call
   and its flags are part of oracle group G.

@@ -2,6 +2,7 @@ using Bwc.Scm;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Services.Properties.ServicePropertiesControls;
 
 namespace Bwc.Services.Properties;
 
@@ -35,7 +36,7 @@ internal sealed class ServicePropertiesGeneralPage
     private readonly List<ServiceStartupChoice> _choices = [];
     private int _initialChoice = -1;
 
-    internal ServicePropertiesGeneralPage(ServicePropertiesSheet sheet, ServicePropertiesData data, bool isRemoteReadOnly)
+    internal ServicePropertiesGeneralPage(ServicePropertiesSheet sheet, ServicePropertiesData data)
     {
         ArgumentNullException.ThrowIfNull(sheet);
         _sheet = sheet;
@@ -67,17 +68,16 @@ internal sealed class ServicePropertiesGeneralPage
             AddChoices(data.Configuration);
         }
 
-        if (isRemoteReadOnly)
+        if (!data.CanChange)
         {
             _startupType.IsEnabled = false;
-            _startParameters.IsEnabled = false;
         }
 
         _startupType.SelectionChanged += (_, _) => _sheet.OnStartupTypeChanged();
         ApplyStatus(data.Status, data.StatusError);
     }
 
-    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isRemoteReadOnly = false) => new(
+    internal static ClassicDialogDefinition Template(ServicePropertiesData data, bool isRemoteReadOnly) => new(
         "General",
         "filemgmt.dll.mui RT_DIALOG 211",
         252,
@@ -92,7 +92,7 @@ internal sealed class ServicePropertiesGeneralPage
             Control(ClassicControlKind.Label, 283, "ServicesGeneralPathLabel", ServicePropertiesStrings.Get("GeneralPath"), 7, 69, 65, 8),
             Edit(215, "ServicesGeneralBinaryPath", ServicePropertiesStrings.Get("GeneralPath"), 7, 79, 238, 12, readOnly: true, borderless: true),
             Control(ClassicControlKind.Label, 285, "ServicesGeneralStartupTypeLabel", ServicePropertiesStrings.Get("GeneralStartupType"), 7, 96, 55, 8),
-            Control(ClassicControlKind.ComboBox, 224, "ServicesGeneralStartupType", PlainControlName("GeneralStartupType"), 67, 94, 178, 16, tabStop: true, disabled: isRemoteReadOnly),
+            Control(ClassicControlKind.ComboBox, 224, "ServicesGeneralStartupType", PlainControlName("GeneralStartupType"), 67, 94, 178, 16, tabStop: true, disabled: !data.CanChange),
             Control(ClassicControlKind.Label, -1, "ServicesGeneralSeparator", string.Empty, 7, 130, 237, 1),
             Control(ClassicControlKind.Label, 284, "ServicesGeneralStatusLabel", ServicePropertiesStrings.Get("GeneralServiceStatus"), 7, 137, 58, 8),
             Control(ClassicControlKind.Label, 216, "ServicesGeneralStatus", ServicePropertiesStrings.Get("StatusUnknown"), 67, 137, 178, 8),
@@ -102,7 +102,7 @@ internal sealed class ServicePropertiesGeneralPage
             Button(ResumeButtonId, "ServicesGeneralResume", ServicePropertiesStrings.Get("GeneralResume"), 189, 152, 56, 14, disabled: isRemoteReadOnly || !CanResume(data.Status)),
             Control(ClassicControlKind.Label, -1, "ServicesGeneralStartHelp", ServicePropertiesStrings.Get("GeneralStartHelp"), 7, 173, 238, 25, wrapText: true),
             Control(ClassicControlKind.Label, 263, "ServicesGeneralStartParametersLabel", ServicePropertiesStrings.Get("GeneralStartParameters"), 7, 204, 72, 8),
-            Edit(225, "ServicesGeneralStartParameters", PlainControlName("GeneralStartParameters"), 79, 201, 166, 14, tabStop: true, disabled: isRemoteReadOnly),
+            Edit(225, "ServicesGeneralStartParameters", PlainControlName("GeneralStartParameters"), 79, 201, 166, 14, tabStop: true, disabled: isRemoteReadOnly || !CanUseStartParameters(data)),
         ])
     {
         FontFace = ClassicDialogMetrics.TemplateFontFace,
@@ -126,8 +126,7 @@ internal sealed class ServicePropertiesGeneralPage
     {
         ArgumentNullException.ThrowIfNull(configuration);
         _data = _data with { Configuration = configuration, ConfigurationError = null };
-        _initialChoice = _choices.FindIndex(choice =>
-            choice.Mode == configuration.StartMode && choice.DelayedStart == configuration.DelayedStart);
+        _initialChoice = FindChoice(configuration);
         if (_initialChoice >= 0)
         {
             _startupType.SelectedIndex = _initialChoice;
@@ -166,6 +165,7 @@ internal sealed class ServicePropertiesGeneralPage
         _stop.IsEnabled = !_sheet.IsRemoteReadOnly && !_sheet.IsActionRunning && CanStop(current);
         _pause.IsEnabled = !_sheet.IsRemoteReadOnly && !_sheet.IsActionRunning && CanPause(current);
         _resume.IsEnabled = !_sheet.IsRemoteReadOnly && !_sheet.IsActionRunning && CanResume(current);
+        _startParameters.IsEnabled = !_sheet.IsRemoteReadOnly && CanUseStartParameters(_data);
     }
 
     private void SetStatusText(string text)
@@ -175,7 +175,10 @@ internal sealed class ServicePropertiesGeneralPage
     }
 
     internal static bool CanStart(ServiceStatusRecord? status, ServiceConfigurationRecord? configuration) =>
-        status?.State == ServiceState.Stopped && configuration?.StartMode != ServiceStartMode.Disabled;
+        status?.State == ServiceState.Stopped && configuration is not null && configuration.StartMode != ServiceStartMode.Disabled;
+
+    /// <summary>Without the right to change the service the box is only of use while Start can read it.</summary>
+    private static bool CanUseStartParameters(ServicePropertiesData data) => data.CanChange || CanStart(data.Status, data.Configuration);
 
     internal static bool CanStop(ServiceStatusRecord? status) =>
         status is { State: ServiceState.Running or ServiceState.Paused } &&
@@ -196,8 +199,7 @@ internal sealed class ServicePropertiesGeneralPage
         AddChoice(ServicePropertiesStrings.Get("StartupManual"), ServiceStartMode.Manual, delayedStart: false);
         AddChoice(ServicePropertiesStrings.Get("StartupDisabled"), ServiceStartMode.Disabled, delayedStart: false);
 
-        int selected = _choices.FindIndex(choice =>
-            choice.Mode == configuration.StartMode && choice.DelayedStart == configuration.DelayedStart);
+        int selected = FindChoice(configuration);
         if (selected < 0)
         {
             string unknown = configuration.StartMode switch
@@ -215,6 +217,11 @@ internal sealed class ServicePropertiesGeneralPage
         _startupType.SelectedIndex = selected;
         _initialChoice = selected;
     }
+
+    /// <summary>Windows uses the delayed flag only for Automatic. Other modes can still have it stored.</summary>
+    private int FindChoice(ServiceConfigurationRecord configuration) => _choices.FindIndex(choice =>
+        choice.Mode == configuration.StartMode
+        && (choice.Mode != ServiceStartMode.Automatic || choice.DelayedStart == configuration.DelayedStart));
 
     private void AddChoice(string label, ServiceStartMode mode, bool delayedStart)
     {
@@ -240,45 +247,6 @@ internal sealed class ServicePropertiesGeneralPage
         ServiceState.Paused => "StatusPaused",
         _ => "StatusUnknown",
     });
-
-    private static ClassicControlDefinition Control(
-        ClassicControlKind kind,
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool tabStop = false,
-        bool disabled = false,
-        bool wrapText = false) => new(kind, id, automationId, text, x, y, cx, cy)
-    {
-        TabStop = tabStop,
-        Disabled = disabled,
-        WrapText = wrapText,
-    };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string name,
-        int x,
-        int y,
-        int cx,
-        int cy,
-        bool readOnly = false,
-        bool multiline = false,
-        bool tabStop = false,
-        bool disabled = false,
-        bool borderless = false) => new(ClassicControlKind.Edit, id, automationId, name, x, y, cx, cy)
-    {
-        ReadOnly = readOnly,
-        Borderless = borderless,
-        Multiline = multiline,
-        TabStop = tabStop,
-        Disabled = disabled,
-    };
 
     private static ClassicControlDefinition Button(
         int id,

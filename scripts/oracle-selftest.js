@@ -75,8 +75,11 @@ childProcess.spawnSync = (command, args = [], options = {}) => {
   fs.appendFileSync(process.env.BWC_ORACLE_STUB_LOG, JSON.stringify({ command, args, cwd: options.cwd }) + "\\n", "utf8");
   const isCapture = String(command).toLowerCase().endsWith("bwc.oracle.capture.exe");
   const isResources = String(command).toLowerCase().endsWith("bwc.oracle.resources.exe");
+  // One status for every capture, or a list with one for each capture in turn.
+  const captureStatuses = String(process.env.BWC_ORACLE_STUB_CAPTURE_STATUS || 0).split(",").map(Number);
+  const captureIndex = isCapture && args[0] !== "cleanup" ? (childProcess.captureCount = (childProcess.captureCount ?? 0) + 1) - 1 : 0;
   const status = isCapture && args[0] !== "cleanup"
-    ? Number(process.env.BWC_ORACLE_STUB_CAPTURE_STATUS || 0)
+    ? captureStatuses[Math.min(captureIndex, captureStatuses.length - 1)]
     : isResources
       ? Number(process.env.BWC_ORACLE_STUB_RESOURCES_STATUS || 0)
       : 0;
@@ -164,6 +167,28 @@ function run() {
   ]);
   assert.equal(mixedRecord.steps.find((step) => step.label === "capture export").status, 9);
   recordCheck("Regedit capture cleanup runs after a nonzero capture while preserving failure status");
+
+  const captureSteps = (result) =>
+    result.calls.filter((call) => commandName(call) === "bwc.oracle.capture.exe").map((call) => call.args[0]);
+
+  // Exit code 2 says that the capture changed nothing, because a backup of an earlier run is still there.
+  const refusedFirst = runCli(["--only", "export,metrics"], { captureStatus: 2 });
+  assert.equal(refusedFirst.status, 1, "a refused capture is a failed run");
+  assert.deepEqual(captureSteps(refusedFirst), ["export"]);
+  assert.match(refusedFirst.stderr, /refused/);
+  recordCheck("a refused capture stops the run without a cleanup that would restore an older backup");
+
+  const refusedSecond = runCli(["--only", "export,metrics,dialogs"], { captureStatus: "-1,2" });
+  assert.equal(refusedSecond.status, 1);
+  assert.deepEqual(captureSteps(refusedSecond), ["export", "metrics", "cleanup"]);
+  recordCheck("a capture that was killed in this run is cleaned up after the next one refuses");
+
+  const cleanupOnly = runCli(["--only", "cleanup"]);
+  assert.equal(cleanupOnly.status, 0, `cleanup-only run failed: ${cleanupOnly.stderr}`);
+  assert.deepEqual(builtProjects(cleanupOnly), ["tools/Bwc.Oracle.Capture/Bwc.Oracle.Capture.csproj"]);
+  assert.deepEqual(captureSteps(cleanupOnly), ["cleanup"]);
+  assert.equal(runCli(["--list"]).stdout.includes("cleanup (explicit only)"), true);
+  recordCheck("cleanup can be run alone and is not a default step");
 
   const skippedBuild = runCli(["--skip-build", "--only", "resources"]);
   assert.equal(skippedBuild.status, 0);

@@ -315,32 +315,11 @@ internal static class HubUi
             return;
         }
 
-        // The pointer must rest on the item before the press: a press that arrives with the first move
-        // was dropped on some runs, and the flyout stayed open with nothing run. The click is repeated while
-        // the item is still showing, which means the flyout did not close and the command did not run.
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            if (attempt > 0 && !IsShowing(element))
-            {
-                return;
-            }
-
-            WaitForSettledBounds(element, TimeSpan.FromSeconds(2));
-            try
-            {
-                Rectangle bounds = element.BoundingRectangle;
-                Mouse.MoveTo(new Point(bounds.Left + (bounds.Width / 2), bounds.Top + (bounds.Height / 2)));
-                Thread.Sleep(150);
-                element.Click();
-            }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-            {
-                // The item left the tree while it was clicked, which is what a successful click does.
-                return;
-            }
-
-            Thread.Sleep(400);
-        }
+        // One click with real movements. Without a movement WinUI ignores the press (docs/failure-modes/menus.md).
+        WaitForSettledBounds(element, TimeSpan.FromSeconds(2));
+        Rectangle bounds = element.BoundingRectangle;
+        RealMouse.Click(new Point(bounds.Left + (bounds.Width / 2), bounds.Top + (bounds.Height / 2)));
+        Thread.Sleep(400);
     }
 
     /// <summary>
@@ -362,19 +341,6 @@ internal static class HubUi
         Thread.Sleep(150);
         button.Click();
         return true;
-    }
-
-    /// <summary>True while an element is still on screen. An element that cannot be read has left the tree.</summary>
-    private static bool IsShowing(AutomationElement element)
-    {
-        try
-        {
-            return !element.Properties.IsOffscreen.Value;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
     }
 
     /// <summary>

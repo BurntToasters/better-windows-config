@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security;
 using System.Text;
 using System.Text.RegularExpressions;
+using Bwc.Gpo.Store;
 
 namespace Bwc.Gpo.SecurityTemplates;
 
@@ -11,7 +11,7 @@ public sealed class SecurityTemplateFormatException(string message, Exception? i
     : Exception(message, innerException);
 
 /// <summary>Loss-minimizing parser/editor for the supported part of GptTmpl.inf.</summary>
-internal sealed class SecurityTemplateDocument
+internal sealed class SecurityTemplateDocument : IGpoSettingDocument
 {
     internal const int MaxBytes = 4 * 1024 * 1024;
     private static readonly UnicodeEncoding Utf16Le = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
@@ -27,7 +27,7 @@ internal sealed class SecurityTemplateDocument
         _newLine = _lines.Select(line => line.Terminator).FirstOrDefault(terminator => terminator.Length > 0) ?? "\r\n";
     }
 
-    internal bool HasChanges => !ToBytes().AsSpan().SequenceEqual(_baseline);
+    public bool HasChanges => !ToBytes().AsSpan().SequenceEqual(_baseline);
 
     internal static SecurityTemplateDocument CreateEmpty()
     {
@@ -152,7 +152,7 @@ internal sealed class SecurityTemplateDocument
         _lines.RemoveAt(occurrences.Matches[0].LineIndex);
     }
 
-    internal byte[] ToBytes() => AddPreamble(Utf16Le.GetBytes(string.Concat(_lines.Select(line => line.Text + line.Terminator))));
+    public byte[] ToBytes() => AddPreamble(Utf16Le.GetBytes(string.Concat(_lines.Select(line => line.Text + line.Terminator))));
 
     private static SecurityTemplateValue ParseValue(SecurityTemplateSettingKey key, string text)
     {

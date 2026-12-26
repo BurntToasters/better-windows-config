@@ -1,5 +1,6 @@
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Bwc.Core;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bwc.Update.Tests;
@@ -67,20 +68,20 @@ public sealed class HardeningTests
         // Compare the alias with the real handle path even when Windows only allows opening the target directly.
         var openPath = Links.CanTraverseJunction(junction) ? viaJunction : realInstaller;
         using var file = File.Open(openPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var actual = InstallerPaths.FinalPathOf(file.SafeFileHandle);
+        var actual = ResolvedPath.Of(file.SafeFileHandle);
 
         Assert.IsNotNull(actual, "the final path of an open file can be read");
-        Assert.IsFalse(InstallerPaths.SamePath(viaJunction, actual), "the junction path is not the file that was opened");
-        Assert.IsTrue(InstallerPaths.SamePath(realInstaller, actual), "the final path is the real file");
+        Assert.IsFalse(ResolvedPath.Same(viaJunction, actual), "the junction path is not the file that was opened");
+        Assert.IsTrue(ResolvedPath.Same(realInstaller, actual), "the final path is the real file");
     }
 
     [TestMethod]
     public void Final_Path_Compare_Normalizes()
     {
-        Assert.IsTrue(InstallerPaths.SamePath(@"C:\Stage\abc\installer.exe", @"\\?\c:\stage\ABC\installer.exe"));
-        Assert.IsTrue(InstallerPaths.SamePath(@"C:\Stage\abc\installer.exe", @"C:\STAGE\abc\Installer.exe"));
-        Assert.IsFalse(InstallerPaths.SamePath(@"C:\Stage\abc\installer.exe", @"C:\Stage\abc\other.exe"));
-        Assert.IsFalse(InstallerPaths.SamePath(@"C:\Stage\abc\installer.exe", @"D:\Stage\abc\installer.exe"));
+        Assert.IsTrue(ResolvedPath.Same(@"C:\Stage\abc\installer.exe", @"\\?\c:\stage\ABC\installer.exe"));
+        Assert.IsTrue(ResolvedPath.Same(@"C:\Stage\abc\installer.exe", @"C:\STAGE\abc\Installer.exe"));
+        Assert.IsFalse(ResolvedPath.Same(@"C:\Stage\abc\installer.exe", @"C:\Stage\abc\other.exe"));
+        Assert.IsFalse(ResolvedPath.Same(@"C:\Stage\abc\installer.exe", @"D:\Stage\abc\installer.exe"));
     }
 
     [TestMethod]

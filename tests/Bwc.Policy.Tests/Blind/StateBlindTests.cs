@@ -28,8 +28,6 @@ public sealed class StateBlindTests
 
     private static PolDocument Reparse(PolDocument document) => PolDocument.Parse(document.ToBytes());
 
-    private static uint? TypeOf(PolDocument d, string key, string name) => d.GetValue(key, name)?.Type;
-
     private static uint? Dw(PolDocument d, string key, string name)
     {
         var r = d.GetValue(key, name);
@@ -786,11 +784,12 @@ public sealed class StateBlindTests
         Assert.AreEqual(PolicyProblemKind.TooManyLines, many.Problems.Single().Kind);
         Assert.AreEqual(3UL, many.Problems.Single().Limit);
 
-        var tooLong = Apply("Pol_MultiText_Limits", d, PolicyEdit.Enabled(("LimitedLines", ElementValue.FromLines("aaaaaaaaaa", "bbbbbbbbbb"))));
+        // Changed from two lines of 10: the limit of 20 is for one line (policy-state.md 3.4).
+        var tooLong = Apply("Pol_MultiText_Limits", d, PolicyEdit.Enabled(("LimitedLines", ElementValue.FromLines("aaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbb"))));
         Assert.AreEqual(PolicyProblemKind.TooLong, tooLong.Problems.Single().Kind);
         Assert.AreEqual(20UL, tooLong.Problems.Single().Limit);
 
-        Assert.IsTrue(Apply("Pol_MultiText_Limits", d, PolicyEdit.Enabled(("LimitedLines", ElementValue.FromLines("aaaaaaaaaa", "bbbbbbbbb")))).IsValid);
+        Assert.IsTrue(Apply("Pol_MultiText_Limits", d, PolicyEdit.Enabled(("LimitedLines", ElementValue.FromLines("aaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbb")))).IsValid);
         var req = Apply("Pol_MultiText_Limits", d, PolicyEdit.Enabled(("LimitedLines", ElementValue.FromLines())));
         Assert.AreEqual(PolicyProblemKind.Required, req.Problems.Single().Kind);
     }

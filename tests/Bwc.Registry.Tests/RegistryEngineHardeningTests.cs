@@ -18,8 +18,10 @@ public sealed class RegistryEngineHardeningTests
     private const int ErrorFileNotFound = 2;
     private const int ErrorKeyDeleted = 1018;
     private const int ErrorInvalidName = 123;
+#if BWC_E2E
     private const int ErrorMoreData = 234;
     private const int ErrorNoMoreItems = 259;
+#endif
     private const string Root = @"HKCU\Software\BWC-Hardening\Fake";
 
     [TestMethod]
@@ -57,6 +59,29 @@ public sealed class RegistryEngineHardeningTests
         RegFileDocument parsed = RegFileReader.Parse(stream);
         CollectionAssert.AreEqual(data, parsed.Keys[0].Values[0].Data);
         Assert.AreEqual(1u, parsed.Keys[0].Values[0].Type);
+    }
+
+    [TestMethod]
+    public void Regedit4HexOneHoldsTheStoredBytes()
+    {
+        // Classic stores the bytes of hex(1) as they are in both formats (classic/reg-import.json, "regedit4: ansi
+        // hex"), so ANSI bytes there come back as damaged text.
+        byte[] data = Encoding.Unicode.GetBytes("check \u2713\nsecond\0");
+        var document = new RegFileDocument(
+            RegFileFormat.Regedit4,
+            new[]
+            {
+                new RegFileKey(
+                    @"HKEY_CURRENT_USER\Software\Bwc\Test",
+                    new[] { new RegFileValue("Text", 1, data) }),
+            });
+
+        using var stream = new MemoryStream();
+        RegFileWriter.Write(document, stream);
+        StringAssert.Contains(Encoding.Latin1.GetString(stream.ToArray()), "\"Text\"=hex(1):63,00,68,00,");
+
+        stream.Position = 0;
+        CollectionAssert.AreEqual(data, RegFileReader.Parse(stream).Keys[0].Values[0].Data);
     }
 
     [TestMethod]
@@ -125,7 +150,7 @@ public sealed class RegistryEngineHardeningTests
     }
 
     [TestMethod]
-    public void KeyNameWithBracketIsWrittenAsClassicDoesAndRefusedOnImport()
+    public void KeyNameWithBracketIsWrittenAsClassicDoesAndReadBack()
     {
         var document = new RegFileDocument(
             RegFileFormat.V5,
@@ -137,7 +162,7 @@ public sealed class RegistryEngineHardeningTests
         StringAssert.Contains(text, "[HKEY_CURRENT_USER\\Software\\Bwc\\C12]]");
 
         stream.Position = 0;
-        Assert.ThrowsExactly<RegFileParseException>(() => RegFileReader.Parse(stream));
+        Assert.AreEqual(@"HKEY_CURRENT_USER\Software\Bwc\C12]", RegFileReader.Parse(stream).Keys[0].Path);
     }
 
     [TestMethod]

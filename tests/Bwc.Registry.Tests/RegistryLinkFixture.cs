@@ -154,6 +154,16 @@ internal static partial class RegistryLinkFixture
     [LibraryImport("advapi32.dll", EntryPoint = "RegSetKeySecurity")]
     private static partial int RegSetKeySecurity(nint hKey, uint securityInformation, byte[] securityDescriptor);
 
+    [LibraryImport("advapi32.dll", EntryPoint = "SetSecurityInfo")]
+    private static partial int SetSecurityInfo(
+        nint handle,
+        int objectType,
+        uint securityInformation,
+        nint owner,
+        nint group,
+        byte[]? dacl,
+        byte[]? sacl);
+
     [LibraryImport("advapi32.dll")]
     private static partial int RegCloseKey(nint hKey);
 
@@ -298,24 +308,15 @@ internal static partial class RegistryLinkFixture
     /// </summary>
     internal static bool IsLink(string parentPath, string name)
     {
-        if (!ChildExists(parentPath, name))
-        {
-            return false;
-        }
-
         nint parent = OpenKey(parentPath, KeyQueryValue | KeyWow64_64Key);
         try
         {
-            int status = RegCreateKeyEx(
-                parent,
-                name,
-                0,
-                null,
-                RegOptionOpenLink,
-                KeyQueryValue | KeyWow64_64Key,
-                nint.Zero,
-                out nint node,
-                out _);
+            int status = RegOpenKeyEx(parent, name, RegOptionOpenLink, KeyQueryValue | KeyWow64_64Key, out nint node);
+            if (status == ErrorFileNotFound)
+            {
+                return false;
+            }
+
             Check(status, "open node " + name);
 
             try
@@ -342,6 +343,26 @@ internal static partial class RegistryLinkFixture
         finally
         {
             RegCloseKey(parent);
+        }
+    }
+
+    /// <summary>
+    /// Writes the DACL through the security API of Windows, which brings the existing subkeys in line with it. The
+    /// permission tests compare the engine with the result.
+    /// </summary>
+    internal static void SetDaclThroughWindows(string keyPath, uint securityInformation, byte[] dacl)
+    {
+        const int RegistryKeyObject = 4;
+        nint key = OpenKey(keyPath, KeyAllAccess);
+        try
+        {
+            Check(
+                SetSecurityInfo(key, RegistryKeyObject, securityInformation, nint.Zero, nint.Zero, dacl, null),
+                "set security of " + keyPath);
+        }
+        finally
+        {
+            RegCloseKey(key);
         }
     }
 
@@ -482,12 +503,6 @@ internal static partial class RegistryLinkFixture
         {
             RegCloseKey(key);
         }
-    }
-
-    private static bool ChildExists(string parentPath, string name)
-    {
-        using RegistryKey? parent = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(parentPath, writable: false);
-        return parent is not null && parent.GetSubKeyNames().Contains(name, StringComparer.OrdinalIgnoreCase);
     }
 
     private static nint OpenKey(string path, uint access)

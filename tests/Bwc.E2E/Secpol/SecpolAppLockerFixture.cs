@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Xml.Linq;
 
 namespace Bwc.E2E.Secpol;
 
@@ -109,6 +110,18 @@ internal static class SecpolAppLockerFixture
         WriteOracle(oracleRoot, "PathWithHashException.xml", PathWithHashExceptionXml);
         return new FixturePaths(root, gpoRoot, policyPath, effectivePath, oracleRoot);
     }
+
+    /// <summary>Changes the local policy file as another program would, for example another administrator.</summary>
+    internal static void Edit(string policyXmlPath, Action<XDocument> change)
+    {
+        XDocument document = XDocument.Load(policyXmlPath, LoadOptions.PreserveWhitespace);
+        change(document);
+        File.WriteAllText(policyXmlPath, document.ToString(SaveOptions.DisableFormatting), new UTF8Encoding(false));
+    }
+
+    internal static XElement? Rule(XDocument document, string idOrName) =>
+        document.Descendants("RuleCollection").Elements().FirstOrDefault(rule =>
+            (string?)rule.Attribute("Id") == idOrName || (string?)rule.Attribute("Name") == idOrName);
 
     internal static (bool Success, string Details) CheckNativeDecisions(string oracleRoot)
     {

@@ -23,7 +23,6 @@ public sealed class NumberOverflowTests
 {
     private const string DwordName = "E2EOverflowDword";
     private const string QwordName = "E2EOverflowQword";
-    private const string DwordEditorCaption = "Edit DWORD (32-bit) Value";
     private const string QwordEditorCaption = "Edit QWORD (64-bit) Value";
     private const string OverflowCaption = "Overflow";
     private const string OverflowMarker = "is greater than the maximum value of a";

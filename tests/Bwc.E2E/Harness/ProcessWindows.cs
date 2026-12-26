@@ -23,19 +23,7 @@ internal static class ProcessWindows
     /// </summary>
     internal static AutomationElement[] Of(UIA3Automation automation, int processId, out int skipped)
     {
-        var handles = new List<IntPtr>();
-        _ = EnumWindows(
-            (hwnd, _) =>
-            {
-                if (IsWindowVisible(hwnd) && GetWindowThreadProcessId(hwnd, out uint owner) != 0 && owner == unchecked((uint)processId))
-                {
-                    handles.Add(hwnd);
-                }
-
-                return true;
-            },
-            IntPtr.Zero);
-
+        IReadOnlyList<IntPtr> handles = HandlesOf(processId);
         skipped = 0;
         var windows = new List<AutomationElement>(handles.Count);
         foreach (IntPtr hwnd in handles)
@@ -53,6 +41,26 @@ internal static class ProcessWindows
         }
 
         return windows.ToArray();
+    }
+
+    /// <summary>
+    /// The handles of that list. Only the window manager is asked, so this works for an app that no longer answers.
+    /// </summary>
+    internal static IReadOnlyList<IntPtr> HandlesOf(int processId)
+    {
+        var handles = new List<IntPtr>();
+        _ = EnumWindows(
+            (hwnd, _) =>
+            {
+                if (IsWindowVisible(hwnd) && GetWindowThreadProcessId(hwnd, out uint owner) != 0 && owner == unchecked((uint)processId))
+                {
+                    handles.Add(hwnd);
+                }
+
+                return true;
+            },
+            IntPtr.Zero);
+        return handles;
     }
 
     /// <summary>

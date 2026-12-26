@@ -88,7 +88,8 @@ ones were checked on classic regedit.
   The first commit clears the rename state before the event, so the focus loss is a no-op.
 - A structural change (SetRoots, a collapse that removes the node) while renaming ends the rename
   without raising a rename for a node that is no longer visible.
-- An empty or unchanged name is passed through unchanged; the host decides what to write.
+- A name the user did not change raises no `RenameRequested` (see "Rename box: what counts as a change").
+- An empty name is passed through; the host decides what to say.
 
 ## Expand errors
 
@@ -118,9 +119,8 @@ ones were checked on classic regedit.
   `LeafNode` for a node without children, `Collapsed` or `Expanded` otherwise.
 - Expanding or collapsing raises a property-changed event for `ExpandCollapseState` on the row
   peer. Selecting raises one for `SelectionItem.IsSelected` on the new row and on the old row.
-- The tree control itself exposes a `Tree` control type (`DenseTreeAutomationPeer`). It does not
-  expose a container Selection pattern in this package; clients find the selected row through the
-  row `SelectionItem` pattern.
+- The tree control itself exposes a `Tree` control type (`DenseTreeAutomationPeer`) and the Selection
+  pattern (see "What a screen reader is told about a row").
 - Automation ids and names used by tests are kept: `TreeControl`, `TreeRow_<index>`, the node name
   as the item name, and `TreeRenameBox` for the rename box. A recycled row never reports the index
   it had before an insert, collapse, or scroll.
@@ -219,3 +219,119 @@ Rule: `Icon` is an `IconReference` (an `IconKind` or a `ModuleIcon`). `TreeRowEl
 row's rasterization scale through `IconProvider`, so a DPI change reloads it. A null `Icon` keeps the old rule
 (Computer root, then closed folder). `Tag` is never read by `DenseTree`. Check: the existing Icons and Tree suites read
 the regedit icons and rows through the same path.
+
+## 0.4.2: the place of a row at a display scale that is not a whole number
+
+Failure mode: the tree computed the place of row i as i times the metric height (17 DIP). The layout does not place rows
+there. `StackLayout` stacks the desired size of each row, and layout rounding puts that size on whole device pixels: 17
+DIP is 25.5 px at 150 percent, so a row takes 26 px. The error is a third of a DIP for each row above, so it grows with
+the row number.
+
+- Down past the bottom of the pane selects a row that is completely below the pane from about row 52 on.
+- Going to a key far down in a large key (row 5,000) ends about 96 rows away from it, with no selected row in view.
+- The rename box covers the key above, so the user sees another key being renamed.
+- The keyboard context menu opens at another row.
+- At 125 percent (21 px for 21.25) the error goes the other way.
+- PageUp and PageDown move one row too many and skip a row.
+
+Rule: every step from a row number to an offset uses `ArrangedRowHeight` (`src/Bwc.UI/Theme`), the height the layout gives a
+row at the scale of the window. The tree, the details list and the console list all use it. `DenseMetrics` keeps the
+unrounded height, because a row must still ask for the height of the metric.
+
+Failure mode of the rule itself: the height is computed before the control has a XamlRoot, or for the scale of the old
+monitor. It is computed at each use from the current `RasterizationScale`, and nothing keeps it.
+
+Check: `Tree_SelectedRowStaysInViewAtTheEndOfALongMove` presses Down 120 times in a key with 300 children, then End,
+PageUp and PageDown, and compares the rectangle of the selected row with the rectangle of the tree after each step.
+Then it opens the rename box and the keyboard menu and compares their place with the row. It works at any scale and proves
+the rule at 125, 150 and 175 percent; at 100 and 200 percent a row has whole pixels and the check passes either way.
+`Tree_*` checks that read only the name of the selected row are not enough: a realized row can be off screen.
+
+## 0.4.2: Rename box: what counts as a change
+
+Failure mode: the commit raised `RenameRequested` for every close of the box, and the host compared the text of the box
+with the stored name. The box is a single-line text box, which cannot hold a line break: for a key named `a`, line break,
+`b` it holds only `a`. F2 and Enter, or a slow second click and a click elsewhere, renamed that key to `a`, although the
+user typed nothing. A name that starts with a line break gave the "name is empty" message.
+
+Rule: the box keeps the text it holds right after it was filled. A commit raises `RenameRequested` only when the text is
+different from that copy. The comparison is ordinal, so a change of case is a change.
+
+Failure modes of the rule: the copy is taken from the node name and not from the box, so the comparison fails for the same
+names again; the copy of an earlier rename is kept, so the next real rename is dropped; a commit that raises nothing leaves
+the box open or the keyboard focus nowhere. The box closes and gives the focus back in the same way for both outcomes.
+
+Check: `Tree_RenameBoxLeavesAnUnchangedNameAlone` (a key with a line break in its name, F2 and Enter, then F2 and a click
+elsewhere; the key keeps its name; then a real rename of another key still works).
+
+### The right-click menu of the rename box commits the name
+
+Failure mode: focus loss commits the rename, and the edit menu of the box takes the focus when it opens. A right click in
+the box to use Paste renames the key to the half typed text before a menu item is chosen.
+
+Rule: the focus loss is ignored while the edit menu of the box is open. When the menu closes, the box has the focus again
+and the edit goes on. When the focus went somewhere else, the name is committed then.
+
+Check: `Tree_RenameBoxStaysOpenWhileItsMenuIsOpen`.
+
+## 0.4.2: a key that another program created after the level was read
+
+Failure mode: `TreeNode` reads its children once. A key created later is not in the list, so the address bar, a favorite
+and Find cannot reach it although it exists.
+
+Rule: `TreeNode.ReadMissingChildAsync` looks for a child by name and reads the level again once when it is missing. Ways
+this can go wrong, and the rule for each:
+
+- The reload replaces the node objects. Expanded branches, the selection and the rename box point at nodes that are no longer
+  in the tree. Loaded nodes stay the same objects; only new names are added, in the order the loader gives.
+- A key that was deleted meanwhile is dropped from the level while its row is on screen, so rows and nodes disagree. A
+  loaded node is never removed. F5 does that.
+- Every miss costs a full read of a large level. The level is read only when the name is missing, once for a call.
+- The loader fails or is cancelled in the middle. The level stays as it was and the error goes to the caller.
+- A node with no child so far had no chevron. When a child is found, `HasChildren` turns true.
+- The new child shows in a list of visible rows that was built before. The rows are built from the nodes at the next
+  `SetRoots` or expand; the caller that goes to the key calls `SetRoots` already.
+
+Check: the address bar test of the Registry Editor (load the parent, create the key from the test, type the path).
+
+## 0.4.2: an expand that is still loading when the roots are set again
+
+Failure mode: an expand marks the node expanded before its children are read. `SetRoots` (the address bar, Find, F5) cancels
+the load, and the node stays marked expanded: an open chevron with nothing below it, and Right does nothing.
+
+Rule: a node whose load is cancelled before it has children is collapsed again. A node whose children are loaded and whose
+rows were still being inserted stays expanded, because `SetRoots` shows all of its children.
+
+Failure modes of the rule: a node the user collapsed and expanded again in the meantime is collapsed by the end of the first
+load. The state is set when the load is cancelled, not when it ends.
+
+The same picture with another cause: the chevron was drawn when the key had a subkey, the subkey was deleted, and the load
+ends with no children. The node loses its chevron and is not expanded.
+
+Check: `Tree_ExpandCancelledByNavigationIsCollapsedAgain` with `BWC_E2E_TREE_SLOW_LOAD_NAMES`, an E2E-only list of
+`name=milliseconds` that delays the child load of a node. The ship flavor does not compile it.
+
+## 0.4.2: Alt with an arrow key
+
+Failure mode: the tree handled Left, Right and Down also with Alt down. Alt+Left with nothing to go back to is not used by
+the window, reaches the tree, and collapses the node or selects its parent.
+
+Rule: the tree ignores every arrow key while Alt is down and does not mark it handled, so the window can still use it. The
+details list has the same rule.
+
+Check: `Tree_AltWithAnArrowKeyChangesNothing`, `List_AltWithAnArrowKeyChangesNothing`.
+
+## 0.4.2: what a screen reader is told about a row
+
+- A row named no container, so a client could not go from the row to the tree. It names the tree now, and the tree has the
+  Selection pattern: one selected item, also when its row is scrolled out of view.
+- A row gave no level, position or size of its set, so a screen reader could not say how deep a key is. The level starts at
+  1 for the root. The position and the size come from the children of the parent node, not from the rows on screen: a key
+  with 10,000 children has 10,000 rows of which about 50 exist. The position is stored in the node, because a search in the
+  parent for each row would make a scroll through a large key slow.
+- The selection event was raised when a row element was filled, so scrolling the selected row out of view and back told the
+  client that it was selected again. It is raised only when the selection changes. A row that does not exist yet when it is
+  selected (End, PageDown) raises it as soon as it is on screen.
+
+Check: `Tree_ExposesExpandSelectionScrollNamesAndHives`, `Tree_SelectionEventsFollowTheSelection`
+(`docs/failure-modes/accessibility.md` section 1.5).

@@ -16,7 +16,7 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Grid x:Name="RootGrid">
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -61,7 +61,6 @@
                     </controls:ItemsRepeater>
 
                     <Canvas
-                        x:Name="Overlay"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch">
                         <TextBox

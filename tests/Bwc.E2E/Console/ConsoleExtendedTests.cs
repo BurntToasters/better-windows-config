@@ -265,6 +265,39 @@ public sealed class ConsoleExtendedTests
         checks.AssertAllPassed();
     }
 
+    // ---- the next item starts at the top (failure mode 15) ----------------------------------------------
+
+    [TestMethod]
+    [TestCategory("Console")]
+    [TestCategory("E2EOnly")]
+    public void Console_Extended_NextItemStartsAtTheTop()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        var checks = new ShellChecks("nextitem", "extended");
+        using ExtendedRun run = ExtendedRun.Open("nextitem", 8, Help("long"));
+        double Percent() => run.Find(ExtendedRun.ScrollId)?.Patterns.Scroll.PatternOrDefault?.VerticalScrollPercent.ValueOrDefault ?? -1;
+
+        run.SelectFirstRow();
+        run.Shell.Tap(ShellRun.VkTab);
+        run.Shell.Tap(ShellRun.VkTab);
+        run.Shell.Tap(ListKeys.End);
+        bool atEnd = ShellRun.WaitUntil(() => Percent() > 99);
+        checks.Record("scrolled", atEnd && run.ShowsRow(0), $"the help of row 0 is scrolled to {Percent():0.#} percent.");
+
+        // The next row has a help text of the same length, so the old offset would still be valid for it.
+        run.List.FocusList();
+        run.Shell.Tap(ListKeys.Home);
+        run.Shell.Tap(ListKeys.Down);
+        bool next = ShellRun.WaitUntil(() => run.ShowsRow(1));
+        bool top = ShellRun.WaitUntil(() => Math.Abs(Percent()) < 0.01, TimeSpan.FromSeconds(3));
+        checks.Record("atTop", next && top, $"title='{run.Title}', scroll position={Percent():0.##} percent; expected row 1 at 0.");
+        Rectangle? title = run.Rect(ExtendedRun.TitleId);
+        Rectangle? pane = run.Rect(ExtendedRun.PaneId);
+        checks.Record("titleInView", title is not null && pane is not null && title.Value.Top >= pane.Value.Top, $"title={title}, pane={pane}.");
+        run.WriteArtifacts("console-extended-nextitem.png");
+        checks.AssertAllPassed();
+    }
+
     // ---- tab switch keeps list selection and focus (failure modes 6 and 7) ------------------------------
 
     [TestMethod]

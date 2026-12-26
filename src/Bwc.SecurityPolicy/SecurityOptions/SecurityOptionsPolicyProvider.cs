@@ -3,9 +3,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Security;
 using System.Security.AccessControl;
-using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using Bwc.Gpo.SecurityTemplates;
 using Bwc.Gpo.Store;
 
@@ -88,9 +86,6 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
 
         return key.EntryId;
     }
-
-    /// <summary>Gets the captured English fallback caption for a row.</summary>
-    public static string GetDisplayName(string entryId) => GetSetting(entryId).Caption;
 
     /// <summary>Gets the runtime resource key for a row caption.</summary>
     public static string GetDisplayNameResourceKey(string entryId) => GetSetting(entryId).CaptionResourceKey;
@@ -325,7 +320,9 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
             return new SecurityPolicyApplyResult(Family, changes.Target, SecurityPolicyApplyStatus.AccessDenied, false, Error: error);
         }
 
-        if (!string.Equals(changes.ExpectedRevision, current.Template.Revision, StringComparison.Ordinal))
+        // The revision covers the template only, but an undefined list or set of options is edited from the one in force.
+        if (!string.Equals(changes.ExpectedRevision, current.Template.Revision, StringComparison.Ordinal) ||
+            changes.StartedFromOtherValue(current.Snapshot))
         {
             return new SecurityPolicyApplyResult(
                 Family,
@@ -413,7 +410,7 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 applyError = StoreError("ReadbackAfterApply", changes.Changes[0].EntryId, error);
-                status = applied.Wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.PartialFailure;
+                if (applied.Wrote) status = SecurityPolicyApplyStatus.PartialFailure;
             }
         }
 
@@ -425,7 +422,10 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
             validation,
             ImmutableArray.Create(operation),
             refreshed,
-            applyError);
+            applyError)
+        {
+            RolledBack = applied.Status == SecurityTemplateApplyStatus.RolledBack,
+        };
     }
 
     private static ImmutableArray<SecurityPolicyValidationError> ValidateChanges(
@@ -498,7 +498,7 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
             case SecurityOptionsEditorKind.Boolean:
                 return true;
             case SecurityOptionsEditorKind.Integer when value is SecurityPolicyIntegerValue integer:
-                return integer.Value >= 0 && integer.Value <= uint.MaxValue;
+                return integer.Value >= setting.Minimum && integer.Value <= setting.Maximum;
             case SecurityOptionsEditorKind.Choice when value is SecurityPolicyEnumValue choice:
                 return setting.Choices.Any(item => string.Equals(item.Value, choice.ValueId, StringComparison.Ordinal));
             case SecurityOptionsEditorKind.Flags when value is SecurityPolicyIntegerValue flags:
@@ -838,7 +838,7 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
     private static SecurityPolicyValueConstraint Constraint(SecurityOptionsSetting setting) => setting.EditorKind switch
     {
         SecurityOptionsEditorKind.Boolean => SecurityPolicyUnconstrainedValue.Instance,
-        SecurityOptionsEditorKind.Integer or SecurityOptionsEditorKind.Flags => new SecurityPolicyIntegerConstraint(0, uint.MaxValue),
+        SecurityOptionsEditorKind.Integer or SecurityOptionsEditorKind.Flags => new SecurityPolicyIntegerConstraint(setting.Minimum, setting.Maximum),
         SecurityOptionsEditorKind.Choice => new SecurityPolicyEnumConstraint(setting.Choices.Select(choice => choice.Value).ToImmutableArray()),
         SecurityOptionsEditorKind.Multiline or SecurityOptionsEditorKind.StringList => new SecurityPolicyStringListConstraint(null, null),
         SecurityOptionsEditorKind.PrincipalList => new SecurityPolicyPrincipalListConstraint(null, null),
@@ -858,9 +858,6 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
         return IsAccessDenied(effective.Error) ? SecurityPolicyEntryReadStatus.Denied : SecurityPolicyEntryReadStatus.Failed;
     }
 
-    private static SecurityPolicyValidationResult Invalid(params SecurityPolicyValidationError[] errors) =>
-        SecurityPolicyValidationResult.Invalid(errors.ToImmutableArray());
-
     private static SecurityPolicyApplyResult Refused(SecurityPolicyChangeSet changes, SecurityPolicyValidationErrorCode code)
     {
         ImmutableArray<SecurityPolicyValidationError> errors = changes.Changes.IsDefaultOrEmpty
@@ -875,9 +872,7 @@ public sealed class SecurityOptionsPolicyProvider : ISecurityPolicyProvider
     }
 
     private static SecurityPolicyApplyResult Result(SecurityPolicyChangeSet changes, SecurityPolicyApplyStatus status, bool wrote) =>
-        new(FamilyStatic(), changes.Target, status, wrote);
-
-    private static SecurityPolicyFamily FamilyStatic() => SecurityPolicyFamily.SecurityOptions;
+        new(SecurityPolicyFamily.SecurityOptions, changes.Target, status, wrote);
 
     private static void ValidateRequest(SecurityPolicyReadRequest request)
     {

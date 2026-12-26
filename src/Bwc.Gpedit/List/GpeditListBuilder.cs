@@ -55,17 +55,8 @@ internal sealed class GpeditListContent
     /// <summary>The rows in display order.</summary>
     public IReadOnlyList<ConsoleListRow> Rows { get; init; } = [];
 
-    /// <summary>The number of folder rows.</summary>
-    public int FolderCount { get; init; }
-
-    /// <summary>The number of policy rows.</summary>
-    public int PolicyCount { get; init; }
-
     /// <summary>The number of policy rows the node would show with no filter.</summary>
     public int TotalPolicyCount { get; init; }
-
-    /// <summary>True when Filter On is on and the node lists policies, so the status text holds two numbers.</summary>
-    public bool Filtered { get; init; }
 
     /// <summary>The status bar text of the node.</summary>
     public string StatusText { get; init; } = string.Empty;
@@ -160,7 +151,6 @@ internal static class GpeditListBuilder
         {
             Layout = GpeditListLayout.Navigation,
             Rows = rows,
-            FolderCount = rows.Count,
             Description = NodeDescription(node, info),
         };
     }
@@ -175,7 +165,6 @@ internal static class GpeditListBuilder
     private static GpeditListContent Settings(TreeNode node, GpeditNodeInfo info, GpoSide side, GpeditModel model, GpeditTreeSource source, GpeditFilterState? filter)
     {
         var rows = new List<ConsoleListRow>();
-        int folders = 0;
         int policies = 0;
         int total = 0;
         GpeditListLayout layout = info.Kind == GpeditNodeKind.AllSettings ? GpeditListLayout.AllSettings : GpeditListLayout.Settings;
@@ -185,7 +174,6 @@ internal static class GpeditListBuilder
             foreach (TreeNode child in source.EnsureChildren(node, model))
             {
                 rows.Add(FolderRow(child, side, GpeditListLayout.Settings));
-                folders++;
             }
         }
 
@@ -219,10 +207,7 @@ internal static class GpeditListBuilder
         {
             Layout = layout,
             Rows = rows,
-            FolderCount = folders,
-            PolicyCount = policies,
             TotalPolicyCount = total,
-            Filtered = filtered,
             StatusText = status,
             Description = NodeDescription(node, info),
         };

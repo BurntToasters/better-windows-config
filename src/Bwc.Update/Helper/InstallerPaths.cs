@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.RegularExpressions;
+using Bwc.Core;
 using Microsoft.Win32.SafeHandles;
 
 namespace Bwc.Update;
@@ -10,12 +10,9 @@ namespace Bwc.Update;
 /// the file is named installer.exe, sits in a 32-hex-digit folder directly under the root, has a
 /// receipt.json beside it, and no folder or file on the way is a link or junction.
 /// </summary>
-public static partial class InstallerPaths
+public static class InstallerPaths
 {
     public const string InstallerName = "installer.exe";
-
-    [GeneratedRegex("^[0-9a-f]{32}\\z", RegexOptions.CultureInvariant)]
-    private static partial Regex StagingIdPattern();
 
     /// <summary>Returns the staging folder that holds the installer.</summary>
     public static Outcome<string> Check(string installerPath, string receiptPath, string stagingRoot)
@@ -50,7 +47,7 @@ public static partial class InstallerPaths
         }
 
         var folder = Path.GetDirectoryName(installer)!;
-        if (!StagingIdPattern().IsMatch(Path.GetFileName(folder)))
+        if (!StagingCleanup.IsStagingFolderName(Path.GetFileName(folder)))
         {
             return Refuse("installer folder is not a staging folder");
         }
@@ -145,59 +142,14 @@ public static partial class InstallerPaths
     }
 
     /// <summary>
-    /// The path Windows resolves for an open file (GetFinalPathNameByHandle), with links followed. The
-    /// result may carry a <c>\\?\</c> prefix; compare it with <see cref="SamePath"/>. Null when it cannot be read.
-    /// </summary>
-    public static string? FinalPathOf(SafeFileHandle handle)
-    {
-        ArgumentNullException.ThrowIfNull(handle);
-        var buffer = new StringBuilder(MaxFinalPathLength);
-        var length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
-        if (length == 0 || length >= buffer.Capacity)
-        {
-            return null;
-        }
-
-        return buffer.ToString(0, (int)length);
-    }
-
-    /// <summary>True when both paths name the same file, ignoring case and any device prefix.</summary>
-    public static bool SamePath(string expected, string actual)
-    {
-        ArgumentNullException.ThrowIfNull(expected);
-        ArgumentNullException.ThrowIfNull(actual);
-        try
-        {
-            return string.Equals(
-                Path.GetFullPath(StripPrefix(expected)),
-                Path.GetFullPath(StripPrefix(actual)),
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>Removes the <c>\\?\</c> (or <c>\\?\UNC\</c>) prefix that the final-path call adds.</summary>
-    public static string StripPrefix(string path)
-    {
-        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
-        {
-            return @"\\" + path[8..];
-        }
-
-        return path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
-    }
-
-    /// <summary>
     /// True when <paramref name="filePath"/> (a final path) is the file <see cref="InstallerName"/> directly inside the
     /// folder that <paramref name="folder"/> was opened from. Compares final paths, so 8.3 names and junctions resolve.
     /// </summary>
     public static bool InFolder(SafeFileHandle folder, string filePath)
     {
-        var folderPath = FinalPathOf(folder);
-        return folderPath is not null && SamePath(Path.Combine(StripPrefix(folderPath), InstallerName), filePath);
+        var folderPath = ResolvedPath.Of(folder);
+        return folderPath is not null
+            && ResolvedPath.Same(Path.Combine(ResolvedPath.StripPrefix(folderPath), InstallerName), filePath);
     }
 
     /// <summary>Opens a folder with backup semantics, sharing read, write, and delete. Null when it cannot be opened.</summary>
@@ -215,16 +167,12 @@ public static partial class InstallerPaths
 
     private static Outcome<string> Refuse(string detail) => Outcome<string>.Fail(UpdateFailure.PathRejected, detail);
 
-    private const int MaxFinalPathLength = 32768;
     private const uint GenericRead = 0x80000000;
     private const uint ShareAll = 0x7;
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
 
-#pragma warning disable SYSLIB1054 // The StringBuilder buffer is marshalled directly.
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW")]
-    private static extern uint GetFinalPathNameByHandleW(SafeFileHandle file, StringBuilder path, uint size, uint flags);
-
+#pragma warning disable SYSLIB1054 // DllImport keeps the signature plain.
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
     private static extern SafeFileHandle CreateFileW(
         string name,

@@ -41,9 +41,6 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="BwcProductName" xml:space="preserve">
-    <value>Better Windows Config</value>
-  </data>
   <data name="ShellRootName" xml:space="preserve">
     <value>Classic window shell</value>
   </data>
@@ -102,9 +99,6 @@ Should the value be truncated in order to continue?</value>
   </data>
   <data name="RemoveFavoritesEmptySelection" xml:space="preserve">
     <value>Select at least one favorite to remove.</value>
-  </data>
-  <data name="HexViewerCaption" xml:space="preserve">
-    <value>Binary Data</value>
   </data>
   <!-- Oracle 302 and 305. Name of the *.reg filter. -->
   <data name="FileDialogRegistrationFiles" xml:space="preserve">

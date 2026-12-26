@@ -696,10 +696,18 @@ public sealed class RemoteCommandTests
         try
         {
             sandbox.Cleanup();
+            sandbox.CreateKey(@"LocalParent\LocalChild");
+            sandbox.CreateKey("LocalSelected");
 
             using AppSession session = StartApp(config, sandbox, "remote-disconnect");
             using var driver = new EditingDriver(session);
             RequireConnected(session, driver);
+
+            // A local key is open and another one is selected. Both have to stay when the computer goes.
+            bool local = ControlTestSupport.NavigateToSandboxKey(session, config, @"LocalParent\LocalChild") &&
+                ControlTestSupport.NavigateToSandboxKey(session, config, "LocalSelected") &&
+                FindTreeRow(session, "LocalChild") is not null;
+            E2EResults.Record("remote.disconnect.local-ready", local, $"a local key is open and another one is selected={local}.");
 
             // File > Disconnect Network Registry opens dialog 107 with the connected computer in its list.
             bool opened = OpenFileCommand(driver, MenuFileDisconnect);
@@ -742,6 +750,13 @@ public sealed class RemoteCommandTests
                 removed,
                 $"selected={selected}, confirmed={confirmed}, node '{LoopbackNode}' gone={removed}.");
 
+            bool stillSelected = ControlTestSupport.WaitForTreeSelection(session, "LocalSelected", TimeSpan.FromSeconds(10));
+            bool stillOpenBranch = FindTreeRow(session, "LocalChild") is not null;
+            E2EResults.Record(
+                "remote.disconnect.local-kept",
+                removed && stillSelected && stillOpenBranch,
+                $"local selection kept={stillSelected} (selected '{SelectedRowName(session)}'), open local branch kept={stillOpenBranch}.");
+
             // With no connection left, the File menu item is disabled again.
             bool menuOpened = OpenFileMenu(driver);
             AutomationElement? disconnect = menuOpened
@@ -760,6 +775,60 @@ public sealed class RemoteCommandTests
         {
             ControlTestSupport.CleanupRegistry(config);
             DeleteDataRoot(config, "remote-disconnect");
+        }
+    }
+
+    /// <summary>
+    /// A connect that takes long gets a window with Cancel. Cancel returns at once, and the connection that arrives later is
+    /// closed and never shown. The seam holds the loopback connect for a fixed time.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Remote")]
+    [TestCategory("Mutating")]
+    public void Remote_SlowConnectCanBeCancelled()
+    {
+        _checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        EnsurePublished(config);
+
+        var sandbox = new SandboxRegistry(config);
+        try
+        {
+            sandbox.Cleanup();
+            using AppSession session = StartApp(config, sandbox, "remote-slow-connect", connectDelayMs: 15000);
+            using var driver = new EditingDriver(session);
+            var sinceConnect = System.Diagnostics.Stopwatch.StartNew();
+            bool opened = OpenFileCommand(driver, MenuFileConnect);
+            bool shown = opened && ControlTestSupport.WaitUntil(
+                () => driver.TextOf("ProgressTitle").Contains(LoopbackComputer, StringComparison.Ordinal),
+                TimeSpan.FromSeconds(5));
+
+            // The bar of the window never stands still, so the picture takes about seven seconds. The delay is longer.
+            Screenshot(session, "remote.slow-connect.window");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool cancelled = shown && driver.Invoke("DialogSecondary") && driver.WaitForNoDialog();
+            bool enabled = cancelled && ControlTestSupport.WaitUntil(() => session.IsEnabled, TimeSpan.FromSeconds(3));
+            clock.Stop();
+            E2EResults.Record(
+                "remote.slow-connect.cancel",
+                shown && enabled && clock.Elapsed < TimeSpan.FromSeconds(4),
+                $"menu={opened}, window with the name shown={shown}, main window usable again={enabled} after {clock.ElapsedMilliseconds} ms.");
+
+            // The connect ends 15 seconds after the menu command. The check comes well after that.
+            _ = ControlTestSupport.WaitUntil(() => sinceConnect.Elapsed > TimeSpan.FromSeconds(24), TimeSpan.FromSeconds(30));
+            bool absent = FindTreeRow(session, LoopbackNode) is null;
+            string error = driver.TextOf(DialogErrorTextId);
+            E2EResults.Record(
+                "remote.slow-connect.late",
+                absent && error.Length == 0,
+                $"after the connect ended: no computer in the tree={absent}, message='{error}'.");
+            FailIfNeeded();
+        }
+        finally
+        {
+            ControlTestSupport.CleanupRegistry(config);
+            DeleteDataRoot(config, "remote-slow-connect");
         }
     }
 
@@ -978,7 +1047,7 @@ public sealed class RemoteCommandTests
         }
     }
 
-    private static AppSession StartApp(E2EConfig config, SandboxRegistry sandbox, string scope)
+    private static AppSession StartApp(E2EConfig config, SandboxRegistry sandbox, string scope, int connectDelayMs = 0)
     {
         string dataRoot = CreateFreshDataRoot(config, scope);
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -986,6 +1055,7 @@ public sealed class RemoteCommandTests
             [E2EConfig.DataRootEnvironmentVariable] = dataRoot,
             ["BWC_E2E_SANDBOX_ROOT"] = sandbox.RunRootDisplayPath,
             [ConnectTargetVariable] = LoopbackComputer,
+            ["BWC_E2E_DELAY_CONNECT_MS"] = connectDelayMs.ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
         return new AppSession(config, config.RegeditExePath, environment: environment);
     }

@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 
 # Failure inventory before the lockout comparison change:
 # - A hard-coded effective Unknown can hide a readable SAM DOMAIN_LOCKOUT_ADMINS bit.
@@ -15,9 +16,7 @@ $ErrorActionPreference = "Stop"
 # - Adjacent duration, threshold, and reset values must continue matching their references.
 
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $releasePath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\ship\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll"
-    $debugPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\ship\x64\Debug\net10.0-windows\Bwc.SecurityPolicy.dll"
-    $AssemblyPath = if (Test-Path -LiteralPath $releasePath -PathType Leaf) { $releasePath } else { $debugPath }
+    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.SecurityPolicy\bin\ship\x64\Release\net10.0-windows\Bwc.SecurityPolicy.dll"
 }
 
 if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) {
@@ -73,7 +72,6 @@ function Read-ValidReferenceExport {
         return [pscustomobject]@{
             Path = $Path
             Export = $export
-            CapturedAt = $capturedAt
         }
     }
     catch {
@@ -81,6 +79,8 @@ function Read-ValidReferenceExport {
     }
 }
 
+# A captured export shows the policy of one computer on one day, so it is compared only when the caller names it.
+$selectedReference = $null
 if (-not [string]::IsNullOrWhiteSpace($ReferencePath)) {
     $referencePath = [System.IO.Path]::GetFullPath($ReferencePath)
     if (-not $referencePath.StartsWith($referencePrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -94,24 +94,6 @@ if (-not [string]::IsNullOrWhiteSpace($ReferencePath)) {
         throw "The requested file is not a valid dated local security database export: $referencePath"
     }
 }
-else {
-    $validReferences = [System.Collections.Generic.List[object]]::new()
-    if (Test-Path -LiteralPath $referenceRoot -PathType Container) {
-        foreach ($candidate in Get-ChildItem -LiteralPath $referenceRoot -Directory -Filter "*-secedit" -ErrorAction SilentlyContinue) {
-            $candidatePath = Join-Path $candidate.FullName "reference.json"
-            if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
-                $record = Read-ValidReferenceExport $candidatePath
-                if ($null -ne $record) { $validReferences.Add($record) }
-            }
-        }
-    }
-
-    $selectedReference = $validReferences | Sort-Object -Property CapturedAt -Descending | Select-Object -First 1
-    if ($null -eq $selectedReference) {
-        throw "No valid dated local security database export reference was found under artifacts\oracle\secpol\reference. Pass -ReferencePath to a dated *-secedit\reference.json file when creating a fresh oracle capture."
-    }
-    $referencePath = $selectedReference.Path
-}
 $comparisons = [System.Collections.Generic.List[object]]::new()
 $snapshots = [System.Collections.Generic.List[object]]::new()
 $failures = [System.Collections.Generic.List[string]]::new()
@@ -123,6 +105,7 @@ $artifact = [ordered]@{
     osArchitecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     powershellVersion = $PSVersionTable.PSVersion.ToString()
     assemblyPath = $AssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     referenceExport = $null
     netAccounts = $null
     configuredTemplate = $null
@@ -437,6 +420,7 @@ function Add-DurationComparison {
 function Add-ReferenceComparison {
     param($Snapshot, [string]$EntryId, [string]$ReferenceKey, [long]$Multiplier = 1, [switch]$ZeroIsIndefinite)
 
+    if ($null -eq $script:selectedReference) { return }
     $raw = $script:referenceExport.accountSettings.$ReferenceKey
     if ($null -eq $raw) {
         throw "The captured local security export does not contain '$ReferenceKey'."
@@ -467,6 +451,7 @@ function Add-ReferenceComparison {
 function Add-ReferenceBooleanComparison {
     param($Snapshot, [string]$EntryId, [string]$ReferenceKey, [switch]$AcceptTypedUnavailable)
 
+    if ($null -eq $script:selectedReference) { return }
     $raw = $script:referenceExport.accountSettings.$ReferenceKey
     $parsed = 0L
     if (-not [long]::TryParse([string]$raw, [Globalization.NumberStyles]::Integer, [Globalization.CultureInfo]::InvariantCulture, [ref]$parsed) -or $parsed -notin 0, 1) {
@@ -490,7 +475,7 @@ function Add-ReferenceBooleanComparison {
         $null -ne $outcome.Error.NativeErrorCode) {
         $nativeCode = $outcome.Error.NativeErrorCode
         $actual = "Denied ($($outcome.Error.Operation); $($nativeCode.Kind) $($nativeCode.Code))"
-        $checkName = "reference:$EntryId:typed-denial"
+        $checkName = "reference:${EntryId}:typed-denial"
         $passed = $true
     }
     elseif ($null -ne $entry -and $availability -in @("Unknown", "NotApplicable") -and
@@ -498,7 +483,7 @@ function Add-ReferenceBooleanComparison {
         $null -ne $outcome.Error.NativeErrorCode) {
         $nativeCode = $outcome.Error.NativeErrorCode
         $actual = "$availability ($($outcome.Error.Operation); $($nativeCode.Kind) $($nativeCode.Code))"
-        $checkName = "reference:$EntryId:typed-unavailable"
+        $checkName = "reference:${EntryId}:typed-unavailable"
         $passed = $AcceptTypedUnavailable.IsPresent
     }
 
@@ -563,15 +548,14 @@ try {
     if (-not (Test-Path -LiteralPath $AssemblyPath -PathType Leaf)) {
         throw "The provider assembly was not found. Build Bwc.SecurityPolicy before running this check: $AssemblyPath"
     }
-    if (-not (Test-Path -LiteralPath $referencePath -PathType Leaf)) {
-        throw "The captured local security export reference was not found: $referencePath"
-    }
-    $referenceExport = $selectedReference.Export
-    $artifact.referenceExport = [ordered]@{
-        relativePath = [System.IO.Path]::GetRelativePath($RepositoryRoot, $referencePath)
-        capturedUtc = $referenceExport.capturedUtc
-        sourceSHA256 = $referenceExport.sourceSHA256
-        accountSettings = $referenceExport.accountSettings
+    if ($null -ne $selectedReference) {
+        $referenceExport = $selectedReference.Export
+        $artifact.referenceExport = [ordered]@{
+            relativePath = [System.IO.Path]::GetRelativePath($RepositoryRoot, $referencePath)
+            capturedUtc = $referenceExport.capturedUtc
+            sourceSHA256 = $referenceExport.sourceSHA256
+            accountSettings = $referenceExport.accountSettings
+        }
     }
 
     $netExe = Join-Path $env:WINDIR "System32\net.exe"

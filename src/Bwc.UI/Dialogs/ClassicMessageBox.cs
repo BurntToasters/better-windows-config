@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Storage.Streams;
+using Windows.System;
 
 namespace Bwc.UI.Dialogs;
 
@@ -43,8 +44,9 @@ public enum ClassicMessageResult
 /// <summary>
 /// A classic message box. The icon sits at the left, the text wraps at three quarters of the work
 /// area width, and the button row sits at the bottom right. The window is sized from its content,
-/// centered on the owner, and clamped to the work area. The primary button is the default and
-/// Escape presses the cancel button, or OK when the set has none.
+/// centered on the owner, and clamped to the work area. A text that needs more height than the work area
+/// has scrolls above the buttons. The primary button is the default. Escape presses the cancel button, or
+/// OK when it is the only button, and does nothing in a box with Yes and No only.
 /// </summary>
 public class ClassicMessageBox : ClassicDialog
 {
@@ -60,8 +62,12 @@ public class ClassicMessageBox : ClassicDialog
     private const int ButtonHeightDlu = 14;
     private const int MinimumWidthDlu = 170;
     private const string IconAutomationId = "DialogIcon";
+    private const string TextScrollAutomationId = "DialogTextScroll";
+    private const double ScrollBarDip = 16;
 
+    private readonly ClassicMessageButtons _set;
     private readonly TextBlock _text;
+    private readonly ScrollViewer _textScroll;
     private readonly Grid _layout;
     private readonly List<Button> _buttons = [];
     private readonly Image? _stockIcon;
@@ -88,6 +94,7 @@ public class ClassicMessageBox : ClassicDialog
         ArgumentNullException.ThrowIfNull(text);
         ArgumentException.ThrowIfNullOrEmpty(textAutomationId);
 
+        _set = buttons;
         _text = new TextBlock
         {
             Text = text,
@@ -100,6 +107,17 @@ public class ClassicMessageBox : ClassicDialog
         };
         AutomationProperties.SetAutomationId(_text, textAutomationId);
         AutomationProperties.SetName(_text, text);
+        _textScroll = new ScrollViewer
+        {
+            Content = _text,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalAlignment = VerticalAlignment.Top,
+            ZoomMode = ZoomMode.Disabled,
+            IsTabStop = false,
+        };
+        AutomationProperties.SetAutomationId(_textScroll, TextScrollAutomationId);
 
         var buttonRow = new StackPanel
         {
@@ -153,10 +171,10 @@ public class ClassicMessageBox : ClassicDialog
 
         FrameworkElement iconElement = WrapIcon(holder, icon);
         Grid.SetColumn(iconElement, 0);
-        Grid.SetColumn(_text, 1);
-        _text.Margin = new Thickness(icon == ClassicMessageIcon.None ? 0 : IconGapDip, 0, 0, 0);
+        Grid.SetColumn(_textScroll, 1);
+        _textScroll.Margin = new Thickness(icon == ClassicMessageIcon.None ? 0 : IconGapDip, 0, 0, 0);
         contentRow.Children.Add(iconElement);
-        contentRow.Children.Add(_text);
+        contentRow.Children.Add(_textScroll);
 
         _layout = new Grid
         {
@@ -176,6 +194,34 @@ public class ClassicMessageBox : ClassicDialog
 
     /// <summary>The button the user chose. None until the dialog closes.</summary>
     public ClassicMessageResult Result { get; private set; }
+
+    /// <summary>A box with Yes and No and without Cancel needs an answer, as the Win32 message box does.</summary>
+    protected override bool EscapeIsRefused => _set == ClassicMessageButtons.YesNo;
+
+    /// <summary>The keys that scroll a text that does not fit. The buttons keep the focus.</summary>
+    protected override bool OnDialogKey(VirtualKey key, bool control, bool shift)
+    {
+        if (_textScroll.ScrollableHeight <= 0 || shift)
+        {
+            return false;
+        }
+
+        double? offset = key switch
+        {
+            VirtualKey.PageUp => _textScroll.VerticalOffset - _textScroll.ViewportHeight,
+            VirtualKey.PageDown => _textScroll.VerticalOffset + _textScroll.ViewportHeight,
+            VirtualKey.Home when control => 0,
+            VirtualKey.End when control => _textScroll.ScrollableHeight,
+            _ => null,
+        };
+        if (offset is null)
+        {
+            return false;
+        }
+
+        _ = _textScroll.ChangeView(null, Math.Clamp(offset.Value, 0, _textScroll.ScrollableHeight), null, disableAnimation: true);
+        return true;
+    }
 
     /// <summary>Runs the button command and records the result before the dialog accepts or closes.</summary>
     protected override void OnCommand(int id, string automationId)
@@ -211,7 +257,10 @@ public class ClassicMessageBox : ClassicDialog
         _ = (primary ?? _buttons.FirstOrDefault())?.Focus(FocusState.Programmatic);
     }
 
-    /// <summary>Bounds the text width and sets the button sizes from the message font metrics.</summary>
+    /// <summary>
+    /// Bounds the text width, sets the button sizes from the message font metrics, and gives the text the height that
+    /// the work area leaves above the buttons.
+    /// </summary>
     protected override void PrepareFlowLayout(ClassicFlowContext context)
     {
         if (_stockIcon is not null && _stockKind is { } kind)
@@ -229,6 +278,17 @@ public class ClassicMessageBox : ClassicDialog
         {
             button.Height = buttonHeight;
             button.MinWidth = buttonMinWidth;
+        }
+
+        // The margins of the box above and below, and the one above the buttons.
+        double textHeight = (context.LargestClient.Height / context.Scale) - (3 * MarginDip) - buttonHeight;
+        _textScroll.MaxHeight = Math.Max(buttonHeight, textHeight);
+        _text.Margin = default;
+        _text.Measure(new Windows.Foundation.Size(_text.MaxWidth, double.PositiveInfinity));
+        if (_text.DesiredSize.Height > _textScroll.MaxHeight)
+        {
+            // The scroll bar of WinUI lies on the content, so the text leaves room for it.
+            _text.Margin = new Thickness(0, 0, ScrollBarDip, 0);
         }
 
         _layout.MinWidth = context.Metrics.ToDipX(MinimumWidthDlu);

@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if (-not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
     throw "RepositoryRoot must resolve to the repository containing this script."
@@ -41,6 +42,7 @@ $artifact = [ordered]@{
     check = "secpol-firewall-e2e-no-write"
     runId = $runId
     assemblyPath = $resolvedAssemblyPath
+    assembly = Get-TestedAssembly $resolvedAssemblyPath
     artifactPath = $artifactPath
     assemblyFlavor = $null
     e2eApply = $null

@@ -8,9 +8,6 @@ public sealed class ConsoleSortStacks
     private readonly Dictionary<string, List<ConsoleListSortKey>> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<ConsoleListSortKey>> _legacyEntries = new(StringComparer.Ordinal);
 
-    /// <summary>Current and unresolved legacy sort stacks, keyed by their saved node key.</summary>
-    public IReadOnlyDictionary<string, List<ConsoleListSortKey>> Entries => _entries;
-
     /// <summary>Legacy sort keys that the owning tool may resolve after it loads its model.</summary>
     public IReadOnlyDictionary<string, List<ConsoleListSortKey>> LegacyEntries => _legacyEntries;
 

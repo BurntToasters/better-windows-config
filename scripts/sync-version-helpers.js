@@ -1,6 +1,7 @@
 /**
  * Pure helpers for scripts/sync-version.js. No file system access lives here.
  */
+import { DEFAULT_REPO_NAME, DEFAULT_REPO_OWNER } from "./lib/github-release.js";
 
 const VERSION_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/;
@@ -33,9 +34,23 @@ export function parsePackageVersion(value) {
   };
 }
 
-/** @param {string} version */
-export function fileVersionFromSemver(version) {
-  return parsePackageVersion(version).fileVersion;
+/**
+ * The version of a package.json text, parsed. `file` names it in the errors.
+ *
+ * @param {string} text
+ * @param {string} file
+ */
+export function parsePackageJsonVersion(text, file) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${file} must contain a JSON object`);
+  }
+  return parsePackageVersion(parsed.version);
 }
 
 /** @param {string} text */
@@ -252,6 +267,11 @@ const BETA_CALLOUT_PATTERN = /^> \[!NOTE\][ \t]*\r?\n> 🅱️ This is a Beta bu
 const DOWNLOAD_URL_PATTERN =
   /\/releases\/download\/v([^/\s)"'<>]+)\/BetterWindowsConfig-([^\s)"'<>]+?)-(win-(?:x64|arm64))-setup\.exe/g;
 
+/** The same link with everything around it, so the host, the account, and an added suffix can be checked. */
+const DOWNLOAD_LINK_PATTERN = new RegExp(`[^\\s()"'<>]*${DOWNLOAD_URL_PATTERN.source}[^\\s)"'<>]*`, "g");
+
+const DOWNLOAD_RIDS = ["win-x64", "win-arm64"];
+
 /** @param {string} version */
 export function changelogSectionHeading(version) {
   return `## Changes in \`v${version}:\``;
@@ -261,15 +281,18 @@ export function changelogSectionHeading(version) {
  * List every setup EXE download link in the changelog.
  *
  * @param {string} changelog
- * @returns {{ url: string, tagVersion: string, fileVersion: string, rid: string }[]}
+ * @returns {{ url: string, rid: string }[]}
  */
-export function listChangelogDownloads(changelog) {
-  return [...String(changelog).matchAll(DOWNLOAD_URL_PATTERN)].map((match) => ({
-    url: match[0],
-    tagVersion: match[1],
-    fileVersion: match[2],
-    rid: match[3],
-  }));
+function listChangelogDownloads(changelog) {
+  return [...String(changelog).matchAll(DOWNLOAD_LINK_PATTERN)].map((match) => ({ url: match[0], rid: match[3] }));
+}
+
+/** The one address a setup EXE of this version may have in the changelog. */
+function setupDownloadUrl(version, rid) {
+  return (
+    `https://github.com/${DEFAULT_REPO_OWNER}/${DEFAULT_REPO_NAME}/releases/download/` +
+    `v${version}/BetterWindowsConfig-${version}-${rid}-setup.exe`
+  );
 }
 
 /**
@@ -385,12 +408,14 @@ export function validateChangelogForVersion(changelog, version) {
   }
 
   const downloads = listChangelogDownloads(text);
-  if (downloads.length === 0) {
-    errors.push("no setup EXE download links in the # ⬇️ Downloads table");
-  }
-  for (const download of downloads) {
-    if (download.tagVersion !== parsed.version || download.fileVersion !== parsed.version) {
-      errors.push(`download link is not for v${parsed.version}: ${download.url}`);
+  for (const rid of DOWNLOAD_RIDS) {
+    const links = downloads.filter((download) => download.rid === rid);
+    if (links.length !== 1) {
+      errors.push(`${links.length} ${rid} setup EXE links in the changelog; the # ⬇️ Downloads table needs exactly one`);
+    }
+    const expected = setupDownloadUrl(parsed.version, rid);
+    for (const { url } of links) {
+      if (url !== expected) errors.push(`the ${rid} download link is ${url}; it must be ${expected}`);
     }
   }
 

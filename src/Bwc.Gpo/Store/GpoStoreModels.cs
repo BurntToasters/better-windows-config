@@ -31,7 +31,7 @@ public sealed class GpoSideSnapshot
     /// <summary>The side.</summary>
     public required GpoSide Side { get; init; }
 
-    /// <summary>The registry policy; empty when the file is absent or has zero bytes; null when it could not be read.</summary>
+    /// <summary>The registry policy; empty when the file is absent; null when it could not be read or has zero bytes.</summary>
     public PolDocument? Pol { get; init; }
 
     /// <summary>Why <see cref="Pol"/> is null (a format or a store failure).</summary>
@@ -114,8 +114,14 @@ public sealed class GpoEditSession
     public PolDocument Pol => _pol ?? throw Unreadable(_polFailure, _polPath);
 
     /// <summary>The comment model of this side, as just read.</summary>
-    /// <exception cref="GpoStoreException">The file could not be read.</exception>
+    /// <exception cref="GpoStoreException">The file could not be read (see <see cref="CommentsFailure"/>).</exception>
     public CmtxDocument Comments => _comments ?? throw Unreadable(_commentsFailure, _cmtxPath);
+
+    /// <summary>
+    /// Why <see cref="Comments"/> would throw, or null when the comment file can be read. An edit that needs no comment can
+    /// ask this and go on without the file; the file then stays as it is.
+    /// </summary>
+    public GpoStoreException? CommentsFailure => _comments is null ? Unreadable(_commentsFailure, _cmtxPath) : null;
 
     private static GpoStoreException Unreadable(Exception? failure, string path) =>
         failure as GpoStoreException

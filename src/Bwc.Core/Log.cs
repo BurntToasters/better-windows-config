@@ -5,8 +5,6 @@ namespace Bwc.Core;
 
 public enum LogLevel
 {
-    Trace,
-    Debug,
     Info,
     Warn,
     Error,
@@ -28,9 +26,6 @@ public sealed class LogOptions
     /// one final WARN line. The default is 10 parts, which is 50 MB at the default part size.
     /// </summary>
     public int MaxFilesPerDay { get; init; } = 10;
-
-    /// <summary>Gets or sets the lowest level that is written.</summary>
-    public LogLevel MinimumLevel { get; init; } = LogLevel.Info;
 }
 
 /// <summary>
@@ -115,9 +110,7 @@ public static class Log
                 _currentDay = DateOnly.FromDateTime(DateTime.UtcNow);
                 DeleteExpiredLocked(directory, settings.RetainDays);
 
-                string path = DailyPath(directory, _currentDay, 0);
-                EnsureWritable(path);
-                CurrentFile = path;
+                SelectNewestLocked(directory, _currentDay);
             }
         }
         catch (Exception ex)
@@ -196,11 +189,6 @@ public static class Log
 
     private static void Write(LogLevel level, string message, System.Exception? ex)
     {
-        if (level < _options.MinimumLevel)
-        {
-            return;
-        }
-
         try
         {
             lock (Gate)
@@ -216,10 +204,8 @@ public static class Log
                 {
                     _capReached = false;
                     DeleteExpiredLocked(Directory, _options.RetainDays);
-                    string daily = DailyPath(Directory, today, 0);
-                    EnsureWritable(daily);
+                    SelectNewestLocked(Directory, today);
                     _currentDay = today;
-                    CurrentFile = daily;
                 }
 
                 if (_capReached)
@@ -281,13 +267,7 @@ public static class Log
             return;
         }
 
-        using var stream = new FileStream(
-            file,
-            FileMode.Append,
-            FileAccess.Write,
-            FileShare.ReadWrite | FileShare.Delete);
-        stream.Write(bytes, 0, bytes.Length);
-        stream.Flush();
+        NativeFile.AppendTo(file, bytes);
     }
 
     private static string FormatEntry(string toolId, LogLevel level, string message, System.Exception? ex)
@@ -324,12 +304,21 @@ public static class Log
     {
         return level switch
         {
-            LogLevel.Trace => "TRACE",
-            LogLevel.Debug => "DEBUG",
             LogLevel.Warn => "WARN",
             LogLevel.Error => "ERROR",
             _ => "INFO",
         };
+    }
+
+    /// <summary>
+    /// Selects the newest part of the day, or the daily file when there is none. A start that began with the daily file again
+    /// would find it full and take a new part for a few lines, and the parts of the day would soon be used up.
+    /// </summary>
+    private static void SelectNewestLocked(string directory, DateOnly day)
+    {
+        string path = DailyPath(directory, day, NextPartIndex(directory, day) - 1);
+        EnsureWritable(path);
+        CurrentFile = path;
     }
 
     private static void EnsureWritable(string path)

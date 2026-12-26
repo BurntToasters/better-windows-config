@@ -11,10 +11,19 @@ internal sealed class PkiClientNativeReader
     private const int MaximumOutputCharacters = 1_048_576;
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
+    // Windows PowerShell searches the user's Documents folder for modules before System32, and this child can hold an
+    // administrator token. powershell.exe adds that folder itself, so only the script can take it out of the search.
+    // This must stay the first statement. SystemRoot is not used, because a user variable can change it.
+    private const string SystemModulesOnly =
+        @"$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'" + "\n";
+
+    // Without this, Windows PowerShell writes with the OEM code page and replaces every letter that is not in it.
+    private const string Utf8Output = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n";
+
     private const string Script = """
         $ErrorActionPreference = 'Stop'
         $WarningPreference = 'SilentlyContinue'
-        Import-Module PKI -ErrorAction Stop | Out-Null
+        Import-Module -Name ([Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules\PKI\PKI.psd1') -ErrorAction Stop | Out-Null
         function Get-NativeFailure($errorRecord) {
             $hresult = [int]$errorRecord.Exception.HResult
             return [ordered]@{ kind = 'HResult'; code = ('0x{0:X8}' -f $hresult); message = [string]$errorRecord.Exception.Message }
@@ -59,7 +68,7 @@ internal sealed class PkiClientNativeReader
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            string json = RunPowerShell(cancellationToken);
+            string json = RunPowerShell(Script, cancellationToken);
             return Parse(json);
         }
         catch (OperationCanceledException)
@@ -76,16 +85,15 @@ internal sealed class PkiClientNativeReader
         }
     }
 
-    private static string RunPowerShell(CancellationToken cancellationToken)
+    private static string RunPowerShell(string script, CancellationToken cancellationToken)
     {
-        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        string executable = Path.Combine(windows, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        string executable = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         if (!File.Exists(executable))
         {
             throw new FileNotFoundException("Windows PowerShell 5.1 is not installed.", executable);
         }
 
-        string encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(Script));
+        string encodedCommand = Convert.ToBase64String(Encoding.Unicode.GetBytes(SystemModulesOnly + Utf8Output + script));
         var startInfo = new ProcessStartInfo(executable)
         {
             UseShellExecute = false,
@@ -93,6 +101,8 @@ internal sealed class PkiClientNativeReader
             WindowStyle = ProcessWindowStyle.Hidden,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
         startInfo.ArgumentList.Add("-NoLogo");
         startInfo.ArgumentList.Add("-NoProfile");

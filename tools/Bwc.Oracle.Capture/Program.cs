@@ -25,8 +25,11 @@ internal static class Program
         "  export-range  classic Export range panel controls 1280 to 1282 and the missing-branch box (regedit-export-range.json)\n" +
         "  export-text   classic File > Export, Text Files (*.txt), of BWC-Oracle; not measured (no file written), see regedit-export-text.json\n" +
         "  resource-viewers  Modify and Display... on REG_RESOURCE_LIST, FULL and REQUIREMENTS values (regedit-resource-viewers.json)\n" +
-        "  cleanup   delete HKCU\\Software\\BWC-Oracle\n" +
+        "  cleanup   delete HKCU\\Software\\BWC-Oracle, and restore the Registry Editor settings of a capture that was stopped\n" +
+        "  selftest  the save and restore of the Registry Editor settings, on a throwaway key (artifacts/oracle/regedit-selftest.json)\n" +
         "  gpedit probe [--dry-run]  classic gpedit.msc UI Automation and Registry.pol order probe; needs an elevated terminal (artifacts/oracle/gpedit/probe.json)\n" +
+        "  gpedit ops <file.json> [--dry-run]  a list of driver operations against classic gpedit with the oracle fixture; needs an elevated terminal\n" +
+        "  gpedit matrix [--only A,B] [--case G/Id] [--resume] [--dry-run] [--list]  the full gpedit capture with goldens; needs an elevated terminal. It empties the local policy while it runs, so use a VM\n" +
         "  gpedit restore | status | selftest  undo an unfinished gpedit capture, show its backup manifest, check the session code in a sandbox\n" +
         "  services selftest | status | restore | capture --list | capture --groups L,E,P,M,A,C  read-only local Services observations\n" +
         "  secpol --help | selftest | capture | inventory | properties <family> <row> | properties-batch [--allow-elevated-reader] | fixture-e2e  read-only local policy observation or offline E2E fixtures\n" +
@@ -176,14 +179,20 @@ internal static class Program
                     return Secpol.SecpolCommands.Run(paths, args);
 
                 case "cleanup":
-                    GuiLock.Run(() => RegistryGuard.DeleteOracleTree());
-                    Console.WriteLine("cleanup: HKCU\\Software\\BWC-Oracle deleted (if it existed)");
-                    return 0;
+                    return OracleSession.Cleanup(paths);
+
+                case "selftest":
+                    return SessionSelfTest.Run(paths);
 
                 default:
                     Console.Error.WriteLine(Usage);
                     return 2;
             }
+        }
+        catch (OracleRefusal refusal)
+        {
+            Console.Error.WriteLine(refusal.Message);
+            return 2;
         }
         catch (Exception ex)
         {

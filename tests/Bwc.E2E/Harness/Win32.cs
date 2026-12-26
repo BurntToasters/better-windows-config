@@ -73,6 +73,10 @@ internal static class Win32
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
 
+    /// <summary>The DPI the window is drawn at, or 0 when the window is gone.</summary>
+    [DllImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    internal static extern uint DpiOf(IntPtr hWnd);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern int GetWindowTextLength(IntPtr hWnd);
 

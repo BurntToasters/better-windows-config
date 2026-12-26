@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "tested-assembly.ps1")
 $ScriptRepositoryRoot = [IO.Path]::GetFullPath((Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path)
 if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot) -and
     -not [IO.Path]::GetFullPath($RepositoryRoot).Equals($ScriptRepositoryRoot, [StringComparison]::OrdinalIgnoreCase)) {
@@ -14,7 +15,7 @@ if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot) -and
 $RepositoryRoot = $ScriptRepositoryRoot
 $AllowedArtifactRoot = [IO.Path]::GetFullPath((Join-Path $RepositoryRoot "artifacts\e2e\secpol-advanced-audit-store"))
 if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
-    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.Gpo\bin\ship\x64\Debug\net10.0-windows\Bwc.Gpo.dll"
+    $AssemblyPath = Join-Path $RepositoryRoot "src\Bwc.Gpo\bin\ship\x64\Release\net10.0-windows\Bwc.Gpo.dll"
 }
 if ([string]::IsNullOrWhiteSpace($ArtifactRoot)) { $ArtifactRoot = $AllowedArtifactRoot }
 $resolvedAssemblyPath = [IO.Path]::GetFullPath($AssemblyPath)
@@ -64,9 +65,11 @@ $artifact = [ordered]@{
     runId = $runId
     startedAtUtc = [DateTime]::UtcNow.ToString("O")
     assemblyPath = $AssemblyPath
+    assembly = Get-TestedAssembly $AssemblyPath
     sandbox = [ordered]@{ runDataRoot = $runDataRoot; gpoRoot = $gpoRoot; backupRoot = $backupRoot; policyType = $null }
     catalog = $null
     save = $null
+    translated = $null
     noOp = $null
     invalidInputs = $null
     stale = $null
@@ -123,11 +126,14 @@ function New-Sandbox {
 }
 
 function Write-Fixture {
-    param($Fixture, [string[]]$Rows, [bool]$Bom = $true)
-    $header = "Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value"
-    $text = (@($header) + $Rows) -join "`r`n"; $text += "`r`n"
-    $encoding = [Text.UTF8Encoding]::new($Bom)
-    [IO.File]::WriteAllBytes($Fixture.Audit, $encoding.GetPreamble() + $encoding.GetBytes($text))
+    param(
+        $Fixture,
+        [string[]]$Rows,
+        [Text.Encoding]$Encoding = [Text.UTF8Encoding]::new($true),
+        [string]$Header = "Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value"
+    )
+    $text = (@($Header) + $Rows) -join "`r`n"; $text += "`r`n"
+    [IO.File]::WriteAllBytes($Fixture.Audit, $Encoding.GetPreamble() + $Encoding.GetBytes($text))
     $gpt = "[General]`r`nVersion=65538`r`ngPCMachineExtensionNames=[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{D02B1F72-3407-48AE-BA88-E8213C6761F1}]`r`ngPCUserExtensionNames=[{35378EAC-683F-11D2-A89A-00C04FBBCFA2}{D02B1F73-3407-48AE-BA88-E8213C6761F1}]`r`n"
     [IO.File]::WriteAllText($Fixture.Gpt, $gpt, [Text.Encoding]::ASCII)
 }
@@ -157,7 +163,8 @@ try {
     $unknownRow = "E2E-MACHINE,,FutureAuditSetting,,Future,,Keep-Me"
     $commentRow = "; preserved comment row"
     $knownSystemRow = "E2E-MACHINE,System,System Integrity,{0CCE9212-69AE-11D9-BED3-505054503030},Success,,1"
-    Write-Fixture $fixture @($commentRow, "", $knownSystemRow, $perUserRow, $optionRow, $registrySaclRow, $unknownRow)
+    $olderNoAuditingRow = "E2E-MACHINE,System,Logoff,{0CCE9216-69AE-11D9-BED3-505054503030},No Auditing,,4"
+    Write-Fixture $fixture @($commentRow, "", $knownSystemRow, $olderNoAuditingRow, $perUserRow, $optionRow, $registrySaclRow, $unknownRow)
     $initialAudit = Get-FileState $fixture.Audit
     $initialGpt = Get-FileState $fixture.Gpt
     $store = [Bwc.Gpo.AuditPolicies.AdvancedAuditPolicyStore]::new($fixture.Policy)
@@ -167,10 +174,11 @@ try {
     Add-Comparison "utf8-bom-observed" $true ([Convert]::FromBase64String($initialAudit.bytesBase64)[0] -eq 0xEF) ([Convert]::FromBase64String($initialAudit.bytesBase64)[0] -eq 0xEF)
     Add-Comparison "per-user-row-present" $true (($initial.RawRows -contains $perUserRow)) ($initial.RawRows -contains $perUserRow)
     Add-Comparison "absent-setting-distinct-from-explicit-zero" "Read / no override" ("{0} / {1}" -f $initial.Get($processCreation).ReadStatus, $initial.Get($processCreation).OverridePresent) ($initial.Get($processCreation).ReadStatus.ToString() -eq "Read" -and -not $initial.Get($processCreation).OverridePresent)
+    Add-Comparison "value-four-reads-as-not-configured" "Unchanged" $initial.Get($logoff).Value.Setting.ToString() ($initial.Get($logoff).Value.Setting.ToString() -eq "Unchanged")
 
     $changes = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@(
         [Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($systemIntegrity, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::SuccessAndFailure)),
-        [Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($processCreation, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::Unchanged)),
+        [Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($processCreation, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::None)),
         [Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($logoff, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::None)),
         [Bwc.Gpo.AuditPolicies.AdvancedAuditSetSaclChange]::new($fileSacl, [Bwc.Gpo.AuditPolicies.AdvancedAuditSddlValue]::new("S:(AU;FA;FA;;;WD)"))
     )
@@ -185,8 +193,10 @@ try {
     Add-Comparison "save-status" "Applied" $save.Status.ToString() ($save.Status.ToString() -eq "Applied")
     Add-Comparison "utf8-bom-preserved-after-save" $true ($savedAuditBytes[0] -eq 0xEF -and $savedAuditBytes[1] -eq 0xBB -and $savedAuditBytes[2] -eq 0xBF) ($savedAuditBytes[0] -eq 0xEF -and $savedAuditBytes[1] -eq 0xBB -and $savedAuditBytes[2] -eq 0xBF)
     Add-Comparison "system-subcategory-readback" "SuccessAndFailure" $saved.Get($systemIntegrity).Value.Setting.ToString() ($saved.Get($systemIntegrity).Value.Setting.ToString() -eq "SuccessAndFailure")
-    Add-Comparison "explicit-zero-roundtrips-as-unchanged" "True / Unchanged" ("{0} / {1}" -f $saved.Get($processCreation).OverridePresent, $saved.Get($processCreation).Value.Setting) ($saved.Get($processCreation).OverridePresent -and $saved.Get($processCreation).Value.Setting.ToString() -eq "Unchanged")
-    Add-Comparison "explicit-four-roundtrips-as-none" "True / None" ("{0} / {1}" -f $saved.Get($logoff).OverridePresent, $saved.Get($logoff).Value.Setting) ($saved.Get($logoff).OverridePresent -and $saved.Get($logoff).Value.Setting.ToString() -eq "None")
+    $processCreationRow = @($savedLines | Where-Object { $_ -match "0CCE922B-69AE-11D9-BED3-505054503030" })
+    $logoffRow = @($savedLines | Where-Object { $_ -match "0CCE9216-69AE-11D9-BED3-505054503030" })
+    Add-Comparison "no-auditing-is-written-as-zero" "No Auditing,,0" ($processCreationRow -join "`n") ($processCreationRow.Count -eq 1 -and $processCreationRow[0].EndsWith(",No Auditing,,0") -and $saved.Get($processCreation).Value.Setting.ToString() -eq "None")
+    Add-Comparison "value-four-row-is-replaced-by-zero" "E2E-MACHINE,System,Logoff,{0CCE9216-69AE-11D9-BED3-505054503030},No Auditing,,0" ($logoffRow -join "`n") ($logoffRow.Count -eq 1 -and $logoffRow[0] -ceq "E2E-MACHINE,System,Logoff,{0CCE9216-69AE-11D9-BED3-505054503030},No Auditing,,0" -and $saved.Get($logoff).Value.Setting.ToString() -eq "None")
     Add-Comparison "file-global-sacl-readback" "S:(AU;FA;FA;;;WD)" $saved.Get($fileSacl).Value.Sddl ($saved.Get($fileSacl).Value.Sddl -eq "S:(AU;FA;FA;;;WD)")
     Add-Comparison "per-user-row-untouched" $true $artifact.save.opaqueRows.perUser $artifact.save.opaqueRows.perUser
     Add-Comparison "audit-option-row-untouched" $true $artifact.save.opaqueRows.option $artifact.save.opaqueRows.option
@@ -207,6 +217,30 @@ try {
     $registryAfter = $registryStore.Read([Threading.CancellationToken]::None)
     Add-Comparison "registry-global-sacl-has-independent-typed-entry" "S:(AU;SA;FA;;;WD)" $registryAfter.Get($registrySacl).Value.Sddl ($registrySave.Status.ToString() -eq "Applied" -and $registryAfter.Get($registrySacl).Value.Sddl -eq "S:(AU;SA;FA;;;WD)")
 
+    # The classic editor writes UTF-16 for a conditional global SACL, and the words of its display language.
+    $translatedFixture = New-Sandbox "translated-utf16"
+    $u = [char]0x00DC; $translatedHeader = "Computername,Richtlinienziel,Unterkategorie,Unterkategorie-GUID,Aufnahmeeinstellung,Ausschlusseinstellung,Festlegungswert"
+    $conditionalSddl = 'S:(XU;SA;FA;;;WD;(@USER.Team Any_of {"HR","IT"}))'
+    Write-Fixture $translatedFixture @(
+        "E2E-MACHINE,System,Systemintegrit$([char]0x00E4)t,{0cce9212-69ae-11d9-bed3-505054503030},Erfolg,,1",
+        "E2E-MACHINE,System,Prozesserstellung,{0cce922b-69ae-11d9-bed3-505054503030},Keine ${u}berwachung,,0",
+        "E2E-MACHINE,,FileGlobalSacl,,,,$conditionalSddl") ([Text.UnicodeEncoding]::new($false, $true)) $translatedHeader
+    $translatedStore = [Bwc.Gpo.AuditPolicies.AdvancedAuditPolicyStore]::new($translatedFixture.Policy)
+    $translatedInitial = $translatedStore.Read([Threading.CancellationToken]::None)
+    $translatedRead = "{0} / {1} / {2}" -f $translatedInitial.Get($systemIntegrity).Value.Setting, $translatedInitial.Get($processCreation).Value.Setting, $translatedInitial.Get($fileSacl).Value.Sddl
+    Add-Comparison "translated-utf16-file-is-read" "Success / None / $conditionalSddl" $translatedRead ($translatedRead -ceq "Success / None / $conditionalSddl")
+    $translatedChanges = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@([Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($systemIntegrity, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::Failure)))
+    $translatedSave = $translatedStore.Apply((New-ChangeSet $translatedInitial.Revision $translatedChanges), [Threading.CancellationToken]::None)
+    $translatedBytes = [IO.File]::ReadAllBytes($translatedFixture.Audit)
+    $translatedText = [Text.UnicodeEncoding]::new($false, $true, $true).GetString($translatedBytes)
+    $translatedExpected = @(
+        $translatedHeader,
+        "E2E-MACHINE,System,Systemintegrit$([char]0x00E4)t,{0cce9212-69ae-11d9-bed3-505054503030},Failure,,2",
+        "E2E-MACHINE,System,Prozesserstellung,{0cce922b-69ae-11d9-bed3-505054503030},Keine ${u}berwachung,,0",
+        "E2E-MACHINE,,FileGlobalSacl,,,,$conditionalSddl", "") -join "`r`n"
+    $artifact.translated = [ordered]@{ status = $translatedSave.Status.ToString(); audit = Get-FileState $translatedFixture.Audit }
+    Add-Comparison "translated-utf16-save-changes-only-its-row" $translatedExpected $translatedText.TrimStart([char]0xFEFF) ($translatedSave.Status.ToString() -eq "Applied" -and $translatedBytes[0] -eq 0xFF -and $translatedBytes[1] -eq 0xFE -and $translatedText.TrimStart([char]0xFEFF) -ceq $translatedExpected)
+
     $beforeNoOpAudit = Get-FileState $fixture.Audit; $beforeNoOpGpt = Get-FileState $fixture.Gpt
     $noopChange = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@([Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($systemIntegrity, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::SuccessAndFailure)))
     $noopResult = $store.Apply((New-ChangeSet $saved.Revision $noopChange), [Threading.CancellationToken]::None)
@@ -219,6 +253,9 @@ try {
     $invalidNumericSetting = [Enum]::ToObject([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting], [int]99)
     $invalidEnum = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@([Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($processCreation, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new($invalidNumericSetting)))
     $invalidEnumResult = $store.Apply((New-ChangeSet $saved.Revision $invalidEnum), [Threading.CancellationToken]::None)
+    $notConfigured = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@([Bwc.Gpo.AuditPolicies.AdvancedAuditSetSystemChange]::new($processCreation, [Bwc.Gpo.AuditPolicies.AdvancedAuditSystemValue]::new([Bwc.Gpo.AuditPolicies.AdvancedAuditSystemSetting]::Unchanged)))
+    $notConfiguredResult = $store.Apply((New-ChangeSet $saved.Revision $notConfigured), [Threading.CancellationToken]::None)
+    Add-Comparison "not-configured-is-not-a-value-to-set" "ValidationRefused" $notConfiguredResult.Status.ToString() ($notConfiguredResult.Status.ToString() -eq "ValidationRefused" -and (Get-FileState $fixture.Audit).sha256 -eq $invalidBefore.sha256)
     $duplicateEdits = [Bwc.Gpo.AuditPolicies.AdvancedAuditChange[]]@($noopChange[0], $noopChange[0])
     $duplicateEditResult = $store.Apply((New-ChangeSet $saved.Revision $duplicateEdits), [Threading.CancellationToken]::None)
     $artifact.invalidInputs = [ordered]@{ sddlStatus = $invalidResult.Status.ToString(); enumStatus = $invalidEnumResult.Status.ToString(); duplicateEditStatus = $duplicateEditResult.Status.ToString(); auditAfter = Get-FileState $fixture.Audit }

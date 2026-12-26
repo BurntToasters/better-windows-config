@@ -60,19 +60,50 @@ public sealed class SecpolAdvancedAuditTests
             bool sourcesSeparate = logonOpened &&
                 run.HeaderNames().Contains("Local GPO override", StringComparer.Ordinal) &&
                 run.HeaderNames().Contains("Effective", StringComparer.Ordinal) &&
-                run.ListCellValue(first.Caption, 1) == "Unchanged" &&
+                run.ListCellValue(first.Caption, 1) == "Success" &&
                 run.ListCellValue(first.Caption, 2) == "Success" &&
                 run.ListCellValue(absent.Caption, 1) == "No local GPO override" &&
                 run.ListCellValue(absent.Caption, 2) == "Failure" &&
                 run.ListCellValue(denied.Caption, 1) == "No auditing" &&
                 run.ListCellValue(denied.Caption, 2) == "Access denied";
             E2EResults.Record(
-                "secpol.advanced-audit.explicit-unchanged-none-absent-and-denied",
+                "secpol.advanced-audit.explicit-none-absent-and-denied",
                 sourcesSeparate,
-                $"Opened={logonOpened}; unchanged='{run.ListCellValue(first.Caption, 1)} / {run.ListCellValue(first.Caption, 2)}', absent='{run.ListCellValue(absent.Caption, 1)} / {run.ListCellValue(absent.Caption, 2)}', explicit none='{run.ListCellValue(denied.Caption, 1)} / {run.ListCellValue(denied.Caption, 2)}.");
+                $"Opened={logonOpened}; success='{run.ListCellValue(first.Caption, 1)} / {run.ListCellValue(first.Caption, 2)}', absent='{run.ListCellValue(absent.Caption, 1)} / {run.ListCellValue(absent.Caption, 2)}', explicit none='{run.ListCellValue(denied.Caption, 1)} / {run.ListCellValue(denied.Caption, 2)}.");
         }
 
         AssertNoFailuresSince(checkStart, "Advanced Audit group rows or source separation differed from the captured contract.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAdvancedAudit_ChoicesAreTheFourOfWindows()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string selected = ReadCapturedRows(GuiGate.Config).First(row => row.Group == "Account Logon").Caption;
+
+        // No fixture: the choices come from the real provider. It only reads here, and without the local policy file it keeps
+        // the row closed, so the line with the allowed values says which choices the list has.
+        using (SecpolRun run = SecpolRun.Open())
+        {
+            bool opened = run.OpenAdvancedAuditGroup("Account Logon")
+                && run.SelectPolicyRow(selected)
+                && run.ClickProperties()
+                && run.WaitForDialog("SecpolPropertyConstraint", WaitTimeout);
+            string allowed = run.DialogValue("SecpolPropertyConstraint");
+            string[] choices = allowed[(allowed.IndexOf(':') + 1)..].Split(',', StringSplitOptions.TrimEntries);
+            E2EResults.Record(
+                "secpol.advanced-audit.choices",
+                opened && choices.Order(StringComparer.Ordinal).SequenceEqual(
+                    ["Failure", "No auditing", "Success", "Success and failure"],
+                    StringComparer.Ordinal),
+                $"Opened={opened}; allowed values='{allowed}'.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "The choices of an advanced audit row are not the ones of Windows.");
     }
 
     [TestMethod]
@@ -236,7 +267,7 @@ public sealed class SecpolAdvancedAuditTests
                 && partial.WaitForDialog("SecpolPropertyEnumValue", WaitTimeout)
                 && partial.SetDialogEnum("SecpolPropertyEnumValue", "No auditing")
                 && partial.ClickDialogButton("SecpolPropertiesApply")
-                && partial.WaitForDialogStatus("readback failed", WaitTimeout);
+                && partial.WaitForDialogStatus("new value could not be read", WaitTimeout);
             E2EResults.Record(
                 "secpol.advanced-audit.post-write-readback-failure-is-visible",
                 partialVisible && SecpolPolicyFixture.ConfiguredDescriptor(partialPath, selected.EntryId) == "Configured:none",
@@ -526,6 +557,51 @@ public sealed class SecpolAdvancedAuditTests
         }
 
         AssertNoFailuresSince(checkStart, "Global Object Access editing changed state outside the selected fixture override.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolGlobalObjectAccess_ChangedListInForceRefusesSave()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        const string entryId = "global-object-access-audit.registry";
+        const string changedList = "S:(AU;FA;KA;;;WD)";
+        const string pickedList = "S:(AU;SAFA;KA;;;WD)";
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-global-object-access-changed-list");
+        string fixturePath = SecpolPolicyFixture.CreateGlobalObjectAccessAudit(dataRoot);
+        SecpolPolicyFixture.ChangeEffectiveText(fixturePath, entryId, "S:(AU;SA;KA;;;WD)");
+        var pickerEnvironment = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["BWC_E2E_SECPOL_SACL_PICKER_RESULT"] = pickedList,
+        };
+
+        using (SecpolRun run = SecpolRun.Open(fixturePath, dataRoot, pickerEnvironment))
+        {
+            bool staged = run.OpenGlobalObjectAccessAudit() && run.SelectPolicyRow("Registry") && run.ClickProperties() &&
+                run.WaitForDialog("SecpolPropertyEditSacl", WaitTimeout) && run.ClickDialogButton("SecpolPropertyEditSacl") &&
+                run.DialogValue("SecpolPropertySaclPreview") == pickedList;
+            SecpolPolicyFixture.ChangeEffectiveText(fixturePath, entryId, changedList);
+            string changed = SecpolPolicyFixture.Hash(fixturePath);
+            bool refused = staged && run.ClickDialogButton("SecpolPropertiesApply") &&
+                run.WaitForDialogStatus("changed since it was read", WaitTimeout);
+            string shown = refused ? run.DialogValue("SecpolPropertySaclPreview") : string.Empty;
+            E2EResults.Record(
+                "secpol.global-object-access.changed-list-refuses-save",
+                refused && shown == changedList && SecpolPolicyFixture.Hash(fixturePath) == changed,
+                $"Staged={staged}; refused={refused}; shown list='{shown}'; status='{run.DialogStatus}'; fixture unchanged={SecpolPolicyFixture.Hash(fixturePath) == changed}.");
+
+            bool applied = refused && run.ClickDialogButton("SecpolPropertyEditSacl") && run.ClickDialogButton("SecpolPropertiesApply") &&
+                run.WaitForDialogStatus("Applied and verified", WaitTimeout);
+            E2EResults.Record(
+                "secpol.global-object-access.next-save-is-accepted",
+                applied && SecpolPolicyFixture.StringValue(fixturePath, entryId, "configured") == pickedList,
+                $"Applied={applied}; status='{run.DialogStatus}'.");
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+        }
+
+        AssertNoFailuresSince(checkStart, "A save replaced an audit list that changed while the page was open.");
     }
 
     private static void RecordAdvancedActivation(

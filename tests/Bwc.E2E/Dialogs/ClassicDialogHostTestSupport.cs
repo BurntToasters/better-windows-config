@@ -36,10 +36,13 @@ internal sealed class ClassicDialogHostTestSupport : IDisposable
 
     internal AutomationElement? Dialog { get; }
 
+    /// <summary>The window handle of the host dialog.</summary>
+    internal IntPtr Hwnd => Dialog is null ? IntPtr.Zero : ClassicDialogTests.DialogHandle(Dialog);
+
     internal AutomationElement? FindElement(string automationId) =>
         Driver.WaitForElement(automationId, TimeSpan.FromMilliseconds(150));
 
-    internal static ClassicDialogHostTestSupport Start(string scenario, bool expectDialog = true)
+    internal static ClassicDialogHostTestSupport Start(string scenario, bool expectDialog = true, string? textScale = null)
     {
         E2EConfig config = GuiGate.Config;
         E2EGuards.RequireE2EOnlyFlavor(config);
@@ -60,6 +63,11 @@ internal sealed class ClassicDialogHostTestSupport : IDisposable
         foreach (KeyValuePair<string, string> pair in config.TempEnvironment(scope))
         {
             environment[pair.Key] = pair.Value;
+        }
+
+        if (textScale is not null)
+        {
+            environment["BWC_E2E_TEXT_SCALE"] = textScale;
         }
 
         var session = new AppSession(config, config.GpeditExePath, environment: environment);

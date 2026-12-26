@@ -216,3 +216,37 @@
 - A slow native read cannot race row selection: the shipping acceptance waits for all six captured
   root rows and a selectable selected Auto-Enrollment row within a bounded timeout. A timeout
   reports the actual rows and page status and does not produce follow-on field-comparison failures.
+
+## The PowerShell child that reads the client policy
+
+- **P40. The elevated child loads code from a folder that the user can write.** Windows PowerShell adds
+  `Documents\WindowsPowerShell\Modules` in front of the System32 module folder, also when the parent sets
+  `PSModulePath`. A program that runs without elevation can put a `PKI` module, or a module with the name of a
+  basic command, in that folder. The first statement of the script sets `$env:PSModulePath` to the module folder
+  below the real system directory, before any command that PowerShell looks up by module. The script imports PKI by
+  its full path, and powershell.exe is started from the same system directory. The way it can still fail: a command
+  runs before that statement, the system directory comes from an environment variable that the user can set, or PKI no
+  longer loads because a module that it needs is outside System32. Test:
+  `SecpolProvider_CertificateReaderLoadsOnlySystemModules` (marker modules first in `PSModulePath`, no marker file
+  after a read, and the read still returns the PKI cmdlet's answer).
+- **P41. Text that is not plain ASCII is damaged.** Windows PowerShell writes with the OEM code page and the app read
+  with another one, so a letter with an accent became a control character and other scripts became question marks.
+  Both sides now use UTF-8, as the AppLocker reader does. This changes error messages and store names only. A byte
+  order mark at the start of the output must not break the JSON parser. Test:
+  `SecpolProvider_CertificateReaderKeepsNonAsciiText`.
+- **P42. An unknown auto-enrollment state looks like a value.** A state name other than `NotConfigured`, `Enabled`
+  and `Disabled` gave an available value with an empty id. It is now `Unknown`, the same rule as P31. The native
+  reader refuses such a scope before this point, so the rule protects against a later change of that reader. Test:
+  `SecpolProvider_UnknownAutoEnrollmentStateStaysUnknown`.
+
+## The recovery agent sheet and its wizard
+
+- **P43. Enter does nothing on the last page of the wizard.** Next stayed the default button although it is hidden there,
+  and its command wrote a text into a hidden label. Finish is the default button on the last page, and Next on the other
+  pages, also after Back. Enter must press Finish only there: on the page with the certificates it must not end the
+  wizard. The control with the focus is hidden when the last page comes, and the focus then went to Back, so Enter went
+  one page back. Finish takes the focus on the last page. Test: `PublicKeyUi_EnterPressesTheDefaultButtonOfEachWizardPage`.
+- **P44. A refusal gives a reason that does not fit.** A failed save used the text for firewall rules. A certificate path
+  that is a link was called "not a valid EFS recovery agent". Each case has its own sentence: the save failed (with the
+  Windows error number when there is one), the file is a link, the file is empty or too large, and the certificate has no
+  File Recovery purpose. Test for the link: none, because a test account cannot always make one.

@@ -1,7 +1,8 @@
 # Build script failure modes
 
 Scope: `scripts/dotnet-build.js`, `scripts/run-app.js`, `scripts/sync-version.js`,
-`scripts/sync-version-helpers.js`, `scripts/strip-coauthor-trailers.js`, and
+`scripts/sync-version-helpers.js`, `scripts/validate-changelog-version.js`,
+`scripts/generate-nuget-licenses.js`, `scripts/strip-coauthor-trailers.js`, and
 `scripts/direct-execution.mjs`.
 
 ## Architecture and toolchain
@@ -174,10 +175,64 @@ documented as a test seam, not a sandbox escape.
 
 ### Missing or malformed source files
 
-A missing `package.json`, invalid JSON, a missing `# Changelog` heading, or a props file
+A missing `package.json`, invalid JSON, a missing `# ⬇️ Downloads` heading, or a props file
 without a `<Version>` element stops the run with exit 1 before writing. The error names
 the file and the missing structure. `--check` follows the same validation and never
 writes a partial result.
+
+### Download links of the release notes
+
+`CHANGELOG.md` is the release body on GitHub. The table at its top links to both setup EXE files, and people
+download from there. `validate-changelog-version.js` (a step of `npm run validate`) refuses each of these:
+
+- One architecture has no link, for example after a row was edited by hand. `sync-version.js` changes only the
+  links that exist, so it does not bring a deleted one back.
+- An architecture has two links.
+- A link has the right file name and version but goes to a fork, another account, another host, or `http`. The
+  updater files would be right and the first install would come from somewhere else.
+- A link is for another version. This was the only check before.
+
+Only the exact address
+`https://github.com/BurntToasters/better-windows-config/releases/download/v<version>/BetterWindowsConfig-<version>-<rid>-setup.exe`
+passes, once for `win-x64` and once for `win-arm64`. The cases run in `node scripts/sync-version.js --self-test`.
+
+### Third-party notices leave out a shipped file
+
+`generate-nuget-licenses.js` lists a package when `project.assets.json` gives it runtime files. Some packages ship
+in another way, and their notice was missing:
+
+- The Windows SDK projection (`Microsoft.Windows.SDK.NET.dll`, `WinRT.Runtime.dll`) is a pack that the SDK
+  downloads. It is no library of the project.
+- `Microsoft.WindowsAppSDK.DWrite` holds `DWriteCore.dll` in a folder that only the self-contained build reads.
+- The NativeAOT runtime is linked into `BwcUpdate.exe`, so no file name shows it.
+
+Rules:
+
+- Every `.dll`, `.exe`, and `.winmd` of the publish folder that is not BWC's own must be a file of a listed
+  package. A restored package that holds the file is added. When no restored package holds it, the build fails and
+  names the file.
+- When `BwcUpdate.exe` is published, the NativeAOT runtime package of that architecture must be in the assets.
+  Without it the build fails.
+- A package that names its license only by a URL is listed with that URL. A package that names no license still
+  fails the build.
+
+`artifact-signing-selftest.js` runs these cases on a fixture. `build-installer.js` runs the check before NSIS.
+
+### Signing tool setup runs a file that another program can replace
+
+`setup-windows-artifact-signing.ps1` runs as Administrator. When winget fails, it downloads Microsoft's MSI, checks
+the signature, and starts `msiexec` with the path of the MSI.
+
+- The MSI was in `%TEMP%`. A program of the same user without administrator rights can replace a file there between
+  the check and the start, and the replaced package runs as administrator. The MSI now goes to a new folder inside
+  Program Files, which only administrators and the system can change. The folder is removed at the end, also after a
+  failure.
+- `msiexec.exe` was found on `PATH`. It is now started from the system folder. Both folders come from Windows and
+  not from environment variables, because a user can set those.
+- Not covered: winget is still found on `PATH`, and the script itself is in a checkout that the user can change. Run
+  the setup only from a checkout you trust.
+
+There is no test. The script needs administrator rights and installs software, so the self-tests never run it.
 
 ### Setup EXE left after a failed signature check
 

@@ -110,14 +110,14 @@ public sealed class AdvancedAuditNativeWin32Exception : Exception
 
 internal sealed class AdvancedAuditFamilyProviderCore
 {
-    private static readonly ImmutableArray<string> SystemEnumValues = ["unchanged", "success", "failure", "success-and-failure", "none"];
+    private static readonly ImmutableArray<string> SystemEnumValues = ["success", "failure", "success-and-failure", "none"];
+
     private static readonly ImmutableDictionary<string, string> ClassicCaptionAliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["{0CCE9248-69AE-11D9-BED3-505054503030}"] = "Audit PNP Activity",
         ["{0CCE924A-69AE-11D9-BED3-505054503030}"] = "Audit Token Right Adjusted",
         ["{0CCE9246-69AE-11D9-BED3-505054503030}"] = "Audit Central Access Policy Staging",
     }.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase);
-    private static readonly byte[] RevisionDomain = Encoding.UTF8.GetBytes("Bwc.SecurityPolicy.AdvancedAuditProvider.v1\0");
 
     private readonly SecurityPolicyFamily _family;
     private readonly AdvancedAuditPolicyStore? _store;
@@ -247,10 +247,12 @@ internal sealed class AdvancedAuditFamilyProviderCore
                 false, validation, typed);
         }
 
-        if (!string.Equals(changes.ExpectedRevision, current.Snapshot.Revision, StringComparison.Ordinal))
+        // An undefined global audit list is edited from the one in force, and the save replaces all of it.
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, current.Snapshot.Revision) ||
+            changes.StartedFromOtherValue(current.Snapshot))
         {
             return Result(changes, SecurityPolicyApplyStatus.StaleRevision, false, validation,
-                ProviderError("ApplyAdvancedAuditGpo", null, "StaleRevision", "Configured or effective advanced audit state changed after the snapshot was read."),
+                ProviderError("ApplyAdvancedAuditGpo", null, "StaleRevision", "The configured advanced audit policy changed after the snapshot was read."),
                 current.Snapshot);
         }
 
@@ -269,7 +271,9 @@ internal sealed class AdvancedAuditFamilyProviderCore
         foreach (SecurityPolicyEntryChange change in changes.Changes)
         {
             SecurityPolicyEntryReadOutcome? outcome = FindOutcome(current.Snapshot, change.EntryId);
-            if (outcome?.Entry is null || outcome.Status is SecurityPolicyEntryReadStatus.Failed or SecurityPolicyEntryReadStatus.Unsupported or SecurityPolicyEntryReadStatus.Denied)
+
+            // A save changes the local file only, so a failed read of the effective value must not stop it.
+            if (outcome?.Entry?.Configured.Status is not (SecurityPolicyConfiguredValueStatus.Configured or SecurityPolicyConfiguredValueStatus.NotConfigured))
             {
                 SecurityPolicyValidationResult unreadable = SecurityPolicyValidationResult.Invalid(
                     [new SecurityPolicyValidationError(SecurityPolicyValidationErrorCode.UnsupportedValue, change.EntryId)]);
@@ -314,10 +318,11 @@ internal sealed class AdvancedAuditFamilyProviderCore
             return Result(changes, status, false, validation, storeError, snapshot: null);
         }
 
+        bool rolledBack = storeResult.Status == AdvancedAuditApplyStatus.RolledBack;
         try
         {
             ProviderState after = ReadState(cancellationToken);
-            SecurityPolicyException? mismatch = VerifyReadback(changes, after.Snapshot);
+            SecurityPolicyException? mismatch = rolledBack ? null : VerifyReadback(changes, after.Snapshot);
             if (mismatch is not null)
             {
                 return Result(changes, SecurityPolicyApplyStatus.PartialFailure, storeResult.Wrote, validation,
@@ -329,19 +334,20 @@ internal sealed class AdvancedAuditFamilyProviderCore
                 return Result(changes, status, storeResult.Wrote, validation, storeError, after.Snapshot);
             }
 
-            return Result(changes, SecurityPolicyApplyStatus.PartialFailure, storeResult.Wrote, validation, storeError, after.Snapshot);
+            return Result(changes, SecurityPolicyApplyStatus.PartialFailure, storeResult.Wrote, validation, storeError, after.Snapshot)
+                with { RolledBack = rolledBack };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             SecurityPolicyException error = ProviderError("ReadBackAdvancedAuditGpo", null, "ReadbackCancelled", "The GPO save completed but its independent readback was cancelled.");
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : SecurityPolicyApplyStatus.Cancelled,
-                storeResult.Wrote, validation, CombineErrors(storeError, error), snapshot: null);
+                storeResult.Wrote, validation, CombineErrors(storeError, error), snapshot: null) with { RolledBack = rolledBack };
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             SecurityPolicyException typed = ToPolicyException("ReadBackAdvancedAuditGpo", null, error);
             return Result(changes, storeResult.Wrote ? SecurityPolicyApplyStatus.PartialFailure : status,
-                storeResult.Wrote, validation, CombineErrors(storeError, typed), snapshot: null);
+                storeResult.Wrote, validation, CombineErrors(storeError, typed), snapshot: null) with { RolledBack = rolledBack };
         }
     }
 
@@ -568,7 +574,9 @@ internal sealed class AdvancedAuditFamilyProviderCore
 
         if (key.Kind == AdvancedAuditSettingKind.SystemSubcategory && entry.Value is AdvancedAuditSystemValue system)
         {
-            return (SecurityPolicyConfiguredValue.Configured(new SecurityPolicyEnumValue(MapConfiguredSystemValue(system.Setting))), null, null);
+            return (system.Setting == AdvancedAuditSystemSetting.Unchanged
+                ? SecurityPolicyConfiguredValue.NotConfigured
+                : SecurityPolicyConfiguredValue.Configured(new SecurityPolicyEnumValue(MapConfiguredSystemValue(system.Setting))), null, null);
         }
 
         if (key.Kind == AdvancedAuditSettingKind.GlobalSacl && entry.Value is AdvancedAuditSddlValue sddl)
@@ -794,77 +802,46 @@ internal sealed class AdvancedAuditFamilyProviderCore
         SecurityPolicyException? storeError,
         ImmutableArray<SecurityPolicyEntryReadOutcome> entries)
     {
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(RevisionDomain);
-        hash.AppendData(Encoding.UTF8.GetBytes(_family.GetStableId()));
-        hash.AppendData([0]);
-        hash.AppendData(Encoding.UTF8.GetBytes(configured?.Revision ?? "no-store"));
-        hash.AppendData([0]);
-        AppendError(hash, storeError);
+        string local = string.Join('|', _family.GetStableId(), configured?.Revision ?? "no-store", storeError?.NativeErrorCode?.Kind, storeError?.NativeErrorCode?.Code);
+        var effective = new StringBuilder();
         foreach (SecurityPolicyEntryReadOutcome outcome in entries)
         {
-            hash.AppendData(Encoding.UTF8.GetBytes(outcome.EntryId));
-            hash.AppendData([0]);
-            hash.AppendData(Encoding.UTF8.GetBytes(outcome.Status.ToString()));
-            hash.AppendData([0]);
-            AppendValue(hash, outcome.Entry?.Configured.Status.ToString(), outcome.Entry?.Configured.Value);
-            AppendValue(hash, outcome.Entry?.Effective.Availability.ToString(), outcome.Entry?.Effective.Value);
-            AppendError(hash, outcome.Error);
+            effective.Append(outcome.EntryId)
+                .Append('|').Append(outcome.Entry?.Effective.Availability)
+                .Append('|').Append(outcome.Entry?.Effective.Value)
+                .Append('|').Append(outcome.Error?.NativeErrorCode?.Kind)
+                .Append('|').Append(outcome.Error?.NativeErrorCode?.Code)
+                .Append('\n');
         }
 
-        return Convert.ToHexString(hash.GetHashAndReset());
-    }
-
-    private static void AppendError(IncrementalHash hash, SecurityPolicyException? error)
-    {
-        hash.AppendData(Encoding.UTF8.GetBytes(error?.NativeErrorCode?.Kind.ToString() ?? string.Empty));
-        hash.AppendData([0]);
-        hash.AppendData(Encoding.UTF8.GetBytes(error?.NativeErrorCode?.Code ?? string.Empty));
-        hash.AppendData([0]);
-    }
-
-    private static void AppendValue(IncrementalHash hash, string? status, SecurityPolicyValue? value)
-    {
-        hash.AppendData(Encoding.UTF8.GetBytes(status ?? string.Empty));
-        hash.AppendData([0]);
-        hash.AppendData(Encoding.UTF8.GetBytes(value switch
-        {
-            SecurityPolicyEnumValue enumValue => enumValue.ValueId,
-            SecurityPolicyStringValue stringValue => stringValue.Value,
-            SecurityPolicyIntegerValue integerValue => integerValue.Value.ToString(CultureInfo.InvariantCulture),
-            SecurityPolicyBooleanValue booleanValue => booleanValue.Value ? "true" : "false",
-            _ => string.Empty,
-        }));
-        hash.AppendData([0]);
+        return SecurityPolicyRevision.Combine(local, effective.ToString());
     }
 
     private static string MapConfiguredSystemValue(AdvancedAuditSystemSetting value) => value switch
     {
-        AdvancedAuditSystemSetting.Unchanged => "unchanged",
+        AdvancedAuditSystemSetting.None => "none",
         AdvancedAuditSystemSetting.Success => "success",
         AdvancedAuditSystemSetting.Failure => "failure",
         AdvancedAuditSystemSetting.SuccessAndFailure => "success-and-failure",
-        AdvancedAuditSystemSetting.None => "none",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
 
     private static AdvancedAuditSystemSetting ParseConfiguredSystemValue(string valueId) => valueId switch
     {
-        "unchanged" => AdvancedAuditSystemSetting.Unchanged,
+        "none" => AdvancedAuditSystemSetting.None,
         "success" => AdvancedAuditSystemSetting.Success,
         "failure" => AdvancedAuditSystemSetting.Failure,
         "success-and-failure" => AdvancedAuditSystemSetting.SuccessAndFailure,
-        "none" => AdvancedAuditSystemSetting.None,
         _ => throw new ArgumentOutOfRangeException(nameof(valueId)),
     };
 
+    // POLICY_AUDIT_EVENT_UNCHANGED (0) and POLICY_AUDIT_EVENT_NONE (4). As an answer both say that nothing is audited.
     private static bool TryMapSystemFlags(uint flags, out string? value) => flags switch
     {
-        0 => Set("unchanged", out value),
+        0 or 4 => Set("none", out value),
         1 => Set("success", out value),
         2 => Set("failure", out value),
         3 => Set("success-and-failure", out value),
-        4 => Set("none", out value),
         _ => Set(null, out value),
     };
 

@@ -1,15 +1,9 @@
-using System.Collections.Immutable;
-using System.Globalization;
-using System.Net;
 using Bwc.Core;
 using Bwc.SecurityPolicy;
 using Bwc.SecurityPolicy.Firewall;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Windows.System;
 
 namespace Bwc.Secpol;
 
@@ -18,6 +12,11 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 {
     private const int NextButtonId = 3;
     private const int FinishButtonId = 4;
+    private const int CloseButtonId = 5;
+    private const int DetailsStep = 1;
+    private const int ActionStep = 2;
+    private const int ProfilesStep = 3;
+    private const int NameStep = 4;
     private readonly ISecurityPolicyProvider _provider;
     private SecurityPolicyFamilySnapshot _snapshot;
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
@@ -38,12 +37,19 @@ internal sealed class FirewallRuleWizard : ClassicDialog
     private readonly Button _next;
     private readonly Button _finish;
     private readonly Button _cancel;
+    private readonly Button _close;
     private readonly List<UIElement> _details;
     private readonly List<UIElement> _actionControls;
     private readonly List<UIElement> _profileControls;
     private readonly List<UIElement> _nameControls;
     private int _step;
     private bool _busy;
+
+    /// <summary>The rule is in the policy, so nothing in this window may create it again.</summary>
+    private bool _ruleWritten;
+
+    /// <summary>True when the rule was written and this window could not show the policy after it to the page.</summary>
+    public bool NeedsReload { get; private set; }
 
     public FirewallRuleWizard(
         ISecurityPolicyProvider provider,
@@ -72,8 +78,14 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         _next = RequireControl<Button>("SecpolFirewallWizardNext");
         _finish = RequireControl<Button>("SecpolFirewallWizardFinish");
         _cancel = RequireControl<Button>("SecpolFirewallWizardCancel");
+        _close = RequireControl<Button>("SecpolFirewallWizardClose");
+        _close.Visibility = Visibility.Collapsed;
 
-        AddEnumItems(_type, [("Program", "Program"), ("Port", "Port"), ("Custom", "Custom")]);
+        AddEnumItems(_type, [
+            ("Program", SecpolStrings.Get("FirewallRuleProgramLabel")),
+            ("Port", SecpolStrings.Get("FirewallWizardTypePort")),
+            ("Custom", SecpolStrings.Get("FirewallWizardTypeCustom")),
+        ]);
         AddEnumItems(_action, [("allow", SecpolStrings.Get("FirewallActionAllow")), ("block", SecpolStrings.Get("FirewallActionBlock"))]);
         _type.SelectedIndex = 0;
         _action.SelectedIndex = 0;
@@ -114,7 +126,15 @@ internal sealed class FirewallRuleWizard : ClassicDialog
             return;
         }
 
-        if (id == 2)
+        if (_ruleWritten)
+        {
+            // Enter also presses the default button while it is disabled, so only the two ways to close count here.
+            if (id is 2 or CloseButtonId)
+            {
+                Accept();
+            }
+        }
+        else if (id == 2)
         {
             Cancel();
         }
@@ -124,232 +144,167 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         }
         else if (id == FinishButtonId)
         {
-            _ = CreateAsync();
+            CreateAsync().Forget("firewall rule creation");
         }
     }
 
     protected override bool IsCloseAllowed() => !_busy;
 
-    protected override bool OnDialogKey(VirtualKey key, bool control, bool shift)
-    {
-        if (key != VirtualKey.Enter)
-        {
-            return false;
-        }
-
-        if (_busy)
-        {
-            return true;
-        }
-
-        object? focused = FocusManager.GetFocusedElement(Content.XamlRoot);
-        if (focused is TextBox { AcceptsReturn: true } || focused is ComboBox { IsDropDownOpen: true })
-        {
-            return false;
-        }
-
-        // A focused button takes Enter as its own press (Cancel, Next or Finish), as in every ClassicDialog.
-        if (focused is Button)
-        {
-            return false;
-        }
-
-        if (_step < 4)
-        {
-            Advance();
-        }
-        else
-        {
-            _ = CreateAsync();
-        }
-
-        return true;
-    }
-
     private void Advance()
     {
-        if (!ValidateCurrentStep())
+        FirewallRuleProblem? problem = FirewallRuleValidator.CheckDraft(BuildDraft()).FirstOrDefault(item => StepOf(item.Field) == _step);
+        if (problem is not null)
         {
+            SetStatus(FirewallTexts.Describe(problem));
             return;
         }
 
         ShowStep(_step + 1);
-        SetStatus(string.Empty);
     }
 
-    private bool ValidateCurrentStep()
+    /// <summary>The page that holds a field.</summary>
+    private static int StepOf(string field) => field switch
     {
-        if (_step == 0)
-        {
-            return _type.SelectedItem is ComboBoxItem;
-        }
-
-        if (_step == 1)
-        {
-            string type = SelectedId(_type);
-            if (type is "Port" or "Custom" && _protocol.Text is not ("TCP" or "UDP" or "Any" or "ICMPv4" or "ICMPv6"))
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardProtocolInvalid"));
-                return false;
-            }
-
-            if (type == "Port" && (_protocol.Text is not ("TCP" or "UDP") || !IsValidPortList(_localPorts.Text) || !IsValidPortList(_remotePorts.Text)))
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardPortInvalid"));
-                return false;
-            }
-
-            if (type == "Program" && (_program.Text.Length == 0 || _program.Text != "Any" && !Path.IsPathFullyQualified(_program.Text)))
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardProgramInvalid"));
-                return false;
-            }
-
-            if (!IsValidAddressList(_localAddresses.Text) || !IsValidAddressList(_remoteAddresses.Text))
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardAddressInvalid"));
-                return false;
-            }
-
-            return true;
-        }
-
-        if (_step == 2)
-        {
-            if (_action.SelectedItem is not ComboBoxItem)
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardActionRequired"));
-                return false;
-            }
-
-            return true;
-        }
-
-        if (_step == 3)
-        {
-            string[] profiles = ParseList(_profiles.Text);
-            if (profiles.Length == 0 || profiles.Any(profile => profile is not ("Domain" or "Private" or "Public" or "Any")) ||
-                profiles.Contains("Any", StringComparer.OrdinalIgnoreCase) && profiles.Length != 1)
-            {
-                SetStatus(SecpolStrings.Get("FirewallWizardProfilesInvalid"));
-                return false;
-            }
-
-            return true;
-        }
-
-        return false;
-    }
+        "action" => ActionStep,
+        "profiles" => ProfilesStep,
+        "display-name" or "description" => NameStep,
+        _ => DetailsStep,
+    };
 
     private async Task CreateAsync()
     {
-        if (_step != 4 || string.IsNullOrWhiteSpace(_name.Text) || _name.Text.Any(char.IsControl))
+        FirewallRuleDraft draft = BuildDraft();
+        if (FirewallRuleValidator.CheckDraft(draft).FirstOrDefault() is { } problem)
         {
-            SetStatus(SecpolStrings.Get("FirewallWizardNameRequired"));
-            return;
-        }
-
-        if (!ValidateCurrentDraft())
-        {
+            ShowStep(StepOf(problem.Field));
+            SetStatus(FirewallTexts.Describe(problem));
             return;
         }
 
         _busy = true;
-        _next.IsEnabled = false;
-        _finish.IsEnabled = false;
+        UpdateButtons();
         try
         {
-            FirewallRuleDraft draft = BuildDraft();
-            var changes = new SecurityPolicyChangeSet(
-                SecurityPolicyFamily.Firewall,
-                SecurityPolicyTarget.LocalMachine,
-                _snapshot.Revision,
-                ImmutableArray.Create<SecurityPolicyEntryChange>(new FirewallRuleCreateChange(Guid.NewGuid().ToString("N"), draft)));
-            SecurityPolicyApplyResult result = await _provider.ApplyAsync(changes, CancellationToken.None);
-            if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
+            SecurityPolicyFamilySnapshot before = _snapshot;
+            SecurityPolicyApplyResult? result = await ApplyAsync(draft);
+            SecurityPolicyFamilySnapshot? latest = await FirewallRuleSaving.ReadLatestAsync(_provider, result);
+            bool complete = result?.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+
+            // Decided before anything else can fail. Windows takes two rules with one name, so a second Finish after a
+            // written rule makes a second rule.
+            _ruleWritten = complete || result?.Wrote == true || latest is not null && HasNewRuleNamed(before, latest, draft.DisplayName);
+            NeedsReload = _ruleWritten && latest is null;
+            if (latest is not null)
             {
-                // The policy changed after the wizard read it. Read the current revision so the next Finish can succeed.
-                await RereadPolicyAsync();
-                SetStatus(SecpolStrings.Get("FirewallWizardPolicyChangedStatus"));
-                return;
+                AdoptSnapshot(latest);
             }
 
-            if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
+            SetStatus(OutcomeText(result, policyRead: latest is not null));
+            if (complete && latest is not null)
             {
-                FirewallApplyDiagnostics.LogFailure("rule creation", result);
-                SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-                return;
+                await Task.Delay(750);
+                Accept();
             }
-
-            SecurityPolicyFamilySnapshot? refreshed = result.RefreshedSnapshots.IsDefaultOrEmpty
-                ? await _provider.ReadAsync(new SecurityPolicyReadRequest(SecurityPolicyFamily.Firewall), CancellationToken.None)
-                : result.RefreshedSnapshots[^1];
-            _snapshotUpdated(refreshed ?? throw new InvalidDataException("Firewall rule creation returned no verified snapshot."));
-            SetStatus(SecpolStrings.Get("FirewallWizardCreatedStatus"));
-            await Task.Delay(750);
-            Accept();
-        }
-        catch (SecurityPolicyException error)
-        {
-            FirewallApplyDiagnostics.LogFailure("rule creation", error);
-            SetStatus(SecpolStrings.Format("FirewallRuleApplyFailedStatusFormat", error.NativeErrorCode?.Code ?? error.Operation));
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            FirewallApplyDiagnostics.LogFailure("rule creation", error);
-            SetStatus(SecpolStrings.Get("FirewallRuleReadbackFailedStatus"));
         }
         finally
         {
             _busy = false;
-            _next.IsEnabled = _step < 4;
-            _finish.IsEnabled = _step == 4;
+            if (!IsClosedOrClosing)
+            {
+                UpdateButtons();
+                if (_ruleWritten)
+                {
+                    LeaveOnlyClose();
+                }
+            }
         }
     }
 
-    /// <summary>Replaces the snapshot, and so its revision, with the current policy. A failed read keeps the old one.</summary>
-    private async Task RereadPolicyAsync()
+    /// <summary>Asks for the new rule. Null when the save ended with an error of the program.</summary>
+    private async Task<SecurityPolicyApplyResult?> ApplyAsync(FirewallRuleDraft draft)
     {
         try
         {
-            SecurityPolicyFamilySnapshot latest = await _provider.ReadAsync(
-                new SecurityPolicyReadRequest(SecurityPolicyFamily.Firewall),
+            SecurityPolicyApplyResult result = await _provider.ApplyAsync(
+                new SecurityPolicyChangeSet(
+                    SecurityPolicyFamily.Firewall,
+                    SecurityPolicyTarget.LocalMachine,
+                    _snapshot.Revision,
+                    [new FirewallRuleCreateChange(Guid.NewGuid().ToString("N"), draft)]),
                 CancellationToken.None);
-            _snapshot = latest;
+            if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp or SecurityPolicyApplyStatus.StaleRevision))
+            {
+                FirewallApplyDiagnostics.LogFailure("rule creation", result);
+            }
+
+            return result;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            FirewallApplyDiagnostics.LogFailure("rule creation", error);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Takes the newest policy, and with it the revision for the next Finish, and shows it on the page behind this window.
+    /// </summary>
+    private void AdoptSnapshot(SecurityPolicyFamilySnapshot latest)
+    {
+        _snapshot = latest;
+        try
+        {
             _snapshotUpdated(latest);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            FirewallApplyDiagnostics.LogFailure("revision reread", error);
+            FirewallApplyDiagnostics.LogFailure("rule list update", error);
+            NeedsReload = true;
         }
     }
 
-    private bool ValidateCurrentDraft()
+    private string OutcomeText(SecurityPolicyApplyResult? result, bool policyRead)
     {
-        if (!ValidateCurrentStep() && _step < 4)
+        if (result is not null && FirewallPolicyProvider.IsSavedButNotRefreshed(result))
         {
-            return false;
+            return FirewallTexts.DescribeOutcome(result);
         }
 
-        if (!ValidateCurrentProfiles())
+        if (_ruleWritten)
         {
-            return false;
+            return SecpolStrings.Get(!policyRead
+                ? "FirewallWizardCreatedUnreadStatus"
+                : result?.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp
+                    ? "FirewallWizardCreatedStatus"
+                    : "FirewallWizardCreatedUnverifiedStatus");
         }
 
-        return true;
+        return result?.Status == SecurityPolicyApplyStatus.StaleRevision
+            ? SecpolStrings.Get("FirewallWizardPolicyChangedStatus")
+            : FirewallTexts.DescribeOutcome(result);
     }
 
-    private bool ValidateCurrentProfiles()
+    /// <summary>
+    /// Says whether the policy has a rule with this name that it did not have before. A create can fail and still leave its
+    /// rule behind, and the result does not always know it.
+    /// </summary>
+    private static bool HasNewRuleNamed(SecurityPolicyFamilySnapshot before, SecurityPolicyFamilySnapshot latest, string name)
     {
-        string[] profiles = ParseList(_profiles.Text);
-        if (profiles.Length == 0 || profiles.Any(profile => profile is not ("Domain" or "Private" or "Public" or "Any")) ||
-            profiles.Contains("Any", StringComparer.OrdinalIgnoreCase) && profiles.Length != 1)
-        {
-            SetStatus(SecpolStrings.Get("FirewallWizardProfilesInvalid"));
-            return false;
-        }
+        var known = before.Entries.Select(entry => entry.EntryId).ToHashSet(StringComparer.Ordinal);
+        return latest.Entries.Any(entry =>
+            entry.EntryId.EndsWith(".display-name", StringComparison.Ordinal) && !known.Contains(entry.EntryId) &&
+            entry.Entry?.Configured.Value is SecurityPolicyStringValue text && string.Equals(text.Value, name, StringComparison.Ordinal));
+    }
 
-        return true;
+    /// <summary>The rule exists. Its last page stays readable, and Close is the only command left.</summary>
+    private void LeaveOnlyClose()
+    {
+        SetControlEnabled("SecpolFirewallWizardName", false);
+        SetControlEnabled("SecpolFirewallWizardDescription", false);
+        _cancel.Visibility = Visibility.Collapsed;
+        _close.Visibility = Visibility.Visible;
+        SetDefaultButton("SecpolFirewallWizardClose");
+        _ = _close.Focus(FocusState.Programmatic);
     }
 
     private FirewallRuleDraft BuildDraft()
@@ -367,7 +322,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
         string action = SelectedId(_action);
         return new FirewallRuleDraft(
             _name.Text.Trim(),
-            _description.Text,
+            ClassicEditText.WithCrLf(_description.Text),
             _direction,
             action,
             protocol,
@@ -382,19 +337,25 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 
     private void ShowStep(int step)
     {
-        _step = Math.Clamp(step, 0, 4);
-        SetVisible(_details, _step == 1);
-        SetVisible(_actionControls, _step == 2);
-        SetVisible(_profileControls, _step == 3);
-        SetVisible(_nameControls, _step == 4);
+        _step = Math.Clamp(step, 0, NameStep);
+        SetVisible(_details, _step == DetailsStep);
+        SetVisible(_actionControls, _step == ActionStep);
+        SetVisible(_profileControls, _step == ProfilesStep);
+        SetVisible(_nameControls, _step == NameStep);
         _type.Visibility = _step == 0 ? Visibility.Visible : Visibility.Collapsed;
         FindControl<UIElement>("SecpolFirewallRuleWizardTypeLabel")!.Visibility = _step == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _next.Visibility = _step < 4 ? Visibility.Visible : Visibility.Collapsed;
-        _finish.Visibility = _step == 4 ? Visibility.Visible : Visibility.Collapsed;
-        _finish.IsEnabled = _step == 4 && !_busy;
-        _next.IsEnabled = _step < 4 && !_busy;
+        _next.Visibility = _step < NameStep ? Visibility.Visible : Visibility.Collapsed;
+        _finish.Visibility = _step == NameStep ? Visibility.Visible : Visibility.Collapsed;
+        SetDefaultButton(_step < NameStep ? "SecpolFirewallWizardNext" : "SecpolFirewallWizardFinish");
+        UpdateButtons();
         SetStatus(string.Empty);
         UpdateTypeControls();
+    }
+
+    private void UpdateButtons()
+    {
+        _next.IsEnabled = _step < NameStep && !_busy;
+        _finish.IsEnabled = _step == NameStep && !_busy && !_ruleWritten;
     }
 
     private void UpdateTypeControls()
@@ -421,21 +382,6 @@ internal sealed class FirewallRuleWizard : ClassicDialog
 
     private void SetStatus(string text) => SetStaticText(_status, text);
 
-    private static bool IsValidPortList(string text) => ParseList(text).Length > 0 && ParseList(text).All(value =>
-    {
-        if (value.Equals("Any", StringComparison.OrdinalIgnoreCase)) return true;
-        string[] parts = value.Split('-', StringSplitOptions.None);
-        if (parts.Length == 1) return ushort.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) && port > 0;
-        return parts.Length == 2 && ushort.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out ushort first) &&
-            ushort.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out ushort last) && first > 0 && last >= first;
-    });
-
-    private static bool IsValidAddressList(string text) => ParseList(text).Length > 0 && ParseList(text).All(value =>
-        value.Equals("Any", StringComparison.OrdinalIgnoreCase) ||
-        value.Equals("LocalSubnet", StringComparison.OrdinalIgnoreCase) ||
-        value is "DNS" or "DHCP" or "WINS" or "DefaultGateway" ||
-        IPAddress.TryParse(value.Split('/')[0], out _));
-
     private static string[] ParseList(string text) => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     private static string SelectedId(ComboBox combo) => combo.SelectedItem is ComboBoxItem { Tag: string token } ? token : string.Empty;
@@ -455,6 +401,7 @@ internal sealed class FirewallRuleWizard : ClassicDialog
             Button(2, "SecpolFirewallWizardCancel", SecpolStrings.Get("PropertiesCancel"), 350, 275, 55),
             Button(NextButtonId, "SecpolFirewallWizardNext", SecpolStrings.Get("FirewallWizardNext"), 410, 275, 54, isDefault: true),
             Button(FinishButtonId, "SecpolFirewallWizardFinish", SecpolStrings.Get("WizardFinish"), 410, 275, 54, disabled: true),
+            Button(CloseButtonId, "SecpolFirewallWizardClose", SecpolStrings.Get("FirewallWizardClose"), 350, 275, 55),
             Label(6501, "SecpolFirewallWizardIntro", SecpolStrings.Get("FirewallWizardIntro"), 7, 7, 457, 24, wrap: true),
             Label(6502, "SecpolFirewallRuleWizardTypeLabel", SecpolStrings.Get("FirewallWizardType"), 7, 39, 100, 10),
             Combo(6503, "SecpolFirewallRuleWizardType", SecpolStrings.Get("FirewallWizardType"), 110, 36, 220),

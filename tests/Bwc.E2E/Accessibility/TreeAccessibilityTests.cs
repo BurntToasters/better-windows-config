@@ -11,8 +11,10 @@ namespace Bwc.E2E.Accessibility;
 /// <summary>
 /// UI Automation checks for the registry key tree in the shipped Registry Editor, on a seeded HKCU sandbox. The rows
 /// must expose ExpandCollapse (the state follows Expand and Collapse), SelectionItem (IsSelected follows Select), and
-/// ScrollItem. The tree and its rows must have names, the Computer root and the five hives must be reachable, and
-/// F2 must open a rename box named "Rename key". Failure modes: docs/failure-modes/accessibility.md section 1.
+/// ScrollItem. The tree must have the Selection pattern, and a row must give its container, its level, and its place among
+/// the children of its parent. The tree and its rows must have names, the Computer root and the five hives must be
+/// reachable, and F2 must open a rename box named "Rename key". Failure modes: docs/failure-modes/accessibility.md
+/// section 1.
 /// </summary>
 [TestClass]
 public sealed class TreeAccessibilityTests
@@ -129,6 +131,7 @@ public sealed class TreeAccessibilityTests
         CheckSelection(session, computer, wide);
         CheckScrollItem(wide);
         CheckLeaf(session);
+        CheckStructure(session, wide);
         CheckRenameName(session, wide);
     }
 
@@ -237,6 +240,56 @@ public sealed class TreeAccessibilityTests
             : null;
         string state = AccessibilitySupport.StateOf(child);
         E2EResults.Record("a11y.tree.leaf-state", state == "LeafNode", $"'{FirstChild}' ExpandCollapse state='{state}'.");
+    }
+
+    /// <summary>
+    /// The row leads to the tree and the tree to the selected row. Level counts from 1 (Computer), and the position counts
+    /// the children of the parent and not the rows on screen.
+    /// </summary>
+    private static void CheckStructure(AppSession session, AutomationElement wide)
+    {
+        AutomationElement? container = Read(() => wide.Patterns.SelectionItem.Pattern.SelectionContainer.ValueOrDefault);
+        E2EResults.Record(
+            "a11y.tree.selection-container",
+            AccessibilitySupport.IdOf(container) == ControlTestSupport.TreeControl,
+            $"the SelectionContainer of '{AccessibilitySupport.NameOf(wide)}' is '{AccessibilitySupport.IdOf(container)}'.");
+
+        AutomationElement? tree = session.Find(ControlTestSupport.TreeControl);
+        AutomationElement[] selection = Read(() => tree?.Patterns.Selection.PatternOrDefault?.Selection.ValueOrDefault) ?? [];
+        bool multiple = tree?.Patterns.Selection.PatternOrDefault?.CanSelectMultiple.ValueOrDefault ?? true;
+        E2EResults.Record(
+            "a11y.tree.selection-pattern",
+            !multiple && selection.Length == 1 && AccessibilitySupport.NameOf(selection[0]) == AccessibilitySupport.NameOf(wide),
+            $"the Selection pattern of the tree gives [{string.Join(", ", selection.Select(AccessibilitySupport.NameOf))}], several rows allowed={multiple}.");
+
+        CheckPlace(session, "Computer", "computer", level: 1, position: 1, size: 1);
+        CheckPlace(session, "HKEY_LOCAL_MACHINE", "hive", level: 2, position: 3, size: Hives.Length);
+        CheckPlace(session, "Wide0002", "child", level: 7, position: 2, size: ChildCount);
+    }
+
+    private static void CheckPlace(AppSession session, string name, string checkId, int level, int position, int size)
+    {
+        AutomationElement? row = ControlTestSupport.FindRowByName(session, ControlTestSupport.TreeControl, ControlType.TreeItem, name);
+        int seenLevel = row?.Properties.Level.ValueOrDefault ?? 0;
+        int seenPosition = row?.Properties.PositionInSet.ValueOrDefault ?? 0;
+        int seenSize = row?.Properties.SizeOfSet.ValueOrDefault ?? 0;
+        E2EResults.Record(
+            $"a11y.tree.place-{checkId}",
+            seenLevel == level && seenPosition == position && seenSize == size,
+            $"'{name}' has level {seenLevel}, position {seenPosition} of {seenSize}; expected level {level}, position {position} of {size}.");
+    }
+
+    private static T? Read<T>(Func<T?> read)
+        where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>F2 on a selected key opens the inline rename box named "Rename key", and Escape cancels it.</summary>

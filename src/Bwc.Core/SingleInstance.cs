@@ -50,7 +50,7 @@ public sealed partial class SingleInstance : IDisposable
     private const string LocalServerName = ".";
 
     private readonly string _pipeName;
-    private readonly Mutex _mutex;
+    private readonly Mutex? _mutex;
     private readonly bool _ownsMutex;
     private readonly bool _isFirst;
     private readonly IntegrityLevel _serverLevel;
@@ -68,7 +68,7 @@ public sealed partial class SingleInstance : IDisposable
     private SingleInstance(
         string instanceName,
         string pipeName,
-        Mutex mutex,
+        Mutex? mutex,
         bool ownsMutex,
         bool isFirst,
         IntegrityLevel serverLevel,
@@ -138,13 +138,13 @@ public sealed partial class SingleInstance : IDisposable
         // The session id keeps two sessions of one user, or two sessions of different users, on different pipe names.
         string pipeName = "Bwc." + toolId + "." + suffix + ".s" + GetSessionId();
 
-        var mutex = new Mutex(initiallyOwned: true, instanceName, out bool createdNew);
+        Mutex? mutex = OpenMutex(instanceName, out bool createdNew);
         try
         {
             // A mutex that already exists proves nothing: any process of this user can create the name first. This
             // launch is a later instance only when the existing instance answers on the pipe.
             bool isFirst = createdNew || !ExistingInstanceAnswers(pipeName);
-            if (!createdNew && isFirst)
+            if (mutex is not null && !createdNew && isFirst)
             {
                 Log.Warn(
                     "SingleInstance mutex " + instanceName + " was held and nothing answered on the pipe within " +
@@ -160,7 +160,7 @@ public sealed partial class SingleInstance : IDisposable
             {
                 try
                 {
-                    mutex.ReleaseMutex();
+                    mutex?.ReleaseMutex();
                 }
                 catch (ApplicationException)
                 {
@@ -168,8 +168,26 @@ public sealed partial class SingleInstance : IDisposable
                 }
             }
 
-            mutex.Dispose();
+            mutex?.Dispose();
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The mutex of this instance name. Null when the name is taken by another kind of object, or by a mutex that this user may
+    /// not open. Another process of the user can do that, and it must not end the start with an error: the pipe decides then.
+    /// </summary>
+    private static Mutex? OpenMutex(string instanceName, out bool createdNew)
+    {
+        try
+        {
+            return new Mutex(initiallyOwned: true, instanceName, out createdNew);
+        }
+        catch (Exception ex) when (ex is WaitHandleCannotBeOpenedException or UnauthorizedAccessException or IOException)
+        {
+            Log.Warn("SingleInstance mutex " + instanceName + " cannot be used, so the pipe alone decides: " + ex.Message);
+            createdNew = false;
+            return null;
         }
     }
 
@@ -312,7 +330,7 @@ public sealed partial class SingleInstance : IDisposable
             {
                 try
                 {
-                    _mutex.ReleaseMutex();
+                    _mutex?.ReleaseMutex();
                 }
                 catch (ApplicationException ex)
                 {
@@ -320,7 +338,7 @@ public sealed partial class SingleInstance : IDisposable
                 }
             }
 
-            _mutex.Dispose();
+            _mutex?.Dispose();
         }
         catch (Exception ex)
         {

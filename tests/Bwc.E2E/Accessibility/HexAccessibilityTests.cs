@@ -14,14 +14,14 @@ namespace Bwc.E2E.Accessibility;
 /// <summary>
 /// UI Automation checks for the hex editor in Edit Binary Value. The editor exposes Grid (one row per eight bytes, the
 /// offset, eight byte cells, and the ASCII cell) and Value (the bytes as hex text). A byte cell reads its hex value
-/// through GridPattern.GetItem and ValuePattern. Failure modes: docs/failure-modes/accessibility.md section 3.
+/// through GridPattern.GetItem and ValuePattern. A caret move and an edit are announced to a listening client.
+/// Failure modes: docs/failure-modes/accessibility.md section 3 and docs/failure-modes/hex-editor.md.
 /// </summary>
 [TestClass]
 public sealed class HexAccessibilityTests
 {
     private const string BinaryName = "AccHexBinary";
     private const string HexEditorId = "HexEditor";
-    private const string PrimaryId = "DialogPrimary";
     private const string Caption = "Edit Binary Value";
     private const int ByteCount = 0x30;
     private const int RowCount = ByteCount / 8;
@@ -115,7 +115,14 @@ public sealed class HexAccessibilityTests
             valueSupported && value.StartsWith("41 42 43 44 45 46 47 48", StringComparison.Ordinal),
             $"Value supported={valueSupported}, starts with the first eight bytes={value.StartsWith("41 42 43 44 45 46 47 48", StringComparison.Ordinal)}.");
 
+        bool readOnly = valueSupported && editor.Patterns.Value.Pattern.IsReadOnly.ValueOrDefault;
+        E2EResults.Record(
+            "a11y.hex.value-readonly",
+            readOnly,
+            $"Value IsReadOnly={readOnly}. The value cannot be set through UI Automation, so it must say so.");
+
         CheckCells(driver, editor);
+        CheckAnnouncements(automation, editor);
         Keyboard.Type(VirtualKeyShort.ESCAPE);
         E2EResults.Record("a11y.hex.escape-closes", driver.WaitForNoDialog(), "Escape closed Edit Binary Value.");
     }
@@ -153,6 +160,57 @@ public sealed class HexAccessibilityTests
             "a11y.hex.ascii-cell",
             AccessibilitySupport.NameOf(asciiCell) == "ABCDEFGH",
             $"GetItem(0,9) name='{AccessibilitySupport.NameOf(asciiCell)}', expected ABCDEFGH.");
+    }
+
+    /// <summary>
+    /// The focus stays on the editor while the caret moves, so each move and each typed digit must raise a notification.
+    /// Cancel follows, so no byte is written.
+    /// </summary>
+    private static void CheckAnnouncements(UIA3Automation automation, AutomationElement editor)
+    {
+        var texts = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var rows = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var notifications = editor.RegisterNotificationEvent(
+            TreeScope.Element,
+            (_, _, _, text, _) => texts.Enqueue(text ?? string.Empty));
+        using var selections = editor.RegisterAutomationEvent(
+            automation.EventLibrary.SelectionItem.ElementSelectedEvent,
+            TreeScope.Subtree,
+            (element, _) => rows.Enqueue(AccessibilitySupport.IdOf(element)));
+
+        editor.Focus();
+        bool focused = ControlTestSupport.WaitUntil(() => editor.Properties.HasKeyboardFocus.ValueOrDefault, TimeSpan.FromSeconds(3));
+        E2EResults.Record("a11y.hex.focus", focused, $"the hex editor has the focus={focused}.");
+        if (!focused)
+        {
+            return;
+        }
+
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        Announces("a11y.hex.announce-move", texts, () => Keyboard.Type(VirtualKeyShort.RIGHT), "0001, 42");
+        Announces("a11y.hex.announce-range", texts, () => Keyboard.TypeSimultaneously(VirtualKeyShort.SHIFT, VirtualKeyShort.RIGHT), "0001-0002");
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        Announces("a11y.hex.announce-edit", texts, () => Keyboard.Type("5C"), "0000, 5C");
+
+        rows.Clear();
+        Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.HOME);
+        Keyboard.Type(VirtualKeyShort.DOWN);
+        bool rowEvent = ControlTestSupport.WaitUntil(() => rows.Contains("HexRow_1"), TimeSpan.FromSeconds(3));
+        E2EResults.Record("a11y.hex.row-event", rowEvent, $"Down raised the selection event of row 1={rowEvent}, rows=[{string.Join(", ", rows)}].");
+
+        Announces(
+            "a11y.hex.announce-append",
+            texts,
+            () => Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.END),
+            ByteCount.ToString("X4", System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private static void Announces(string checkId, System.Collections.Concurrent.ConcurrentQueue<string> texts, Action keys, string expected)
+    {
+        texts.Clear();
+        keys();
+        bool heard = ControlTestSupport.WaitUntil(() => texts.Contains(expected), TimeSpan.FromSeconds(3));
+        E2EResults.Record(checkId, heard, $"expected='{expected}', announced=[{string.Join(" | ", texts)}].");
     }
 
     private static AutomationElement? CellAt(AutomationElement editor, int row, int column)

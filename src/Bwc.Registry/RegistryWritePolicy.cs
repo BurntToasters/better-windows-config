@@ -1,5 +1,7 @@
+#if BWC_E2E
 using System.Net;
 using System.Security.Principal;
+#endif
 
 namespace Bwc.Registry;
 
@@ -216,7 +218,7 @@ public sealed class SandboxWritePolicy : IRegistryWritePolicy
         _runMountName is not null &&
         path.Root == RegistryRoot.Users &&
         path.Components.Count == 1 &&
-        string.Equals(path.Components[0], _runMountName, StringComparison.OrdinalIgnoreCase);
+        RegistryNameComparer.Instance.Equals(path.Components[0], _runMountName);
 
     private static RegistryOperationException RemoteRefusal(
         string computerName,

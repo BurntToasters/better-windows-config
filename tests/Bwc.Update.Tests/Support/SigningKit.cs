@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -151,13 +153,34 @@ internal static class Sig
     }
 }
 
-/// <summary>A temp folder deleted on dispose. It lives under the process temp folder.</summary>
+/// <summary>
+/// A temp folder deleted on dispose. It lives under the process temp folder but does not inherit its access list: some PCs
+/// give other accounts write access there, and the protected folder checks then refuse the test's own folders.
+/// </summary>
 internal sealed class TempDir : IDisposable
 {
     public TempDir()
     {
         Root = Path.Combine(Path.GetTempPath(), "bwc-update-tests-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(Root);
+        using var identity = WindowsIdentity.GetCurrent();
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        foreach (var sid in new[]
+        {
+            identity.User!,
+            new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+            new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+        })
+        {
+            security.AddAccessRule(new FileSystemAccessRule(
+                sid,
+                FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None,
+                AccessControlType.Allow));
+        }
+
+        new DirectoryInfo(Root).Create(security);
     }
 
     public string Root { get; }

@@ -50,21 +50,6 @@ public sealed class GlobalObjectAccessAuditPolicyProvider : ISecurityPolicyProvi
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    /// <summary>Gets the fixed classic caption for a global object-access setting.</summary>
-    public static string GetDisplayName(string entryId) => entryId switch
-    {
-        "global-object-access-audit.file" => "File System",
-        "global-object-access-audit.registry" => "Registry",
-        _ => throw new KeyNotFoundException($"No global object-access caption is mapped for entry '{entryId}'."),
-    };
-
-    /// <summary>Gets the stable group caption for a global object-access setting.</summary>
-    public static string GetGroupName(string entryId)
-    {
-        _ = GetDisplayName(entryId);
-        return "Global Object Access Auditing";
-    }
-
     /// <summary>Returns whether an entry ID is one of the two captured global SACL settings.</summary>
     public static bool IsPolicyEntry(string entryId) => entryId is "global-object-access-audit.file" or "global-object-access-audit.registry";
 

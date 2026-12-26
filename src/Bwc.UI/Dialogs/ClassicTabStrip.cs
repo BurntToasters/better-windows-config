@@ -72,16 +72,23 @@ internal sealed class ClassicTabStrip : UserControl
         }
     }
 
-    internal void SetGeometry(double width, double height, ClassicFontSpec font)
+    /// <summary>
+    /// Sizes the strip in DIP. <paramref name="scale"/> is the window scale: the edges of the tabs are whole pixels, because
+    /// the layout rounds each tab up on its own, and the last one then lost its right border at the end of the strip.
+    /// </summary>
+    internal void SetGeometry(double width, double height, ClassicFontSpec font, double scale)
     {
         Width = width;
         Height = height;
         _frame.Width = width;
         _frame.Height = height;
-        double tabWidth = _items.Count == 0 ? 0 : width / _items.Count;
-        foreach (ClassicTabItem item in _items)
+        double pixels = Math.Round(width * scale);
+        double left = 0;
+        for (int i = 0; i < _items.Count; i++)
         {
-            item.SetGeometry(tabWidth, height, font);
+            double right = Math.Floor(pixels * (i + 1) / _items.Count) / scale;
+            _items[i].SetGeometry(right - left, height, font);
+            left = right;
         }
     }
 
@@ -204,8 +211,7 @@ internal sealed class ClassicTabStripPeer : FrameworkElementAutomationPeer, ISel
         }
 
         FrameworkElement item = _strip.ItemAt(_strip.SelectedIndex);
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(item) ?? FrameworkElementAutomationPeer.CreatePeerForElement(item);
-        return peer is null ? [] : [ProviderFromPeer(peer)];
+        return [ProviderFromPeer(FrameworkElementAutomationPeer.FromElement(item) ?? FrameworkElementAutomationPeer.CreatePeerForElement(item))];
     }
 
     internal IRawElementProviderSimple StripProvider() => ProviderFromPeer(this);

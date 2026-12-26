@@ -1,4 +1,5 @@
 using Bwc.UI.Icons;
+using Bwc.UI.List;
 using Bwc.UI.Theme;
 using Bwc.UI.Tree;
 using Microsoft.UI.Xaml;
@@ -29,6 +30,7 @@ public sealed class ConsoleListItemElement : Panel
     private bool _selected;
     private bool _focused;
     private double _fontSize = -1;
+    private string _faceName = string.Empty;
     private Rect _labelBox;
 
     public ConsoleListItemElement()
@@ -218,7 +220,7 @@ public sealed class ConsoleListItemElement : Panel
 
         double rowWidth = double.IsInfinity(availableSize.Width) ? total : Math.Max(total, availableSize.Width);
         _back.Measure(new Size(rowWidth, height));
-        BwcFocusRect.Measure(_focusRect, this, new Size(rowWidth, height));
+        RowOverlay.Measure(_focusRect, this, new Size(rowWidth, height));
         return new Size(rowWidth, height);
     }
 
@@ -242,7 +244,7 @@ public sealed class ConsoleListItemElement : Panel
             left += columns[i].Width;
         }
 
-        ArrangeFocus(new Rect(0, 0, finalSize.Width, height));
+        RowOverlay.Arrange(_focusRect, this, new Rect(0, 0, finalSize.Width, height));
     }
 
     // ---- Small Icons and List ---------------------------------------------------------------------
@@ -262,7 +264,7 @@ public sealed class ConsoleListItemElement : Panel
         double textWidth = Math.Min(_cells[0].DesiredSize.Width + 4, width - ConsoleListMetrics.LabelLeft + 2);
         _labelBox = new Rect(ConsoleListMetrics.LabelLeft - 2, 0, Math.Max(0, textWidth), height);
         _back.Measure(new Size(_labelBox.Width, height));
-        BwcFocusRect.Measure(_focusRect, this, new Size(_labelBox.Width, height));
+        RowOverlay.Measure(_focusRect, this, new Size(_labelBox.Width, height));
         return new Size(width, height);
     }
 
@@ -274,7 +276,7 @@ public sealed class ConsoleListItemElement : Panel
         _back.Arrange(_labelBox);
         double textHeight = Math.Min(height, _cells[0].DesiredSize.Height);
         _cells[0].Arrange(new Rect(ConsoleListMetrics.LabelLeft, (height - textHeight) / 2, Math.Max(0, finalSize.Width - ConsoleListMetrics.LabelLeft - 2), textHeight));
-        ArrangeFocus(_labelBox);
+        RowOverlay.Arrange(_focusRect, this, _labelBox);
     }
 
     // ---- Large Icons ------------------------------------------------------------------------------
@@ -296,7 +298,7 @@ public sealed class ConsoleListItemElement : Panel
         double textHeight = Math.Min(_cells[0].DesiredSize.Height + 2, height - textTop);
         _labelBox = new Rect((width - textWidth) / 2, textTop - 1, textWidth, textHeight);
         _back.Measure(new Size(_labelBox.Width, _labelBox.Height));
-        BwcFocusRect.Measure(_focusRect, this, new Size(_labelBox.Width, _labelBox.Height));
+        RowOverlay.Measure(_focusRect, this, new Size(_labelBox.Width, _labelBox.Height));
         return new Size(width, height);
     }
 
@@ -308,13 +310,7 @@ public sealed class ConsoleListItemElement : Panel
         double textTop = 4 + iconSize + 3;
         double textWidth = Math.Min(_cells[0].DesiredSize.Width, finalSize.Width - 4);
         _cells[0].Arrange(new Rect((finalSize.Width - textWidth) / 2, textTop, textWidth, Math.Min(_cells[0].DesiredSize.Height, finalSize.Height - textTop)));
-        ArrangeFocus(_labelBox);
-    }
-
-    private void ArrangeFocus(Rect box)
-    {
-        double pixel = BwcFocusRect.DevicePixel(this);
-        _focusRect.Arrange(new Rect(box.X + (pixel * 0.5), box.Y + (pixel * 0.5), Math.Max(0, box.Width - pixel), Math.Max(0, box.Height - pixel)));
+        RowOverlay.Arrange(_focusRect, this, _labelBox);
     }
 
     // ---- build and state --------------------------------------------------------------------------
@@ -401,12 +397,13 @@ public sealed class ConsoleListItemElement : Panel
     private void ApplyMetricsCore()
     {
         double fontSize = DenseMetrics.FontSize;
-        if (fontSize == _fontSize)
+        if (fontSize == _fontSize && DenseMetrics.FaceName == _faceName)
         {
             return;
         }
 
         _fontSize = fontSize;
+        _faceName = DenseMetrics.FaceName;
         foreach (TextBlock cell in _cells)
         {
             cell.FontSize = fontSize;
@@ -442,6 +439,8 @@ internal sealed class ConsoleListItemAutomationPeer :
     IScrollItemProvider,
     IGridItemProvider
 {
+    internal const string ItemClassName = "ConsoleListItem";
+
     private readonly ConsoleListItemElement _item;
 
     public ConsoleListItemAutomationPeer(ConsoleListItemElement item)
@@ -466,11 +465,14 @@ internal sealed class ConsoleListItemAutomationPeer :
 
     protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
 
-    protected override string GetClassNameCore() => "ConsoleListItem";
+    protected override string GetClassNameCore() => ItemClassName;
 
     protected override string GetNameCore() => _item.Owner is { } owner && _item.Row is { } row ? owner.ItemAutomationName(row) : string.Empty;
 
-    protected override string GetAutomationIdCore() => _item.Index >= 0 ? $"ConsoleListRow_{_item.Index}" : "ConsoleListRow";
+    protected override string GetAutomationIdCore() => IdFor(_item.Index);
+
+    /// <summary>The automation id of an item.</summary>
+    internal static string IdFor(int index) => index >= 0 ? $"ConsoleListRow_{index}" : "ConsoleListRow";
 
     protected override bool IsControlElementCore() => true;
 
@@ -495,16 +497,7 @@ internal sealed class ConsoleListItemAutomationPeer :
 
     public void ScrollIntoView() => _item.Owner?.RevealIndex(_item.Index);
 
-    private IRawElementProviderSimple OwnerProvider()
-    {
-        ConsoleList? owner = _item.Owner;
-        if (owner is null)
-        {
-            return ProviderFromPeer(this);
-        }
-
-        AutomationPeer? peer = FrameworkElementAutomationPeer.FromElement(owner)
-            ?? FrameworkElementAutomationPeer.CreatePeerForElement(owner);
-        return peer is null ? ProviderFromPeer(this) : ProviderFromPeer(peer);
-    }
+    /// <summary>The list's peer as a provider. Falls back to this item when the list is not attached.</summary>
+    private IRawElementProviderSimple OwnerProvider() =>
+        ProviderFromPeer(_item.Owner is { } owner && RowPeers.For(owner) is { } peer ? peer : this);
 }

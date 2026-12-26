@@ -48,14 +48,13 @@ internal static class SecpolValueFormatter
             SecurityPolicyBooleanValue boolean => SecpolStrings.Get(boolean.Value ? "True" : "False"),
             SecurityPolicyIntegerValue integer when IsSecurityOptions(family, entryId) => SecurityOptionsInteger(entryId!, integer.Value),
             SecurityPolicyIntegerValue integer => integer.Value.ToString(CultureInfo.CurrentCulture),
-            SecurityPolicyDurationValue duration => duration.Value.ToString("g", CultureInfo.CurrentCulture),
+            SecurityPolicyDurationValue duration => Duration(duration.Value, DurationUnit(family)),
             SecurityPolicyIndefiniteDurationValue => IndefiniteDurationLabel(family, entryId),
             SecurityPolicyStringValue text => text.Value,
             SecurityPolicyEnumValue choice when IsSecurityOptions(family, entryId) => SecurityOptionsChoice(entryId!, choice.ValueId),
             SecurityPolicyEnumValue choice when family == SecurityPolicyFamily.SoftwareRestriction && entryId is not null =>
                 SoftwareRestrictionStrings.GetValueDisplayName(entryId, choice),
-            SecurityPolicyEnumValue choice when family == SecurityPolicyFamily.AppLocker => AppLockerEnforcement(choice.ValueId),
-            SecurityPolicyEnumValue choice => EnumValue(choice.ValueId),
+            SecurityPolicyEnumValue choice => EnumValue(choice.ValueId, family),
             SecurityPolicyStringListValue { Values.IsEmpty: true } => SecpolStrings.Get("EmptyList"),
             SecurityPolicyStringListValue strings => string.Join(", ", strings.Values),
             SecurityPolicyCertificateReferenceListValue { Certificates.IsEmpty: true } => SecpolStrings.Get("EmptyList"),
@@ -76,6 +75,45 @@ internal static class SecpolValueFormatter
 
         return IsSecurityOptions(family, entryId) ? AppendSecurityOptionsUnit(entryId!, value, result) : result;
     }
+
+    /// <summary>
+    /// A length of time in the unit of the setting. A length that is not a whole number of the unit, or has none, is shown
+    /// in seconds, so it is never rounded.
+    /// </summary>
+    public static string Duration(TimeSpan value, SecurityPolicyDurationUnit? unit) => WholeUnits(value, unit) switch
+    {
+        { } count when unit == SecurityPolicyDurationUnit.Days => count == 1
+            ? SecpolStrings.Get("DurationOneDay")
+            : SecpolStrings.Format("DurationDaysFormat", count),
+        { } count when unit == SecurityPolicyDurationUnit.Minutes => count == 1
+            ? SecpolStrings.Get("DurationOneMinute")
+            : SecpolStrings.Format("DurationMinutesFormat", count),
+        _ => SecpolStrings.Format(
+            "DurationSecondsFormat",
+            value.TotalSeconds.ToString("0.################", CultureInfo.CurrentCulture)),
+    };
+
+    /// <summary>The number of whole units (seconds without a unit), or null when the value is not a whole number.</summary>
+    public static long? WholeUnits(TimeSpan value, SecurityPolicyDurationUnit? unit)
+    {
+        long ticks = UnitTicks(unit);
+        return value.Ticks % ticks == 0 ? value.Ticks / ticks : null;
+    }
+
+    public static long UnitTicks(SecurityPolicyDurationUnit? unit) => unit switch
+    {
+        SecurityPolicyDurationUnit.Days => TimeSpan.TicksPerDay,
+        SecurityPolicyDurationUnit.Minutes => TimeSpan.TicksPerMinute,
+        _ => TimeSpan.TicksPerSecond,
+    };
+
+    /// <summary>Windows stores password ages in days and lockout times in minutes.</summary>
+    private static SecurityPolicyDurationUnit? DurationUnit(SecurityPolicyFamily? family) => family switch
+    {
+        SecurityPolicyFamily.AccountPassword => SecurityPolicyDurationUnit.Days,
+        SecurityPolicyFamily.AccountLockout => SecurityPolicyDurationUnit.Minutes,
+        _ => null,
+    };
 
     private static bool IsSecurityOptions(SecurityPolicyFamily? family, string? entryId) =>
         family == SecurityPolicyFamily.SecurityOptions && !string.IsNullOrWhiteSpace(entryId) &&
@@ -103,6 +141,11 @@ internal static class SecpolValueFormatter
         }
 
         uint raw = (uint)value;
+        if (raw == 0)
+        {
+            return SecurityOptionsStrings.Get("NoFlagsSet");
+        }
+
         uint recognized = 0;
         var names = new List<string>();
         foreach (SecurityOptionsFlag flag in setting.Flags)
@@ -115,9 +158,9 @@ internal static class SecpolValueFormatter
         }
 
         uint unrecognized = raw & ~recognized;
-        if (unrecognized != 0 || names.Count == 0)
+        if (unrecognized != 0)
         {
-            names.Add($"0x{(names.Count == 0 ? raw : unrecognized):X8}");
+            names.Add($"0x{unrecognized:X8}");
         }
 
         return string.Join(", ", names);
@@ -153,28 +196,23 @@ internal static class SecpolValueFormatter
             : label;
     }
 
-    private static string EnumValue(string valueId) => valueId.ToLowerInvariant() switch
+    /// <summary>The text of a choice, for the list and for the box where the user chooses it.</summary>
+    public static string EnumValue(string valueId, SecurityPolicyFamily? family) => valueId.ToLowerInvariant() switch
     {
+        "not-configured" when family == SecurityPolicyFamily.AppLocker => AppLockerStrings.Get("EnforcementNotConfigured"),
+        "enforced" when family == SecurityPolicyFamily.AppLocker => AppLockerStrings.Get("EnforcementEnforced"),
+        "audit-only" when family == SecurityPolicyFamily.AppLocker => AppLockerStrings.Get("EnforcementAuditOnly"),
         "allow" => SecpolStrings.Get("Allow"),
         "block" => SecpolStrings.Get("Block"),
         "inbound" => SecpolStrings.Get("Inbound"),
         "outbound" => SecpolStrings.Get("Outbound"),
         "none" => SecpolStrings.Get("AuditNone"),
-        "unchanged" => SecpolStrings.Get("AuditUnchanged"),
         "success" => SecpolStrings.Get("AuditSuccess"),
         "failure" => SecpolStrings.Get("AuditFailure"),
         "both" => SecpolStrings.Get("AuditBoth"),
         "success-and-failure" => SecpolStrings.Get("AuditSuccessAndFailure"),
         "request" => SecpolStrings.Get("Request"),
         "require" => SecpolStrings.Get("Require"),
-        _ => valueId,
-    };
-
-    private static string AppLockerEnforcement(string valueId) => valueId switch
-    {
-        "not-configured" => AppLockerStrings.Get("EnforcementNotConfigured"),
-        "enforced" => AppLockerStrings.Get("EnforcementEnforced"),
-        "audit-only" => AppLockerStrings.Get("EnforcementAuditOnly"),
         _ => valueId,
     };
 
@@ -188,7 +226,7 @@ internal static class SecpolValueFormatter
         return AppLockerStrings.Format("RuleConfiguredSummaryFormat", action, condition, exceptions);
     }
 
-    private static string AppLockerCondition(AppLockerRuleCondition condition) => condition switch
+    public static string AppLockerCondition(AppLockerRuleCondition condition) => condition switch
     {
         AppLockerPathCondition path => AppLockerStrings.Format("RulePathSummaryFormat", path.Path),
         AppLockerPublisherCondition publisher => AppLockerStrings.Format(
@@ -196,8 +234,9 @@ internal static class SecpolValueFormatter
             publisher.PublisherName,
             publisher.ProductName,
             publisher.BinaryName),
+        AppLockerHashCondition { HashCount: > 1 } hash => AppLockerStrings.Format("RuleHashesSummaryFormat", hash.Algorithm, hash.Data, hash.HashCount),
         AppLockerHashCondition hash => AppLockerStrings.Format("RuleHashSummaryFormat", hash.Algorithm, hash.Data),
-        _ => SecpolStrings.Get("Unsupported"),
+        _ => AppLockerStrings.Get("UnsupportedRule"),
     };
 
     public static string EntryStatus(SecurityPolicyEntryReadStatus status) => status switch

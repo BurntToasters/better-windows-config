@@ -8,7 +8,7 @@ namespace Bwc.Update;
 /// lowercase hex digits) are ever removed, and never through a link or junction. Every level that is walked is checked:
 /// a staging root that is a link, or cannot be inspected, is not walked at all, and a link inside a staging folder is
 /// removed as a link and never entered (update-elevation.md, HK2 and HK3). This file is also
-/// compiled into the Hub (a source link), so it must not depend on anything else in this project.
+/// compiled into the Hub (a source link), so it uses Bwc.Core and nothing else in this project.
 /// </summary>
 public static partial class StagingCleanup
 {
@@ -74,29 +74,6 @@ public static partial class StagingCleanup
     }
 
     /// <summary>
-    /// Removes staging folders that have no receipt. A helper killed mid-download never writes its
-    /// receipt, so its partial installer is discarded here. Returns the number of folders removed.
-    /// </summary>
-    public static int DiscardIncomplete(string root)
-    {
-        var removed = 0;
-        if (!IsPlainRoot(root))
-        {
-            return removed;
-        }
-
-        foreach (var folder in StagingFolders(root))
-        {
-            if (!File.Exists(Path.Combine(folder, ReceiptName)) && Remove(folder))
-            {
-                removed++;
-            }
-        }
-
-        return removed;
-    }
-
-    /// <summary>
     /// Removes one operation-owned staging folder after its helper exits. The name is a random 32-character id supplied
     /// by the Hub, so canceling one helper never walks away and deletes another helper's receiptless in-progress folder.
     /// </summary>
@@ -142,7 +119,7 @@ public static partial class StagingCleanup
     {
         try
         {
-            DeleteTree(folder);
+            FolderTree.Delete(folder);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -171,41 +148,6 @@ public static partial class StagingCleanup
             // Unknown is treated as a link, so nothing is walked.
             return false;
         }
-    }
-
-    // A link entry is removed as a link. Its target is never entered, so a planted junction cannot reach other folders.
-    private static void DeleteTree(string folder)
-    {
-        foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
-        {
-            var attributes = File.GetAttributes(entry);
-            var isFolder = (attributes & FileAttributes.Directory) != 0;
-            if ((attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                if (isFolder)
-                {
-                    Directory.Delete(entry, recursive: false);
-                }
-                else
-                {
-                    File.Delete(entry);
-                }
-
-                continue;
-            }
-
-            if (isFolder)
-            {
-                DeleteTree(entry);
-            }
-            else
-            {
-                File.SetAttributes(entry, FileAttributes.Normal);
-                File.Delete(entry);
-            }
-        }
-
-        Directory.Delete(folder, recursive: false);
     }
 
     private static bool IsReparsePoint(string path)

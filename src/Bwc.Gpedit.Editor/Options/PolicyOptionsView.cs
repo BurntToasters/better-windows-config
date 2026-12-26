@@ -97,7 +97,7 @@ internal sealed class PolicyOptionsView
         }
     }
 
-    /// <summary>Takes the snapshot read after an Apply as the base of the list entries.</summary>
+    /// <summary>Takes the snapshot read after an Apply as the base of the fields.</summary>
     internal void Rebase(PolicyStateSnapshot? snapshot)
     {
         _snapshot = snapshot;
@@ -139,9 +139,19 @@ internal sealed class PolicyOptionsView
 
         foreach (OptionField field in _fields)
         {
-            if (field.Read() is { } value && field.Element is { } element)
+            if (field.Element is not { } element)
+            {
+                continue;
+            }
+
+            if (field.Read() is { } value)
             {
                 values[element.Id] = value;
+            }
+            else
+            {
+                // The control has no value. The stored one must not stand in for it, or Apply would save what is not shown.
+                _ = values.Remove(element.Id);
             }
         }
 

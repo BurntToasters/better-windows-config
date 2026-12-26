@@ -3,7 +3,7 @@ namespace Bwc.Registry;
 /// <summary>
 /// Why a `.reg` file was not applied at all. Each value is a code, not text. The UI maps it to a
 /// message. <see cref="NotRegistryFile"/> is regedit string 133, <see cref="ReadFailed"/> is 129 or
-/// 130, and <see cref="InvalidKeyPath"/> is 125.
+/// 130.
 /// </summary>
 public enum RegFileRefusal
 {
@@ -11,16 +11,10 @@ public enum RegFileRefusal
     None = 0,
 
     /// <summary>
-    /// The header is missing or not exactly <c>Windows Registry Editor Version 5.00</c> or
-    /// <c>REGEDIT4</c>, or the bytes are not decodable as one of those formats.
+    /// The first line is not a <c>Windows Registry Editor Version 5.00</c> or <c>REGEDIT4</c> header, or the
+    /// bytes are UTF-16 in the wrong order.
     /// </summary>
     NotRegistryFile = 1,
-
-    /// <summary>
-    /// A key path has an unknown root, an empty, <c>.</c>, or <c>..</c> segment, a segment over 255
-    /// characters, or a <c>]</c> inside a segment.
-    /// </summary>
-    InvalidKeyPath = 2,
 
     /// <summary>The file could not be opened or read.</summary>
     ReadFailed = 3,

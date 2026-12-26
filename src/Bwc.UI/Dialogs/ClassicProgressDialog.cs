@@ -6,54 +6,41 @@ using Microsoft.UI.Xaml.Controls;
 namespace Bwc.UI.Dialogs;
 
 /// <summary>
-/// A classic owned progress dialog with a progress bar and a Cancel button. Import and export use
-/// one instance each while the registry work runs on the thread pool. Progress updates are applied
-/// on the UI thread; Cancel, Escape, Enter on the default Cancel button, or the close box requests
-/// cancellation through the callback. The host closes the dialog when the work ends.
+/// A classic progress dialog with a title, a marquee bar, a status line, and a Cancel button. An export and a service
+/// control each use one while the work runs on the thread pool. The status is set on the UI thread.
 /// </summary>
-public sealed class ClassicProgressDialog : ClassicDialog
+public sealed class ClassicProgressDialog : CancelProgressDialog
 {
     private const int DialogWidthDlu = 280;
     private const int DialogHeightDlu = 82;
     private const int MarginDlu = 7;
-    private const int TitleTopDlu = 7;
-    private const int BarTopDlu = 22;
-    private const int StatusTopDlu = 40;
-    private const int ButtonTopDlu = 60;
+    private const int LineWidthDlu = DialogWidthDlu - (2 * MarginDlu);
     private const int ButtonWidthDlu = 50;
     private const int ButtonHeightDlu = 14;
 
-    private readonly TextBlock _title;
     private readonly TextBlock _status;
-    private readonly ProgressBar _bar;
-    private readonly Button _cancel;
-    private readonly Canvas _canvas;
-    private readonly Action? _onCancel;
-    private bool _closed;
-    private bool _completedByHost;
 
     /// <summary>
     /// Creates the dialog. <paramref name="onCancel"/> runs once when the user cancels, by the
     /// button, Escape, Enter on the default button, or the title bar close box.
     /// </summary>
     public ClassicProgressDialog(string caption, string title, string cancelText, Action? onCancel)
-        : base(caption, new ClassicFontSpec(ClassicDialogMetrics.TemplateFontFace, 8))
+        : base(caption, DialogWidthDlu, DialogHeightDlu, onCancel)
     {
         ArgumentException.ThrowIfNullOrEmpty(caption);
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(cancelText);
 
-        _onCancel = onCancel;
-
-        _title = new TextBlock
+        var titleText = new TextBlock
         {
             Text = title,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        AutomationProperties.SetAutomationId(_title, "ProgressTitle");
+        AutomationProperties.SetAutomationId(titleText, "ProgressTitle");
+        AddElement(titleText, MarginDlu, 7, LineWidthDlu, 11);
 
-        _bar = new ProgressBar
+        var bar = new ProgressBar
         {
             Minimum = 0,
             Maximum = 1,
@@ -63,8 +50,9 @@ public sealed class ClassicProgressDialog : ClassicDialog
             BorderBrush = BwcBrushes.Shadow,
             BorderThickness = new Thickness(1),
         };
-        AutomationProperties.SetAutomationId(_bar, "ProgressBar");
-        AutomationProperties.SetName(_bar, "Progress");
+        AutomationProperties.SetAutomationId(bar, "ProgressBar");
+        AutomationProperties.SetName(bar, "Progress");
+        AddElement(bar, MarginDlu, 22, LineWidthDlu, 12);
 
         _status = new TextBlock
         {
@@ -74,135 +62,29 @@ public sealed class ClassicProgressDialog : ClassicDialog
             Foreground = BwcBrushes.WindowText,
         };
         AutomationProperties.SetAutomationId(_status, "ProgressStatus");
+        AddElement(_status, MarginDlu, 40, LineWidthDlu, 11);
 
-        var cancelDefinition = new ClassicControlDefinition(
+        _ = AddControl(new ClassicControlDefinition(
             ClassicControlKind.Button,
             2,
             "DialogSecondary",
             cancelText,
-            0,
-            0,
+            DialogWidthDlu - MarginDlu - ButtonWidthDlu,
+            60,
             ButtonWidthDlu,
             ButtonHeightDlu)
         {
             TabStop = true,
             IsDefault = true,
-        };
-        _cancel = (Button)CreateControl(cancelDefinition);
-
-        _canvas = new Canvas();
-        _canvas.Children.Add(_title);
-        _canvas.Children.Add(_bar);
-        _canvas.Children.Add(_status);
-        _canvas.Children.Add(_cancel);
-        SetFlowContent(_canvas);
-
-        Closed += OnProgressClosed;
+        });
     }
 
-    /// <summary>True when the host closed the dialog because the work finished, not because the user cancelled.</summary>
-    public bool CompletedByHost => _completedByHost;
-
-    /// <summary>True when the user cancelled or closed the dialog.</summary>
-    public bool Cancelled { get; private set; }
-
-    /// <summary>Sets a determinate position and the status line.</summary>
-    public void SetProgress(int completed, int total, string status)
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        _bar.IsIndeterminate = false;
-        _bar.Maximum = Math.Max(1, total);
-        _bar.Value = Math.Clamp(completed, 0, Math.Max(1, total));
-        _status.Text = status;
-    }
-
-    /// <summary>Switches to the marquee form used when the total is not known and sets the status line.</summary>
+    /// <summary>Sets the status line. The total is not known, so the bar stays a marquee.</summary>
     public void SetIndeterminate(string status)
     {
-        if (_closed)
+        if (IsOpen)
         {
-            return;
-        }
-
-        _bar.IsIndeterminate = true;
-        _status.Text = status;
-    }
-
-    /// <summary>Replaces the status line without changing the bar.</summary>
-    public void SetStatus(string status)
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        _status.Text = status;
-    }
-
-    /// <summary>Closes the dialog after completed work. The cancel callback is not invoked.</summary>
-    public void CompleteFromHost()
-    {
-        if (_closed)
-        {
-            return;
-        }
-
-        _completedByHost = true;
-        try
-        {
-            Close();
-        }
-        catch (Exception)
-        {
-            // The dialog was already gone. The Closed handler did not run, so mark it closed here.
-            _closed = true;
-        }
-    }
-
-    protected override void OnDialogLoaded()
-    {
-        _ = _cancel.Focus(FocusState.Programmatic);
-    }
-
-    protected override void PrepareFlowLayout(ClassicFlowContext context)
-    {
-        ClassicDialogMetrics metrics = context.Metrics;
-        double scale = context.Scale;
-
-        _canvas.Width = metrics.ToPixelsX(DialogWidthDlu) / scale;
-        _canvas.Height = metrics.ToPixelsY(DialogHeightDlu) / scale;
-
-        Place(_title, MarginDlu, TitleTopDlu, DialogWidthDlu - (2 * MarginDlu), 11);
-        Place(_bar, MarginDlu, BarTopDlu, DialogWidthDlu - (2 * MarginDlu), 12);
-        Place(_status, MarginDlu, StatusTopDlu, DialogWidthDlu - (2 * MarginDlu), 11);
-        Place(
-            _cancel,
-            DialogWidthDlu - MarginDlu - ButtonWidthDlu,
-            ButtonTopDlu,
-            ButtonWidthDlu,
-            ButtonHeightDlu);
-    }
-
-    private void Place(FrameworkElement element, int x, int y, int cx, int cy)
-    {
-        Canvas.SetLeft(element, DluX(x));
-        Canvas.SetTop(element, DluY(y));
-        element.Width = DluX(cx);
-        element.Height = DluY(cy);
-    }
-
-    private void OnProgressClosed(object? sender, WindowEventArgs args)
-    {
-        Closed -= OnProgressClosed;
-        _closed = true;
-        if (!_completedByHost)
-        {
-            Cancelled = true;
-            _onCancel?.Invoke();
+            _status.Text = status;
         }
     }
 }

@@ -30,8 +30,6 @@ public sealed class ConsoleDescriptionPane : UserControl
     private readonly List<(HyperlinkButton Button, ConsoleDescriptionLink Link)> _links = [];
     private readonly SolidColorBrush _linkBrush = new(Color.FromArgb(0xFF, 0x00, 0x00, 0xFF));
     private ConsoleDescriptionModel? _model;
-    private int _paragraphCount;
-    private int _paragraphChars;
     private bool _subscribed;
 
     public ConsoleDescriptionPane()
@@ -72,26 +70,32 @@ public sealed class ConsoleDescriptionPane : UserControl
 
     /// <summary>
     /// What the pane shows. Null shows an empty pane. The pane is rebuilt on every set, shown or not, so a model set while
-    /// the pane is collapsed is the one shown when it returns.
+    /// the pane is collapsed is the one shown when it returns. Other text starts at the top; the same text (a refresh)
+    /// keeps its scroll position.
     /// </summary>
     public ConsoleDescriptionModel? Model
     {
         get => _model;
         set
         {
+            bool sameText = _model is not null && value is not null
+                && _model.Title == value.Title && _model.Sections.SequenceEqual(value.Sections);
             _model = value;
             Rebuild();
+            if (!sameText)
+            {
+                _ = _scroller.ChangeView(null, 0, null, disableAnimation: true);
+            }
         }
     }
 
-    /// <summary>The scroller of the pane, a keyboard stop when its content does not fit.</summary>
-    internal ScrollViewer Scroller => _scroller;
+#if BWC_E2E
+    /// <summary>E2E only: the number of text blocks that hold section text.</summary>
+    internal int ParagraphCount { get; private set; }
 
-    /// <summary>The number of text blocks that hold section text (E2E readout).</summary>
-    internal int ParagraphCount => _paragraphCount;
-
-    /// <summary>The number of characters in those blocks (E2E readout).</summary>
-    internal int ParagraphChars => _paragraphChars;
+    /// <summary>E2E only: the number of characters in those blocks.</summary>
+    internal int ParagraphChars { get; private set; }
+#endif
 
     /// <summary>The links that are focus stops, in model order, then the scroller when it can scroll.</summary>
     internal IReadOnlyList<Control> FocusStops()
@@ -229,8 +233,10 @@ public sealed class ConsoleDescriptionPane : UserControl
     {
         _stack.Children.Clear();
         _links.Clear();
-        _paragraphCount = 0;
-        _paragraphChars = 0;
+#if BWC_E2E
+        ParagraphCount = 0;
+        ParagraphChars = 0;
+#endif
         if (_model is null)
         {
             return;
@@ -317,8 +323,10 @@ public sealed class ConsoleDescriptionPane : UserControl
             };
             AutomationProperties.SetAutomationId(body, i == 0 ? "ConsoleDescriptionText_" + section.Id : $"ConsoleDescriptionText_{section.Id}_{i}");
             _stack.Children.Add(body);
-            _paragraphCount++;
-            _paragraphChars += blocks[i].Length;
+#if BWC_E2E
+            ParagraphCount++;
+            ParagraphChars += blocks[i].Length;
+#endif
         }
     }
 

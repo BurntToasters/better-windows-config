@@ -11,6 +11,7 @@ import {
   missingRuntimeFiles,
 } from "./flavor-metadata.js";
 import { buildEnvironment } from "./lib/build-environment.js";
+import { readPublishArg, validatePublishArgs } from "./lib/publish-args.js";
 import { inventoryPublishTree } from "./lib/publish-inventory.js";
 import { captureSourceState, invalidatePublishArtifact, sameCleanSourceState } from "./lib/release-policy.js";
 import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
@@ -24,7 +25,6 @@ const RID_PLATFORMS = new Map([
   ["win-x64", "x64"],
   ["win-arm64", "ARM64"],
 ]);
-const FLAVORS = new Set(["ship", "e2e"]);
 
 const PROJECTS = [
   ...TOOLS.map((tool) => ({ name: tool.project, project: tool.projectFile, flavorIsolated: tool.flavorIsolated })),
@@ -80,34 +80,9 @@ function parseArgs(argv) {
       options.help = true;
       continue;
     }
-    if (arg === "--rid") {
-      if (index + 1 >= args.length) {
-        throw new Error("--rid requires a value");
-      }
-      options.rid = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--rid=")) {
-      options.rid = arg.slice("--rid=".length);
-      if (!options.rid) {
-        throw new Error("--rid requires a value");
-      }
-      continue;
-    }
-    if (arg === "--flavor") {
-      if (index + 1 >= args.length) {
-        throw new Error("--flavor requires a value");
-      }
-      options.flavor = args[index + 1];
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith("--flavor=")) {
-      options.flavor = arg.slice("--flavor=".length);
-      if (!options.flavor) {
-        throw new Error("--flavor requires a value");
-      }
+    const used = readPublishArg(args, index, options);
+    if (used >= 0) {
+      index = used;
       continue;
     }
     throw new Error(`unrecognized argument: ${arg}`);
@@ -117,16 +92,7 @@ function parseArgs(argv) {
     return options;
   }
 
-  if (!RID_PLATFORMS.has(options.rid)) {
-    throw new Error(
-      `--rid must be one of ${[...RID_PLATFORMS.keys()].join(", ")}; received ${options.rid ?? "(none)"}`,
-    );
-  }
-  if (!FLAVORS.has(options.flavor)) {
-    throw new Error(
-      `--flavor must be one of ${[...FLAVORS].join(", ")}; received ${options.flavor}`,
-    );
-  }
+  validatePublishArgs(options);
   return options;
 }
 

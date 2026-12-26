@@ -36,11 +36,11 @@ public sealed class SecurityOptionsSetting
         SecurityOptionsEditorKind editorKind,
         string storageKind,
         SecurityTemplateSettingKey templateKey,
-        int? registeredValueType,
-        int? displayType,
-        string? displayNameResource,
         string? displayUnit,
         string? displayUnitResourceKey,
+        long minimum,
+        long maximum,
+        string? defaultSecurityDescriptor,
         ImmutableArray<SecurityOptionsChoice> choices,
         ImmutableArray<SecurityOptionsFlag> flags,
         string effectiveSource)
@@ -53,11 +53,11 @@ public sealed class SecurityOptionsSetting
         EditorKind = editorKind;
         StorageKind = storageKind;
         TemplateKey = templateKey;
-        RegisteredValueType = registeredValueType;
-        DisplayType = displayType;
-        DisplayNameResource = displayNameResource;
         DisplayUnit = displayUnit;
         DisplayUnitResourceKey = displayUnitResourceKey;
+        Minimum = minimum;
+        Maximum = maximum;
+        DefaultSecurityDescriptor = defaultSecurityDescriptor;
         Choices = choices;
         Flags = flags;
         EffectiveSource = effectiveSource;
@@ -87,20 +87,23 @@ public sealed class SecurityOptionsSetting
     /// <summary>The existing typed GPO key used by SecurityTemplateStore.</summary>
     public SecurityTemplateSettingKey TemplateKey { get; }
 
-    /// <summary>Registered SecEdit data type, retained as display metadata only.</summary>
-    public int? RegisteredValueType { get; }
-
-    /// <summary>Registered SecEdit display type, retained as editor metadata only.</summary>
-    public int? DisplayType { get; }
-
-    /// <summary>Raw resource identifier captured from the registered editor metadata.</summary>
-    public string? DisplayNameResource { get; }
-
     /// <summary>Unit label attached to this setting, when the classic editor specifies one.</summary>
     public string? DisplayUnit { get; }
 
     /// <summary>Runtime resource key for the unit label, when available.</summary>
     public string? DisplayUnitResourceKey { get; }
+
+    /// <summary>Smallest number that can be saved: the documented one, or 0 when Microsoft documents no range.</summary>
+    public long Minimum { get; }
+
+    /// <summary>Largest number that can be saved: the documented one, or the largest DWORD.</summary>
+    public long Maximum { get; }
+
+    /// <summary>
+    /// Security descriptor that Windows uses without a value, or null when Microsoft documents none. A start for the
+    /// editor, not a value that is set.
+    /// </summary>
+    public string? DefaultSecurityDescriptor { get; }
 
     /// <summary>Registered sparse choice values. The list is never expanded into a contiguous range.</summary>
     public ImmutableArray<SecurityOptionsChoice> Choices { get; }
@@ -179,11 +182,11 @@ internal static class SecurityOptionsCatalog
                 Enum.Parse<SecurityOptionsEditorKind>(row.EditorKind, ignoreCase: false),
                 row.StorageKind,
                 templateKey,
-                row.RegisteredValueType,
-                row.DisplayType,
-                row.DisplayNameResource,
                 row.DisplayUnit,
                 row.DisplayUnitResourceKey,
+                row.Minimum ?? 0,
+                row.Maximum ?? uint.MaxValue,
+                row.DefaultSecurityDescriptor,
                 choices,
                 flags,
                 row.EffectiveSource));
@@ -224,15 +227,15 @@ internal static class SecurityOptionsCatalog
 
         public string StorageKind { get; init; } = string.Empty;
 
-        public int? RegisteredValueType { get; init; }
-
-        public int? DisplayType { get; init; }
-
-        public string? DisplayNameResource { get; init; }
-
         public string? DisplayUnit { get; init; }
 
         public string? DisplayUnitResourceKey { get; init; }
+
+        public long? Minimum { get; init; }
+
+        public long? Maximum { get; init; }
+
+        public string? DefaultSecurityDescriptor { get; init; }
 
         public List<CatalogChoice>? Choices { get; init; }
 

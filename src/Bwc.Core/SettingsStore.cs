@@ -23,15 +23,6 @@ public sealed class SettingsStore<T>
     /// <summary>How many <c>.bad-*</c> copies of a corrupt settings file are kept.</summary>
     private const int BadFilesKept = 5;
 
-    private const uint GenericRead = 0x80000000;
-    private const uint GenericWrite = 0x40000000;
-    private const uint DeleteAccess = 0x00010000;
-    private const uint ReadAttributes = 0x80;
-    private const uint ShareRead = 1;
-    private const uint ShareAll = 7;
-    private const uint CreateNew = 1;
-    private const uint OpenExisting = 3;
-
     private readonly JsonTypeInfo<T> _jsonTypeInfo;
     private readonly bool _elevated;
     private readonly string? _root;
@@ -41,7 +32,7 @@ public sealed class SettingsStore<T>
     /// <summary>True after <see cref="Load"/> threw, until a later load succeeds. <see cref="Save"/> is refused.</summary>
     private bool _loadFailed;
 
-    /// <summary>True once the refused save of a failed load has been logged, so it is logged only once.</summary>
+    /// <summary>True once a refused save after a failed load was logged, so a later one is not logged again.</summary>
     private bool _refusedSaveLogged;
 
     public SettingsStore(string filePath, JsonTypeInfo<T> jsonTypeInfo)
@@ -85,7 +76,12 @@ public sealed class SettingsStore<T>
         }
     }
 
-    public void Save(T value)
+    /// <summary>
+    /// Writes the settings file. Returns false when the file was not written: the last <see cref="Load"/> failed, so the file
+    /// may hold settings that this store never read, or an elevated process has no safe folder and keeps the values in
+    /// memory only. A dialog that saves a choice of the user must check the result. Throws when the write itself fails.
+    /// </summary>
+    public bool Save(T value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
@@ -94,19 +90,17 @@ public sealed class SettingsStore<T>
             if (!_refusedSaveLogged)
             {
                 _refusedSaveLogged = true;
-                SafeTrace.WriteLine(
-                    "Settings '" + Path + "' were not saved because loading them failed; the file is unchanged.");
+                Log.Warn("Settings '" + Path + "' were not saved because loading them failed. The file is unchanged.");
             }
 
-            return;
+            return false;
         }
 
         byte[] bytes = SerializeCapped(value);
 
         if (_elevated)
         {
-            SaveElevated(value, bytes);
-            return;
+            return SaveElevated(value, bytes);
         }
 
         string? directory = System.IO.Path.GetDirectoryName(Path);
@@ -135,6 +129,8 @@ public sealed class SettingsStore<T>
             TryDeleteTemporaryFile(temporaryPath);
             throw;
         }
+
+        return true;
     }
 
     private T LoadFromDisk()
@@ -383,9 +379,9 @@ public sealed class SettingsStore<T>
             string name = System.IO.Path.GetFileName(Path);
             FileOpenResult opened = folder.OpenFile(
                 name,
-                GenericRead | DeleteAccess,
-                ShareRead,
-                OpenExisting,
+                NativeFile.GenericRead | NativeFile.DeleteAccess,
+                NativeFile.ShareRead,
+                NativeFile.Disposition.Open,
                 out SafeFileHandle? handle,
                 out FileFacts facts);
             switch (opened)
@@ -468,44 +464,29 @@ public sealed class SettingsStore<T>
         return new T();
     }
 
-    private void SaveElevated(T value, byte[] bytes)
+    private bool SaveElevated(T value, byte[] bytes)
     {
         if (_memoryOnly)
         {
             _memory = value;
-            return;
+            return false;
         }
 
         SafeDataFolder? folder = AcquireFolder(create: true, out _);
-        if (folder is null)
-        {
-            _memory = value;
-            _ = GoMemoryOnly();
-            return;
-        }
-
         string name = System.IO.Path.GetFileName(Path);
-        FileOpenResult existing = folder.OpenFile(
-            name,
-            ReadAttributes,
-            ShareAll,
-            OpenExisting,
-            out SafeFileHandle? probe,
-            out _);
-        probe?.Dispose();
-        if (existing == FileOpenResult.Unsafe)
+        if (folder is null || folder.Probe(name) == FileOpenResult.Unsafe)
         {
             _memory = value;
             _ = GoMemoryOnly();
-            return;
+            return false;
         }
 
         string temporaryName = name + ".tmp-" + Guid.NewGuid().ToString("N");
         if (folder.OpenFile(
                 temporaryName,
-                GenericWrite | DeleteAccess,
+                NativeFile.GenericWrite | NativeFile.DeleteAccess,
                 0,
-                CreateNew,
+                NativeFile.Disposition.Create,
                 out SafeFileHandle? temporary,
                 out _) != FileOpenResult.Opened)
         {
@@ -526,5 +507,7 @@ public sealed class SettingsStore<T>
                 throw;
             }
         }
+
+        return true;
     }
 }

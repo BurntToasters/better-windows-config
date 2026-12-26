@@ -21,7 +21,6 @@ internal static class FindCapture
     // Dialog control ids of the classic Find dialog (template 106): Find Next, Cancel, the find-what edit,
     // the three Look at checkboxes, Match whole string only, and Search in subtree.
     private const int FindNextId = 1;
-    private const int CancelId = 2;
     private const int FindWhatId = 1150;
     private const int WholeId = 1151;
     private const int KeysId = 1152;

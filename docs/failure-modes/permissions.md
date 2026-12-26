@@ -18,7 +18,8 @@ selected, and the value context menu never contains a Permissions command.
 `RegistryPath` roots are valid paths, so the command may be enabled for HKEY_CURRENT_USER or
 HKEY_LOCAL_MACHINE. Opening the dialog is allowed, but the write policy or the operating system may
 reject the final write. The error is reported with the HRESULT and Win32 code. Roots are never
-silently rewritten to a child path.
+silently rewritten to a child path. HKEY_CLASSES_ROOT is not a stored key, so it stands for
+`HKEY_LOCAL_MACHINE\Software\Classes`, whose security Windows gives for it (section 49).
 
 ## 3. Access denied
 
@@ -73,8 +74,8 @@ the menu handler does not pump messages itself.
 ## 9. Cancel, OK, and partial saves
 
 Cancel discards changes. OK calls `SetSecurity`, which validates the descriptor, calls the write
-policy, and then calls `RegSetKeySecurity`. If the write fails, the HRESULT is returned to aclui and
-the dialog remains open; the UI does not claim success. If aclui writes some pages and then fails on
+policy, and then calls `RegSetKeySecurity`. If the write fails, the dialog says so and
+remains open (section 48); the UI does not claim success. If aclui writes some pages and then fails on
 another page, the registry can be partially updated. The engine cannot roll that back without
 reading and restoring every descriptor first, so the error is surfaced and no automatic rollback is
 attempted.
@@ -100,9 +101,9 @@ failure cannot change an ACL.
 ## 12. Inheritance
 
 A protected DACL stops inheriting from the parent; an unprotected DACL resumes inheritance. aclui
-may present both. A plain `SetKeySecurity` call (no propagation) changes only the named key and
-does not update existing children, which matches `RegSetKeySecurity`. Recursive propagation is a
-separate call (section 15) and is the only path that changes children.
+may present both. A plain `SetKeySecurity` call changes only the named key, as `RegSetKeySecurity` does.
+A change made in the editor uses `ApplyKeySecurity`, which also brings the existing subkeys in line with
+their parent (section 46), or replaces their entries when the user asked for that (section 15).
 
 ## 13. E2E cleanup
 
@@ -157,8 +158,7 @@ by subkeys, which is the defect this section fixes.
 
 - `SI_RESET_SACL_TREE` (classic MSG-177, audit replace) is not offered. The engine does not
   propagate SACLs (section 22), so the check box would have nothing to do.
-- `SI_OWNER_RECURSE` is not offered. The classic inventory has no owner-recursion text (MSG-176 to
-  MSG-179 cover only permission and audit replacement), so classic regedit does not show it.
+- `SI_OWNER_RECURSE` adds "Replace owner on subcontainers and objects" (sections 32 and 35).
 - Test: `PermissionsTests` opens Advanced on the sandbox key and checks the inheritance
   list and the replace check box exist.
 
@@ -186,6 +186,7 @@ and loses its own. The walk now computes each child's DACL from the parent's eff
 - Rules, applied to each parent ACE in order: an ACE is passed down only with `CONTAINER_INHERIT_ACE`
   (keys have no object children, so an `OBJECT_INHERIT_ACE`-only entry does not apply). The copy is
   marked `INHERITED_ACE`. `INHERIT_ONLY_ACE` is cleared on the copy, because the child applies it.
+  An ACE with generic rights gives two copies, one for the child and an inherit-only one (section 46).
   `NO_PROPAGATE_INHERIT_ACE` clears the inheritance flags on the copy, so the grandchildren do not
   receive it. The child's DACL is unprotected.
 - A child can end with no entries for the current user, when the parent grants that user access only
@@ -207,8 +208,8 @@ When a child fails (for example `WRITE_DAC` denied, or the system refuses the co
 is recorded with its path and Win32 code, the keys below it are not changed, and the walk continues with
 the next sibling. The walk then throws `RegistrySecurityWalkException`, and the keys already changed keep
 their new entries. There is no rollback because a rollback could undo a change the user made after the
-dialog opened. The dialog reports the Win32 code. No automated test: a sandbox key owned by the
-test user always grants `WRITE_DAC`. The rule is reviewed in `RegistryWriter.Security.cs`.
+dialog opened. The dialog names the subkeys (section 48). Test:
+`PropagationContinuesPastAChildThatRefusesWriteDac`.
 
 ## 21. Computing inherited entries fails
 
@@ -226,8 +227,8 @@ used.
 
 Propagating a SACL needs `SeSecurityPrivilege`, which a normal user process does not hold, and
 audit entries are not inherited the same way. Passing `Sacl` together with a propagation is refused
-with `ArgumentException` before any change. The dialog never sends it: the root audit change goes
-through a separate non-propagating call. Test: `PropagationRefusesSaclBeforeAnyChange`.
+with `ArgumentException` before any change. The dialog does not use this call: `ApplyKeySecurity` handles
+both lists (section 46). Test: `PropagationRefusesSaclBeforeAnyChange`.
 
 ## 23. Absolute descriptors from aclui
 
@@ -239,10 +240,11 @@ Tests: `CopyFromNativeConvertsAnAbsoluteDescriptor`, `CopyFromNativeRejectsANull
 ## 24. Background write and reentrancy
 
 The dialog runs the write on a thread-pool thread and waits on the UI thread while it pumps window
-messages, so the window keeps painting during a long propagation. aclui can call `SetSecurity`
-again while the first call is still pumping. The second call returns `E_PENDING` and changes
-nothing. No automated test: aclui cannot be driven reentrantly. Reviewed in
-`RegistryPermissionsDialog.cs`.
+messages, so the window keeps painting during a long walk. Mouse and keyboard input for the aclui window
+is not taken from the queue in that time, and the progress window disables it (section 48), so the user cannot
+start a second write. A program can. aclui then calls `SetSecurity` again while the first call is still pumping.
+The second call returns `E_PENDING` and changes nothing. No automated test: aclui cannot be driven reentrantly.
+Reviewed in `RegistryKeySecurityInformation.Write.cs`.
 
 ## 25. Classic error text
 
@@ -307,11 +309,11 @@ subkey.
 
 When the "Replace all child object permission entries" check box is set, the dialog asks the classic
 MSG-178 question with the key path, with Yes and No buttons and No as the default. Answering No changes
-nothing and returns `E_ABORT` to aclui. The question is shown on the UI thread from inside
-`SetSecurity`, with a native `MessageBoxW` owned by the main window, because aclui calls back on the UI
-thread and cannot wait for a ContentDialog. The text is `MsgReplaceSubkeysConfirm`; the caption is
+nothing and returns `S_FALSE` to aclui (section 48). The question is shown on the UI thread from inside
+`SetSecurity`, with a native `MessageBoxW` owned by the active aclui window (section 42, item I), because
+aclui calls back on the UI thread and cannot wait for a ContentDialog. The text is `MsgReplaceSubkeysConfirm`; the caption is
 `MsgCaptionRegistryEditor`. Test: the E2E permissions test records `permissions.propagation.replace-confirm`.
-Whether aclui shows its own message after `E_ABORT` is not verified on this machine.
+The same test answers No first and expects no other message.
 
 The question is raised by the Advanced OK (section 30), not by the sheet OK. The test answers it while the
 Advanced window is still open.
@@ -363,7 +365,7 @@ section 31 for the write-back question that is not measured.
 Replace flow: pressing Advanced OK with the replace box checked makes aclui ask its own question, a `#32770`
 window titled "Windows Security" owned by the Advanced window. The test answers it with Yes. BWC's `SetSecurity`
 runs inside that OK, so the classic MSG-178 question is shown next, while the Advanced window is still open. It is
-a message box owned by the main window, and it takes the foreground. Its text matches oracle string 178
+a message box owned by that window (section 42, item I), and it takes the foreground. Its text matches oracle string 178
 (`Do you want to replace the permission on all existing subkeys within %1?`, `docs/parity/regedit-inventory.md`
 MSG-178). The test answers it with Yes before it waits for the Advanced window to close, then presses the sheet OK.
 Failure before this fix: the test waited for MSG-178 after the sheet OK, so the foreground check failed and the
@@ -434,8 +436,8 @@ The texts are generated from the oracle table, and the choice is `RegistryPermis
 Tests: partial DACL propagation is `PropagationContinuesPastAChildThatRefusesWriteDac` (unelevated, section 39). Its
 child refuses `WRITE_DAC` to its owner, so the walk records that one subkey and still changes the sibling. The elevated
 `PropagationOverAnAdministratorsOwnedChild` proves the guarded refusal and the owner override instead.
-Partial owner recursion is `OwnerRecursionContinuesPastADeniedChild` (unelevated). The message choice itself is not
-under an automated test: the dialog's message path needs an aclui failure that the E2E cannot force from outside aclui.
+Partial owner recursion is `OwnerRecursionContinuesPastADeniedChild` (unelevated). The message for a denied subkey is under
+`Permissions_RefusedSubkeyIsNamed` (section 48). The other choices are reviewed.
 
 ## 34. Remote keys pass the computer name to aclui
 
@@ -466,10 +468,9 @@ was running, no key is left under `HKCU\Software\BWC-E2E`.
 Failure: owner changes made with "Replace owner on subcontainers and objects" stay on the root key only, or the walk
 stops at a child it cannot change.
 
-When `SetSecurity` receives `OWNER_SECURITY_INFORMATION` with `SI_OWNER_RECURSE`, the engine's `SetKeyOwnerTree` sets
-the root owner, then walks every subkey with `WRITE_OWNER` alone and `RegSetKeySecurity(OWNER)`. The root's DACL and
-group are written before the owner walk, since an owner that is not the current user removes the user's implicit
-WRITE_DAC. A child that fails is recorded and the walk continues below it and with its siblings.
+When `SetSecurity` receives `OWNER_SECURITY_INFORMATION` with `SI_OWNER_RECURSE`, it calls `ApplyKeySecurity` with
+`ReplaceSubkeyOwner`. The engine sets the owner of the key, then walks every subkey with `WRITE_OWNER` alone and
+`RegSetKeySecurity(OWNER)`. When the permissions change in the same call, section 47 has the order. A child that fails is recorded and the walk continues below it and with its siblings.
 
 Tests:
 - `OwnerRecursionContinuesPastADeniedChild` (engine, unelevated). A child with a deny entry for WRITE_OWNER fails, and the
@@ -656,7 +657,7 @@ Cause: `RegGetKeySecurity` returns the entries a key inherited as plain copies (
 the check boxes of inherited entries stayed enabled, and Apply sent all four entries as explicit.
 
 Failure modes of the fix (`RegistrySecurityPresentation.MarkInheritedEntries`, used by `GetSecurity`, plus
-`ISecurityObjectTypeInfo::GetInheritSource` in `RegistryPermissionsDialog.cs`):
+`ISecurityObjectTypeInfo::GetInheritSource` in `RegistryKeySecurityInformation.Effective.cs`):
 - An entry is marked only when it equals an entry the parent passes down (type, trustee, mask, flags without
   `INHERITED_ACE`). Each parent entry marks at most one key entry, so two identical explicit entries are not both marked.
 - A protected DACL is returned unchanged. A key whose DACL has no match is returned unchanged, without the auto-inherit bit.
@@ -692,10 +693,10 @@ owner and group; the merge, `ComputeChildDescriptor` (propagation) and the marki
 unknown the creator entry is copied as it was (still inherit-only). Tests (engine): `InheritedEntriesReplaceCreatorOwner`,
 `PropagationReplacesCreatorOwner`.
 
-C. Order. Failure: `WriteSecurity` ran the owner walk before the DACL propagation although the comment says the owner goes
+C. Order. Failure: the editor ran the owner walk before the DACL propagation although the comment says the owner goes
 last; an owner that is not the current user removes the user's implicit `WRITE_DAC`, so the propagation then fails. Fix:
 root DACL and group, then the propagation, then the owner walk. Covered by the engine tests of section 35 and the elevated
-owner test.
+owner test. That order is right only for another owner. The engine chooses it since section 47.
 
 D. Access mask. Failure: `SetKeySecurity` always opened with `WRITE_DAC | READ_CONTROL`, so taking ownership of a key that
 grants only `WRITE_OWNER` failed on the open. Fix: Owner or Group asks `WRITE_OWNER`, Dacl asks `WRITE_DAC`, Sacl asks
@@ -722,8 +723,8 @@ Tests (engine): `MergeResultCarriesTheAutoInheritBits`, `UnprotectedInformationC
 `ProtectedInformationSetsTheProtectedBit`.
 
 I. Message box owner. Failure: the Replace confirmation was owned by the main window while the aclui dialog was active, so it
-could appear behind the editor. Fix: it is owned by the active window of the UI thread (the aclui dialog), the main window
-if there is none.
+could appear behind the editor. Fix: it is owned by the active window of the UI thread (the aclui dialog), or by the last
+active window of the editor if there is none.
 
 J. `EditSecurity` returns a `BOOL`, not an `HRESULT`. Failure: the zero return (failure) was read as success and the error
 path in `HiveRemoteCommands` was dead. Fix: the import returns `bool` with `SetLastError`; `Show` returns `0` on success
@@ -798,7 +799,7 @@ Effective access (BEH-026):
   it inherits from `HKCU\Software` (on the test machine, Full Control), so an empty result means the page did not answer.
 - Failure: the picker does not take the current user. The picker code of the owner test reports the cause in its notes.
 - Failure: UIA cannot reach the page. The test then fails at the first check it cannot make; it is not reported as a
-  pass. The engine call (IEffectivePermission) lives in `RegistryPermissionsDialog.cs`, which the test projects cannot
+  pass. The engine call (IEffectivePermission) lives in `RegistryKeySecurityInformation.Effective.cs`, which the test projects cannot
   reference, so the proof of that call is this E2E test and the review of section 38.
 - Limit: the mask BWC computes comes from the DACL. It does not resolve groups of SIDs other than the current user
   (section 38), so the check covers the current user only.
@@ -835,3 +836,168 @@ and the declared length must match that count. The size comes from the call's `r
 `RegistryReader.GetKeySecurity` does. The read takes its native call as
 a delegate, so `ReadSecurityDescriptorReturnsTheSizeTheSecondCallReported` can make the second call
 report a smaller size without a real key. Test: `ReadSecurityDescriptorReturnsTheSizeTheSecondCallReported`.
+
+## 46. A permission change reaches the subkeys that exist (P1)
+
+Failure: only the selected key changed. A new entry for "This key and subkeys" did not reach the existing subkeys, and a
+removed entry stayed on every subkey that had inherited it, so access that was taken away for a branch was still there
+below its first key. No message said so. Measured in classic Registry Editor (two equal trees, an inheritable entry removed
+from the parent with OK): the subkeys follow the parent. `SetSecurityInfo` does the same.
+
+`ApplyKeySecurity` writes the key and then walks its subkeys. In each subkey the inherited part is computed again from the
+parent, and the entries that belong to the subkey itself stay as they are.
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| A new inheritable entry stays on the selected key | Each unprotected subkey gets it, marked as inherited | `ApplyMatchesTheSystemSecurityApi` |
+| A removed entry stays on the subkeys | It is removed from each unprotected subkey | same |
+| The registry stores the inherited entries of a new key without marks (section 41), so the walk takes them for the key's own entries: a removed entry stays, a kept one is stored twice | In a DACL that is not marked as auto-inherited, an entry that equals one the old parent passed down counts as inherited. Each entry of the parent takes one entry of the subkey | same |
+| The old DACL of the selected key cannot be read | The new one is compared instead, so no entry is stored twice | `SubkeyEntriesAreNotDoubledWhenTheOldParentIsUnknown` |
+| The subkey has an own entry that equals an inherited one, and is marked as auto-inherited | Only the marked one is replaced | `ApplyMatchesTheSystemSecurityApi` |
+| An own entry of a subkey is lost, or moves behind the inherited ones | Own entries keep their order and come first | same |
+| A protected subkey changes, or a key below it | The walk stops at a protected subkey | same |
+| A subkey with no DACL at all (full access for everyone) gets an empty one | It is left alone, with its subkeys | `SubkeyWithoutADaclIsLeftAlone` |
+| CREATOR OWNER and CREATOR GROUP entries | As in section 42 item B, with the owner and group of each subkey | `ApplyMatchesTheSystemSecurityApi` |
+| An entry with generic rights (`HKLM\SOFTWARE\Classes` has them for all subkeys). Windows stores two entries for it on a new subkey: one for the subkey itself with the rights of a key, and one for the keys below with the generic rights. A walk that expects one entry takes both for the subkey's own, so a removed entry stays | The inherited entries have the same two parts | `ApplyMatchesTheSystemSecurityApi` |
+| An entry for CREATOR OWNER has a condition, and the entry made from it for the owner has none, so it gives more access than the parent says | The condition is copied | `ConditionOfACreatorEntryIsKept` |
+| An entry for the direct subkeys only (`NP`) reaches the next level, or a removed one stays there | It ends at the first level | same |
+| Inheritance is switched off for the selected key, with a copy or without | The subkeys follow what the key passes down afterwards | same |
+| The new entries take away the right to list a subkey | The names are listed before the subkey changes | `ApplyReachesTheKeysBelowASubkeyThatLosesTheListRight` |
+| One subkey refuses the change | It is listed in `RegistrySecurityWalkException`, the keys below it are left alone, because they inherit from it, and the walk goes on | `ApplyReportsTheSubkeyThatRefusesTheChange` |
+| A subkey that cannot be read is reported although nothing the parent passes down has changed | It is not reported | `ApplyThatPassesNothingDownWritesNoSubkey` |
+| Every subkey is written although its entries stay the same | A subkey is written only when an entry changes. The marks alone are no reason, because the editor adds them (section 41) | same |
+| A leftover entry of an older version stays for ever | The walk reads every subkey, also when the parent passes down the same entries, so a marked entry that the parent no longer has is removed | `ApplyRemovesALeftoverInheritedEntry` |
+| The walk follows a link out of the branch | Section L of `registry-writer.md` | `SecurityWalksDoNotFollowLinks` |
+| Cancel in the middle | The keys that changed stay changed. `OperationCanceledException` | `ApplyCanBeCancelledBetweenSubkeys` |
+| A name that the path cannot hold | As in section 44 | tests of section 44 |
+| Audit entries: the same faults, and a subkey without an audit list does not get one | The same walk over the SACL, also when both lists change in one call | `AuditEntriesFollowTheParent`; the registry part needs administrator rights: `ApplyPassesAuditEntriesDown` |
+| The walk is slow for a large branch | One open and one read for each subkey. Progress is reported after each changed key, and the walk runs on the caller's worker thread | measured by hand on 4000 subkeys: 0.6 to 0.9 s when each one changes, 0.3 s when none does |
+
+Difference from `SetSecurityInfo`: when the parent passes the same right down twice, for example to Administrators and, through
+CREATOR OWNER, to a key that Administrators own, `SetSecurityInfo` leaves out the part of the later entry that an earlier one
+gives already. The engine writes both entries in full, as Windows does when it creates a key. The access is the same.
+`ApplyMatchesTheSystemSecurityApi` compares the lists without such repeats.
+
+Open: the editor shows the inherited audit entries of a key without marks, because `MarkInheritedEntries` covers the DACL
+only. An audit change on a subkey then stores them as its own entries, as before.
+
+`MarkInheritedEntries` had the same doubling fault in the other direction: with one marked and one own entry that are equal,
+it marked the own entry as well, and the next change dropped it. An entry that is marked already now takes its place first.
+Test: `MarkingKeepsAnOwnEntryNextToAnEqualInheritedOne`.
+
+## 47. Owner and permissions in one change
+
+Failure, first form: with "Replace owner on subcontainers and objects" and "Replace all child object permission entries", the
+owner is written last. When one subkey refuses the new permissions, the walk throws before the owner walk, so no key gets
+the new owner, and the ownership is what would have made the change possible. Second form: the owner and one new entry, no
+check boxes, on a key that refuses `WRITE_DAC`. Both rights are asked for in one open. The take-ownership privilege gives
+only the first, so the open fails with error 5.
+
+Measured with `Permissions_OwnerAndReplaceReachASubkeyThatRefusedThePermissions` on Windows 11 (the calls are in the run
+artifact): with a new owner and both boxes, aclui sends two calls, the owner first and then the permissions. The first call
+opens each key with `WRITE_OWNER` alone, and the second one finds the user as the owner. So the first form does not come from
+this window on that Windows version. The second form was not run; with two calls it cannot happen either. The order in the
+engine counts for a caller that sends both parts at once.
+
+Two limits stay, because the first call cannot know that a second one follows. Both are read in the code. The write policy
+of the test build refuses a branch that it cannot list, so no app test reaches the first one.
+
+- A subkey that the user cannot list ends the owner walk below it. The first call then fails, and the message names that
+  subkey. The new owner is written on it, so the user can go on with the permissions box alone, and with the owner box after
+  that. The engine does both in one walk only when one call has both parts.
+- The ownership goes to somebody else, and only the ownership gave the user `WRITE_DAC`. The second call is refused then,
+  and the message says so. The new owner stays.
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| The user takes the ownership, and the permissions are written first | On each key the owner is written alone and first when the new owner is the user or an enabled group of the token. Then the rest | `TakingOwnershipComesBeforeThePermissions` (administrator rights) |
+| The user takes over a branch where no key can be listed. An owner walk before the permissions ends at the first key | One walk does both: owner, permissions, list of the subkeys, for one key after the other | same |
+| The permission walk ends at a protected key or at a refusal, and the keys below keep their old owner | The owner walk goes on below that key | `OwnerWalkGoesOnBelowASubkeyThatRefuses` |
+| A subkey refuses `WRITE_DAC` to the user, also as its owner (an OWNER RIGHTS entry) | The new owner comes first. Windows switches OWNER RIGHTS entries off when the owner is written, so the owner has `WRITE_DAC` and the subkey gets the permissions | `TakingOwnershipOpensASubkeyThatRefusedThePermissions` |
+| The ownership goes to somebody else first, and the user loses `WRITE_DAC` | For any other owner the order stays: permissions, walk, owner | `ApplyWritesAForeignOwnerLast` (administrator rights) |
+| A subkey refuses one part, and the other part is skipped for all keys | Both parts always run. The failures are joined, one for each key | `OwnerWalkGoesOnBelowASubkeyThatRefuses` |
+| A group in the token that is not enabled counts as the user (Administrators without elevation) | It does not count | reviewed, `WindowsPrincipal.IsInRole` checks the enabled groups |
+| The owner is written and the permissions then fail on the selected key | The error is reported. The new owner stays, because putting it back could fail as well | not tested |
+
+## 48. The editor applies a change to the subkeys
+
+Failure: the editor wrote the selected key with the call for one key and only walked the subkeys for the two "Replace" boxes, so
+the engine part of section 46 did not reach the user. The editor now makes one call for every change, `ApplyKeySecurity`.
+The two boxes are its options. Because that call visits every subkey, each change can take long and can end with subkeys that
+refused.
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| An entry changed with Apply stays on the existing subkeys | The subkey follows, also through a remote connection | `Permissions_AllowBoxChangeAppliesAndRestores`, `Permissions_RemoteKeyApplyChangesTheDaclThroughTheConnection` |
+| A large branch looks like a hang | After 400 ms a small window names the key that was changed last and the number of keys | `Permissions_LongChangeShowsProgressAndCanBeCancelled` |
+| The window flashes for a small change | A change that ends earlier shows none | `Permissions_AllowBoxChangeAppliesAndRestores` runs without one, reviewed |
+| The change cannot be stopped, or only with the mouse | Cancel, Escape and Enter stop it before the next key | `Permissions_LongChangeShowsProgressAndCanBeCancelled` |
+| After Cancel the user takes the old state for granted | A message says how many keys have the new permissions already | same |
+| Cancel comes after the last key | The change is complete and is reported as such | reviewed: only an `OperationCanceledException` counts as cancelled |
+| Subkeys refuse, and the message does not say which | The classic text of section 33, then the names of the first ten subkeys and the number of the others | `Permissions_RefusedSubkeyIsNamed` |
+| The message comes after the editor closed, when the user cannot tell which change it is about | It comes when the change ends, over the window that asked for it | same |
+| aclui shows its own message for the same failure as well | `SetSecurity` returns `S_FALSE`. aclui then stays open and shows nothing | same |
+| The user answers No to the question of section 27, and aclui reports an error | Also `S_FALSE`: nothing was written, nothing is reported | `Permissions_AdvancedReplaceChildEntriesGivesChildrenOnlyInheritedEntries` answers No first |
+| The user clicks in the editor while the change runs, and it closes under the call | Input waits in the queue until the progress window opens. That window disables the editor window | reviewed |
+| The progress window cannot be created | The change goes on without it. The failure is logged | not tested |
+| Registry Editor is not the active application when the change starts, so there is no active window to own the message | The last active window of the editor owns it | not tested |
+
+## 49. Keys under HKEY_CLASSES_ROOT (P1)
+
+`HKEY_CLASSES_ROOT` is not stored. It is a view of two hives: the classes of the user (`HKEY_CURRENT_USER\Software\Classes`)
+and those of the computer (`HKEY_LOCAL_MACHINE\Software\Classes`). A key that both have opens as the key of the user, but its
+list of subkeys has the names of both, and a name that only the computer has opens as the key of the computer.
+
+Failure: the walk of section 46 listed the subkeys through the view and took all of them for children of the key it had just
+written. Apply on `HKEY_CLASSES_ROOT\CLSID` with administrator rights took the entries that the classes of the computer inherit,
+Read for Users among them, away from every key there that is not protected, and gave the user Full Control. Without
+administrator rights each Apply ended with a list of keys that refused. The parent had the same fault without any walk: the
+parent of a key that only the computer has was read through the view, which can give the key of the user. This was read in the
+code and measured with read calls. The write itself was not run.
+
+The rule: before the write policy is asked and before anything is written, the path is replaced by the path of the stored key, and
+the whole change runs there: the list of the subkeys, each open, each write, and the read of the parent.
+
+- The user has the key: `HKEY_CURRENT_USER\Software\Classes\<rest>`.
+- Else: `HKEY_LOCAL_MACHINE\Software\Classes\<rest>`.
+- `HKEY_CLASSES_ROOT` itself: `HKEY_LOCAL_MACHINE\Software\Classes`.
+
+Measured on Windows 11 with read calls only: the 215104 keys that the view lists were opened through the view and by this rule, and
+`NtQueryKey` with `KeyNameInformation` gave the same name for both, except for 3 keys that refused both opens with error 5.
+`NtQueryKey` alone was not chosen. It needs a key that can be opened, so a key that gives the user no right, which is the case
+for taking the ownership, has no answer. For a link it gives the name of the target, and it gives native names that have to be
+translated back (`\REGISTRY\USER\<sid>_Classes`).
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| The walk visits a subkey that only the other hive has | List, open and write use the path of the stored key | `SecurityWritesStayInOneHive` |
+| The parent is read from the other hive, so the key gets entries of the wrong parent | The parent of the stored path is read | same |
+| One of the calls that write security keeps the view: the walk of the "Replace" boxes, the owner walk, the write of one key | All four find the stored key first | same |
+| The key is looked up after the first write, or for each subkey again, and a key that appears in the meantime changes the hive | It is looked up once, before the write policy is asked. The editor does it when it opens, so what it shows and what it writes are the same key | `SecurityWritesStayInOneHive` for the order and for the same path in both, else reviewed |
+| `HKEY_CLASSES_ROOT` itself. The predefined handle has the security of the key of the computer, but an open with an empty name gives the classes of the user (measured), and the list has both | The key of the computer, as the editor always showed it. The classes of the user do not change | `SecurityWriteOfTheRootStaysInTheClassesOfTheComputer`, `StoredPathFollowsTheHives` |
+| The user has the key and may not open it. Taking that for "not there" would write the key of the computer | Only "not found" (2 and 3) means that the user does not have the key. With any other answer the key of the user is used, and the write reports the refusal | `StoredPathFollowsTheHives` for the rule; a key like that was not on the computer |
+| Registry Editor runs as another user, for example with the password of an administrator | The view and `HKEY_CURRENT_USER` both belong to the account of the process, so it is the hive of that account | reviewed |
+| Registry Editor runs as the system account. It has `HKEY_CURRENT_USER\Software\Classes`, but no hive `<sid>_Classes`, and the view is made of that hive and the classes of the computer. A look at `HKEY_CURRENT_USER` would find a key that the view does not show | The look is at `HKEY_USERS\<sid>_Classes`. For every other account that is the target of the link `HKEY_CURRENT_USER\Software\Classes` | `StoredPathFollowsTheHives` for the rule; not run as the system account, read from the names in `kernelbase.dll` |
+| The key is a link (`HKEY_CLASSES_ROOT\Wow6432Node\AppID` points to `AppID` of the computer) | As for every selected link: the target is changed, and the links below it are not followed (section L of `registry-writer.md`). The hive is found by the path of the link, not by its target | `SecurityWritesStayInOneHive` compares each stored path with the key that the view opens |
+| The 32-bit classes | `Wow6432Node` is an ordinary part of the path. Every open asks for the 64-bit view | reviewed |
+| A remote computer | The remote registry has no `HKEY_CLASSES_ROOT`. The path is not changed, and the call is refused with `ArgumentException` before any native call, as before | `StoredPathOfARemoteReaderIsUnchanged` |
+| `HKEY_USERS\<sid>_Classes` or `HKEY_CURRENT_CONFIG` has the same fault | They do not: both are one stored key with its own subkeys only (measured). Their paths are not changed | `StoredPathFollowsTheHives` |
+| A name in the path that a user could not type (".", or 256 characters) | The names are copied as they are | same |
+| The editor marks the inherited entries (section 41) with the parent of the other hive, and Apply then stores them twice, once as own entries | The editor reads the key, its parent and the names for "Inherited from" from the stored path | `Permissions_ClassesRootKeyShowsTheHiveItInheritsFrom` |
+| A message names a key that the user cannot find, because the selected path begins with `HKEY_CLASSES_ROOT` | The window and the question of section 27 name the selected path. The progress window and the list of the subkeys that refused name the stored keys: after a change of `HKEY_CLASSES_ROOT` itself the same path in the view can open the key of the user instead. Both forms can be pasted into the address bar, and the stored one says whose key it is | reviewed |
+
+No test writes through this view, because the classes of the user and of the computer are real registry. The tests above stop at
+the write policy, which is asked for the stored path before the first write. The walks on a path that is not a view are
+the ones of sections 46 and 47.
+
+When both hives have the key, only the key of the user is changed. The subkeys that only the computer has keep their security.
+To change those, select the key under `HKEY_LOCAL_MACHINE\Software\Classes`.
+
+Other writes through this view:
+
+- Delete of a branch: the tree shows the subkeys of both hives, and the delete removes what the tree shows. `RegDeleteTree` lists
+  and opens the subkeys through the view (read in `kernelbase.dll`), and the look for links before it uses the same calls, so
+  both see the same keys. No data moves from one hive to the other. Not changed.
+- Rename: `RegRenameKey` changes one key, without a walk. The rename by copy is only for a remote computer, which does not have
+  this view.
+- Values and new keys: one key for each call, no walk. Windows decides on the hive.

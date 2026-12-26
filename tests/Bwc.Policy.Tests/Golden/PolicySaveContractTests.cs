@@ -15,6 +15,14 @@ public sealed class PolicySaveContractTests
 {
     private static readonly byte[] NotAPolicyFile = [0x4E, 0x6F, 0x70, 0x65];
 
+    /// <summary>Damaged comment files: empty, cut off, and no XML.</summary>
+    private static readonly byte[][] DamagedComments =
+    [
+        [],
+        System.Text.Encoding.UTF8.GetBytes("<?xml version='1.0' encoding='utf-8'?><policyComments><policyNamespaces>"),
+        System.Text.Encoding.UTF8.GetBytes("comments"),
+    ];
+
     [TestMethod]
     public void S1_InvalidEdit_ReturnsProblems_ReadsLocksAndWritesNothing()
     {
@@ -76,6 +84,95 @@ public sealed class PolicySaveContractTests
         Assert.AreEqual(GpoStoreFailure.Malformed, ex.Reason);
         CollectionAssert.AreEqual(NotAPolicyFile, File.ReadAllBytes(sandbox.PolPath(GpoSide.Machine)));
         Assert.AreEqual(1, sandbox.FilesOnDisk().Length, "only the seeded file may exist");
+    }
+
+    [TestMethod]
+    public void S19_StateOnlySave_OverADamagedCommentFile_SavesTheStateAndKeepsTheFile()
+    {
+        var policy = Fixture.Load().Policy("Pol_Class_Machine");
+        foreach (var damaged in DamagedComments)
+        {
+            using var sandbox = new GoldenSandbox();
+            sandbox.Seed(sandbox.CmtxPath(GpoSide.Machine), damaged);
+            var side = sandbox.Store.Open().Side(GpoSide.Machine);
+            Assert.IsNull(side.Comments, "the premise: the comment file cannot be read");
+
+            var outcome = PolicySave.SaveWithIntent(
+                sandbox.Store, GpoSide.Machine, policy, PolicyEdit.Enabled(), string.Empty, new PolicySaveIntent(State: true, Comment: false));
+
+            Assert.IsTrue(outcome.IsValid);
+            Assert.IsTrue(outcome.Changed);
+            CollectionAssert.AreEqual(damaged, File.ReadAllBytes(sandbox.CmtxPath(GpoSide.Machine)), "the damaged file must stay as it was");
+            var after = sandbox.Store.Open();
+            Assert.AreEqual(PolicyState.Enabled, PolicyStateReader.Read(policy, after.Side(GpoSide.Machine).Pol!).State);
+            Assert.AreEqual(1u, after.GptIni?.Version);
+            Assert.AreEqual(1, sandbox.Refresher.Calls.Count);
+
+            // The same through the call of the dialog, which compares with what it showed when it opened.
+            var shown = new PolicySaveBaseline(PolicyStateReader.Read(policy, after.Side(GpoSide.Machine).Pol!), string.Empty);
+            var again = PolicySave.SaveWithBaseline(
+                sandbox.Store, GpoSide.Machine, policy, PolicyEdit.Disabled, string.Empty, new PolicySaveIntent(State: true, Comment: false), shown);
+            Assert.IsTrue(again.Changed);
+            Assert.AreEqual(0, again.Conflicts.Count);
+            CollectionAssert.AreEqual(damaged, File.ReadAllBytes(sandbox.CmtxPath(GpoSide.Machine)));
+        }
+    }
+
+    [TestMethod]
+    public void S20_CommentChange_OverADamagedCommentFile_IsRefusedAndNamesTheFile()
+    {
+        var policy = Fixture.Load().Policy("Pol_Class_Machine");
+        foreach (var damaged in DamagedComments)
+        {
+            foreach (var state in new[] { true, false })
+            {
+                using var sandbox = new GoldenSandbox();
+                sandbox.Seed(sandbox.CmtxPath(GpoSide.Machine), damaged);
+
+                var refused = Assert.Throws<GpoStoreException>(() => PolicySave.SaveWithIntent(
+                    sandbox.Store,
+                    GpoSide.Machine,
+                    policy,
+                    state ? PolicyEdit.Enabled() : null,
+                    "note",
+                    new PolicySaveIntent(state, Comment: true)));
+
+                Assert.AreEqual(GpoStoreFailure.Malformed, refused.Reason);
+                Assert.AreEqual(sandbox.CmtxPath(GpoSide.Machine), refused.Path);
+                CollectionAssert.AreEqual(damaged, File.ReadAllBytes(sandbox.CmtxPath(GpoSide.Machine)));
+                Assert.AreEqual(1, sandbox.FilesOnDisk().Length, "only the seeded file may exist");
+                Assert.AreEqual(0, sandbox.Refresher.Calls.Count);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void S21_AnyChange_OverADamagedVersionFile_IsRefusedAndNamesTheFile()
+    {
+        var policy = Fixture.Load().Policy("Pol_Class_Machine");
+        foreach (var damaged in new[] { "[General]\r\nVersion=abc\r\n", "[General]\r\nVersion=-1\r\n" })
+        {
+            foreach (var state in new[] { true, false })
+            {
+                using var sandbox = new GoldenSandbox();
+                var bytes = System.Text.Encoding.ASCII.GetBytes(damaged);
+                sandbox.Seed(sandbox.GptPath, bytes);
+
+                var refused = Assert.Throws<GpoStoreException>(() => PolicySave.SaveWithIntent(
+                    sandbox.Store,
+                    GpoSide.Machine,
+                    policy,
+                    state ? PolicyEdit.Enabled() : null,
+                    "note",
+                    new PolicySaveIntent(state, Comment: !state)));
+
+                Assert.AreEqual(GpoStoreFailure.Malformed, refused.Reason);
+                Assert.AreEqual(sandbox.GptPath, refused.Path);
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(sandbox.GptPath));
+                Assert.AreEqual(1, sandbox.FilesOnDisk().Length, "only the seeded file may exist");
+                Assert.AreEqual(0, sandbox.Refresher.Calls.Count);
+            }
+        }
     }
 
     /// <summary>The elements of a policy whose template "changes" once the write lock is held: before the lock file exists

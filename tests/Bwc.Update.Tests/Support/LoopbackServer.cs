@@ -9,6 +9,7 @@ namespace Bwc.Update.Tests;
 /// How a route answers. Defaults send the whole body and close cleanly.
 /// StopAfter cuts the body short; Pause then holds the socket open before closing (a stall).
 /// TrickleDelay sends one body byte at a time with a pause between bytes (a slow download).
+/// Piece sends the body in parts of that size with a short pause between them, so the client gets many small reads.
 /// </summary>
 internal sealed record Route(
     int Status = 200,
@@ -18,7 +19,8 @@ internal sealed record Route(
     TimeSpan? Pause = null,
     string? Location = null,
     TimeSpan? TrickleDelay = null,
-    TimeSpan? BeforeBodyDelay = null);
+    TimeSpan? BeforeBodyDelay = null,
+    int? Piece = null);
 
 /// <summary>Minimal HTTP/1.1 responder on 127.0.0.1 for scripted failures. Needs no URL ACL.</summary>
 internal sealed class LoopbackServer : IAsyncDisposable
@@ -150,6 +152,18 @@ internal sealed class LoopbackServer : IAsyncDisposable
                 await stream.WriteAsync(new[] { value }, _stop.Token);
                 await stream.FlushAsync(_stop.Token);
                 await Task.Delay(delay, _stop.Token);
+            }
+
+            return;
+        }
+
+        if (route.Piece is { } piece)
+        {
+            for (var at = 0; at < body.Length; at += piece)
+            {
+                await stream.WriteAsync(body.AsMemory(at, Math.Min(piece, body.Length - at)), _stop.Token);
+                await stream.FlushAsync(_stop.Token);
+                await Task.Delay(20, _stop.Token);
             }
 
             return;

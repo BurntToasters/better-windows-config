@@ -8,7 +8,8 @@ namespace Bwc.UI.Dialogs;
 /// <summary>
 /// A modeless, owned Win32 progress dialog built from a <see cref="Win32DialogTemplate"/>. The owner is
 /// disabled while the dialog runs. The dialog ignores close requests (WM_CLOSE and SC_CLOSE), so only
-/// <see cref="Complete"/> destroys it. Progress is a msctls_progress32 control with the given id.
+/// <see cref="Complete"/> destroys it. Progress is a msctls_progress32 control with the given id. A template with a
+/// button that has the id IDCANCEL can be cancelled when the caller passes a callback.
 /// </summary>
 /// <remarks>
 /// Create and use this object on the UI thread: the palette is read on that thread, and the progress
@@ -20,6 +21,8 @@ public sealed class NativeProgressDialog : IDisposable
     private const int WmInitDialog = 0x0110;
     private const int WmClose = 0x0010;
     private const int WmSysCommand = 0x0112;
+    private const int WmCommand = 0x0111;
+    private const int WmCtlColorBtn = 0x0135;
     private const int WmCtlColorDlg = 0x0136;
     private const int WmCtlColorStatic = 0x0138;
     private const int WmEraseBkgnd = 0x0014;
@@ -30,10 +33,12 @@ public sealed class NativeProgressDialog : IDisposable
     private const uint PbmSetPos = 0x0402;
     private const uint PbmSetRange32 = 0x0406;
     private const int DwlpMsgResult = 0;
+    private const int IdCancel = 2;
     private const string DarkExplorerTheme = "DarkMode_Explorer";
 
     private readonly nint _owner;
     private readonly int _progressId;
+    private readonly Action? _onCancel;
     private readonly DialogProcedure _procedure;
     private nint _handle;
     private bool _ownerDisabled;
@@ -43,18 +48,25 @@ public sealed class NativeProgressDialog : IDisposable
     private uint _darkFace;
     private nint _darkFaceBrush;
 
-    private NativeProgressDialog(nint owner, int progressId)
+    private NativeProgressDialog(nint owner, int progressId, Action? onCancel)
     {
         _owner = owner;
         _progressId = progressId;
+        _onCancel = onCancel;
         _procedure = DialogProc;
     }
 
     /// <summary>
     /// Creates the dialog from the template, disables the owner, and shows the dialog. Throws when the
-    /// window cannot be created; the owner is not disabled in that case.
+    /// window cannot be created; the owner is not disabled in that case. <paramref name="onCancel"/> runs once, on the
+    /// UI thread, when the user presses the Cancel button of the template. The dialog stays until <see cref="Complete"/>,
+    /// because the work may need time to stop.
     /// </summary>
-    public static NativeProgressDialog Show(nint ownerHwnd, Win32DialogTemplate template, int progressBarId)
+    public static NativeProgressDialog Show(
+        nint ownerHwnd,
+        Win32DialogTemplate template,
+        int progressBarId,
+        Action? onCancel = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         if (ownerHwnd == 0)
@@ -62,7 +74,7 @@ public sealed class NativeProgressDialog : IDisposable
             throw new ArgumentException("A progress dialog needs an owner HWND.", nameof(ownerHwnd));
         }
 
-        var dialog = new NativeProgressDialog(ownerHwnd, progressBarId);
+        var dialog = new NativeProgressDialog(ownerHwnd, progressBarId, onCancel);
         try
         {
             dialog.Create(template);
@@ -74,6 +86,19 @@ public sealed class NativeProgressDialog : IDisposable
         }
 
         return dialog;
+    }
+
+    /// <summary>The window, for a message loop that calls IsDialogMessage. 0 after <see cref="Complete"/>.</summary>
+    public nint Handle => _handle;
+
+    /// <summary>Sets the text of a control of the template. Call it on the UI thread.</summary>
+    public void SetText(int itemId, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (_handle != 0)
+        {
+            _ = NativeDialogApi.SetDlgItemTextW(_handle, itemId, text);
+        }
     }
 
     /// <summary>
@@ -142,8 +167,9 @@ public sealed class NativeProgressDialog : IDisposable
 
         _handle = dialog;
         BwcTheme.Changed += OnThemeChanged;
-        _ = Win32Dialog.EnableWindow(_owner, 0);
-        _ownerDisabled = true;
+
+        // Another dialog of the owner can have disabled it already. That dialog enables it again, not this one.
+        _ownerDisabled = Win32Dialog.EnableWindow(_owner, 0) == 0;
         _ = Win32Dialog.SetActiveWindow(dialog);
     }
 
@@ -160,6 +186,10 @@ public sealed class NativeProgressDialog : IDisposable
                 ApplyTheme(hwnd);
                 return 1;
 
+            case WmCommand:
+                return Cancel(wParam) ? 1 : 0;
+
+            case WmCtlColorBtn:
             case WmCtlColorDlg:
             case WmCtlColorStatic:
                 return PaintDark(hwnd, wParam);
@@ -177,6 +207,23 @@ public sealed class NativeProgressDialog : IDisposable
             default:
                 return 0;
         }
+    }
+
+    /// <summary>The button, Enter and Escape all send IDCANCEL. The disabled button shows that it was taken.</summary>
+    private bool Cancel(nuint wParam)
+    {
+        if (_onCancel is null || (int)(wParam & 0xFFFF) != IdCancel)
+        {
+            return false;
+        }
+
+        nint button = NativeDialogApi.GetDlgItem(_handle, IdCancel);
+        if (button == 0 || Win32Dialog.EnableWindow(button, 0) == 0)
+        {
+            _onCancel();
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -239,6 +286,12 @@ public sealed class NativeProgressDialog : IDisposable
             // CCM_SETBKCOLOR paints the bar track. CLR_DEFAULT restores the system track in light mode.
             _ = NativeDialogApi.SendMessageW(bar, CcmSetBkColor, 0, dark ? (nint)_darkFace : ClrDefault);
             _darkBarTheme = dark;
+        }
+
+        nint cancel = NativeDialogApi.GetDlgItem(hwnd, IdCancel);
+        if (cancel != 0)
+        {
+            _ = NativeDialogApi.SetWindowTheme(cancel, dark ? DarkExplorerTheme : null, null);
         }
     }
 
@@ -316,6 +369,9 @@ internal static unsafe partial class NativeDialogApi
 
     [LibraryImport("user32.dll")]
     internal static partial nint GetDlgItem(nint hDlg, int id);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int SetDlgItemTextW(nint hDlg, int id, string text);
 
     [LibraryImport("user32.dll")]
     internal static partial nint SendMessageW(nint hWnd, uint msg, nuint wParam, nint lParam);

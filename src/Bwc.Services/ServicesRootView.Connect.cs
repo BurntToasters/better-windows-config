@@ -2,14 +2,16 @@ using System.ComponentModel;
 using System.Globalization;
 using Bwc.Core;
 using Bwc.Scm;
-using Microsoft.UI.Xaml;
+using Bwc.UI.Dialogs;
 
 namespace Bwc.Services;
 
 public sealed partial class ServicesRootView
 {
-    private const string ConnectTargetVariable = "BWC_E2E_CONNECT_TARGET";
     private const int ErrorInvalidParameter = 87;
+
+    /// <summary>Ends the read of a new target. The refresh of the current target has its own source.</summary>
+    private CancellationTokenSource? _connectCancellation;
 
     private async Task ConnectToAnotherComputerAsync()
     {
@@ -19,15 +21,10 @@ public sealed partial class ServicesRootView
             return;
         }
 
-        CancellationTokenSource? candidateCancellation = null;
         string? attemptedComputerName = _targetComputerName;
         try
         {
-            string? initialComputerName = null;
-#if BWC_E2E
-            initialComputerName = Environment.GetEnvironmentVariable(ConnectTargetVariable);
-#endif
-            var dialog = new ServicesConnectDialog(initialComputerName);
+            var dialog = new ServicesConnectDialog();
             if (!await dialog.ShowAsync(owner) || _closed)
             {
                 return;
@@ -47,26 +44,15 @@ public sealed partial class ServicesRootView
                 ? new ServiceManager(writePolicy: ServicesScmPolicy.Create())
                 : new ServiceManager(computerName, new DenyAllScmWritePolicy());
 
-            CancelCurrentEnumeration();
-            candidateCancellation = new CancellationTokenSource();
-            _enumerationCancellation = candidateCancellation;
-            int generation = Interlocked.Increment(ref _refreshGeneration);
-            CancellationToken token = candidateCancellation.Token;
-            _loadError.Visibility = Visibility.Collapsed;
-            string targetLabel = computerName is null ? ServicesStrings.Get("ServicesLocalRoot") : RootNameForTarget(computerName);
-            Shell.StatusText = string.Format(
-                CultureInfo.CurrentCulture,
-                ServicesConnectStrings.Get("ServicesConnectConnectingStatus"),
-                targetLabel);
-
-            // Read with the candidate manager captured here. The active manager, root, list, title, and selection
-            // stay unchanged until this exact target has enumerated and its per-service reads have completed.
-            IReadOnlyList<ServiceRowState> snapshot = await Task.Run(() => ReadServiceRows(candidate, token), token);
-            if (_closed || token.IsCancellationRequested || generation != Volatile.Read(ref _refreshGeneration))
+            // Read with the candidate manager. The active manager, root, list, title, and selection stay unchanged until
+            // this exact target has enumerated and its per-service reads have completed.
+            IReadOnlyList<ServiceRowState>? snapshot = await ReadTargetAsync(owner, candidate, computerName);
+            if (snapshot is null || _closed)
             {
                 return;
             }
 
+            CancelCurrentEnumeration();
             ApplyTarget(candidate, computerName, snapshot);
             Log.Info(computerName is null
                 ? "Services returned to the local Service Control Manager."
@@ -91,9 +77,6 @@ public sealed partial class ServicesRootView
             ShowConnectionError(message, ErrorInvalidParameter);
             Log.Warn("Services rejected a computer target before opening the Service Control Manager: " + exception.Message);
         }
-        catch (OperationCanceledException) when (candidateCancellation?.IsCancellationRequested == true)
-        {
-        }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             string message = ServicesStrings.Get("ServicesEnumerationFailed");
@@ -102,17 +85,49 @@ public sealed partial class ServicesRootView
         }
         finally
         {
-            if (candidateCancellation is not null)
+            ReleaseModalSlot();
+        }
+    }
+
+    /// <summary>Reads every service of a new target behind a progress window. Returns null after Cancel.</summary>
+    private async Task<IReadOnlyList<ServiceRowState>?> ReadTargetAsync(nint owner, IServiceManager candidate, string? computerName)
+    {
+        using var cancellation = new CancellationTokenSource();
+        CancellationToken token = cancellation.Token;
+        _connectCancellation = cancellation;
+        var progress = new ClassicProgressDialog(
+            ServicesConnectStrings.Get("ServicesConnectDialogTitle"),
+            ServicesConnectStrings.Get("ServicesConnectProgressTitle"),
+            ServicesConnectStrings.Get("ServicesConnectCancel"),
+            cancellation.Cancel);
+        Task<bool> progressCompletion = progress.ShowAsync(owner);
+        progress.SetIndeterminate(string.Format(
+            CultureInfo.CurrentCulture,
+            ServicesConnectStrings.Get("ServicesConnectConnectingStatus"),
+            computerName ?? ServicesConnectStrings.Get("ServicesConnectLocal")));
+        Task<IReadOnlyList<ServiceRowState>> read = Task.Run(() => ReadServiceRows(candidate, token));
+        try
+        {
+            return await read.WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // A call to a computer that does not answer cannot be ended. Its late answer is dropped.
+            read.Forget("Services connection after Cancel");
+            return null;
+        }
+        finally
+        {
+            _connectCancellation = null;
+            progress.CompleteFromHost();
+            try
             {
-                if (ReferenceEquals(_enumerationCancellation, candidateCancellation))
-                {
-                    _enumerationCancellation = null;
-                }
-
-                candidateCancellation.Dispose();
+                _ = await progressCompletion;
             }
-
-            _ = _modalSlot.Release();
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                Log.Warn("Services connection progress closed unexpectedly: " + exception.Message);
+            }
         }
     }
 
@@ -143,7 +158,7 @@ public sealed partial class ServicesRootView
 
         _list.SetRows(snapshot.Select(CreateRow), keepSelectionByTag: false);
         _sortStacks.ApplyTo(_list, _servicesNodeKey);
-        _loadError.Visibility = Visibility.Collapsed;
+        HideLoadError();
         _windowTitle = computerName is null ? ServicesStrings.Get("ServicesTitle") : rootName;
         WindowTitleChanged?.Invoke(this, EventArgs.Empty);
         Shell.StatusText = string.Format(CultureInfo.CurrentCulture, ServicesStrings.List("ServicesCount"), snapshot.Count);
@@ -161,8 +176,7 @@ public sealed partial class ServicesRootView
 
     private void ShowConnectionError(string message, int? errorCode)
     {
-        _loadError.Text = message;
-        _loadError.Visibility = Visibility.Visible;
+        ShowLoadError(message);
         Shell.StatusText = message;
         Log.Warn(errorCode is { } code
             ? $"Services connection failed with Win32 error {code}."

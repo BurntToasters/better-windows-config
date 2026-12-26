@@ -549,6 +549,7 @@ public sealed class ServicesAppearanceTests
             or "QueryServiceConfig"
             or "QueryServiceStatus"
             or "QueryServiceFailureActions"
+            or "QueryServiceAccess"
             or "EnumDependentServices";
 
     private sealed record AppearanceVariant(string Id, string Theme, string? TextScale, bool Dark);

@@ -22,9 +22,10 @@ namespace Bwc.E2E.Permissions;
 /// Advanced sheet's OK on sandbox keys under the run root, then read the DACL or the owner back: the Allow box (Apply,
 /// then restore), owner recursion (OK), the replace of child entries (OK), and the remote key Apply. The Elevated tests
 /// add audit entries and change the owner through the elevated runner. The registry engine tests cover the ACL logic.
+/// PermissionsTests.Subkeys.cs holds the tests of a change that takes long or that a subkey refuses.
 /// </summary>
 [TestClass]
-public sealed class PermissionsTests
+public sealed partial class PermissionsTests
 {
     private const int MenuEdit = 513;
     private const int CommandPermissions = 678;
@@ -355,6 +356,11 @@ public sealed class PermissionsTests
                         replaceChecked,
                         $"'{ReplaceCheckBoxFragment}' checked={replaceChecked} ({replaceReason}).");
 
+                    if (replaceChecked)
+                    {
+                        CheckReplaceAnsweredWithNo(session, sandbox, advanced);
+                    }
+
                     bool advancedOk = replaceChecked && ClickButtonNamed(advanced, "OK");
                     E2EResults.Record("permissions.propagation.advanced.ok", advancedOk, $"clicked={advancedOk}.");
 
@@ -406,6 +412,43 @@ public sealed class PermissionsTests
             ControlTestSupport.CleanupRegistry(config);
             DeleteDataRoot(dataRoot);
         }
+    }
+
+    /// <summary>
+    /// Presses OK in the Advanced window and answers the MSG-178 question with No. Nothing may change, no other message
+    /// may come, and the Advanced window stays open with the box still checked.
+    /// </summary>
+    private static void CheckReplaceAnsweredWithNo(AppSession session, SandboxRegistry sandbox, nint advanced)
+    {
+        string before = SddlOf(sandbox, ChildName);
+        bool ok = ClickButtonNamed(advanced, "OK");
+        nint aclConfirm = ok ? WaitForOwnedDialogOf(session.ProcessId, advanced, TimeSpan.FromSeconds(10)) : 0;
+        bool aclConfirmYes = aclConfirm != 0 &&
+            ContainsText(aclConfirm, AcluiReplaceConfirmFragment) &&
+            ClickButtonNamed(aclConfirm, "Yes");
+        nint confirm = aclConfirmYes
+            ? WaitForOwnedDialogExcept(session.ProcessId, advanced, aclConfirm, TimeSpan.FromSeconds(10))
+            : 0;
+        bool no = confirm != 0 && ContainsText(confirm, ReplaceConfirmFragment) && ClickButtonNamed(confirm, "No");
+        bool questionGone = no && ControlTestSupport.WaitUntil(
+            () => !PermissionsNative.IsWindow(confirm),
+            TimeSpan.FromSeconds(10));
+
+        // An error message of aclui would follow at once.
+        nint message = questionGone ? WaitForOwnedDialogOf(session.ProcessId, advanced, TimeSpan.FromSeconds(2)) : 0;
+        string messageText = message == 0 ? string.Empty : DescribeVisibleText(message);
+        if (message != 0)
+        {
+            _ = TryCancel(session, message, out _);
+        }
+
+        bool stillOpen = PermissionsNative.IsWindow(advanced) && PermissionsNative.IsWindowEnabled(advanced);
+        bool unchanged = string.Equals(before, SddlOf(sandbox, ChildName), StringComparison.Ordinal);
+        E2EResults.Record(
+            "permissions.propagation.replace-no",
+            questionGone && message == 0 && stillOpen && unchanged,
+            $"aclui question answered={aclConfirmYes}, No clicked={no}, question gone={questionGone}, " +
+            $"further message='{messageText}', Advanced open={stillOpen}, child unchanged={unchanged}.");
     }
 
     /// <summary>
@@ -793,10 +836,12 @@ public sealed class PermissionsTests
             SecurityIdentifier user = CurrentUserSid();
             int userRulesBefore = CountAllowRules(sandbox, user);
             bool everyoneBefore = HasEveryoneReadAllow(sandbox);
+            bool subkeyBefore = GivesEveryoneRead(sandbox, ChildName);
             E2EResults.Record(
                 "permissions.allow.seeded",
-                everyoneBefore,
-                $"explicit Everyone Read Allow present before the change={everyoneBefore}, user allow rules={userRulesBefore}.");
+                everyoneBefore && subkeyBefore,
+                $"explicit Everyone Read Allow present before the change={everyoneBefore}, on the subkey={subkeyBefore}, " +
+                $"user allow rules={userRulesBefore}.");
 
             dataRoot = CreateFreshDataRoot(config, "permissions-allow");
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -849,6 +894,14 @@ public sealed class PermissionsTests
                     changed,
                     $"explicit Everyone Read Allow removed={changed}.");
 
+                bool subkeyFollowed = applied && ControlTestSupport.WaitUntil(
+                    () => !GivesEveryoneRead(sandbox, ChildName),
+                    TimeSpan.FromSeconds(10));
+                E2EResults.Record(
+                    "permissions.allow.subkey-follows",
+                    subkeyFollowed,
+                    $"the entry is gone from the existing subkey={subkeyFollowed}: {SddlOf(sandbox, ChildName)}.");
+
                 int userRulesAfter = CountAllowRules(sandbox, user);
                 E2EResults.Record(
                     "permissions.allow.user-entries-kept",
@@ -870,12 +923,24 @@ public sealed class PermissionsTests
 
             bool restored = originalDescriptor is null || HasEveryoneReadAllowAfterRestore(sandbox, originalDescriptor);
             E2EResults.Record("permissions.allow.restored", restored, $"original DACL restored={restored}.");
+            if (originalDescriptor is not null)
+            {
+                bool subkeyRestored = !GivesEveryoneRead(sandbox, ChildName);
+                E2EResults.Record(
+                    "permissions.allow.subkey-restored",
+                    subkeyRestored,
+                    $"no entry for Everyone on the subkey after the restore={subkeyRestored}.");
+            }
+
             ControlTestSupport.CleanupRegistry(config);
             DeleteDataRoot(dataRoot);
         }
     }
 
-    /// <summary>Adds an explicit Allow Read entry for Everyone on the run root and returns the original descriptor.</summary>
+    /// <summary>
+    /// Adds an explicit Allow Read entry for Everyone on the run root and returns the original descriptor. The entry is for
+    /// "This key and subkeys". The managed call hands it to the subkeys that exist.
+    /// </summary>
     private static byte[] AddEveryoneReadEntry(SandboxRegistry sandbox)
     {
         using RegistryKey root = sandbox.CreateSubKey(string.Empty);
@@ -886,7 +951,7 @@ public sealed class PermissionsTests
         seeded.AddAccessRule(new RegistryAccessRule(
             new SecurityIdentifier(WellKnownSidType.WorldSid, null),
             RegistryRights.ReadKey,
-            InheritanceFlags.None,
+            InheritanceFlags.ContainerInherit,
             PropagationFlags.None,
             AccessControlType.Allow));
         root.SetAccessControl(seeded);
@@ -1683,10 +1748,12 @@ public sealed class PermissionsTests
             SecurityIdentifier user = CurrentUserSid();
             int userRulesBefore = CountAllowRules(sandbox, user);
             bool everyoneBefore = HasEveryoneReadAllow(sandbox);
+            bool subkeyBefore = GivesEveryoneRead(sandbox, ChildName);
             E2EResults.Record(
                 "permissions.remote.seeded",
-                everyoneBefore,
-                $"explicit Everyone Read Allow present before the change={everyoneBefore}, user allow rules={userRulesBefore}.");
+                everyoneBefore && subkeyBefore,
+                $"explicit Everyone Read Allow present before the change={everyoneBefore}, on the subkey={subkeyBefore}, " +
+                $"user allow rules={userRulesBefore}.");
 
             dataRoot = CreateFreshDataRoot(config, "permissions-remote");
             var environment = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -1751,6 +1818,14 @@ public sealed class PermissionsTests
                     changed,
                     $"Apply clicked={applied}, explicit Everyone Read Allow removed through the connection={changed}.");
 
+                bool subkeyFollowed = applied && ControlTestSupport.WaitUntil(
+                    () => !GivesEveryoneRead(sandbox, ChildName),
+                    TimeSpan.FromSeconds(15));
+                E2EResults.Record(
+                    "permissions.remote.subkey-follows",
+                    subkeyFollowed,
+                    $"the entry is gone from the existing subkey={subkeyFollowed}: {SddlOf(sandbox, ChildName)}.");
+
                 int userRulesAfter = CountAllowRules(sandbox, user);
                 E2EResults.Record(
                     "permissions.remote.user-entries-kept",
@@ -1772,6 +1847,15 @@ public sealed class PermissionsTests
 
             bool restored = originalDescriptor is null || HasEveryoneReadAllowAfterRestore(sandbox, originalDescriptor);
             E2EResults.Record("permissions.remote.restored", restored, $"original DACL restored={restored}.");
+            if (originalDescriptor is not null)
+            {
+                bool subkeyRestored = !GivesEveryoneRead(sandbox, ChildName);
+                E2EResults.Record(
+                    "permissions.remote.subkey-restored",
+                    subkeyRestored,
+                    $"no entry for Everyone on the subkey after the restore={subkeyRestored}.");
+            }
+
             ControlTestSupport.CleanupRegistry(config);
             DeleteDataRoot(dataRoot);
         }

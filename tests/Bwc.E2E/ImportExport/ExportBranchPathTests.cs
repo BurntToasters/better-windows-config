@@ -414,6 +414,84 @@ public sealed class ExportBranchPathTests
         }
     }
 
+    /// <summary>
+    /// An export that passes over a subkey it cannot read (docs/failure-modes/import-export.md, section 2). The file holds
+    /// the rest, a message gives the number of keys that are missing, and the log has it too.
+    /// </summary>
+    [TestMethod]
+    [TestCategory("ImportExport")]
+    [TestCategory("Mutating")]
+    public void ExportDialogs_SkippedKeyIsReported()
+    {
+        int checkStart = E2EResults.CheckCount;
+        E2EConfig config = GuiGate.Config;
+        E2EGuards.RequireMutatingFlavor(config);
+        config.EnsureExecutablesExist();
+
+        var sandbox = new SandboxRegistry(config);
+        string tempDir = Path.Combine(config.ArtifactsDir, "import-export", config.RunId, "skipped");
+        string file = Path.Combine(tempDir, "skipped.reg");
+        RegistrySecurity? original = null;
+        try
+        {
+            sandbox.Cleanup();
+            Directory.CreateDirectory(tempDir);
+            Seed(sandbox);
+            original = sandbox.DenyCurrentUser(BranchChildName, RegistryRights.QueryValues);
+
+            using (AppSession session = StartApp(config, sandbox, "export-skipped"))
+            using (var driver = new EditingDriver(session))
+            using (var dialogs = new SystemFileDialogDriver(session))
+            {
+                NavigateToRunRoot(session, config, sandbox, "export.skipped");
+                IntPtr dialog = OpenFileCommand(driver, dialogs, MenuFileExport, "export.skipped");
+                string notes = "no dialog";
+                string acceptNotes = "not attempted";
+                bool accepted = dialog != IntPtr.Zero &&
+                    dialogs.TrySetFileName(dialog, file, out notes) &&
+                    dialogs.TryAccept(dialog, "Save", out acceptNotes);
+                E2EResults.Record("export.skipped.save", accepted, $"{notes} {acceptNotes}");
+
+                bool shown = accepted && ControlTestSupport.WaitUntil(
+                    () => driver.TextOf("DialogErrorText").Length > 0,
+                    TimeSpan.FromSeconds(15));
+                string text = shown ? driver.TextOf("DialogErrorText") : string.Empty;
+                E2EResults.Record(
+                    "export.skipped.message",
+                    text.Contains("could not be read: 1.", StringComparison.Ordinal) && text.Contains(file, StringComparison.Ordinal),
+                    $"message shown={shown}, text='{text}'.");
+                if (shown)
+                {
+                    _ = driver.DismissErrorBox();
+                }
+            }
+
+            string exported = File.Exists(file) ? File.ReadAllText(file) : string.Empty;
+            E2EResults.Record(
+                "export.skipped.file",
+                exported.Contains("\"" + AlphaName + "\"", StringComparison.Ordinal) &&
+                    !exported.Contains(BranchChildName, StringComparison.Ordinal),
+                $"file has the readable value={exported.Contains(AlphaName, StringComparison.Ordinal)}, " +
+                $"names the denied key={exported.Contains(BranchChildName, StringComparison.Ordinal)}.");
+        }
+        finally
+        {
+            try
+            {
+                if (original is not null)
+                {
+                    sandbox.RestoreSecurity(BranchChildName, original);
+                }
+            }
+            finally
+            {
+                ControlTestSupport.CleanupRegistry(config);
+            }
+        }
+
+        FailIfNeeded(checkStart);
+    }
+
     private static AppSession StartApp(E2EConfig config, SandboxRegistry sandbox, string scope)
     {
         string dataRoot = config.DataRootFor(scope);

@@ -1,4 +1,5 @@
 using Bwc.Regedit.Registry;
+using Bwc.Registry;
 using Bwc.UI.Tree;
 
 namespace Bwc.Regedit.Controllers;
@@ -73,7 +74,7 @@ internal static class AddressSuggestions
         foreach (string part in parts)
         {
             IReadOnlyList<TreeNode> children = await current.LoadChildrenAsync(cancellationToken);
-            TreeNode? next = children.FirstOrDefault(child => string.Equals(child.Name, part, StringComparison.OrdinalIgnoreCase));
+            TreeNode? next = children.FirstOrDefault(child => RegistryNameComparer.Instance.Equals(child.Name, part));
             if (next is null)
             {
                 return null;

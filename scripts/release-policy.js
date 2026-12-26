@@ -71,6 +71,11 @@ export function signingPolicy(env = process.env) {
   return { skip, warning };
 }
 
+/** True when installers without an Authenticode signature may go into a release: a beta, while signing is switched off. */
+export function unsignedReleaseAllowed(channel, env = process.env) {
+  return channel === "beta" && signingPolicy(env).skip;
+}
+
 /** Names of the required variables that are unset or blank, in the order of SIGNING_REQUIRED_VARIABLES. */
 export function missingSigningVariables(env = process.env) {
   return SIGNING_REQUIRED_VARIABLES.filter((name) => !String(env[name] ?? "").trim());
@@ -131,6 +136,13 @@ export function stableReleaseOverrideProblems(env = process.env, version = readP
     problems.push(`Stable release ${version} refuses non-canonical GitHub targets: ${mismatches.join(", ")}.`);
   }
   return problems;
+}
+
+/** Why a stable release must not target this repository, or null. The --repo option needs it: it wins over the environment. */
+export function stableRepositoryProblem(repo, version) {
+  const slug = `${STABLE_REPOSITORY.owner}/${STABLE_REPOSITORY.name}`;
+  if (!isStableReleaseVersion(version) || repo.slug === slug) return null;
+  return `Stable release ${version} refuses the repository ${repo.slug}; only ${slug} is allowed.`;
 }
 
 /** Throws with every problem joined into one message. Passes silently for a clean stable environment. */

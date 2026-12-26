@@ -48,7 +48,7 @@ public sealed partial class ConsoleShell : UserControl
     private bool _statusBarVisible = true;
     private ClassicMenuKeyboard? _menuKeyboard;
     private nint _topHwnd;
-    private bool _metricsSubscribed;
+    private bool _subscribed;
     private XamlRoot? _observedRoot;
     private double _observedScale;
     private IReadOnlyList<string> _collisions = [];
@@ -309,19 +309,6 @@ public sealed partial class ConsoleShell : UserControl
         _ = (ResultFocusTarget ?? ResultHost).Focus(FocusState.Keyboard);
     }
 
-    /// <summary>
-    /// Creates the menu keyboard router for a window, or stores the handle until the control is loaded. The shell
-    /// finds the window itself when it loads, so a host calls this only for a window the shell cannot find.
-    /// </summary>
-    public void AttachMenuKeyboard(nint hwnd)
-    {
-        _topHwnd = hwnd;
-        if (IsLoaded)
-        {
-            CreateMenuKeyboard();
-        }
-    }
-
     /// <summary>Removes the menu keyboard router. Safe when it was never created.</summary>
     public void DetachMenuKeyboard()
     {
@@ -331,13 +318,14 @@ public sealed partial class ConsoleShell : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!_metricsSubscribed)
+        if (!_subscribed)
         {
+            // Loaded can be raised twice without an Unloaded between them.
             DenseMetrics.Changed += OnMetricsChanged;
-            _metricsSubscribed = true;
+            BwcTheme.Changed += OnThemeChanged;
+            _subscribed = true;
         }
 
-        BwcTheme.Changed += OnThemeChanged;
         if (XamlRoot is { } root && !ReferenceEquals(_observedRoot, root))
         {
             if (_observedRoot is not null)
@@ -368,13 +356,13 @@ public sealed partial class ConsoleShell : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        if (_metricsSubscribed)
+        if (_subscribed)
         {
             DenseMetrics.Changed -= OnMetricsChanged;
-            _metricsSubscribed = false;
+            BwcTheme.Changed -= OnThemeChanged;
+            _subscribed = false;
         }
 
-        BwcTheme.Changed -= OnThemeChanged;
         if (_observedRoot is not null)
         {
             _observedRoot.Changed -= OnXamlRootChanged;
@@ -435,77 +423,8 @@ public sealed partial class ConsoleShell : UserControl
         ApplyTreeWidth();
     }
 
-    private void ApplyMenuMetrics()
-    {
-        MenuBarRoot.Height = MenuBarHeight;
-        MenuBarRoot.FontSize = DenseMetrics.FontSize;
-        MenuBarRoot.FontFamily = DenseMetrics.FontFamily;
-
-        // Top-level widths come from the GDI label width at the window scale, as for the Registry Editor.
-        double scale = XamlRoot?.RasterizationScale ?? 1.0;
-        foreach (MenuBarItem item in MenuBarRoot.Items.OfType<MenuBarItem>())
-        {
-            item.Height = MenuBarHeight;
-            ClassicMenuMetrics.FitBarItemContent(item);
-            item.FontSize = DenseMetrics.FontSize;
-            item.FontFamily = DenseMetrics.FontFamily;
-            double width = ClassicMenuMetrics.BarItemWidthDip(item.Title, scale);
-            if (width > 0)
-            {
-                item.Width = width;
-            }
-        }
-
-        foreach (MenuBarItem top in MenuBarRoot.Items.OfType<MenuBarItem>())
-        {
-            ApplyFlyoutWidth(top.Items, scale);
-        }
-    }
-
-    /// <summary>Sizes a popup as wide as its widest visible item, as Win32 sizes a menu.</summary>
-    private static void ApplyFlyoutWidth(IList<MenuFlyoutItemBase> items, double scale)
-    {
-        var labels = new List<string>();
-        var accelerators = new List<string>();
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is not (MenuFlyoutItem or MenuFlyoutSubItem) || ((FrameworkElement)entry).Visibility != Visibility.Visible)
-            {
-                continue;
-            }
-
-            if (entry is MenuFlyoutItem leaf)
-            {
-                labels.Add(leaf.Text ?? string.Empty);
-                accelerators.Add(leaf.KeyboardAcceleratorTextOverride ?? string.Empty);
-            }
-            else if (entry is MenuFlyoutSubItem sub)
-            {
-                labels.Add(sub.Text ?? string.Empty);
-                accelerators.Add(string.Empty);
-            }
-        }
-
-        double width = ClassicMenuMetrics.PopupItemWidthDip(labels, accelerators, scale);
-        foreach (MenuFlyoutItemBase entry in items)
-        {
-            if (entry is MenuFlyoutItem or MenuFlyoutSubItem)
-            {
-                var element = (FrameworkElement)entry;
-                if (width > 0)
-                {
-                    element.MinWidth = width;
-                }
-
-                ClassicMenuMetrics.ApplyPopupItemHeight(element, scale);
-            }
-        }
-
-        foreach (MenuFlyoutSubItem sub in items.OfType<MenuFlyoutSubItem>())
-        {
-            ApplyFlyoutWidth(sub.Items, scale);
-        }
-    }
+    private void ApplyMenuMetrics() =>
+        ClassicMenuMetrics.SizeBar(MenuBarRoot, MenuBarHeight, XamlRoot?.RasterizationScale ?? 1.0);
 
     // ---- splitter and widths ----------------------------------------------------------------------
 
@@ -693,16 +612,17 @@ public sealed partial class ConsoleShell : UserControl
         }
     }
 
-    /// <summary>Raises the command of a key only while its button is enabled; a disabled one leaves the key alone.</summary>
+    /// <summary>
+    /// Raises the command of a key while its button is enabled. The key is taken in both cases, because the tree and the
+    /// list ignore Alt and would treat Alt+Left as a plain Left (collapse the node).
+    /// </summary>
     private void RaiseKeyCommand(KeyRoutedEventArgs e, int id)
     {
-        if (!ToolbarControl.IsButtonEnabled(id))
-        {
-            return;
-        }
-
         e.Handled = true;
-        ToolbarCommandInvoked?.Invoke(this, new ConsoleToolbarEventArgs(id));
+        if (ToolbarControl.IsButtonEnabled(id))
+        {
+            ToolbarCommandInvoked?.Invoke(this, new ConsoleToolbarEventArgs(id));
+        }
     }
 
     private void RaiseContextFromKeyboard()
@@ -754,28 +674,12 @@ public sealed partial class ConsoleShell : UserControl
         }
 
         MenuBarItem[] items = MenuBarRoot.Items.OfType<MenuBarItem>().ToArray();
-        ConfigureMenuArrowRing(items);
+        ClassicMenuMetrics.LinkArrowRing(items);
         _menuKeyboard = new ClassicMenuKeyboard(_topHwnd, items);
 
         // The island child HWNDs can appear after the first Loaded pass. Hook again once layout has settled so the
         // subclass sees the keyboard messages of those windows.
         _ = DispatcherQueue.TryEnqueue(() => _menuKeyboard?.HookTree(_topHwnd));
-    }
-
-    /// <summary>
-    /// Left and Right wrap through XYFocus. Up and Down point at the item itself so XAML does not move focus away;
-    /// Down is handled by the menu keyboard through HandleKeyFromXaml.
-    /// </summary>
-    private static void ConfigureMenuArrowRing(IReadOnlyList<MenuBarItem> items)
-    {
-        for (int i = 0; i < items.Count; i++)
-        {
-            MenuBarItem item = items[i];
-            item.XYFocusLeft = items[(i + items.Count - 1) % items.Count];
-            item.XYFocusRight = items[(i + 1) % items.Count];
-            item.XYFocusUp = item;
-            item.XYFocusDown = item;
-        }
     }
 
     private void OnMenuPreviewKeyDown(object sender, KeyRoutedEventArgs e)

@@ -71,4 +71,8 @@ public sealed record SecurityPolicyApplyResult(
     SecurityPolicyValidationResult? Validation = null,
     ImmutableArray<SecurityPolicyApplyOperation> Operations = default,
     ImmutableArray<SecurityPolicyFamilySnapshot> RefreshedSnapshots = default,
-    SecurityPolicyException? Error = null);
+    SecurityPolicyException? Error = null)
+{
+    /// <summary>The save failed and the old files are back. The status is a partial failure.</summary>
+    public bool RolledBack { get; init; }
+}

@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
-using System.Security.Cryptography;
 using System.Text;
 using Bwc.Gpo.SecurityTemplates;
 using Bwc.Gpo.Store;
@@ -78,13 +77,13 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
 
     /// <summary>Creates a native-read provider without any write policy.</summary>
     public UserRightsPolicyProvider()
-        : this(templateStore: null, options: null, testReader: null)
+        : this(templateStore: null, testReader: null)
     {
     }
 
     /// <summary>Creates a provider whose GPO writes are confined to an explicit sandbox policy.</summary>
     public UserRightsPolicyProvider(SandboxGpoStorePolicy sandboxPolicy)
-        : this(new SecurityTemplateStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy))), null, null)
+        : this(new SecurityTemplateStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy))), null)
     {
     }
 
@@ -93,32 +92,26 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
         SandboxGpoStorePolicy sandboxPolicy,
         GpoStoreOptions? options,
         IUserRightsNativeReaderForE2E? testReader)
-        : this(new SecurityTemplateStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy)), options), options, testReader)
+        : this(new SecurityTemplateStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy)), options), testReader)
     {
     }
 #else
     /// <summary>Creates a provider for this machine's Local Group Policy Object.</summary>
     public UserRightsPolicyProvider()
-        : this(new SecurityTemplateStore(new SystemGpoStorePolicy()), null, null)
+        : this(new SecurityTemplateStore(new SystemGpoStorePolicy()))
     {
     }
 #endif
 
-    private UserRightsPolicyProvider(
-        SecurityTemplateStore? templateStore,
-        GpoStoreOptions? options,
 #if BWC_E2E
-        IUserRightsNativeReaderForE2E? testReader
-#else
-        object? unused
-#endif
-        )
+    private UserRightsPolicyProvider(SecurityTemplateStore? templateStore, IUserRightsNativeReaderForE2E? testReader)
     {
         _templateStore = templateStore;
-#if BWC_E2E
         _testReader = testReader;
-#endif
     }
+#else
+    private UserRightsPolicyProvider(SecurityTemplateStore? templateStore) => _templateStore = templateStore;
+#endif
 
     /// <inheritdoc />
     public SecurityPolicyFamily Family => SecurityPolicyFamily.UserRights;
@@ -145,6 +138,24 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
     public static string GetDisplayNameResourceKey(string entryId) => RightsById.TryGetValue(entryId, out RightSetting? setting)
         ? setting.ResourceKey
         : throw new KeyNotFoundException($"No captured User Rights resource key maps ID '{entryId}'.");
+
+    /// <summary>
+    /// Says whether the local policy defines a right and which accounts an editor starts from. A saved list replaces the
+    /// whole list, so an editor that starts from an empty list takes the right from everybody who has it now.
+    /// </summary>
+    public static UserRightAssignment GetAssignment(SecurityPolicyEntrySnapshot entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        ImmutableArray<SecurityPolicyPrincipal>? holders = entry.Effective.Value is SecurityPolicyPrincipalListValue effective
+            ? effective.Principals
+            : null;
+        return entry.Configured switch
+        {
+            { Status: SecurityPolicyConfiguredValueStatus.NotConfigured } => new(UserRightDefinition.NotDefined, holders, holders),
+            { Value: SecurityPolicyPrincipalListValue configured } => new(UserRightDefinition.Defined, holders, configured.Principals),
+            _ => new(UserRightDefinition.Unknown, holders, null),
+        };
+    }
 
     /// <inheritdoc />
     public Task<SecurityPolicyFamilySnapshot> ReadAsync(
@@ -187,12 +198,14 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             }
         }
 
-        ImmutableDictionary<string, NativeRightResult> nativeResults = ReadNativeRights(cancellationToken);
+        // An account has many rights, and a SID of a domain that does not answer is slow to look up.
+        var names = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        ImmutableDictionary<string, NativeRightResult> nativeResults = ReadNativeRights(names, cancellationToken);
         var entries = ImmutableArray.CreateBuilder<SecurityPolicyEntryReadOutcome>(Rights.Length);
         foreach (RightSetting setting in Rights)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            entries.Add(CreateOutcome(setting, template, templateError, nativeResults[setting.NativeName]));
+            entries.Add(CreateOutcome(setting, template, templateError, nativeResults[setting.NativeName], names));
         }
 
         string revision = CreateRevision(template, nativeResults);
@@ -209,7 +222,8 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
         RightSetting setting,
         SecurityTemplateSnapshot? template,
         SecurityPolicyException? templateError,
-        NativeRightResult native)
+        NativeRightResult native,
+        Dictionary<string, string?> names)
     {
         SecurityPolicyConfiguredValue configured;
         SecurityPolicyException? configuredError = null;
@@ -251,7 +265,10 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             {
                 SecurityPolicyPrincipal[] principals = list.Principals.Select(principal => principal.Kind switch
                 {
-                    SecurityTemplatePrincipalKind.Sid => new SecurityPolicyPrincipal(principal.Value),
+                    SecurityTemplatePrincipalKind.Sid => new SecurityPolicyPrincipal(principal.Value)
+                    {
+                        DisplayName = LookupDisplayName(new SecurityIdentifier(principal.Value), names),
+                    },
                     SecurityTemplatePrincipalKind.Name => new SecurityPolicyPrincipal(string.Empty)
                     {
                         DisplayName = principal.Value,
@@ -350,7 +367,10 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             return Result(changes, IsAccessDenied(wrapped) ? SecurityPolicyApplyStatus.AccessDenied : SecurityPolicyApplyStatus.PartialFailure, false, error: wrapped);
         }
 
-        if (!string.Equals(changes.ExpectedRevision, current.Snapshot.Revision, StringComparison.Ordinal))
+        // An account that got an undefined right after the read is in no list of the editor, so the save would take the
+        // right away from it.
+        if (!SecurityPolicyRevision.HasSameLocalPart(changes.ExpectedRevision, current.Snapshot.Revision) ||
+            changes.StartedFromOtherValue(current.Snapshot))
         {
             return Result(changes, SecurityPolicyApplyStatus.StaleRevision, false, snapshot: current.Snapshot,
                 error: ProviderError("ApplyPrivilegeRightOverrides", null, "StaleRevision", "The policy changed after it was read."));
@@ -414,7 +434,8 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
                     SecurityPolicyValidationResult.Invalid(storeResult.ValidationErrors.Select(error => new SecurityPolicyValidationError(
                         SecurityPolicyValidationErrorCode.UnsupportedValue, error.EntryId)).ToImmutableArray()) : null,
                 storeResult.Error is null ? null : StoreError("SecurityTemplateStore.Apply", null, storeResult.Error),
-                storeResult.Snapshot is null ? TryReadSnapshot(cancellationToken) : BuildSnapshot(storeResult.Snapshot, current.NativeRights), operations);
+                storeResult.Snapshot is null ? TryReadSnapshot(cancellationToken) : BuildSnapshot(storeResult.Snapshot, current.NativeRights), operations)
+                with { RolledBack = storeResult.Status == SecurityTemplateApplyStatus.RolledBack };
         }
 
         ProviderState? refreshed;
@@ -584,7 +605,7 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
 
     private static string CanonicalSid(string sid) => new SecurityIdentifier(sid).Value;
 
-    private ImmutableDictionary<string, NativeRightResult> ReadNativeRights(CancellationToken cancellationToken)
+    private ImmutableDictionary<string, NativeRightResult> ReadNativeRights(Dictionary<string, string?> names, CancellationToken cancellationToken)
     {
 #if BWC_E2E
         if (_testReader is not null)
@@ -642,7 +663,7 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    nativeResults[setting.NativeName] = session.Enumerate(setting);
+                    nativeResults[setting.NativeName] = session.Enumerate(setting, names);
                 }
                 catch (LsaStatusException error)
                 {
@@ -726,13 +747,14 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
 
     private SecurityPolicyFamilySnapshot BuildSnapshot(SecurityTemplateSnapshot template, ImmutableDictionary<string, NativeRightResult> nativeRights)
     {
-        var outcomes = Rights.Select(setting => CreateOutcome(setting, template, null, nativeRights[setting.NativeName])).ToImmutableArray();
+        var names = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var outcomes = Rights.Select(setting => CreateOutcome(setting, template, null, nativeRights[setting.NativeName], names)).ToImmutableArray();
         return new SecurityPolicyFamilySnapshot(Family, SecurityPolicyTarget.LocalMachine, CreateRevision(template, nativeRights), DateTimeOffset.UtcNow, outcomes);
     }
 
     private static string CreateRevision(SecurityTemplateSnapshot? template, ImmutableDictionary<string, NativeRightResult> nativeRights)
     {
-        var builder = new StringBuilder(template?.Revision ?? "template-unavailable");
+        var builder = new StringBuilder();
         foreach (RightSetting setting in Rights)
         {
             NativeRightResult result = nativeRights[setting.NativeName];
@@ -746,7 +768,7 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             }
         }
 
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+        return SecurityPolicyRevision.Combine(template?.Revision ?? "template-unavailable", builder.ToString());
     }
 
     private SecurityPolicyApplyResult Result(
@@ -908,7 +930,7 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
             return new LsaReadSession(handle);
         }
 
-        public NativeRightResult Enumerate(RightSetting setting)
+        public NativeRightResult Enumerate(RightSetting setting, Dictionary<string, string?> names)
         {
             IntPtr rightBuffer = Marshal.StringToHGlobalUni(setting.NativeName);
             IntPtr enumerationBuffer = IntPtr.Zero;
@@ -948,13 +970,13 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
                         throw new InvalidDataException("LSA returned a null or invalid SID pointer.");
                     }
 
-                    string sid = new SecurityIdentifier(information.Sid).Value;
-                    if (!seen.Add(sid))
+                    var sid = new SecurityIdentifier(information.Sid);
+                    if (!seen.Add(sid.Value))
                     {
                         throw new InvalidDataException("LSA returned a duplicate SID for one right.");
                     }
 
-                    accounts.Add(new NativeAccount(sid, LookupDisplayName(information.Sid)));
+                    accounts.Add(new NativeAccount(sid.Value, LookupDisplayName(sid, names)));
                 }
 
                 return NativeRightResult.Success(accounts.ToImmutable());
@@ -984,7 +1006,21 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
         }
     }
 
-    private static string? LookupDisplayName(IntPtr sid)
+    /// <summary>The account name, or null when Windows does not know the SID. The names are kept for one read.</summary>
+    private static string? LookupDisplayName(SecurityIdentifier sid, Dictionary<string, string?> names)
+    {
+        if (!names.TryGetValue(sid.Value, out string? name))
+        {
+            byte[] bytes = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bytes, 0);
+            name = LookupDisplayName(bytes);
+            names[sid.Value] = name;
+        }
+
+        return name;
+    }
+
+    private static string? LookupDisplayName(byte[] sid)
     {
         uint nameLength = 0;
         uint domainLength = 0;
@@ -1074,13 +1110,38 @@ public sealed class UserRightsPolicyProvider : ISecurityPolicyProvider
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool LookupAccountSid(
         string? systemName,
-        IntPtr sid,
+        byte[] sid,
         StringBuilder? name,
         ref uint nameLength,
         StringBuilder? referencedDomainName,
         ref uint referencedDomainNameLength,
         out uint use);
 }
+
+/// <summary>Whether the local policy defines a user right.</summary>
+public enum UserRightDefinition
+{
+    /// <summary>The local policy says nothing about the right.</summary>
+    NotDefined,
+
+    /// <summary>The local policy has a list for the right. An empty list gives the right to nobody.</summary>
+    Defined,
+
+    /// <summary>The local policy could not be read for this right.</summary>
+    Unknown,
+}
+
+/// <summary>What an editor of one user right needs to know before the first change.</summary>
+/// <param name="Definition">Whether the local policy defines the right.</param>
+/// <param name="CurrentHolders">The accounts that hold the right now, or null when Windows did not say.</param>
+/// <param name="StartingAccounts">
+/// The list to edit: the defined list, or the current holders of a right that is not defined. Null when that list is not
+/// known. An editor must then ask before it saves, because the saved list replaces the list that nobody can see.
+/// </param>
+public sealed record UserRightAssignment(
+    UserRightDefinition Definition,
+    ImmutableArray<SecurityPolicyPrincipal>? CurrentHolders,
+    ImmutableArray<SecurityPolicyPrincipal>? StartingAccounts);
 
 #if BWC_E2E
 /// <summary>A SID returned by an injected E2E LSA reader.</summary>

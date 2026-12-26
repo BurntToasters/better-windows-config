@@ -151,9 +151,6 @@
   <data name="ContextCopyKeyName" xml:space="preserve">
     <value>&amp;Copy Key Name</value>
   </data>
-  <data name="ContextGoToHklm" xml:space="preserve">
-    <value>Go &amp;to HKEY_LOCAL_MACHINE</value>
-  </data>
   <data name="ContextModify" xml:space="preserve">
     <value>&amp;Modify...</value>
   </data>
@@ -208,16 +205,6 @@
   <data name="DialogErrorTitle" xml:space="preserve">
     <value>Registry Editor</value>
   </data>
-  <data name="DialogPermissionsFailed" xml:space="preserve">
-    <value>The permissions dialog failed with HRESULT 0x{0:X8} (Win32 code {1}).</value>
-  </data>
-  <data name="DialogPrintFailed" xml:space="preserve">
-    <value>Printing the selected key failed.
-
-Key: {0}
-Error code: {1} (0x{1:X8})
-{2}</value>
-  </data>
   <data name="DialogFavoriteAddTitle" xml:space="preserve">
     <value>Add to Favorites</value>
   </data>
@@ -260,57 +247,6 @@ Error code: {1} (0x{1:X8})
   <data name="DialogFavoriteLoadFailed" xml:space="preserve">
     <value>The favorites list could not be read.</value>
   </data>
-  <data name="DialogNewKeyTitle" xml:space="preserve">
-    <value>New Key</value>
-  </data>
-  <data name="DialogKeyNameLabel" xml:space="preserve">
-    <value>Key name</value>
-  </data>
-  <data name="DialogNewValueTitle" xml:space="preserve">
-    <value>New Value</value>
-  </data>
-  <data name="DialogValueNameLabel" xml:space="preserve">
-    <value>Value name</value>
-  </data>
-  <data name="DialogRenameKeyTitle" xml:space="preserve">
-    <value>Rename Key</value>
-  </data>
-  <data name="DialogRenameValueTitle" xml:space="preserve">
-    <value>Rename Value</value>
-  </data>
-  <data name="DialogDeleteValueTitle" xml:space="preserve">
-    <value>Confirm Value Delete</value>
-  </data>
-  <data name="DialogDeleteKeyTitle" xml:space="preserve">
-    <value>Confirm Key Delete</value>
-  </data>
-  <data name="DialogDeleteValueMessage" xml:space="preserve">
-    <value>Deleting certain registry values could cause system instability. Are you sure you want to permanently delete the selected value?</value>
-  </data>
-  <data name="DialogDeleteKeyMessage" xml:space="preserve">
-    <value>Deleting certain registry keys could cause system instability. Are you sure you want to permanently delete this key?</value>
-  </data>
-  <data name="DialogDeleteKeyChildrenWarning" xml:space="preserve">
-    <value>Deleting this key will delete all of its subkeys.</value>
-  </data>
-  <data name="DialogValueStringTitle" xml:space="preserve">
-    <value>New String Value</value>
-  </data>
-  <data name="DialogValueExpandableTitle" xml:space="preserve">
-    <value>New Expandable String Value</value>
-  </data>
-  <data name="DialogValueBinaryTitle" xml:space="preserve">
-    <value>New Binary Value</value>
-  </data>
-  <data name="DialogValueDwordTitle" xml:space="preserve">
-    <value>New DWORD (32-bit) Value</value>
-  </data>
-  <data name="DialogValueQwordTitle" xml:space="preserve">
-    <value>New QWORD (64-bit) Value</value>
-  </data>
-  <data name="DialogValueMultiStringTitle" xml:space="preserve">
-    <value>New Multi-String Value</value>
-  </data>
   <data name="DialogRootKeyLocked" xml:space="preserve">
     <value>A predefined registry root cannot be renamed or deleted.</value>
   </data>
@@ -322,9 +258,6 @@ Error code: {1} (0x{1:X8})
   </data>
   <data name="DialogInvalidValueName" xml:space="preserve">
     <value>Enter a value name without NUL characters and no longer than 16383 characters.</value>
-  </data>
-  <data name="DialogNameExists" xml:space="preserve">
-    <value>A registry object with this name already exists.</value>
   </data>
   <data name="DialogNoSelection" xml:space="preserve">
     <value>Select a key or value first.</value>
@@ -373,12 +306,6 @@ Error code: {1} (0x{1:X8})
   <data name="DialogFindCancel" xml:space="preserve">
     <value>Cancel</value>
   </data>
-  <data name="DialogFindSearching" xml:space="preserve">
-    <value>Searching...</value>
-  </data>
-  <data name="DialogFindFound" xml:space="preserve">
-    <value>Found: {0}</value>
-  </data>
   <data name="DialogFindFinished" xml:space="preserve">
     <value>Finished searching through the registry.</value>
   </data>
@@ -402,9 +329,6 @@ Error code: {1} (0x{1:X8})
   <!-- Oracle DLG-005 (RT_DIALOG 103 caption). The Edit Binary dialog shows this caption. -->
   <data name="DialogHexEditTitle" xml:space="preserve">
     <value>Edit Binary Value</value>
-  </data>
-  <data name="DialogHexClose" xml:space="preserve">
-    <value>Close</value>
   </data>
   <data name="DialogHexNoSelection" xml:space="preserve">
     <value>Select a single value to display its binary data.</value>
@@ -440,11 +364,11 @@ Error code: {1} (0x{1:X8})
   <data name="DialogUnloadHiveTitle" xml:space="preserve">
     <value>Unload Hive</value>
   </data>
-  <data name="DialogUnloadHiveMessage" xml:space="preserve">
-    <value>Unload the hive at {0}? The hive file is not deleted.</value>
-  </data>
   <data name="DialogConnectTitle" xml:space="preserve">
     <value>Connect Network Registry</value>
+  </data>
+  <data name="ConnectProgress" xml:space="preserve">
+    <value>Connecting to {0}...</value>
   </data>
   <data name="DialogConnectLabel" xml:space="preserve">
     <value>Computer name:</value>
@@ -469,9 +393,6 @@ Error code: {1} (0x{1:X8})
   </data>
   <data name="DialogDisconnectTitle" xml:space="preserve">
     <value>Disconnect Network Registry</value>
-  </data>
-  <data name="DialogDisconnectLabel" xml:space="preserve">
-    <value>Select a connected computer:</value>
   </data>
   <data name="DialogDisconnectComputerLabel" xml:space="preserve">
     <value>Computer name:</value>
@@ -559,6 +480,10 @@ Error code: {1} (0x{1:X8})
     <!-- Oracle 66 -->
     <value>The Registry Editor cannot rename {0}. Error while renaming key.</value>
   </data>
+  <!-- Written for this product: classic has no text for a key that is a symbolic link. -->
+  <data name="MsgRenameKeyLink" xml:space="preserve">
+    <value>The Registry Editor cannot rename {0}. This key, or a key below it, is a symbolic link to another key.</value>
+  </data>
   <data name="MsgRenameKeyTooLong" xml:space="preserve">
     <!-- Oracle 67 -->
     <value>The Registry Editor cannot rename {0}. The specified key name is too long. Type a shorter name and try again.</value>
@@ -590,6 +515,10 @@ Error code: {1} (0x{1:X8})
   <data name="MsgDeleteKeyFailed" xml:space="preserve">
     <!-- Oracle 82 -->
     <value>Cannot delete {0}:  Error while deleting key.</value>
+  </data>
+  <!-- Written for this product: a link on a remote computer cannot be deleted without its target. -->
+  <data name="MsgDeleteKeyLink" xml:space="preserve">
+    <value>Cannot delete {0}:  This key, or a key below it, is a symbolic link to another key on the remote computer.</value>
   </data>
   <data name="MsgDeleteValuesFailed" xml:space="preserve">
     <!-- Oracle 89 -->
@@ -679,6 +608,10 @@ You can only import binary registry files from within the registry editor.</valu
     <!-- Oracle 141 -->
     <value>Cannot export {0}: Error writing the file. There may be a disk or file system error.</value>
   </data>
+  <!-- Written for this product: classic says nothing about a key that the export could not read. -->
+  <data name="MsgExportKeysSkipped" xml:space="preserve">
+    <value>The export to {0} is not complete. Keys that could not be read: {1}. They and their subkeys are not in the file.</value>
+  </data>
   <data name="MsgExportPrivileges" xml:space="preserve">
     <!-- Oracle 142 -->
     <value>Cannot export {0}: Insufficient privileges.</value>
@@ -694,6 +627,10 @@ You can only import binary registry files from within the registry editor.</valu
   <data name="MsgPrintFailed" xml:space="preserve">
     <!-- Oracle 145 -->
     <value>Cannot print: An error occurred during printing. Check your printer and your printer's settings for problems, and try again.</value>
+  </data>
+  <!-- Written for this product, as for the export. -->
+  <data name="MsgPrintKeysSkipped" xml:space="preserve">
+    <value>The printed report is not complete. Keys that could not be read: {0}. They and their subkeys are not in the report.</value>
   </data>
   <data name="MsgPrintReadFailed" xml:space="preserve">
     <!-- Oracle 146 -->
@@ -815,6 +752,24 @@ The key currently selected contains one or more inaccessible subkeys.</value>
     <!-- Oracle 7017 (MSG-178). {0} is the key path. -->
     <value>Do you want to replace the permission on all existing subkeys within {0}?</value>
   </data>
+  <!-- Written for this product: the progress window of a permission change that takes long. -->
+  <data name="SecurityApplyProgress" xml:space="preserve">
+    <value>Applying the permissions to:</value>
+  </data>
+  <data name="SecurityApplyCount" xml:space="preserve">
+    <value>Keys changed: {0}</value>
+  </data>
+  <!-- Written for this product: the message after Cancel. {0} is the number of keys. -->
+  <data name="SecurityApplyStopped" xml:space="preserve">
+    <value>The change was stopped. Keys that were already changed: {0}. They keep the new permissions.</value>
+  </data>
+  <!-- Written for this product: the subkeys below the classic text of a partial change. {0} is the number of the others. -->
+  <data name="SecurityApplyRefused" xml:space="preserve">
+    <value>These subkeys were not changed:</value>
+  </data>
+  <data name="SecurityApplyRefusedMore" xml:space="preserve">
+    <value>and {0} more</value>
+  </data>
   <data name="PermissionsInheritThisKeyOnly" xml:space="preserve">
     <!-- Oracle 7090 (MSG-191) -->
     <value>This key only</value>
@@ -861,10 +816,6 @@ The key currently selected contains one or more inaccessible subkeys.</value>
   </data>
   <data name="MenuViewThemeDark" xml:space="preserve">
     <value>&amp;Dark</value>
-  </data>
-  <!-- Oracle 311. The Ctrl+T and menu 918 text when the selection is under HKEY_LOCAL_MACHINE. -->
-  <data name="ContextGoToHkcu" xml:space="preserve">
-    <value>Go &amp;to HKEY_CURRENT_USER</value>
   </data>
   <!-- Oracle 300. Caption of the Import progress dialog (DLG-019). -->
   <data name="MsgImportRegistryFileCaption" xml:space="preserve">
@@ -942,46 +893,6 @@ Do you want to continue the operation?</value>
   <!-- Written for this product: the About box version when no version is set. -->
   <data name="AboutVersionUnknown" xml:space="preserve">
     <value>unknown</value>
-  </data>
-  <!-- Oracle 8101. -->
-  <data name="PrintKeyName" xml:space="preserve">
-    <value>Key Name:          </value>
-  </data>
-  <!-- Oracle 8102. -->
-  <data name="PrintClassName" xml:space="preserve">
-    <value>Class Name:        </value>
-  </data>
-  <!-- Oracle 8103. -->
-  <data name="PrintLastWriteTime" xml:space="preserve">
-    <value>Last Write Time:   </value>
-  </data>
-  <!-- Oracle 8104. The value index follows. -->
-  <data name="PrintValueHeading" xml:space="preserve">
-    <value>Value </value>
-  </data>
-  <!-- Oracle 8105. -->
-  <data name="PrintValueName" xml:space="preserve">
-    <value>  Name:            </value>
-  </data>
-  <!-- Oracle 8106. -->
-  <data name="PrintValueType" xml:space="preserve">
-    <value>  Type:            </value>
-  </data>
-  <!-- Oracle 8107. -->
-  <data name="PrintValueDataSize" xml:space="preserve">
-    <value>  Data Size:       </value>
-  </data>
-  <!-- Oracle 8108. -->
-  <data name="PrintValueData" xml:space="preserve">
-    <value>  Data:            </value>
-  </data>
-  <!-- Oracle 8109. -->
-  <data name="PrintNoName" xml:space="preserve">
-    <value>&lt;NO NAME&gt;</value>
-  </data>
-  <!-- Oracle 8110. -->
-  <data name="PrintNoClass" xml:space="preserve">
-    <value>&lt;NO CLASS&gt;</value>
   </data>
   <!-- Oracle menu 768 (RT_MENU 107, "&amp;Disconnect"). Used by the Computer root and remote menus. -->
   <data name="ContextDisconnect" xml:space="preserve">

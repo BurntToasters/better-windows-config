@@ -67,12 +67,11 @@ public sealed class SecpolApplyReadbackTests
                     lockOpened = true;
                     byte[] beforeApplyBytes = File.ReadAllBytes(templatePath);
                     bool applyClicked = draftStaged && run.ClickDialogButton("SecpolPropertiesApply");
-                    bool statusReady = applyClicked && run.WaitForDialogStatus("no write was reported", TimeSpan.FromSeconds(10));
+                    bool statusReady = applyClicked && run.WaitForDialogStatus("Nothing was saved", TimeSpan.FromSeconds(10));
                     lockedStatus = run.DialogStatus;
                     noWriteReported = statusReady &&
-                        lockedStatus.Contains("displayed values were not refreshed", StringComparison.OrdinalIgnoreCase) &&
-                        !lockedStatus.Contains("read back", StringComparison.OrdinalIgnoreCase);
-                    nativeErrorPreserved = lockedStatus.Contains("32", StringComparison.Ordinal);
+                        lockedStatus.Contains("were not read again", StringComparison.OrdinalIgnoreCase);
+                    nativeErrorPreserved = lockedStatus.Contains("(error 32)", StringComparison.Ordinal);
                     draftRetained = run.DialogValue("SecpolPropertyIntegerValue") == "12" &&
                         run.DialogButtonEnabled("SecpolPropertiesApply");
                     bytesUnchanged = beforeApplyBytes.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath)) &&
@@ -113,6 +112,136 @@ public sealed class SecpolApplyReadbackTests
     [TestMethod]
     [TestCategory("Secpol")]
     [TestCategory("E2EOnly")]
+    public void SecpolAccount_RolledBackSaveKeepsDraftAndSaysSo()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-account-rolled-back-save");
+        string gpoRoot = Path.Combine(dataRoot, "sandbox-gpo");
+        string templatePath = GpoFileNames.SecurityTemplatePath(gpoRoot);
+        var sandbox = new SandboxGpoStorePolicy(gpoRoot, dataRoot, Path.Combine(dataRoot, "sandbox-backups"));
+        SeedAccountTemplate(sandbox, templatePath);
+        var store = new SecurityTemplateStore(sandbox);
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
+        {
+            // The first save creates gpt.ini. It is the second file of a save, so a lock on it makes the save take the
+            // template back that it has already written.
+            bool firstSaved = OpenPasswordSheet(run, "Minimum password length", "SecpolPropertyIntegerValue")
+                && run.SetDialogValue("SecpolPropertyIntegerValue", "9")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && HasTemplateInteger(store, "MinimumPasswordLength", 9);
+            byte[] saved = File.ReadAllBytes(templatePath);
+            bool said = false;
+            bool draftKept = false;
+            string status = string.Empty;
+            using (File.Open(GpoFileNames.GptIniPath(gpoRoot), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                said = firstSaved
+                    && run.SetDialogValue("SecpolPropertyIntegerValue", "12")
+                    && run.ClickDialogButton("SecpolPropertiesApply")
+                    && run.WaitForDialogStatus("old values were restored", TimeSpan.FromSeconds(10));
+                status = run.DialogStatus;
+                draftKept = said && run.DialogButtonEnabled("SecpolPropertiesApply")
+                    && run.DialogControlEnabled("SecpolPropertyIntegerValue")
+                    && run.DialogValue("SecpolPropertyIntegerValue") == "12"
+                    && run.DialogValue("SecpolPropertyConfiguredValue") == "9";
+            }
+
+            bool restored = saved.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
+            E2EResults.Record(
+                "secpol.account.rolled-back-save-keeps-draft",
+                said && draftKept && restored && !status.Contains("was written", StringComparison.OrdinalIgnoreCase),
+                $"First save={firstSaved}; status='{status}'; draft and Apply kept={draftKept}; template bytes are the old ones={restored}.");
+
+            bool retried = draftKept && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && HasTemplateInteger(store, "MinimumPasswordLength", 12);
+            E2EResults.Record(
+                "secpol.account.rolled-back-save-can-be-tried-again",
+                retried,
+                $"The kept draft was saved after gpt.ini was free again: {retried}; status='{run.DialogStatus}'.");
+            CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A save that was rolled back lost the draft or did not say so.");
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
+    public void SecpolAccount_RefusedValueNamesTheOtherSetting()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        string dataRoot = GuiGate.Config.DataRootFor("secpol-account-refused-value");
+        string gpoRoot = Path.Combine(dataRoot, "sandbox-gpo");
+        string templatePath = GpoFileNames.SecurityTemplatePath(gpoRoot);
+        var sandbox = new SandboxGpoStorePolicy(gpoRoot, dataRoot, Path.Combine(dataRoot, "sandbox-backups"));
+        SeedAccountTemplate(sandbox, templatePath);
+        byte[] before = File.ReadAllBytes(templatePath);
+
+        using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
+        {
+            // The maximum password age is 42 days, and the minimum must be less than that.
+            bool opened = OpenPasswordSheet(run, "Minimum password age", "SecpolPropertyDurationSeconds");
+            string limits = run.DialogValue("SecpolPropertyConstraint");
+            E2EResults.Record(
+                "secpol.account.age-is-shown-in-days",
+                opened && limits.Contains("0 days", StringComparison.Ordinal) && limits.Contains("998 days", StringComparison.Ordinal) &&
+                    run.DialogValue("SecpolPropertyDurationSeconds") == "0",
+                $"Opened={opened}; limits='{limits}'; edited value='{run.DialogValue("SecpolPropertyDurationSeconds")}'.");
+
+            bool answered = opened && run.SetDialogValue("SecpolPropertyDurationSeconds", "42")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && ControlTestSupport.WaitUntil(() => run.DialogStatus.Length > 0, TimeSpan.FromSeconds(10));
+            string status = run.DialogStatus;
+            bool refused = answered && status.Contains("Minimum password age", StringComparison.Ordinal) &&
+                status.Contains("Maximum password age", StringComparison.Ordinal) &&
+                !status.Contains("ConstraintViolation", StringComparison.Ordinal) &&
+                before.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath));
+            E2EResults.Record(
+                "secpol.account.refused-value-names-both-settings",
+                refused,
+                $"Answered={answered}; status='{status}'; template unchanged={before.AsSpan().SequenceEqual(File.ReadAllBytes(templatePath))}.");
+
+            bool corrected = refused && run.DialogButtonEnabled("SecpolPropertiesApply")
+                && run.DialogValue("SecpolPropertyDurationSeconds") == "42"
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "1")
+                && run.ClickDialogButton("SecpolPropertiesApply")
+                && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "1 day"
+                && HasTemplateInteger(new SecurityTemplateStore(sandbox), "MinimumPasswordAge", 1);
+            E2EResults.Record(
+                "secpol.account.refused-value-can-be-corrected",
+                corrected,
+                $"The kept draft was corrected to one day and saved: {corrected}; configured='{run.DialogValue("SecpolPropertyConfiguredValue")}'.");
+            CancelSheet(run);
+        }
+
+        AssertNoFailuresSince(checkStart, "A refused account policy value did not name the other setting.");
+    }
+
+    private static bool OpenPasswordSheet(SecpolRun run, string row, string editor) =>
+        run.OpenPasswordPolicy()
+        && run.WaitForRowsContaining(row, TimeSpan.FromSeconds(8))
+        && run.SelectPolicyRow(row)
+        && run.ClickProperties()
+        && run.WaitForDialog(editor, TimeSpan.FromSeconds(8));
+
+    private static void CancelSheet(SecpolRun run)
+    {
+        if (run.WaitForDialog("SecpolPropertiesCancel", TimeSpan.FromMilliseconds(150)))
+        {
+            _ = run.ClickDialogButton("SecpolPropertiesCancel");
+            _ = run.WaitForDialogGone("SecpolPropertyStatus", TimeSpan.FromSeconds(8));
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Secpol")]
+    [TestCategory("E2EOnly")]
     public void SecpolAccount_ZeroDurationsToggleFiniteAndBack()
     {
         E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
@@ -124,7 +253,6 @@ public sealed class SecpolApplyReadbackTests
         SeedZeroDurationAccountTemplate(sandbox, templatePath);
         var store = new SecurityTemplateStore(sandbox);
         const string lockoutIndefinite = "Until an administrator unlocks the account";
-        const long oneDaySeconds = 24 * 60 * 60;
 
         using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
         {
@@ -142,11 +270,11 @@ public sealed class SecpolApplyReadbackTests
             bool maximumFinite = maximumInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
-                && run.SetDialogValue("SecpolPropertyDurationSeconds", (999 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "999")
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(999 * oneDaySeconds);
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "999 days";
             bool maximumFinitePersisted = maximumFinite && HasTemplateInteger(store, "MaximumPasswordAge", 999);
             bool maximumZeroWritten = maximumFinite
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
@@ -171,20 +299,20 @@ public sealed class SecpolApplyReadbackTests
 
             bool minimumEditor = maximumClosed
                 && run.WaitForRowsContaining("Minimum password age", TimeSpan.FromSeconds(8))
-                && run.ListCellValue("Minimum password age", 1) == FormatDuration(0)
+                && run.ListCellValue("Minimum password age", 1) == "0 days"
                 && run.SelectPolicyRow("Minimum password age")
                 && run.ClickProperties()
                 && run.WaitForDialog("SecpolPropertyForever", TimeSpan.FromSeconds(8))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(0)
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "0 days"
                 && !run.DialogToggleValue("SecpolPropertyForever")
                 && run.DialogControlDisabled("SecpolPropertyForever")
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds");
             bool minimumFinite = minimumEditor
-                && run.SetDialogValue("SecpolPropertyDurationSeconds", (998 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "998")
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertiesCancel", TimeSpan.FromSeconds(3))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(998 * oneDaySeconds);
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "998 days";
             bool minimumPersisted = minimumFinite && HasTemplateInteger(store, "MinimumPasswordAge", 998);
             E2EResults.Record(
                 "secpol.account.zero-duration.minimum-age-no-indefinite",
@@ -209,11 +337,11 @@ public sealed class SecpolApplyReadbackTests
             bool lockoutFinite = lockoutInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
-                && run.SetDialogValue("SecpolPropertyDurationSeconds", "1800")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "30")
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(30 * 60);
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "30 minutes";
             bool lockoutFinitePersisted = lockoutFinite && HasTemplateInteger(store, "LockoutDuration", 30);
             bool lockoutZeroWritten = lockoutFinite
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
@@ -264,7 +392,6 @@ public sealed class SecpolApplyReadbackTests
         SeedForeverSentinelAccountTemplate(sandbox, templatePath);
         var store = new SecurityTemplateStore(sandbox);
         const string lockoutIndefinite = "Until an administrator unlocks the account";
-        const long oneDaySeconds = 24 * 60 * 60;
 
         using (SecpolRun run = SecpolRun.Open(additionalEnvironment: AccountSandboxEnvironment(dataRoot, gpoRoot)))
         {
@@ -283,11 +410,11 @@ public sealed class SecpolApplyReadbackTests
             bool maximumFinite = maximumInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
-                && run.SetDialogValue("SecpolPropertyDurationSeconds", (999 * oneDaySeconds).ToString(CultureInfo.InvariantCulture))
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "999")
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(999 * oneDaySeconds);
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "999 days";
             bool maximumFinitePersisted = maximumFinite && HasTemplateInteger(store, "MaximumPasswordAge", 999);
             bool maximumNeverWritten = maximumFinite
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
@@ -325,11 +452,11 @@ public sealed class SecpolApplyReadbackTests
             bool lockoutFinite = lockoutInitial
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: false)
                 && run.DialogControlEnabled("SecpolPropertyDurationSeconds")
-                && run.SetDialogValue("SecpolPropertyDurationSeconds", "1800")
+                && run.SetDialogValue("SecpolPropertyDurationSeconds", "30")
                 && run.ClickDialogButton("SecpolPropertiesApply")
                 && run.WaitForDialogStatus("Applied and verified", TimeSpan.FromSeconds(10))
                 && run.WaitForDialogControlVisibleAndEnabled("SecpolPropertyForever", TimeSpan.FromSeconds(3))
-                && run.DialogValue("SecpolPropertyConfiguredValue") == FormatDuration(30 * 60);
+                && run.DialogValue("SecpolPropertyConfiguredValue") == "30 minutes";
             bool lockoutFinitePersisted = lockoutFinite && HasTemplateInteger(store, "LockoutDuration", 30);
             bool lockoutNeverWritten = lockoutFinite
                 && run.SetDialogToggle("SecpolPropertyForever", isChecked: true)
@@ -1224,9 +1351,6 @@ public sealed class SecpolApplyReadbackTests
         return entry.ReadStatus == SecurityTemplateReadStatus.Read && entry.OverridePresent &&
             entry.Value is SecurityTemplateForeverValue;
     }
-
-    private static string FormatDuration(long seconds) =>
-        TimeSpan.FromSeconds(seconds).ToString("g", CultureInfo.CurrentCulture);
 
     private static void SeedAuditTemplate(SandboxGpoStorePolicy sandbox, string templatePath)
     {

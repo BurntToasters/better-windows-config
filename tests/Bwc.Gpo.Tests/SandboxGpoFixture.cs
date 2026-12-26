@@ -14,10 +14,14 @@ internal sealed class SpyRefresher(List<string> log) : IPolicyRefresher
 
     public Exception? Failure { get; set; }
 
+    /// <summary>Runs at the start of every refresh, so a test can act at the moment between a save and its result.</summary>
+    public Action? OnRefresh { get; set; }
+
     public void Refresh(GpoSide side)
     {
         Calls.Add(side);
         log.Add("refresh:" + side);
+        OnRefresh?.Invoke();
         if (Failure is not null)
         {
             throw Failure;
@@ -135,6 +139,20 @@ internal sealed class SandboxGpoFixture : IDisposable
         var hold = new FileStream(Policy.LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         _holds.Add(hold);
         return hold;
+    }
+
+    /// <summary>True when the sandbox write lock is free at this moment.</summary>
+    public bool LockIsFree()
+    {
+        try
+        {
+            using var hold = new FileStream(Policy.LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Opens a file for reading with every sharing mode allowed; fails when another handle excludes readers.</summary>

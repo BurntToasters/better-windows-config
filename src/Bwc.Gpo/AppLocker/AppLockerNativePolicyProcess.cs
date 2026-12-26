@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using System.Security;
 using System.Text;
+using Bwc.Gpo.Store;
 
 namespace Bwc.Gpo.AppLocker;
 
@@ -27,6 +27,12 @@ internal static class AppLockerNativePolicyProcess
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    // Windows PowerShell searches the user's Documents folder for modules before System32, and this child can hold an
+    // administrator token. powershell.exe adds that folder itself, so only the script can take it out of the search.
+    // SystemRoot is not used, because a user variable can change it.
+    private const string SystemModulesOnly =
+        @"$env:PSModulePath = [Environment]::SystemDirectory + '\WindowsPowerShell\v1.0\Modules'" + "\n";
+
     private const string ReadLocalScript = """
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
@@ -34,8 +40,8 @@ internal static class AppLockerNativePolicyProcess
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         try {
           $module = [IO.Path]::GetFullPath($env:BWC_APPLOCKER_MODULE_PATH)
-          $expected = [IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1'))
-          if (-not [String]::Equals($module, $expected, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $module -PathType Leaf)) { throw 'The inbox AppLocker module path is unavailable.' }
+          $expected = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1')
+          if (-not [String]::Equals($module, $expected, [StringComparison]::OrdinalIgnoreCase) -or -not [IO.File]::Exists($module)) { throw 'The inbox AppLocker module path is unavailable.' }
           Import-Module -Name $module -ErrorAction Stop
           $xml = Get-AppLockerPolicy -Local -Xml -ErrorAction Stop
           if ([String]::IsNullOrWhiteSpace($xml)) { throw 'Get-AppLockerPolicy -Local returned no XML.' }
@@ -57,8 +63,8 @@ internal static class AppLockerNativePolicyProcess
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         try {
           $module = [IO.Path]::GetFullPath($env:BWC_APPLOCKER_MODULE_PATH)
-          $expected = [IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1'))
-          if (-not [String]::Equals($module, $expected, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $module -PathType Leaf)) { throw 'The inbox AppLocker module path is unavailable.' }
+          $expected = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1')
+          if (-not [String]::Equals($module, $expected, [StringComparison]::OrdinalIgnoreCase) -or -not [IO.File]::Exists($module)) { throw 'The inbox AppLocker module path is unavailable.' }
           Import-Module -Name $module -ErrorAction Stop
           $xml = Get-AppLockerPolicy -Effective -Xml -ErrorAction Stop
           if ([String]::IsNullOrWhiteSpace($xml)) { throw 'Get-AppLockerPolicy -Effective returned no XML.' }
@@ -80,10 +86,10 @@ internal static class AppLockerNativePolicyProcess
         [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         try {
           $module = [IO.Path]::GetFullPath($env:BWC_APPLOCKER_MODULE_PATH)
-          $expectedModule = [IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1'))
-          if (-not [String]::Equals($module, $expectedModule, [StringComparison]::OrdinalIgnoreCase) -or -not (Test-Path -LiteralPath $module -PathType Leaf)) { throw 'The inbox AppLocker module path is unavailable.' }
+          $expectedModule = [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell\v1.0\Modules\AppLocker\AppLocker.psd1')
+          if (-not [String]::Equals($module, $expectedModule, [StringComparison]::OrdinalIgnoreCase) -or -not [IO.File]::Exists($module)) { throw 'The inbox AppLocker module path is unavailable.' }
           $policyPath = [IO.Path]::GetFullPath($env:BWC_APPLOCKER_POLICY_PATH)
-          $expectedRoot = [IO.Path]::GetFullPath((Join-Path $env:SystemRoot 'System32\GroupPolicy\Machine\Microsoft\Windows NT\AppLocker'))
+          $expectedRoot = [IO.Path]::Combine([Environment]::SystemDirectory, 'GroupPolicy\Machine\Microsoft\Windows NT\AppLocker')
           $prefix = $expectedRoot.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
           if (-not $policyPath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or -not $policyPath.EndsWith('.xml', [StringComparison]::OrdinalIgnoreCase)) { throw 'The policy input is outside the fixed local AppLocker staging folder.' }
           Import-Module -Name $module -ErrorAction Stop
@@ -120,7 +126,7 @@ internal static class AppLockerNativePolicyProcess
             "Windows NT",
             "AppLocker"));
         string fullPath = Path.GetFullPath(policyXmlPath);
-        if (!IsUnder(expectedRoot, fullPath) || !string.Equals(Path.GetExtension(fullPath), ".xml", StringComparison.OrdinalIgnoreCase))
+        if (!GpoPathChecks.IsUnder(expectedRoot, fullPath) || !string.Equals(Path.GetExtension(fullPath), ".xml", StringComparison.OrdinalIgnoreCase))
         {
             throw new AppLockerPolicyStoreException(
                 "SetLocal",
@@ -173,7 +179,7 @@ internal static class AppLockerNativePolicyProcess
         string powershellPath = Path.GetFullPath(Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"));
         string modulePath = Path.GetFullPath(Path.Combine(systemDirectory, "WindowsPowerShell", "v1.0", "Modules", "AppLocker", "AppLocker.psd1"));
         string systemRoot = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-        if (!IsUnder(systemRoot, powershellPath) || !IsUnder(systemRoot, modulePath) || !File.Exists(powershellPath) || !File.Exists(modulePath))
+        if (!GpoPathChecks.IsUnder(systemRoot, powershellPath) || !GpoPathChecks.IsUnder(systemRoot, modulePath) || !File.Exists(powershellPath) || !File.Exists(modulePath))
         {
             throw new AppLockerPolicyStoreException(operation, "InboxModuleUnavailable", "The System32 Windows PowerShell AppLocker module is unavailable.");
         }
@@ -191,7 +197,7 @@ internal static class AppLockerNativePolicyProcess
         startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-NonInteractive");
         startInfo.ArgumentList.Add("-EncodedCommand");
-        startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)));
+        startInfo.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(SystemModulesOnly + script)));
         startInfo.Environment["BWC_APPLOCKER_MODULE_PATH"] = modulePath;
         if (environment is not null)
         {
@@ -274,12 +280,6 @@ internal static class AppLockerNativePolicyProcess
             (hresult & 0xFFFF0000u) == 0x80070000u
             ? (int)(hresult & 0xFFFFu)
             : null;
-    }
-
-    private static bool IsUnder(string root, string path)
-    {
-        string prefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
-        return path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Truncate(string value, int maximum) =>

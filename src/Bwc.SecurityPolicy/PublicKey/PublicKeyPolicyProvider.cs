@@ -50,27 +50,27 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
     private static readonly ImmutableDictionary<string, PublicKeyEntrySpec> Entries =
         new PublicKeyEntrySpec[]
         {
-            new(EfsRecoveryAgentsEntryId, "Encrypting File System", "EfsRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
+            new(EfsRecoveryAgentsEntryId, "EfsRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
                 new SecurityPolicyCertificateReferenceListConstraint(1, 1024)),
-            new(DataProtectionRecoveryAgentsEntryId, "Data Protection", "DataProtectionRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
+            new(DataProtectionRecoveryAgentsEntryId, "DataProtectionRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
                 SecurityPolicyUnknownValueConstraint.Instance),
-            new(BitLockerRecoveryAgentsEntryId, "BitLocker Drive Encryption", "BitLockerRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
+            new(BitLockerRecoveryAgentsEntryId, "BitLockerRecoveryAgents", SecurityPolicyValueKind.CertificateReferenceList,
                 SecurityPolicyUnknownValueConstraint.Instance),
-            new(EnrollmentPolicyServersEntryId, "Certificate Services Client - Certificate Enrollment Policy", "EnrollmentPolicyServers", SecurityPolicyValueKind.StringList,
+            new(EnrollmentPolicyServersEntryId, "EnrollmentPolicyServers", SecurityPolicyValueKind.StringList,
                 SecurityPolicyUnconstrainedValue.Instance),
-            new(PathValidationOptionsEntryId, "Certificate Path Validation Settings", "PathValidationOptions", SecurityPolicyValueKind.Integer,
+            new(PathValidationOptionsEntryId, "PathValidationOptions", SecurityPolicyValueKind.Integer,
                 IntegerConstraint(0, uint.MaxValue)),
-            new(AutoEnrollmentPolicyStateEntryId, "Certificate Services Client - Auto-Enrollment", "AutoEnrollmentPolicyState", SecurityPolicyValueKind.Enum,
+            new(AutoEnrollmentPolicyStateEntryId, "AutoEnrollmentPolicyState", SecurityPolicyValueKind.Enum,
                 new SecurityPolicyEnumConstraint(["not-configured", "enabled", "disabled"])),
-            new(AutoEnrollmentManageMyStoreEntryId, "Manage certificates in the user's certificate store", "AutoEnrollmentManageMyStore", SecurityPolicyValueKind.Boolean,
+            new(AutoEnrollmentManageMyStoreEntryId, "AutoEnrollmentManageMyStore", SecurityPolicyValueKind.Boolean,
                 SecurityPolicyUnconstrainedValue.Instance),
-            new(AutoEnrollmentTemplateCheckEntryId, "Update certificates that use certificate templates", "AutoEnrollmentTemplateCheck", SecurityPolicyValueKind.Boolean,
+            new(AutoEnrollmentTemplateCheckEntryId, "AutoEnrollmentTemplateCheck", SecurityPolicyValueKind.Boolean,
                 SecurityPolicyUnconstrainedValue.Instance),
-            new(AutoEnrollmentBalloonNotificationsEntryId, "Display enrollment notifications", "AutoEnrollmentBalloonNotifications", SecurityPolicyValueKind.Boolean,
+            new(AutoEnrollmentBalloonNotificationsEntryId, "AutoEnrollmentBalloonNotifications", SecurityPolicyValueKind.Boolean,
                 SecurityPolicyUnconstrainedValue.Instance),
-            new(AutoEnrollmentExpirationPercentageEntryId, "Expiration notification percentage", "AutoEnrollmentExpirationPercentage", SecurityPolicyValueKind.Integer,
+            new(AutoEnrollmentExpirationPercentageEntryId, "AutoEnrollmentExpirationPercentage", SecurityPolicyValueKind.Integer,
                 IntegerConstraint(0, 100)),
-            new(AutoEnrollmentStoreNamesEntryId, "Additional certificate stores", "AutoEnrollmentStoreNames", SecurityPolicyValueKind.StringList,
+            new(AutoEnrollmentStoreNamesEntryId, "AutoEnrollmentStoreNames", SecurityPolicyValueKind.StringList,
                 new SecurityPolicyStringListConstraint(0, 128)),
         }.ToImmutableDictionary(entry => entry.Id, StringComparer.Ordinal);
 
@@ -81,7 +81,7 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
 
     /// <summary>Creates an E2E observer. Its Apply method is always refused without an explicit sandbox store.</summary>
     public PublicKeyPolicyProvider()
-        : this(new GpoStore(new SystemGpoStorePolicy()), canWrite: false, effectiveReader: null)
+        : this(new GpoStore(new SystemGpoStorePolicy()), canWrite: false)
     {
     }
 
@@ -90,42 +90,26 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
         SandboxGpoStorePolicy sandboxPolicy,
         GpoStoreOptions? options = null,
         IPublicKeyEffectiveReaderForE2E? effectiveReader = null)
-        : this(new GpoStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy)), options), canWrite: true, effectiveReader)
+        : this(new GpoStore(sandboxPolicy ?? throw new ArgumentNullException(nameof(sandboxPolicy)), options), canWrite: true)
     {
+        _effectiveReader = effectiveReader;
     }
 #else
     /// <summary>Creates a provider for the local Machine Group Policy Object.</summary>
     public PublicKeyPolicyProvider()
-        : this(new GpoStore(new SystemGpoStorePolicy()), canWrite: true, effectiveReader: null)
+        : this(new GpoStore(new SystemGpoStorePolicy()), canWrite: true)
     {
     }
 #endif
 
-    private PublicKeyPolicyProvider(
-        GpoStore store,
-        bool canWrite,
-#if BWC_E2E
-        IPublicKeyEffectiveReaderForE2E? effectiveReader
-#else
-        object? effectiveReader
-#endif
-        )
+    private PublicKeyPolicyProvider(GpoStore store, bool canWrite)
     {
-        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _store = store;
         _canWrite = canWrite;
-#if BWC_E2E
-        _effectiveReader = effectiveReader;
-#endif
     }
 
     /// <inheritdoc />
     public SecurityPolicyFamily Family => SecurityPolicyFamily.PublicKey;
-
-    /// <summary>The six Public Key Policies root rows in captured classic order.</summary>
-    public static ImmutableArray<string> RootEntryIds => RootIds;
-
-    /// <summary>Returns whether an entry belongs to the captured Public Key Policies row catalog.</summary>
-    public static bool IsPolicyEntry(string entryId) => Entries.ContainsKey(entryId);
 
     /// <summary>Returns whether an entry is one of the six rows shown at the Public Key Policies root.</summary>
     public static bool IsRootEntry(string entryId) => RootIds.Contains(entryId, StringComparer.Ordinal);
@@ -147,27 +131,10 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
         };
     }
 
-    /// <summary>Returns the English captured classic caption for a policy row.</summary>
-    public static string GetDisplayName(string entryId) => Entries.TryGetValue(entryId, out PublicKeyEntrySpec? entry)
-        ? entry.Caption
-        : throw new KeyNotFoundException($"No Public Key Policies entry maps '{entryId}'.");
-
     /// <summary>Returns the resource key for a captured policy row.</summary>
     public static string GetDisplayNameResourceKey(string entryId) => Entries.TryGetValue(entryId, out PublicKeyEntrySpec? entry)
         ? entry.ResourceKey
         : throw new KeyNotFoundException($"No Public Key Policies resource maps '{entryId}'.");
-
-    /// <summary>Returns the classic folder grouping for an entry.</summary>
-    public static string GetGroupName(string entryId) => entryId switch
-    {
-        EfsRecoveryAgentsEntryId => "Encrypting File System",
-        DataProtectionRecoveryAgentsEntryId => "Data Protection",
-        BitLockerRecoveryAgentsEntryId => "BitLocker Drive Encryption",
-        EnrollmentPolicyServersEntryId => "Certificate Services Client - Certificate Enrollment Policy",
-        PathValidationOptionsEntryId => "Certificate Path Validation Settings",
-        _ when entryId.StartsWith("public-key.auto-enrollment.", StringComparison.Ordinal) => "Certificate Services Client - Auto-Enrollment",
-        _ => throw new KeyNotFoundException($"No Public Key Policies group maps '{entryId}'."),
-    };
 
     /// <summary>Returns true only for the verified EFS recovery-agent collection.</summary>
     public static bool IsEditableEntry(string entryId) => entryId == EfsRecoveryAgentsEntryId;
@@ -442,13 +409,13 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
 
     private static SecurityPolicyValue? AutoValue(string id, PublicKeyAutoEnrollmentScopeRead scope) => id switch
     {
-        AutoEnrollmentPolicyStateEntryId => new SecurityPolicyEnumValue(scope.PolicyState switch
+        AutoEnrollmentPolicyStateEntryId => scope.PolicyState switch
         {
-            "NotConfigured" => "not-configured",
-            "Enabled" => "enabled",
-            "Disabled" => "disabled",
-            _ => string.Empty,
-        }),
+            "NotConfigured" => new SecurityPolicyEnumValue("not-configured"),
+            "Enabled" => new SecurityPolicyEnumValue("enabled"),
+            "Disabled" => new SecurityPolicyEnumValue("disabled"),
+            _ => null,
+        },
         AutoEnrollmentManageMyStoreEntryId when scope.ManageMyStore.HasValue => new SecurityPolicyBooleanValue(scope.ManageMyStore.Value),
         AutoEnrollmentTemplateCheckEntryId when scope.TemplateCheck.HasValue => new SecurityPolicyBooleanValue(scope.TemplateCheck.Value),
         AutoEnrollmentBalloonNotificationsEntryId when scope.BalloonNotifications.HasValue => new SecurityPolicyBooleanValue(scope.BalloonNotifications.Value),
@@ -850,7 +817,6 @@ public sealed class PublicKeyPolicyProvider : ISecurityPolicyProvider
 
     private sealed record PublicKeyEntrySpec(
         string Id,
-        string Caption,
         string ResourceKey,
         SecurityPolicyValueKind Kind,
         SecurityPolicyValueConstraint Constraint);

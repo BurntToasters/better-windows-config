@@ -2,25 +2,24 @@
 
 Scope: the editable `HexEditor` in `src/Bwc.UI/Hex`, the new `HexEditorDialog` in
 `src/Bwc.UI/Dialogs/HexEditorDialog.cs`, the `DetailsList.RowActivated` event, and the
-double-click value editing wiring in `src/Bwc.Regedit`. The read-only viewer behavior recorded in
-`hex-viewer.md` still applies to `HexViewerDialog`; this document covers the edit path and the
+double-click value editing wiring in `src/Bwc.Regedit`. The read-only viewer is another control:
+`hex-viewer.md` is about `HexViewerDialog`; this document covers the edit path and the
 places where it can disagree with the user's intent.
 
 ## Read-only versus edit
 
 ### Default state
 
-`HexEditor.IsReadOnly` defaults to true. `HexViewerDialog` sets it explicitly to true, so the
-View > Display Binary Data path keeps the read-only contract: no key, paste, delete, or character
-input changes the snapshot. `HexEditorDialog.SetValue` sets `IsReadOnly` to false before the data,
-which is the only host allowed to enable editing in this batch.
+`HexEditor.IsReadOnly` defaults to true: no key, paste, delete, or character input changes the
+snapshot. `HexEditorDialog.SetValue` sets `IsReadOnly` to false before the data and is the only host.
+View > Display Binary Data uses its own list and not this control (`hex-viewer.md`).
 
 ### Edit path does not reach the registry by itself
 
-The editor owns a private copy of the bytes. Every accepted change raises `DataChanged` and changes
-only that copy. The registry is written by the host after the dialog returns `Accepted == true`,
-using `RegistryStore.SetValue` with the original raw type. Canceling, Escape, closing the window,
-or losing focus to another application leaves the registry untouched.
+The editor owns a private copy of the bytes. Every accepted change changes only that copy. The registry is
+written by the host after the dialog returns `Accepted == true`, using `RegistryStore.SetValue` with the
+original raw type. Canceling, Escape, closing the window, or losing focus to another application leaves the
+registry untouched.
 
 ### Oversized or zero-length values
 
@@ -37,8 +36,9 @@ clamp to the last real byte.
 Selection is one contiguous range of byte offsets. Clicking the hex or ASCII column selects one
 byte. Shift click extends from the anchor. Arrows move one byte, Up and Down move eight bytes (one row),
 Page Up and Page Down move one visible page, Home and End move to the start and end of the current
-row, and Ctrl+Home and Ctrl+End move to the first and last byte. Space moves one byte forward in the
-hex column. Ctrl+A selects every byte. A selection that is longer than the data is clamped.
+row, and Ctrl+Home and Ctrl+End move to the first byte and to the end. Space moves one byte forward in the
+hex column. Ctrl+A selects every byte. A selection that is longer than the data is clamped. The caret can
+also stand behind the last byte, see "The caret never gets behind the last byte" below.
 
 ### Nibble state
 
@@ -51,9 +51,9 @@ not a shifted or partially updated byte.
 
 ### Editing a multi-byte selection
 
-Typing over a selected range collapses the selection to its first byte, then applies the nibble
-rules and advances one byte at a time. Bytes after the typed prefix stay untouched. This is
-documented rather than silently deleting the rest of the range.
+A digit or a character typed over a range of two or more bytes removes the range and puts one new byte in its place, in
+both modes, as classic does. The nibble rules apply to the new byte. One selected byte is the caret of BWC and not a range,
+so typing there follows the mode. See "Typing over a selection keeps the rest" below.
 
 ### Column focus determines the character meaning
 
@@ -75,14 +75,14 @@ last byte appends in both modes.
 ### Append position
 
 Completing a byte on the last offset moves the caret to the append position: offset equal to the
-length, with no selection. Typing there appends a byte, so `FFEE` typed at the end of a three byte
-value yields five bytes. Arrow keys still stop at the last byte.
+length, with no selection. Typing there appends a byte. The keys and a click reach it too, see "The caret
+never gets behind the last byte" below.
 
 ### Paste in overwrite mode
 
 Overwrite-mode paste writes the pasted bytes over the bytes starting at the caret and grows the
-buffer past the end when needed. It does not remove the selection first. Insert-mode paste removes
-any selection and inserts the bytes.
+buffer past the end when needed. A range of two or more bytes is replaced by the pasted bytes in both modes. Insert-mode
+paste also replaces the one byte of the caret. The caret goes behind the pasted bytes, and nothing stays selected.
 
 ### Delete and Backspace
 
@@ -106,7 +106,7 @@ from the same single buffer, so memory remains O(n) and no element is created pe
 Ctrl+C copies the selected bytes as uppercase hexadecimal pairs separated by one space, for
 example `00 01 02`. The text is the single clipboard format in this batch; a separate binary
 stream format is not provided. Copy does not change the selection or the data. If another process
-holds the clipboard, the failure is caught and reported through the editor help text, and the
+holds the clipboard, the failure is caught and reported through the help text of the E2E build, and the
 selection remains usable.
 
 ### Paste format
@@ -115,8 +115,8 @@ Ctrl+V accepts hexadecimal text with optional spaces and commas. Every remaining
 a hex digit; otherwise the paste is ignored and the help text records an invalid clipboard. If
 overwrite mode writes the bytes over the buffer from the selection start or caret and appends past
 the end when necessary. Insert mode removes any selection and inserts the bytes, shifting the
-remainder right. A pasted block raises one `DataChanged`, not one per byte. The digits must come in
-pairs: an odd count is refused with no change, as other invalid text is.
+remainder right. The digits must come in pairs: an odd count is refused with no change, as other
+invalid text is.
 
 ## Registry integration
 
@@ -131,10 +131,10 @@ shows only bytes. Accepting without changing a byte writes the same bytes back w
 
 `DetailsList.RowActivated` is raised by a double tap on a realized details row, after the row has
 become the single selection. Header clicks, the rename box, and multi-selection gestures do not
-raise it. The registry host ignores the event when exactly one value row is not selected. Known
-string, expandable string, DWORD, QWORD, and multi-string types keep their existing editors and are
-a no-op for this batch; REG_BINARY, REG_NONE, DWORD big endian, link, resource types, and unknown
-raw types open the hex editor.
+raise it. The registry host ignores the event when not exactly one value row is selected. String,
+expandable string, DWORD, QWORD, and multi-string values open their own editors. REG_BINARY, REG_NONE,
+DWORD big endian, link, and unknown raw types open the hex editor. The three resource types open their
+read-only viewers (`resource-values.md`).
 
 ### Value deleted under the dialog
 
@@ -153,30 +153,28 @@ registry value remains. The host never writes partially and never falls back to 
 
 ### Modal owner and focus
 
-`HexEditorDialog` derives from `ModalDialogWindow`, so it disables the owner, centers over it, and
+`HexEditorDialog` is a `ClassicDialog`, so it disables the owner, centers over it, and
 restores it on close. If the owner handle is missing or another modal is already open, the host
-logs and returns without showing a window. Escape cancels and OK accepts. Enter is deliberately
-not a submit shortcut in this dialog: `SubmitsOnEnter` is false so Enter inside the hex body does
-not save. Enter still activates the OK button when that button has keyboard focus. Focus returns
-to the details list after the dialog closes only when the host actually showed it.
+logs and returns without showing a window. Escape cancels. Enter presses OK, also from the hex area: OK is the
+default button of RT_DIALOG 103, and the hex editor does not use the Enter key. A held Enter that opened the dialog
+presses nothing. Focus returns to the details list after the dialog closes only when the host actually showed it.
 
 ### Dialog state
 
-The status line reports byte count, type name, display name, and Insert or Overwrite mode with the
-automation id `HexStatus`. Selection changes, edits, and mode changes update it. `SetData` clears
-the selection without raising `DataChanged`, so a host can replace the snapshot without treating
-it as a user edit.
+The classic dialog has no status line, and BWC adds none. The E2E build writes the length, the selection,
+the mode and the clipboard state to the UIA help text of the editor. A ship build writes no
+help text, because a screen reader would read it aloud. `SetData` clears the selection.
 
 ## UIA and recycling
 
 ### Row peers
 
-The grid peer and row peer behavior from `hex-viewer.md` is unchanged. Only realized rows have row
-peers, row automation ids are recomputed from the element index on prepare, and the row name is the
-current row text. An edit refreshes the realized row text in place. Insert or delete rebuilds the
-row source, which detaches the old elements, so a stale row cannot keep the old offset or bytes.
-The editor help text keeps the `Length=...;SelectedOffset=...;SelectedLength=...` prefix and adds
-`Mode=...` and `ReadOnly=...` for tests.
+The editor peer exposes Grid with one row per eight bytes and ten columns: the offset, eight byte cells, and the
+ASCII cell. Its Value is all bytes as hex text. Only realized rows have row peers, row automation ids are
+recomputed from the element index on prepare, and the row name is the current row text. An edit refreshes the
+realized row text in place. Insert or delete rebuilds the row source, which detaches the old elements, so a
+stale row cannot keep the old offset or bytes. The E2E help text keeps the
+`Length=...;SelectedOffset=...;SelectedLength=...` prefix and adds `Mode=...` and `ReadOnly=...` for tests.
 
 ### Focus during edits
 
@@ -233,8 +231,9 @@ caret shifted right instead of being replaced. Test: `hexfix.paste` in
 ### Shift selection and mouse selection
 
 Shift+Left, Shift+Right, Shift+Up, Shift+Down, and a shift-click extend the selection from the
-anchor. A drag and a shift-click select the same range. The rule is held by `OnKeyDown` and
-`HandleBytePressed`. Test: none. No E2E check sends a shift-modified arrow to the editor.
+anchor. A drag and a shift-click select the same range. The rule is held by `OnKeyDown`, `HandleBytePressed` and
+`HexEditor.Drag.cs`. Tests: `hexfix.replace` sends Shift+Right, `hexfix.shiftleft` and `hexfix.shiftend` the other keys, and
+the drag cases are in "A drag selects nothing" below. No test sends a shift-click.
 
 ### Copy and paste of hex text
 
@@ -272,15 +271,15 @@ original on OK. A second dialog with the clipboard free proves that Cut still re
 Failure mode: an insert-mode paste inserted one byte at a time, and each insert copied the whole
 buffer, so a large paste was quadratic and blocked the UI. The block is now inserted with one resize
 and one shift, with the same bytes and the same caret. Test: `hexfix.insertpaste` in
-`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`. The single `DataChanged` is not counted by a test.
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Backspace on a half-typed byte
 
 Failure mode: after the high digit of a byte was typed, Backspace removed the byte before the caret,
 so a byte the user did not touch was lost, and the half-typed byte stayed changed. Backspace now
-drops the typed digit and restores the byte's value from before the first digit. In insert mode the
-inserted zero byte stays, as the insert itself made it. Test: `hexfix.halfbyte` in
-`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+drops the typed digit and restores the byte's value from before the first digit. A byte that the digit
+itself added goes away again, see "Backspace on a half-typed byte that the digit added" below. Test:
+`hexfix.halfbyte` in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
 
 ### Odd number of digits in a paste
 
@@ -301,6 +300,142 @@ Failure mode: `HexEditorAutomationPeer.GetItem` returned the grid peer itself fo
 does not exist, where the grid contract wants null, so a client read the grid as a cell. It returns
 null now, as `DetailsListAutomationPeer.GetItem` does (`list.md`, section 12). A row in range still
 returns a cell, realized or not. Test: none; no E2E check calls `GetItem` with an out of range index.
+
+## Classic measurement (0.4.2)
+
+Measured on classic regedit 10.0.26100 with real keys, one registry value per row, the caret read with
+`GetGUIThreadInfo`, and the value read back after OK. The caret stands between two bytes in classic. `^` marks it.
+
+| Value | Keys | Caret | Value after OK |
+| --- | --- | --- | --- |
+| `11 33` | End, Right, `44` | `11 33 ^` after End, Right does not move it | `11 33 44` |
+| `11 33` | Ctrl+End, `44` | `11 33 ^` | `11 33 44` |
+| `11 33` | Right, Right, `4`, Backspace | `11 33 ^` | `11 33` |
+| `11 33` | Right, Right, `4`, Backspace, Backspace | `11 ^` | `11` |
+| `11 33` | `4`, Backspace | `^ 11 33` | `11 33` |
+| empty | `5`, Backspace | `^` | empty |
+| `11 33` | Ctrl+End, Delete | `11 33 ^` | `11 33` |
+| `11 33` | Ctrl+End, Backspace | `11 ^` | `11` |
+| `11 33 55` | Ctrl+End, Shift+Left, `44` | `55` selected | `11 33 44` |
+| eight bytes | Down, `44` | behind the eighth byte | nine bytes, `44` last |
+| ten bytes | Down, Down, `44` | in front of the ninth byte, the second Down does nothing | `44` in front of the ninth |
+| ten bytes | Right five times, Down, `44` | behind the tenth byte | `44` last |
+| `11 33` | click right of `33`, `44` | `11 33 ^` | `11 33 44` |
+| `11 33` | `44` | in front of `11` | `44 11 33` |
+
+Two differences stay:
+
+- Classic always inserts and has no Insert key (last row). BWC opens in overwrite mode, see "Overwrite versus insert". The
+  caret of BWC is a selected byte, and typing overwrites that byte.
+- Classic opens with the caret in front of the first byte, so the first Right passes that byte. BWC opens with no byte
+  selected, and the first Right selects the first byte. Typing right after the dialog opens goes to the first byte in both.
+
+### The caret never gets behind the last byte
+
+Failure mode: the keys and the mouse stopped at the last byte, so a byte could be added there only by typing the
+last byte again. In insert mode the new byte went in front of the last one. Classic reaches that place (table
+above). When the editor is editable:
+
+- End on the last row, Ctrl+End, Right from the last byte, Page Down, and a click behind the last byte put the
+  caret at the append position. End on another row stays on the last byte of that row.
+- Down goes to the same column of the next row, to the append position when that row is too short, and nowhere when
+  there is no next row. A full last row has the append position as its next row.
+- Shift with a key never selects past the last byte. Shift+Left from the append position selects the last byte.
+- Delete at the append position does nothing. Backspace removes the last byte.
+- A read-only editor stops at the last byte, because nothing can be added there.
+
+Ways the change itself can fail: the caret at the append position is invisible, because no byte is selected (a thin
+line shows it, also after a full row and in an empty value); the scroll target is a row that does not exist; Shift
+with a key selects a byte past the end.
+
+Tests: `hexfix.ctrlend`, `hexfix.endkeys`, `hexfix.rightkey`, `hexfix.downkey`, `hexfix.fullrow`, `hexfix.homefromend`,
+`hexfix.shiftleft`, `hexfix.shiftend`, `hexfix.clickbehind`, `hexfix.appenddelete` and `hexfix.caretline` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`. Four older cases pressed Ctrl+End to reach the last byte
+and asserted the old stop: `hexfix.append`, `hexfix.backspace`, `hexfix.delete` and `hexfix.halfbyte`. They press Left
+after Ctrl+End now, and their expected bytes stay the same.
+
+### A click on a byte does nothing
+
+Failure mode: a row has no background, its cells have none either, and its texts ignore the mouse. XAML then finds
+nothing under the pointer, so a click on a byte that is not selected never reaches the row. The rows of the lists have a
+transparent background for this reason. Tests: `hexfix.clickbyte`, `hexfix.clickcharacter` and `hexfix.clickbehindtext`
+in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### Backspace on a half-typed byte that the digit added
+
+Failure mode: a digit typed at the append position, into an empty value, or in insert mode adds a byte.
+Backspace took the digit back and left the added byte as `00`. The next Backspace then removed the byte before
+it, which the user had not typed. With `11 33`, the keys `4`, Backspace, Backspace gave `11 00`, and OK saved
+it. Backspace now removes the byte that the digit added, and the caret returns to where it was. Tests:
+`hexfix.halfappend`, `hexfix.halfappend2`, `hexfix.halfempty` and `hexfix.halfinsert` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### Typing over a selection keeps the rest
+
+Failure mode: a digit typed over several selected bytes changed only the first of them, and an overwrite-mode paste wrote over
+as many bytes as the clipboard had. The other selected bytes stayed in the value, and OK saved them. Every Windows edit field
+and classic (table above, `55` selected) replace the selection. The range is now removed before the new byte goes in.
+
+Ways the change itself can fail: the whole value is selected and the buffer is empty for a moment; Backspace after the first
+digit brings the replaced bytes back or leaves a `00`; the row count changes and the rows are not rebuilt; the pasted bytes
+stay selected, so the next digit replaces them. The last one was the state after a paste before this change.
+
+Tests: `hexfix.replace`, `hexfix.replaceinsert`, `hexfix.replaceall`, `hexfix.replacehalf`, `hexfix.replacepaste` and
+`hexfix.replacetext` in `HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`.
+
+### A drag selects nothing
+
+Failure mode: a press selected one byte and the movement of the mouse was ignored, so a range could be selected only with
+Shift. The editor now captures the mouse at the press and extends the selection to the byte under the pointer. The column of
+the press decides whether bytes or characters are selected. A pointer above or below the editor scrolls it, also while the
+mouse rests. A finger scrolls the editor and selects nothing.
+
+Ways the change itself can fail: the row that got the press is recycled by the scroll and the drag ends; the button is
+released outside the window and the next movement goes on with the selection; the dialog closes during a drag and the timer
+goes on; a click with a small movement in the same byte selects a range; a drag past the end selects a byte that is not there.
+
+A second fault was in the first form of the change: the row under the pointer was the offset divided by the height a row asks
+for. The layout puts that height on whole pixels (`docs/failure-modes/tree.md`, "the place of a row at a display scale that is
+not a whole number"). With a text size of 110 percent at a scale of 125 percent a row asks for 22.5 px and gets 23, so at row
+100 a drag selected bytes two rows below the pointer, and at row 500 eleven rows. The line behind the last byte, the scroll to
+the caret, PageUp and PageDown, and the menu of Shift+F10 had the same error. All of them use `ArrangedRowHeight` now. No test
+sees it: at a text size of 100 percent a row is a whole number of pixels at every scale Windows offers, and the text size of
+Windows is not changed by the tests.
+
+Tests: `hexfix.drag`, `hexfix.dragback`, `hexfix.dragrows`, `hexfix.dragtext` and `hexfix.dragscroll` in
+`HexEditingFixes_TypeBackspaceAndPasteUseRealKeys`. Not tested: a release outside the window, a pen, and a closed dialog
+during a drag.
+
+The test itself can fail to drag: `SetCursorPos`, which the mouse helper of FlaUI uses, moves the cursor and sends no movement
+to the window while the button is down, so the editor sees a press and a release in one place. The drag cases use
+`RealMouse` (`tests/Bwc.E2E/Harness`), which sends input events.
+
+### A text size change while the dialog is open
+
+Failure mode: the width of a character was measured once, when the editor was created. XAML text grows with the
+Windows text size, so after a change the digits were cut or ran into each other, while only the row height
+followed. The widths are measured again when the text size changes and when the editor returns to the window.
+XAML applies the new size on its own schedule, so the editor measures once more after the pending layout work.
+Test: none. The E2E factor changes only the BWC layout and never the XAML text, and the real setting belongs to
+the user. Check it by hand: open Edit Binary Value, set the text size to 150 percent, and compare the columns.
+
+### A screen reader hears nothing
+
+Failure mode: the focus stays on one element while the caret moves or a byte changes, and the editor raised no
+UI Automation event, so nothing was read. The editor now raises a notification:
+
+- a caret move gives the offset and the byte, for example `0001, 42`; a range gives its first and last offset, `0000-002F`;
+  the append position gives its offset only;
+- a typed digit or character gives the offset and the new byte;
+- the row peer raises the selection event when the caret enters another row.
+
+Nothing is built when no UI Automation client has asked for the editor's peer.
+
+Failure mode: the editor reported its Value as writable (`IsReadOnly` false) while `SetValue` did nothing, so a client got
+no error and no change. The Value is reported as read only. The bytes are changed with the keyboard and the menu.
+
+Tests: `a11y.hex.value-readonly`, `a11y.hex.announce-move`, `a11y.hex.announce-range`, `a11y.hex.announce-edit`,
+`a11y.hex.announce-append` and `a11y.hex.row-event` in `HexAccessibilityTests`. What Narrator says was not heard.
 
 ## Double-click on a selected value row
 

@@ -6,7 +6,7 @@ namespace Bwc.Policy.Model;
 
 /// <summary>
 /// Reads the state of a policy from a Registry.pol model the way classic shows it. Pure: it never changes the document.
-/// The rules are in docs/failure-modes/policy-state.md and the unconfirmed ones in <see cref="PolicyRules"/>.
+/// The rules are in docs/failure-modes/policy-state.md.
 /// </summary>
 public static class PolicyStateReader
 {
@@ -27,9 +27,6 @@ public static class PolicyStateReader
 
     private static PolicyStateSnapshot ReadCurrent(PolicyDefinition policy, PolDocument document)
     {
-
-        // Classic matches a key whose file spelling ends in a backslash as if it did not (capture
-        // K/KeyTrailingBackslash_ReadAsWritten).
         var found = ReadElements(policy, document);
         var state = ReadState(policy, document, found);
         var elements = new Dictionary<string, ElementValue>(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +50,10 @@ public static class PolicyStateReader
         return new PolicyStateSnapshot(state, elements, OwnedRecords(policy, document));
     }
 
-    /// <summary>A cached normalized document for one source document version.</summary>
+    /// <summary>
+    /// A cached normalized document for one source document version. Classic matches a key whose file spelling ends in a
+    /// backslash as if it did not (capture K/KeyTrailingBackslash_ReadAsWritten).
+    /// </summary>
     private sealed class ReadViewCache(PolDocument source)
     {
         private readonly object _gate = new();
@@ -81,83 +81,89 @@ public static class PolicyStateReader
         }
     }
 
+    // The value of the policy decides when it has one. Without one the lists come first and then the elements, which is the
+    // order of classic (docs/failure-modes/policy-state.md section 18).
     private static PolicyState ReadState(PolicyDefinition policy, PolDocument document, Dictionary<string, ElementValue> found)
     {
-        // An unchecked box is no evidence of Enabled: with every check box of an elements-only policy unchecked, classic shows
-        // Disabled (B/Pol_Bool_TrueFalseValues, B/Pol_Bool_StringValues and B/Pol_Bool_TwoChecksReverseOrder, "before Disabled"
-        // after the unchecked save).
-        var elementsWithValue = found.Values.Count(v => v is not BooleanValue { Checked: false });
-        var onlyUncheckedBoxes = found.Count > 0 && elementsWithValue == 0;
         if (policy.ValueName is not null)
         {
-            return ReadValueNameState(policy, document);
+            return ReadValueNameState(policy, document, found);
         }
 
-        if (PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.EnabledList))
-            || PolicyRules.IsEnabledByElementEvidence(elementsWithValue, policy.Elements.Count))
+        if (PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.EnabledList)))
         {
             return PolicyState.Enabled;
         }
 
-        if (PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.DisabledList)) || onlyUncheckedBoxes)
+        if (PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.DisabledList)))
         {
             return PolicyState.Disabled;
         }
 
-        if (PolicyRules.LoneDeleteReadsAsDisabled(policy) && PolicyLayout.EnabledSideSlots(policy).Any(s => PolicyEncoding.HasDelete(document, s)))
+        if (policy.Elements.Any(e => found.TryGetValue(e.Id, out var value) && SaysEnabled(e, value)))
         {
-            return PolicyState.Disabled;
+            return PolicyState.Enabled;
         }
 
-        if (PolicyRules.ListDelvalsOnlyIsDisabled && policy.Elements.OfType<ListElement>().Any(l =>
-                document.GetValue(l.EffectiveKey, PolicyEncoding.DeleteValuesName) is not null))
-        {
-            return PolicyState.Disabled;
-        }
-
-        return PolicyState.NotConfigured;
+        return found.Count > 0 || policy.Elements.Any(e => HoldsDelete(e, document)) ? PolicyState.Disabled : PolicyState.NotConfigured;
     }
 
-    private static PolicyState ReadValueNameState(PolicyDefinition policy, PolDocument document)
+    // Two values are no evidence of Enabled. An unchecked box: with every check box of an elements-only policy unchecked,
+    // classic shows Disabled (B/Pol_Bool_TrueFalseValues, B/Pol_Bool_StringValues and B/Pol_Bool_TwoChecksReverseOrder,
+    // "before Disabled" after the unchecked save). An item whose value is the delete element: it leaves the same instruction
+    // as Disabled does, and classic shows Disabled.
+    private static bool SaysEnabled(PolicyElement element, ElementValue value) =>
+        value is not BooleanValue { Checked: false }
+        && !(value is ChoiceValue choice && ((EnumElement)element).Items[choice.ItemIndex].Value is { Kind: PolicyValueKind.Delete });
+
+    private static bool HoldsDelete(PolicyElement element, PolDocument document) =>
+        element is ListElement
+            ? document.GetValue(element.EffectiveKey, PolicyEncoding.DeleteValuesName) is not null
+            : element.ValueName is not null && PolicyEncoding.HasDelete(document, new Slot(element.EffectiveKey, element.ValueName));
+
+    private static PolicyState ReadValueNameState(PolicyDefinition policy, PolDocument document, Dictionary<string, ElementValue> found)
     {
         var slot = new Slot(policy.Key, policy.ValueName!);
-        if (PolicyRules.IsPlainFlag(policy) && document.GetValue(slot.Key, slot.Name) is { } flag
-            && PolicyRules.LooseNumber(flag, maxBytes: 4) is { } flagNumber)
+        var record = document.GetValue(slot.Key, slot.Name);
+        if (policy.EnabledValue is null && policy.DisabledValue is null)
         {
-            // A policy with no values, lists or elements reads the data as a number whatever its type: a nonzero number is
-            // Enabled and zero is Disabled (D/Mismatch_FlagValue2, D/Mismatch_FlagZero, D/WrongType_FlagAsBinary,
-            // D/WrongType_FlagAsString, D/WrongType_FlagShortSize). More than four bytes is no number
-            // (D/WrongType_FlagAsQword, D/WrongType_FlagEightBytes) and falls through to the unmatched rule.
-            return flagNumber != 0 ? PolicyState.Enabled : PolicyState.Disabled;
+            if (record is null)
+            {
+                return PolicyEncoding.HasDelete(document, slot) ? PolicyState.Disabled : PolicyState.NotConfigured;
+            }
+
+            // With no declared value the data is a number whatever its type: a nonzero number is Enabled and zero is Disabled
+            // (D/Mismatch_FlagValue2, D/Mismatch_FlagZero, D/WrongType_FlagAsBinary, D/WrongType_FlagAsString,
+            // D/WrongType_FlagShortSize). The elements and lists of the policy do not change that: classic shows Enabled for
+            // the scan time 120, whose number has the value name of its policy.
+            if (PolicyRules.LooseNumber(record, maxBytes: 4) is { } number)
+            {
+                return number != 0 ? PolicyState.Enabled : PolicyState.Disabled;
+            }
+
+            // More than four bytes is no number (D/WrongType_FlagAsQword, D/WrongType_FlagEightBytes), unless an element of this
+            // policy stores it there: a multi-line box at the value name of its policy would hide lines that are in force.
+            return policy.Elements.Any(e => found.ContainsKey(e.Id) && PolicyLayout.IsAt(e, slot))
+                ? PolicyState.Enabled
+                : PolicyState.NotConfigured;
         }
 
-        if (PolicyLayout.EnabledReadLiteral(policy) is { } enabled && PolicyEncoding.Matches(document, new ValueWrite(slot, enabled)))
+        if (policy.EnabledValue is not null && PolicyEncoding.Matches(document, new ValueWrite(slot, policy.EnabledValue)))
         {
             return PolicyState.Enabled;
         }
 
-        var disabled = PolicyLayout.DisabledReadLiteral(policy);
-        if (disabled is not null && PolicyEncoding.Matches(document, new ValueWrite(slot, disabled)))
+        if (policy.DisabledValue is not null && PolicyEncoding.Matches(document, new ValueWrite(slot, policy.DisabledValue)))
         {
             return PolicyState.Disabled;
         }
 
-        if (document.GetValue(slot.Key, slot.Name) is not null)
-        {
-            return PolicyRules.UnmatchedValueState;
-        }
-
-        // The disabled list shows Disabled when the value itself says nothing, but only with the delete instruction of the
-        // policy value: B/Pol_Value_BothLists step 2 holds the instruction and the disabled item and classic shows Disabled for
-        // it; D/BothLists_Disabled holds the disabled item alone and classic shows Not Configured.
-        if (PolicyEncoding.HasDelete(document, slot) && PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.DisabledList)))
-        {
-            return PolicyState.Disabled;
-        }
-
-        return PolicyRules.LoneDeleteReadsAsDisabled(policy) && PolicyEncoding.HasDelete(document, slot)
-            ? PolicyState.Disabled
-            : PolicyState.NotConfigured;
+        // A lone delete instruction says nothing next to a declared value (B/Pol_Value_EnabledOnly, D/Del_DisabledValuePolicy).
+        // The disabled list beside it does: the file then holds everything that Disabled writes.
+        return record is null && PolicyEncoding.HasDelete(document, slot)
+            && PolicyEncoding.AllMatch(document, PolicyLayout.ListWrites(policy.DisabledList))
+                ? PolicyState.Disabled
+                : PolicyState.NotConfigured;
     }
 
     private static Dictionary<string, ElementValue> ReadElements(PolicyDefinition policy, PolDocument document)
@@ -233,7 +239,7 @@ public static class PolicyStateReader
             return null;
         }
 
-        var falseValue = element.FalseValue ?? (element.TrueValue is { Kind: PolicyValueKind.String } ? null : PolicyRules.DefaultDisabledValue);
+        var falseValue = element.FalseValue ?? (element.TrueValue is { Kind: PolicyValueKind.String } ? null : PolicyRules.DefaultFalseValue);
         if (falseValue is null)
         {
             return PolicyEncoding.Matches(document, new ValueWrite(new Slot(element.EffectiveKey, element.ValueName!), element.TrueValue!))

@@ -1,6 +1,5 @@
 using Bwc.Core;
 using Bwc.Scm;
-using Bwc.UI.Dialogs;
 using Bwc.Services.Properties;
 
 namespace Bwc.Services;
@@ -33,13 +32,12 @@ public sealed partial class ServicesRootView
             var sheet = new ServicePropertiesSheet(
                 target,
                 data,
-                (action, capturedService, startParameters, sheetOwner, cancellationToken) => RunPropertiesActionAsync(
+                (action, capturedService, startParameters, sheetOwner) => RunPropertiesActionAsync(
                     target,
                     action,
                     capturedService,
                     startParameters,
-                    sheetOwner,
-                    cancellationToken));
+                    sheetOwner));
             _ = await sheet.ShowAsync(owner);
         }
         catch (ScmException exception)
@@ -59,7 +57,7 @@ public sealed partial class ServicesRootView
         }
         finally
         {
-            _ = _modalSlot.Release();
+            ReleaseModalSlot();
         }
 
         if (_closed)
@@ -81,8 +79,7 @@ public sealed partial class ServicesRootView
         ServicePropertiesAction action,
         ServiceRecord capturedService,
         IReadOnlyList<string>? startParameters,
-        nint sheetOwner,
-        CancellationToken cancellationToken)
+        nint sheetOwner)
     {
         if (target.IsRemoteReadOnly
             || !IsPropertiesTargetCurrent(target)
@@ -104,8 +101,7 @@ public sealed partial class ServicesRootView
             capturedService,
             sheetOwner,
             ownsModalReservation: false,
-            startParameters,
-            cancellationToken);
+            startParameters);
     }
 
     private bool IsPropertiesTargetCurrent(ServicePropertiesTarget target) =>
@@ -117,7 +113,7 @@ public sealed partial class ServicesRootView
     {
         if (SelectedServiceRecord is { } service)
         {
-            _ = OpenServicePropertiesAsync(service);
+            OpenServicePropertiesAsync(service).Forget("Services Properties");
         }
     }
 
@@ -125,7 +121,7 @@ public sealed partial class ServicesRootView
     {
         if (args.Row.Tag is string serviceName && _states.TryGetValue(serviceName, out ServiceRowState? state))
         {
-            _ = OpenServicePropertiesAsync(state.Record);
+            OpenServicePropertiesAsync(state.Record).Forget("Services Properties");
         }
     }
 }

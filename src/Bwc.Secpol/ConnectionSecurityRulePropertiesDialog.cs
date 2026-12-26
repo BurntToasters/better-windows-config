@@ -7,6 +7,7 @@ using Bwc.SecurityPolicy.Firewall;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using static Bwc.Secpol.SecpolDialogControls;
 
 namespace Bwc.Secpol;
 
@@ -20,12 +21,12 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
     private readonly Action<SecurityPolicyFamilySnapshot> _snapshotUpdated;
     private readonly string _identityEntryId;
     private readonly TextBox _description;
+    private readonly ClassicEditText _descriptionText;
     private readonly TextBox _details;
     private readonly TextBlock _status;
     private readonly Button _undo;
     private SecurityPolicyFamilySnapshot _snapshot;
     private SecurityPolicyEntryReadOutcome? _descriptionOutcome;
-    private string _originalDescription = string.Empty;
     private string _lastObservedDescription = string.Empty;
     private bool _allowEditing;
     private bool _loading;
@@ -49,6 +50,7 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
         }
 
         _description = RequireControl<TextBox>("SecpolConnectionSecurityRuleDescription");
+        _descriptionText = new ClassicEditText(_description);
         _details = RequireControl<TextBox>("SecpolConnectionSecurityRuleDetails");
         _status = RequireControl<TextBlock>("SecpolPropertyStatus");
         _undo = RequireControl<Button>("SecpolConnectionSecurityRuleUndo");
@@ -65,121 +67,101 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             return false;
         }
 
-        if (string.Equals(_description.Text, _originalDescription, StringComparison.Ordinal))
+        if (!_descriptionText.IsChanged)
         {
             SetPageDirty(PageIndex, false);
             SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionNoChanges"));
             return true;
         }
 
+        string sent = _descriptionText.Text;
         var changeSet = new SecurityPolicyChangeSet(
             SecurityPolicyFamily.ConnectionSecurity,
             SecurityPolicyTarget.LocalMachine,
             _snapshot.Revision,
             ImmutableArray.Create<SecurityPolicyEntryChange>(
-                new SecurityPolicySetValueChange(
-                    _descriptionOutcome.EntryId,
-                    new SecurityPolicyStringValue(_description.Text))));
-        using var cancellation = new CancellationTokenSource();
+                new SecurityPolicySetValueChange(_descriptionOutcome.EntryId, new SecurityPolicyStringValue(sent))));
         SecurityPolicyApplyResult result;
         try
         {
-            result = await _provider.ApplyAsync(changeSet, cancellation.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionCancelled"));
-            return false;
-        }
-        catch (SecurityPolicyException error)
-        {
-            SetStatus(SecpolStrings.Format(
-                "ConnectionSecurityRuleDescriptionFailedFormat",
-                error.NativeErrorCode?.Code ?? error.Operation));
-            return false;
+            result = await _provider.ApplyAsync(changeSet, CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Log.Warn($"Connection-security description apply failed ({error.GetType().Name}).");
-            SetStatus(SecpolStrings.Format("ConnectionSecurityRuleDescriptionFailedFormat", SecpolStrings.Get("Failed")));
+            SetStatus(SecpolSaveText.Failure(error));
             return false;
         }
 
-        if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
+        // Only the policy refresh of Windows failed then. The new description is saved and was checked.
+        bool savedButNotRefreshed = FirewallPolicyProvider.IsSavedButNotRefreshed(result);
+        bool saved = savedButNotRefreshed || result.Status is SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp;
+        if (!saved && result.Status is not (SecurityPolicyApplyStatus.StaleRevision or SecurityPolicyApplyStatus.PartialFailure))
         {
-            SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
-            if (latest is not null)
+            SetStatus(result.Status == SecurityPolicyApplyStatus.AccessDenied
+                ? SecpolStrings.Get("ConnectionSecurityRuleDescriptionAccessDenied")
+                : SecpolSaveText.Failure(result));
+            return false;
+        }
+
+        SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync();
+        if (latest is null)
+        {
+            ShowUnreadable(result, saved);
+            return false;
+        }
+
+        // A refused text stays in the box, and so does a text that was typed while the save ran.
+        LoadSnapshot(latest, keepDraft: !saved || _descriptionText.Text != sent);
+        _snapshotUpdated(latest);
+        if (!saved)
+        {
+            SetStatus(SecpolStrings.Get(result.Status switch
             {
-                LoadSnapshot(latest);
-                _snapshotUpdated(latest);
-            }
-
-            SetPageDirty(PageIndex, false);
-            SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionStale"));
+                SecurityPolicyApplyStatus.PartialFailure => "ConnectionSecurityRuleDescriptionPartialRefreshed",
+                _ when !_allowEditing => "ConnectionSecurityRuleDescriptionReadOnly",
+                _ when !_descriptionText.IsChanged => "ConnectionSecurityRuleDescriptionStaleSame",
+                _ => "ConnectionSecurityRuleDescriptionStale",
+            }));
             return false;
         }
 
-        if (result.Status == SecurityPolicyApplyStatus.AccessDenied)
+        if (!string.Equals(StoredDescription(_descriptionOutcome), sent, StringComparison.Ordinal))
         {
-            SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionAccessDenied"));
-            return false;
-        }
-
-        if (result.Status == SecurityPolicyApplyStatus.PartialFailure)
-        {
-            SecurityPolicyFamilySnapshot? latest = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
-            SetPageDirty(PageIndex, false);
-            if (latest is null)
-            {
-                _allowEditing = false;
-                _description.IsEnabled = false;
-                _description.IsTabStop = false;
-                _undo.IsEnabled = false;
-                SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionPartialUnavailable"));
-                return false;
-            }
-
-            LoadSnapshot(latest);
-            _snapshotUpdated(latest);
-            SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionPartialRefreshed"));
-            return false;
-        }
-
-        if (result.Status is not (SecurityPolicyApplyStatus.Complete or SecurityPolicyApplyStatus.NoOp))
-        {
-            SetStatus(SecpolStrings.Format(
-                "ConnectionSecurityRuleDescriptionFailedFormat",
-                result.Error?.NativeErrorCode?.Code ?? result.Status.ToString()));
-            return false;
-        }
-
-        SecurityPolicyFamilySnapshot? refreshed = FindRefreshedSnapshot(result) ?? await TryReadLatestAsync(cancellation.Token);
-        if (refreshed is null)
-        {
-            SetPageDirty(PageIndex, false);
-            SetStatus(SecpolStrings.Get(result.Wrote
-                ? "ConnectionSecurityRuleDescriptionReadbackFailedAfterWrite"
-                : "ConnectionSecurityRuleDescriptionReadbackFailed"));
-            return false;
-        }
-
-        SecurityPolicyEntryReadOutcome? verified = FindUniqueOutcome(refreshed, _descriptionOutcome.EntryId);
-        if (verified?.Entry?.Configured is not
-            { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: SecurityPolicyStringValue readback } ||
-            !string.Equals(readback.Value, _description.Text, StringComparison.Ordinal))
-        {
-            LoadSnapshot(refreshed);
-            _snapshotUpdated(refreshed);
-            SetPageDirty(PageIndex, false);
             SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionReadbackMismatch"));
             return false;
         }
 
-        LoadSnapshot(refreshed);
-        _snapshotUpdated(refreshed);
+        // A text that was typed while the save ran is not saved yet, so the page stays changed.
+        bool typedMore = _descriptionText.IsChanged;
+        SetStatus(SecpolStrings.Get(typedMore ? "ConnectionSecurityRuleDescriptionPending"
+            : savedButNotRefreshed ? "ConnectionSecurityRuleDescriptionAppliedNotRefreshed"
+            : "ConnectionSecurityRuleDescriptionApplied"));
+        return !typedMore;
+    }
+
+    /// <summary>Shows what is known about a save after which the rule could not be read.</summary>
+    private void ShowUnreadable(SecurityPolicyApplyResult result, bool saved)
+    {
+        if (result.Status == SecurityPolicyApplyStatus.StaleRevision)
+        {
+            SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionStaleUnread"));
+            return;
+        }
+
         SetPageDirty(PageIndex, false);
-        SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionApplied"));
-        return true;
+        if (saved)
+        {
+            SetStatus(SecpolStrings.Get(result.Wrote
+                ? "ConnectionSecurityRuleDescriptionReadbackFailedAfterWrite"
+                : "ConnectionSecurityRuleDescriptionReadbackFailed"));
+            return;
+        }
+
+        _allowEditing = false;
+        _description.IsEnabled = false;
+        _description.IsTabStop = false;
+        _undo.IsEnabled = false;
+        SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionPartialUnavailable"));
     }
 
     private void OnDescriptionChanged(object sender, RoutedEventArgs args)
@@ -198,7 +180,7 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
         _lastObservedDescription = currentDescription;
 
         UpdateCommandState();
-        SetStatus(SecpolStrings.Get(IsDirty()
+        SetStatus(SecpolStrings.Get(_descriptionText.IsChanged
             ? "ConnectionSecurityRuleDescriptionPending"
             : "ConnectionSecurityRuleDescriptionNoChanges"));
     }
@@ -210,28 +192,34 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             return;
         }
 
-        _description.Text = _originalDescription;
-        SetPageDirty(PageIndex, false);
+        _descriptionText.Load(StoredDescription(_descriptionOutcome));
+        _lastObservedDescription = _description.Text;
         UpdateCommandState();
         SetStatus(SecpolStrings.Get("ConnectionSecurityRuleDescriptionUndo"));
     }
 
-    private void LoadSnapshot(SecurityPolicyFamilySnapshot snapshot)
+    /// <summary>
+    /// Shows the rule of a snapshot. The text that the user typed stays in the box when <paramref name="keepDraft"/> is true
+    /// and the rule can still be edited.
+    /// </summary>
+    private void LoadSnapshot(SecurityPolicyFamilySnapshot snapshot, bool keepDraft = false)
     {
         _loading = true;
         try
         {
+            string? draft = keepDraft && _descriptionText.IsChanged ? _description.Text : null;
             _snapshot = snapshot;
             string prefix = _identityEntryId[..^".identity".Length];
             SecurityPolicyEntryReadOutcome? identity = FindUniqueOutcome(snapshot, _identityEntryId);
             SecurityPolicyEntryReadOutcome? description = FindUniqueOutcome(snapshot, prefix + ".description");
             _descriptionOutcome = description;
             _allowEditing = IsEditableDescription(snapshot, identity, description);
-            _originalDescription = description?.Entry?.Configured is
-                { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: SecurityPolicyStringValue configured }
-                ? configured.Value
-                : string.Empty;
-            _description.Text = _originalDescription;
+            _descriptionText.Load(StoredDescription(description));
+            if (draft is not null && _allowEditing)
+            {
+                _description.Text = draft;
+            }
+
             _lastObservedDescription = _description.Text;
             _description.IsEnabled = _allowEditing;
             _description.IsTabStop = _allowEditing;
@@ -241,8 +229,7 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             }
 
             _details.Text = FormatDetails(snapshot, _identityEntryId);
-            _undo.IsEnabled = false;
-            SetPageDirty(PageIndex, false);
+            UpdateCommandState();
             SetStatus(_allowEditing
                 ? string.Empty
                 : SecpolStrings.Get("ConnectionSecurityRuleDescriptionReadOnly"));
@@ -253,7 +240,13 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
         }
     }
 
-    private bool IsEditableDescription(
+    private static string StoredDescription(SecurityPolicyEntryReadOutcome? description) =>
+        description?.Entry?.Configured is
+            { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: SecurityPolicyStringValue configured }
+            ? configured.Value
+            : string.Empty;
+
+    private static bool IsEditableDescription(
         SecurityPolicyFamilySnapshot snapshot,
         SecurityPolicyEntryReadOutcome? identity,
         SecurityPolicyEntryReadOutcome? description)
@@ -295,10 +288,10 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
         {
             string field = outcome.EntryId[(prefix.Length + 1)..];
             string label = FieldLabel(field);
-            string configured = FormatConfigured(outcome, field);
+            string configured = FormatConfigured(outcome);
             string effective = outcome.Entry?.Effective.Availability switch
             {
-                SecurityPolicyEffectiveValueAvailability.Available when outcome.Entry.Effective.Value is { } value => FormatValue(field, value),
+                SecurityPolicyEffectiveValueAvailability.Available when outcome.Entry.Effective.Value is { } value => FormatValue(value),
                 SecurityPolicyEffectiveValueAvailability.Denied => SecpolStrings.Get("AccessDenied"),
                 SecurityPolicyEffectiveValueAvailability.NotApplicable => SecpolStrings.Get("NotApplicable"),
                 _ => SecpolStrings.Get("Unknown"),
@@ -339,58 +332,55 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             : SecpolStrings.Get("ConnectionSecurityRuleEffectiveUnknown");
     }
 
-    private static int FieldOrder(string field) => field switch
-    {
-        "display-name" => 0,
-        "description" => 1,
-        "inbound-security" => 2,
-        "outbound-security" => 3,
-        "mode" => 4,
-        "profiles" => 5,
-        "tunnel-type" => 6,
-        "local-tunnel-endpoints" => 7,
-        "remote-tunnel-endpoints" => 8,
-        "remote-tunnel-endpoint-dns" => 9,
-        "users" => 10,
-        "machines" => 11,
-        "require-authorization" => 12,
-        "bypass-tunnel-if-encrypted" => 13,
-        "allow-set-key" => 14,
-        "allow-watch-key" => 15,
-        "max-return-path-lifetime" => 16,
-        "main-mode-crypto-set" => 17,
-        "quick-mode-crypto-set" => 18,
-        "phase1-auth-set" => 19,
-        "phase2-auth-set" => 20,
-        "platforms" => 21,
-        "rule-group" => 22,
-        _ => 100,
-    };
+    /// <summary>The fields of a rule in the order of the details, with the key of their label.</summary>
+    private static readonly (string Field, string LabelKey)[] Fields =
+    [
+        ("display-name", "FirewallRuleDisplayNameLabel"),
+        ("description", "FirewallRuleDescriptionLabel"),
+        ("inbound-security", "InboundSecurityColumn"),
+        ("outbound-security", "OutboundSecurityColumn"),
+        ("mode", "ConnectionSecurityFieldMode"),
+        ("profiles", "FirewallRuleProfilesLabel"),
+        ("tunnel-type", "ConnectionSecurityFieldTunnelType"),
+        ("local-tunnel-endpoints", "ConnectionSecurityFieldLocalTunnelEndpoints"),
+        ("remote-tunnel-endpoints", "ConnectionSecurityFieldRemoteTunnelEndpoints"),
+        ("remote-tunnel-endpoint-dns", "ConnectionSecurityFieldRemoteTunnelEndpointDns"),
+        ("users", "ConnectionSecurityFieldUsers"),
+        ("machines", "ConnectionSecurityFieldMachines"),
+        ("require-authorization", "ConnectionSecurityFieldRequireAuthorization"),
+        ("bypass-tunnel-if-encrypted", "ConnectionSecurityFieldBypassTunnelIfEncrypted"),
+        ("allow-set-key", "ConnectionSecurityFieldAllowSetKey"),
+        ("allow-watch-key", "ConnectionSecurityFieldAllowWatchKey"),
+        ("max-return-path-lifetime", "ConnectionSecurityFieldMaxReturnPathLifetime"),
+        ("main-mode-crypto-set", "ConnectionSecurityFieldMainModeCryptoSet"),
+        ("quick-mode-crypto-set", "ConnectionSecurityFieldQuickModeCryptoSet"),
+        ("phase1-auth-set", "ConnectionSecurityFieldPhase1AuthSet"),
+        ("phase2-auth-set", "ConnectionSecurityFieldPhase2AuthSet"),
+        ("platforms", "ConnectionSecurityFieldPlatforms"),
+        ("rule-group", "ConnectionSecurityFieldRuleGroup"),
+        ("identity", "ConnectionSecurityFieldIdentity"),
+    ];
 
-    private static string FieldLabel(string field) => field switch
+    private static int FieldOrder(string field)
     {
-        "display-name" => SecpolStrings.Get("FirewallRuleDisplayNameLabel"),
-        "description" => SecpolStrings.Get("FirewallRuleDescriptionLabel"),
-        "inbound-security" => SecpolStrings.Get("InboundSecurityColumn"),
-        "outbound-security" => SecpolStrings.Get("OutboundSecurityColumn"),
-        "profiles" => SecpolStrings.Get("FirewallRuleProfilesLabel"),
-        "remote-tunnel-endpoint-dns" => "Remote tunnel endpoint DNS",
-        "main-mode-crypto-set" => "Main mode crypto set",
-        "quick-mode-crypto-set" => "Quick mode crypto set",
-        "phase1-auth-set" => "Phase 1 authentication set",
-        "phase2-auth-set" => "Phase 2 authentication set",
-        _ => string.Join(' ', field.Split('-', StringSplitOptions.RemoveEmptyEntries)
-            .Select(word => word.Length == 0 ? word : char.ToUpperInvariant(word[0]) + word[1..])),
-    };
+        int index = Array.FindIndex(Fields, item => item.Field == field);
+        return index < 0 ? Fields.Length : index;
+    }
 
-    private static string FormatConfigured(SecurityPolicyEntryReadOutcome outcome, string field)
+    private static string FieldLabel(string field)
+    {
+        int index = FieldOrder(field);
+        return index < Fields.Length ? SecpolStrings.Get(Fields[index].LabelKey) : field;
+    }
+
+    private static string FormatConfigured(SecurityPolicyEntryReadOutcome outcome)
     {
         if (outcome.Entry?.Configured is { Status: SecurityPolicyConfiguredValueStatus.Configured, Value: { } value })
         {
-            string formatted = FormatValue(field, value);
+            string formatted = FormatValue(value);
             return outcome.Status == SecurityPolicyEntryReadStatus.Read
                 ? formatted
-                : $"{formatted} ({outcome.Status})";
+                : $"{formatted} ({ReadStatusText(outcome.Status)})";
         }
 
         return outcome.Entry?.Configured.Status switch
@@ -398,25 +388,27 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             SecurityPolicyConfiguredValueStatus.NotConfigured => SecpolStrings.Get("NotConfigured"),
             SecurityPolicyConfiguredValueStatus.Denied => SecpolStrings.Get("AccessDenied"),
             SecurityPolicyConfiguredValueStatus.NotApplicable => SecpolStrings.Get("NotApplicable"),
-            _ => outcome.Status switch
-            {
-                SecurityPolicyEntryReadStatus.Denied => SecpolStrings.Get("AccessDenied"),
-                SecurityPolicyEntryReadStatus.Unsupported => SecpolStrings.Get("Unsupported"),
-                SecurityPolicyEntryReadStatus.Failed => SecpolStrings.Get("Failed"),
-                _ => SecpolStrings.Get("Unknown"),
-            },
+            _ => ReadStatusText(outcome.Status),
         };
     }
 
-    private static string FormatValue(string field, SecurityPolicyValue value) => value switch
+    private static string ReadStatusText(SecurityPolicyEntryReadStatus status) => SecpolStrings.Get(status switch
+    {
+        SecurityPolicyEntryReadStatus.Denied => "AccessDenied",
+        SecurityPolicyEntryReadStatus.Unsupported => "Unsupported",
+        SecurityPolicyEntryReadStatus.Failed => "Failed",
+        _ => "Unknown",
+    });
+
+    private static string FormatValue(SecurityPolicyValue value) => value switch
     {
         SecurityPolicyStringValue text => text.Value.Length == 0 ? SecpolStrings.Get("EmptyValue") : text.Value,
         SecurityPolicyStringListValue list => list.Values.Length == 0 ? SecpolStrings.Get("EmptyValue") : string.Join(", ", list.Values),
-        SecurityPolicyEnumValue { ValueId: "none" } => "None",
-        SecurityPolicyEnumValue { ValueId: "request" } => "Request",
-        SecurityPolicyEnumValue { ValueId: "require" } => "Require",
-        SecurityPolicyEnumValue { ValueId: "transport" } => "Transport",
-        SecurityPolicyEnumValue { ValueId: "tunnel" } => "Tunnel",
+        SecurityPolicyEnumValue { ValueId: "none" } => SecpolStrings.Get("None"),
+        SecurityPolicyEnumValue { ValueId: "request" } => SecpolStrings.Get("Request"),
+        SecurityPolicyEnumValue { ValueId: "require" } => SecpolStrings.Get("Require"),
+        SecurityPolicyEnumValue { ValueId: "transport" } => SecpolStrings.Get("ConnectionSecurityModeTransport"),
+        SecurityPolicyEnumValue { ValueId: "tunnel" } => SecpolStrings.Get("ConnectionSecurityModeTunnel"),
         SecurityPolicyEnumValue token => token.ValueId,
         SecurityPolicyBooleanValue boolean => boolean.Value ? SecpolStrings.Get("True") : SecpolStrings.Get("False"),
         SecurityPolicyIntegerValue integer => integer.Value.ToString(CultureInfo.InvariantCulture),
@@ -424,28 +416,22 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
         _ => SecpolStrings.Get("Unknown"),
     };
 
-    private bool IsDirty() => _allowEditing && !string.Equals(_description.Text, _originalDescription, StringComparison.Ordinal);
-
     private void UpdateCommandState()
     {
-        bool dirty = IsDirty();
+        bool dirty = _allowEditing && _descriptionText.IsChanged;
         SetPageDirty(PageIndex, dirty);
         _undo.IsEnabled = dirty;
     }
 
     private void SetStatus(string text) => SetStaticText(_status, text);
 
-    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync(CancellationToken cancellationToken)
+    private async Task<SecurityPolicyFamilySnapshot?> TryReadLatestAsync()
     {
         try
         {
             return await _provider.ReadAsync(
                 new SecurityPolicyReadRequest(SecurityPolicyFamily.ConnectionSecurity, SecurityPolicyTarget.LocalMachine),
-                cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
+                CancellationToken.None);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -490,7 +476,7 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             376,
             [
                 Label(6701, "SecpolConnectionSecurityRuleDescriptionLabel", SecpolStrings.Get("ConnectionSecurityRuleDescriptionLabel"), 7, 8, 530, 10),
-                Edit(6702, "SecpolConnectionSecurityRuleDescription", SecpolStrings.Get("ConnectionSecurityRuleDescriptionLabel"), 7, 20, 530, 38, multiline: true),
+                Edit(6702, "SecpolConnectionSecurityRuleDescription", SecpolStrings.Get("ConnectionSecurityRuleDescriptionLabel"), 7, 20, 530, 38, multiline: true, tabStop: true),
                 Label(6703, "SecpolConnectionSecurityRuleDetailsSummary", SecpolStrings.Get("ConnectionSecurityRuleDetailsSummary"), 7, 63, 530, 12, wrap: true),
                 Edit(6704, "SecpolConnectionSecurityRuleDetails", SecpolStrings.Get("ConnectionSecurityRuleDetailsSummary"), 7, 78, 530, 240, readOnly: true, multiline: true),
                 Label(6705, "SecpolPropertyStatus", string.Empty, 7, 322, 530, 24, wrap: true),
@@ -504,48 +490,4 @@ internal sealed class ConnectionSecurityRulePropertiesDialog : ClassicPropertySh
             frame,
             [new ClassicPropertySheetPageDefinition(SecpolStrings.Get("PropertiesTab"), page, 7, 24)]);
     }
-
-    private static ClassicControlDefinition Button(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        bool isDefault = false,
-        bool disabled = false) =>
-        new(ClassicControlKind.Button, id, automationId, text, x, y, width, 14)
-        {
-            IsDefault = isDefault,
-            Disabled = disabled,
-            TabStop = true,
-        };
-
-    private static ClassicControlDefinition Label(
-        int id,
-        string automationId,
-        string text,
-        int x,
-        int y,
-        int width,
-        int height,
-        bool wrap = false) =>
-        new(ClassicControlKind.Label, id, automationId, text, x, y, width, height) { WrapText = wrap };
-
-    private static ClassicControlDefinition Edit(
-        int id,
-        string automationId,
-        string name,
-        int x,
-        int y,
-        int width,
-        int height,
-        bool readOnly = false,
-        bool multiline = false) =>
-        new(ClassicControlKind.Edit, id, automationId, name, x, y, width, height)
-        {
-            ReadOnly = readOnly,
-            Multiline = multiline,
-            TabStop = !readOnly,
-        };
 }
