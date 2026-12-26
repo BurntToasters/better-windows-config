@@ -396,6 +396,7 @@ not know it. The `policy-writer` guard fails when one file does both.
 | SK-12 | The junction cannot be made, or its target cannot be read either | The error is not about following a junction | The target is read first, without the junction. Each of these errors makes the condition false, and the gate prints the reason. |
 | SK-13 | The attempt cleans up through the junction | The files behind the junction are deleted | The junction itself is removed first, then the folder. |
 | SK-14 | The skips are accepted on the release VM, and no other computer runs the three tests | Nothing proves any longer that a held data folder is not redirected | The full gate of a stable release runs on a developer's computer, and its `result.json` shows each skip and each condition. Do not take the proof from a computer where this condition is true. |
+| SK-15 | The shell is elevated (the release VM over SSH, CI), and the attempt makes its junction with the full token | Windows trusts a junction that an administrator made, also with the policy on. The attempt then finds no error although the test steps, which run with the restricted token, do | The gate already makes the attempt with the token of the step (SK-4). The self-test case with the real policy uses the restricted token in every shell. |
 
 ## Git hooks and the co-author rule (release 0.4.2)
 

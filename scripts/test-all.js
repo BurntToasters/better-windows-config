@@ -1461,13 +1461,16 @@ function runSkipConditionCases(check) {
   check("every entry of every skip list names a test that exists", entryCount > 0 && missing.length === 0, missing.join(", "));
 }
 
-/** The attempt of skip-conditions.js below a process with the redirection trust policy, or null when Windows has none. */
+/**
+ * The attempt of skip-conditions.js below a process with the redirection trust policy, or null when Windows has none. The
+ * attempt uses the restricted token: Windows trusts a junction that an elevated process made, whatever the policy says.
+ */
 function probeWithRedirectionTrust() {
   const script = [
     "$native = Add-Type -PassThru -Name Native -Namespace BwcGate -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool SetProcessMitigationPolicy(int policy, ref uint value, IntPtr length);'",
     "$enforce = [uint32]1",
     "if (-not $native::SetProcessMitigationPolicy(16, [ref]$enforce, [IntPtr]4)) { exit 77 }",
-    "& $env:BWC_GATE_NODE $env:BWC_GATE_PROBE",
+    "& $env:BWC_GATE_NODE $env:BWC_GATE_PROBE --restricted",
     "exit $LASTEXITCODE",
   ].join("\n");
   const run = spawnSync(
@@ -1476,7 +1479,7 @@ function probeWithRedirectionTrust() {
     {
       encoding: "utf8",
       windowsHide: true,
-      timeout: PROBE_TIMEOUT_MS,
+      timeout: 2 * PROBE_TIMEOUT_MS,
       env: { ...process.env, BWC_GATE_NODE: process.execPath, BWC_GATE_PROBE: path.join(ROOT, "scripts", "lib", "skip-conditions.js") },
     },
   );

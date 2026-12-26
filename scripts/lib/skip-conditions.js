@@ -1,9 +1,9 @@
 /**
  * What a computer may lack so that a test cannot run on it. An entry of a skip list names one of these conditions, and
- * the entry counts only while the condition is true. docs/failure-modes/quality-gate.md (SK-1 to SK-14) lists the cases.
+ * the entry counts only while the condition is true. docs/failure-modes/quality-gate.md (SK-1 to SK-15) lists the cases.
  *
  * Run directly, the script prints what the temporary folder allows as JSON. The gate starts it that way with the
- * restricted token of its test steps.
+ * restricted token of its test steps. With --restricted the script starts itself again with that token.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -164,5 +164,5 @@ export function skipConditions({ probe = probeTempFolder, policyFolder, api } = 
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  console.log(JSON.stringify(probeTempFolder()));
+  console.log(JSON.stringify(process.argv.includes("--restricted") ? probeRestricted(process.env) : probeTempFolder()));
 }
