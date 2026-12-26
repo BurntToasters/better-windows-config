@@ -278,7 +278,7 @@ public sealed class GpeditContextMenuLayoutTests
         _ = run.WaitNode(path);
         if (id.EndsWith(".allSettings", StringComparison.Ordinal))
         {
-            Rectangle? area = run.Rect(GpeditRun.ListId);
+            Rectangle? area = run.WaitResultArea();
             GpeditRow[] rows = run.Rows().ToArray();
             Rectangle[] rowBounds = rows
                 .Select(row => run.RowElement(row.Name)?.BoundingRectangle)
@@ -330,7 +330,7 @@ public sealed class GpeditContextMenuLayoutTests
             id + ".arrange.groups",
             capturedArrange is not null && FrameMenu.GroupSizes(arrange).SequenceEqual(GroupsOf(capturedArrange.Items)),
             $"{where}: Arrange groups [{string.Join(",", FrameMenu.GroupSizes(arrange))}], capture [{string.Join(",", capturedArrange is null ? [] : GroupsOf(capturedArrange.Items))}].");
-        checks.Record(id + ".arrange.enabled", arrange.All(e => e.Enabled), $"{where}: the arrangement entry is enabled.");
+        checks.Record(id + ".arrange.enabled", arrange.Count > 0 && arrange.All(e => e.Enabled), $"{where}: the arrangement entry is enabled.");
 
         // The words are BWC's, from the resource file: no label is a key name or empty.
         bool labels =
@@ -370,11 +370,11 @@ public sealed class GpeditContextMenuLayoutTests
     /// <summary>Right clicks the empty area of the result pane (the list or a placeholder page) and waits for a menu.</summary>
     private static void OpenEmptyAreaMenu(GpeditRun run, ContextMenuDriver context)
     {
-        // A placeholder page has no list (the tree tests pin that), so its empty area is the page itself.
-        Rectangle? area = run.Rect(GpeditRun.ListId) ?? run.Rect("GpeditPlaceholderPage");
-        if (area is { } rect)
+        bool clicked = run.WaitResultArea() is { } rect && context.RightClick(rect.Left + (rect.Width / 2), rect.Bottom - 8);
+        if (!clicked)
         {
-            _ = context.RightClick(rect.Left + (rect.Width / 2), rect.Bottom - 8);
+            E2EResults.Note("gpedit.contextlayout.click", "The right click was not sent: the result pane had no rectangle or the window had no foreground.");
+            return;
         }
 
         _ = context.WaitForItem(GpeditCommandIds.Help);

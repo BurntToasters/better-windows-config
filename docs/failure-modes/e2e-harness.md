@@ -1015,6 +1015,21 @@ drawn text of each label.
 
 The pictures are `<id>-before-alt.png` and `<id>-after-alt.png` in the folder the caller names.
 
+## 66. The result pane has no rectangle for a moment, and no click is sent
+
+`Gpedit_ContextMenu_Layout_NodeKinds` failed in the gate run of 2026-12-26 at one of its 14 nodes: no context menu
+opened. The helper read the rectangle of the list once, right after the list was rebuilt, and skipped the click without a
+word when it got none. A diagnostic repeated the step on the same build. In 3 of 92 rounds the read returned nothing, and
+in the round that was timed the rectangle was back within 15 ms. The app opened the menu for each of the 236 right clicks
+that were sent.
+
+| Failure | Guard |
+| --- | --- |
+| The one read of the rectangle returns nothing, and no click is sent | `GpeditRun.WaitResultArea` waits up to five seconds for the list or the placeholder page. A late rectangle is recorded in the note `gpedit.result-area-late`. |
+| The wait hides a menu that needs two clicks | Only the lookup repeats. The test still sends one right click, and a click that opens no menu fails the check. |
+| The click is not sent, and the failure blames the app | The note `gpedit.contextlayout.click` says that no click was sent. |
+| The submenu is empty, and "every entry is enabled" passes | `arrange.enabled` needs at least one entry. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run

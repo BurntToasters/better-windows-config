@@ -925,6 +925,25 @@ internal sealed class GpeditRun : IDisposable
     internal void WriteArtifacts(string picture) => Shell.WriteArtifacts(picture, Area);
 
     internal Rectangle? Rect(string id) => Shell.Rect(id);
+
+    /// <summary>
+    /// The rectangle of the result pane: the list, or the page itself on a placeholder page, which has no list (the tree
+    /// tests pin that). One read can return nothing for a moment after the list was rebuilt, and a caller that clicks into
+    /// the rectangle then sends no click. Only this lookup repeats; the caller still clicks once.
+    /// </summary>
+    internal Rectangle? WaitResultArea()
+    {
+        Rectangle? area = Rect(ListId) ?? Rect("GpeditPlaceholderPage");
+        if (area is null)
+        {
+            bool found = ShellRun.WaitUntil(
+                () => (area = Rect(ListId) ?? Rect("GpeditPlaceholderPage")) is not null,
+                TimeSpan.FromSeconds(5));
+            E2EResults.Note("gpedit.result-area-late", $"The first read found no rectangle of the result pane; found by waiting={found}.");
+        }
+
+        return area;
+    }
 }
 
 /// <summary>Records the checks of one Gpedit test under a common id prefix and asserts them at the end.</summary>
