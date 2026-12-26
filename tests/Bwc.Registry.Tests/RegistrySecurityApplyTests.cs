@@ -579,9 +579,8 @@ public sealed partial class RegistrySecurityApplyTests
             kept.InsertAce(kept.Count, entry);
         }
 
-        return new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, null, null, null, kept)
-            .GetSddlForm(AccessControlSections.Access)
-            .Replace(UserSid(), "ME", StringComparison.Ordinal);
+        return WithMe(new RawSecurityDescriptor(ControlFlags.DiscretionaryAclPresent, null, null, null, kept)
+            .GetSddlForm(AccessControlSections.Access));
     }
 
     private static string Stored(string path) =>
@@ -591,8 +590,17 @@ public sealed partial class RegistrySecurityApplyTests
         new RawSecurityDescriptor(Reader.GetKeySecurity(Hkcu(path), RegistrySecurityInformation.Owner), 0).Owner!.Value;
 
     private static string Text(byte[] descriptor, AccessControlSections section) =>
-        AutoInheritBits().Replace(new RawSecurityDescriptor(descriptor, 0).GetSddlForm(section), "$1")
-            .Replace(UserSid(), "ME", StringComparison.Ordinal);
+        WithMe(AutoInheritBits().Replace(new RawSecurityDescriptor(descriptor, 0).GetSddlForm(section), "$1"));
+
+    /// <summary>
+    /// Writes ME for the current user in the entries. Windows has a short name for some accounts, such as LA for the
+    /// built-in Administrator, so the name comes from Windows too.
+    /// </summary>
+    private static string WithMe(string sddl)
+    {
+        string user = new RawSecurityDescriptor("O:" + UserSid()).GetSddlForm(AccessControlSections.Owner)["O:".Length..];
+        return sddl.Replace(";;;" + user, ";;;ME", StringComparison.Ordinal);
+    }
 
     [GeneratedRegex("(?<=^[DS]:)(P?)(?:AR|AI)+")]
     private static partial Regex AutoInheritBits();
