@@ -103,7 +103,7 @@ public sealed class GpeditImportDialogTests
         using var context = new ContextMenuDriver(run.Shell.Session);
         run.GoTo(GpeditTemplatesRun.AdminComputer);
         _ = run.WaitNode(GpeditTemplatesRun.AdminComputer);
-        Rectangle? list = run.Rect(GpeditRun.ListId);
+        Rectangle? list = run.WaitResultArea();
         checks.Record("listFound", list is not null, "the result list has a rectangle.");
         if (list is { } area)
         {

@@ -100,7 +100,7 @@ public sealed class GpeditContextMenuTests
 
         // The folder list of BWC Oracle, a right click on the empty area below the rows (CTX-001, CTX-008).
         run.GoTo(OraclePath);
-        Rectangle? list = run.Rect(GpeditRun.ListId);
+        Rectangle? list = run.WaitResultArea();
         checks.Record("listFound", list is not null, "the result list has a rectangle.");
         if (list is { } area)
         {
