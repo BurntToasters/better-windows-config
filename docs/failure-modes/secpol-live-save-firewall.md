@@ -8,7 +8,8 @@ The case is restored in `finally` on every path.
 
 1. **Firewall, the Inbound Rules page, the New Rule wizard.** The wizard creates a Program rule for
    `%SystemDrive%\BWC-E2E-<run-id>\absent.exe`, action Block, named `BWC-E2E-<run-id>`.
-2. **The same rule's Properties sheet.** The case stages one description and applies it.
+2. **The same rule's Properties sheet.** The case stages one description, the remote address `10.0.0.0/8`, the same
+   program written with the variable `%SystemDrive%`, and the service `Dnscache`, and applies them together.
 3. **The same rule's toolbar Delete command.** The case confirms the deletion in the real confirmation dialog.
 
 This family is a local Group Policy object write. The shipping application persists a firewall rule through the
@@ -30,21 +31,25 @@ Why the case is harmless when it is applied:
 - The wizard always creates an enabled rule, but a Block rule whose program does not exist blocks nothing. The program
   path is under the system drive and is never created by the case, by its restore, or by anything else it runs, and the
   path is checked as absent before the edit.
+- The edit gives the rule a program and a service. Windows blocks only what matches both, and the program still does not
+  exist, so the rule still blocks nothing.
 - The rule is removed by the case itself, through the shipping application's Delete command with its confirmation, so
   no rule outlives the run. A rule the case cannot prove it created is never deleted; the case stops Inconclusive
   instead.
-- The rule lives in the local Group Policy object, so a policy refresh applies it to the active store. That changes
-  nothing about the harm: it is still a Block rule for a program that does not exist, it is enabled only between the
-  create and the delete the case performs itself, and the case deletes it again.
+- The rule lives in the local Group Policy object, and the application asks for a policy refresh after each save, so
+  the rule is in the active store for the time of the case. That changes nothing about the harm: it is still a Block
+  rule for a program that does not exist, it is enabled only between the create and the delete the case performs itself,
+  and the case deletes it again. The restore asks for one more refresh and waits until the applied policy is back.
 
-The wizard refuses a Program path that is not fully qualified, so the case expands `%SystemDrive%` before it types the
-path and records both forms in the artifact. The expanded path still names a folder the case never creates.
+The wizard gets the expanded path and the sheet gets the path with the variable, so both forms are saved once. Both name
+the same file in a folder the case never creates, and the check that it is absent uses the expanded path.
 
 The launch gates, the whole-folder snapshot with byte-exact restore, and the per-case artifact writer come from
 `tests/Bwc.E2E/Secpol/SecpolLiveCaseSupport.cs`. The firewall store reader is the test project's own, and the rule set
 digest comes from the read-only capture of
-`tests/Bwc.E2E/Secpol/FirewallRealSaveReadOnlyPreflight.cs`; no product code is called to prove the write. No policy
-file and no firewall rule is read, and no application is started, until every gate passed. Out of scope: the firewall
+`tests/Bwc.E2E/Secpol/FirewallRealSaveReadOnlyPreflight.cs`; no product code is called to prove the write. The restore
+calls the public policy refresher of the product, like the AppLocker case, because the application is closed
+then. No policy file and no firewall rule is read, and no application is started, until every gate passed. Out of scope: the firewall
 overview and profile pages, outbound rules, connection security rules, every rule the case does not create, and any
 write other than the one rule named above.
 
@@ -112,7 +117,7 @@ write other than the one rule named above.
     After the create exactly one value under `SOFTWARE\Policies\Microsoft\WindowsFirewall\FirewallRules` is new and none
     there is changed or removed, and its data text contains the unique name `BWC-E2E-<run-id>` and the absent program
     path. After the edit the only difference under `FirewallRules` is that same value (same value name, changed data),
-    and its data text contains the new description and still the name and program. Containment: the case fails and the
+    and its data text contains the new description and program and still the name. Containment: the case fails and the
     note lists every added, changed, and removed record by key, value name, type, and data size, and the restore writes
     the snapshot bytes back.
 14. **The delete leaves the rule or something else behind in `Registry.pol`.** Detection: after the delete no record
@@ -141,9 +146,9 @@ write other than the one rule named above.
 17. **The Properties sheet is refused.** Detection: the sheet must open for the created rule, the description editor
     must be enabled, Apply must enable after the draft is staged, and the status must contain `Applied and verified`.
     Containment: the case fails and records the status, the draft, and the Apply state; no other edit path is used.
-18. **The description edit changes another field or another rule.** Detection: the row read after the edit must report
-    the new description and the same display name, direction, action, enabled state, and program as the read after the
-    create, the rule identity list must be unchanged, and the delete step proves the rule set digest still carries no
+18. **The edit changes another field or another rule.** Detection: the row read after the edit must report the new
+    description, address, program and service, and the same display name, direction, action, and enabled state as the
+    read after the create, the rule identity list must be unchanged, and the delete step proves the rule set digest still carries no
     other difference. Containment: the case fails with both row values, and the restore still runs.
 19. **The delete confirmation does not name the rule.** Detection: the confirmation text is read and must contain the
     run name. Containment: the case fails without clicking the confirming button, closes the dialog with its cancel
@@ -180,9 +185,10 @@ write other than the one rule named above.
     restore.
 26. **The case touches state it does not own.** It could write a policy file itself, write the registry, run a policy tool,
     delete a rule other than its own, or leave a dialog open. Detection: the only writes are the one rule the shipping
-    wizard creates, the description that rule's sheet applies, the deletion of that same rule, the snapshot restore of the two files the
-    firewall write changes, the data root passed through `E2EConfig.DataRootFor`, and the artifact writer;
-    the case calls no file-write API of its own, no registry API, and no policy tool, and every dialog step has a
+    wizard creates, the four fields that rule's sheet applies, the deletion of that same rule,
+    the snapshot restore of the two files the firewall write changes, the data root passed through
+    `E2EConfig.DataRootFor`, and the artifact writer; the case calls no file-write API of its own, reads the registry and
+    never writes it, asks for a policy refresh only in the restore, runs no policy tool, and every dialog step has a
     bounded wait. Containment: the case fails with the observed status, and nothing outside those paths is created,
     changed, or deleted.
 27. **The case runs in an ordinary build or in an unelevated shell.** Detection: the test method starts with
@@ -212,6 +218,39 @@ write other than the one rule named above.
     `secpol-firewall.md`). Detection: the same mismatch line on a rule the case just wrote, listing only those five
     tokens. Containment: only a present NULL value in those five firewall filter fields reads as `Any`; an absent
     property, a wrong type, or a different value still fails the create, and the case still deletes the rule it made.
+31. **The real-save preflight passes on constants it sets itself.** `LiveWriteBlocked`,
+    `PolicyWriteAttempts` and `ShippingAppLaunches` were literals in the preflight record, so the no-write
+    check compared constants with themselves. Those fields are removed. The no-write check now requires the
+    observed GPO and localhost rule snapshots to be unchanged, and the reason stays as a note. Detection:
+    `secpol.firewall.real-save.preflight-no-policy-write` depends on the GPO and rule digests and the candidate
+    absence. Containment: `FirewallRealSaveReadOnlyPreflight.cs` and its check in `SecpolFirewallRealSaveTests.cs`.
+32. **The application reports a save, and Windows does not use it.** The NetSecurity provider writes the policy files only,
+    so without a policy refresh the created rule is not in force (F96 in `secpol-firewall.md`). Detection: after the
+    create the test reads the active store (`PolicyStore=ActiveStore`) with its own CIM query and waits up to 60 seconds
+    for a rule with the run name; after the delete it waits the same time until no such rule is there (checks
+    `write.in-use-after-create` and `write.in-use-after-delete`). The test itself requests no refresh before both checks,
+    so a pass can only come from the application or from a periodic refresh of Windows, which runs every 90 to 120
+    minutes. Containment: a timeout fails the case and the restore still runs.
+33. **A correct address is reported as not saved.** Windows returns `10.0.0.0/8` as `10.0.0.0/255.0.0.0` (F102 in
+    `secpol-firewall.md`). Detection: the sheet must report `Applied and verified` for the edit with that address, and
+    the test's own read of the rule's address filter must return exactly one remote address that is one of the two
+    forms (check `write.remote-address`). Containment: the case fails with the status text and the returned addresses.
+34. **The applied policy keeps something of the case.** The refresh after the create copies the rule to
+    `HKLM\SOFTWARE\Policies\Microsoft\WindowsFirewall`. Detection: every value at or below that key is read before
+    anything else, a key that cannot be read stops the case Inconclusive before any edit, and after the byte restore the
+    case requests a machine policy refresh and waits up to 60 seconds until the values are equal again and the active
+    store has no rule with the run name (`restore.refresh`, `restore.applied-policy`). An empty key that Windows leaves
+    behind holds no policy and is reported, not compared. Containment: the case only reads this key and never repairs it,
+    because the policy files are the source; a difference fails the case with every differing value.
+35. **Windows refuses a program with a variable, or a program together with a service.** The application takes both
+    (F106 and F107 in `secpol-firewall.md`), and only a real save shows that the local store does too. Detection: the
+    sheet must report `Applied and verified`, and the test's own read must return the program with the variable as it was
+    typed and the service (check `write.program-and-service`). Containment: the case fails with the returned values, and
+    the restore still runs.
+36. **The restore stops before the policy refresh.** An application that does not close, a rule that cannot be removed or
+    a file that cannot be written back must not skip it. Detection: each restore step records its own check and the
+    refresh runs after them in the same `finally`. Containment: the refresh applies only what the policy files hold at
+    that time, so it is safe after a failed step, and the failed step keeps the case failed.
 
 ## Acceptance artifact
 
@@ -228,10 +267,3 @@ every difference, the native comparison with its 30 second wait and any repair, 
 writes. The standard E2E result artifact carries each `secpol.live-save.firewall.*` check and the assembly level
 `gpo.real-unchanged` result. The artifact is written only when the authorized Elevated runner executes the case; a build
 or an unelevated pass writes nothing and starts no shipping application.
-
-- **F103. The real-save preflight passes on constants it sets itself.** `LiveWriteBlocked`,
-  `PolicyWriteAttempts` and `ShippingAppLaunches` were literals in the preflight record, so the no-write
-  check compared constants with themselves. Those fields are removed. The no-write check now requires the
-  observed GPO and localhost rule snapshots to be unchanged, and the reason stays as a note. Detection:
-  `secpol.firewall.real-save.preflight-no-policy-write` depends on the GPO and rule digests and the candidate absence. Containment:
-  `FirewallRealSaveReadOnlyPreflight.cs` and its check in `SecpolFirewallRealSaveTests.cs`.

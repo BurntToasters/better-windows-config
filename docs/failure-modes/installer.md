@@ -116,13 +116,10 @@ cache, or a package has no license expression and no license file.
 
 ### Install folder is a drive root or share root
 
-`/D=C:\`, `/D=D:\`, `/D=\\server\share`, or the same path typed on the directory page. A trailing
-`\` is removed first, so `C:\` is checked as `C:`.
+`/D=C:\`, `/D=D:\`, or `/D=\\server\share`. A trailing `\` is removed first, so `C:\` is checked as `C:`.
 
-- Intended: refused before any change. Silent mode (`/S`) aborts with a nonzero exit code and names
-  the folder. Interactive mode shows a message and keeps the directory page open. The check runs in
-  `.onVerifyInstDir` (interactive) and in `.onInit` (silent, because `.onVerifyInstDir` does not run
-  in silent mode).
+- Intended: refused before any change, with a nonzero exit code and a message that names the folder. The
+  check runs in `.onInit`, in silent and interactive runs. There is no directory page.
 - NSIS drops a root given to `/D=` (`/D=C:\`, `/D=C:`) before `.onInit` and installs to the default
   folder instead. So `.onInit` also reads the raw `/D=` value from the command line and refuses a root
   there, in both modes. An empty `/D=` is not refused.
@@ -148,8 +145,9 @@ folder. The staging step removes `<install folder>.new` with `RMDir /r`, so an u
 lost.
 
 - Intended: the install refuses before any change and names the folder, when the folder is a file, or
-  when it is not empty and does not contain `installed-files.txt`. An empty `<install folder>.new` and
-  one that holds this product's staging manifest are removed and reused as before.
+  when it holds a file and does not contain `installed-files.txt`. A `<install folder>.new` without any
+  file (empty, or only empty subfolders, which a setup leaves when it is cut off at its end) and one that
+  holds this product's staging manifest are removed and reused as before.
 - The same check runs in `.onInit` (silent and interactive), before the section starts.
 - `.onInstFailed` removes `<install folder>.new` only when this run passed the check, so a folder that
   was refused is never removed by the failure path.
@@ -160,7 +158,7 @@ lost.
 folder. A line can hold a `..` segment (`a\..\..\x`), a `/`, or a `:` (an alternate data stream or a
 drive). Those would move a file outside the install folder.
 
-- Intended: the line is skipped with a log line in both the move-out and the restore walks. Empty,
+- Intended: every walk over a manifest skips the line, without a log line. Empty,
   leading `\`, drive-colon, and `..` lines were already skipped. The rule is now: a line that contains
   `..` anywhere, a `/`, or a `:` is skipped. Build-time payload names never contain these characters,
   so this rule only affects a damaged or hand-edited manifest.
@@ -179,8 +177,8 @@ uninstalled. A user who moved an install, or a second copy in another folder, ha
 `$INSTDIR` ending in `\` would make the quoted `--install-dir "C:\folder\"` argument break the
 command line, because `\"` escapes the quote.
 
-- Intended: every trailing `\` is removed from `$INSTDIR` in `.onInit`, and in `.onVerifyInstDir`
-  before the check. The drive-root refusal then covers `C:\`.
+- Intended: every trailing `\` is removed from `$INSTDIR` in `.onInit`, before the check. The drive-root
+  refusal then covers `C:\`.
 
 ### Host architecture
 
@@ -246,11 +244,14 @@ Copying the new files could fail (disk full, a locked staging path, antivirus).
 
 - Intended: the new payload, the manifest, `LICENSE`, and `THIRD-PARTY-NOTICES.txt` are written
   to `<install folder>.new` first, before the close step. The install folder is not touched during
-  staging. A failure here removes `<install folder>.new` (through `.onInstFailed`) and leaves the
+  staging. A failure here removes `<install folder>.new` (through `.onInstFailed`, M91) and leaves the
   previous version working. The staging copy needs about the payload size in extra disk space,
   roughly 330 MB for the current build.
 - A leftover `<install folder>.new` from an earlier failed run is removed before staging. It is
-  only ever staging data.
+  only ever staging data. When a file in it is held open and stays, the setup stops with the folder's
+  name and changes nothing (M89).
+- `AllowSkipFiles` is off, so a file that cannot be written stops the setup in every mode. With the NSIS
+  default a silent setup skips the file and goes on with an incomplete version (M89).
 
 ### Leftover backup folder
 
@@ -265,10 +266,14 @@ files are there until the upgrade succeeds, so it is never deleted blindly.
 - If `.old` cannot be removed by that cleanup (a file is still locked), the installer aborts before
   the close step and names the folder. Nothing else changed. Close the program that holds the file,
   then run the installer again.
-- Intended: if `<install folder>.old` exists without the marker, the installer aborts before any
-  change and names the folder. The user removes it or runs the installer again after checking it,
-  because it may hold the only copy of the previous version. A crash before the marker is written
-  leaves this state.
+- Cut-off upgrade: the setup process ended (power loss, a stopped process, a full restart) before it
+  could finish or roll back, so `<install folder>.old` exists without the marker. The next run goes on
+  from there (M83 to M87). It decides only from what is on disk, and it changes nothing before the user
+  starts the install. A cut in the middle of the swap puts the previous files back first; a cut after
+  the new files are in place keeps them and removes the backup. The upgrade then runs as usual.
+- Any other `<install folder>.old` without the marker (for example a copy that the user made) is not
+  touched. The installer aborts before any change and names the folder. The user moves it and runs the
+  installer again.
 - The uninstaller deletes the marker. The marker is not in `installed-files.txt`.
 
 ### Commit and rollback
@@ -293,17 +298,19 @@ After the close step succeeds, the installer swaps the files in three steps.
   then-empty install folder and aborts with its own text, which does not claim a previous version
   (M60, M61).
 - If the rollback itself fails (for example, a file is locked again), the installer stops, keeps
-  both folders, and its message names `<install folder>.old` and says to restore by hand. It never deletes
+  both folders, and its message names `<install folder>.old` and says to close the programs that use the
+  files and to run the installer again, which puts the files back (M83). It never deletes
   `<install folder>.old` while it may still hold the only copy of a file.
+- The rollback first moves the new manifest back to `<install folder>.new`, and it restores the previous
+  manifest as its last step. A rollback that is cut off therefore looks like a swap that was cut off, and
+  the next run finishes it (M86).
 - If the finish step cannot remove `<install folder>.old` (a locked file), the upgrade is still
   complete: the new version is installed and the shortcuts and uninstall entry are written. The
   installer logs a warning and keeps the marker. The next run removes the folder (see "Leftover
   backup folder"). The installer does not roll back after the swap has finished.
-- If the finish step cannot write the marker, it does not remove `.old`, logs a warning, and
-  the next run aborts on `.old` as described above.
-- If the rollback itself fails (for example, a file is locked again), the installer stops, keeps
-  both folders, and its message names `<install folder>.old` and says to restore by hand. It never deletes
-  `<install folder>.old` while it may still hold the only copy of a file.
+- If the finish step cannot write the marker, it does not remove `.old` and logs a warning. The
+  saved shortcuts and registration in `.old\rollback-state` show the next run that the new files are in
+  place, so it removes the folder (M85).
 - Files that an older version put in the folder and did not list stay where they are.
 
 ### Previous payload removal
@@ -382,11 +389,14 @@ real Start menu or the real Uninstall key.
   Hub reports the failed update. If the rollback could not finish, the Hub may be missing or
   incomplete, and the launch is skipped or fails without changing the exit code.
 - Without `/RELAUNCH`, no Hub is started, on success or failure.
-- A refusal before the installer section (a bad `/PARENTPID=`, a host or architecture check, or a
-  bad E2E switch) exits before `.onInstFailed` runs, so no Hub is started by the installer.
-- Known gap: when a silent close step finds the Hub still running (exit `3`), the failure path
-  starts a second Hub with `--update-result InstallerFailed`. Whether the Hub merges the two
-  starts is not verified.
+- A refusal before the installer section exits before `.onInstFailed` runs. With `/RELAUNCH`, a refusal
+  that comes after the install folder is known (host, architecture, folder rules, a newer version, a bad
+  `/PARENTPID=`, a pending restart) starts the installed Hub in the same way (M88). A refusal before that
+  point (not elevated, a root in `/D=`, a bad E2E switch) starts nothing, because the setup does not know
+  yet which folder to trust.
+- When a silent close step finds the Hub still running (exit `3`), the failure path starts a second
+  Hub with `--update-result InstallerFailed`. The second Hub hands the result to the running one and
+  ends, and the running one shows the message (`Hub_UpdateResult_ReachesTheRunningHub`).
 
 ### Install folder recorded for the next run
 
@@ -523,8 +533,8 @@ dlib is missing.
 winget is missing, or its install fails.
 
 - Intended: the setup falls back to the Microsoft MSI from `download.microsoft.com`. The MSI goes to
-  a temp file, its Authenticode signature must be `Valid` and name `O=Microsoft Corporation`, and
-  the temp file is removed in `finally`. A wrong signer refuses before msiexec runs.
+  a new folder inside Program Files, which only administrators can change. Its Authenticode signature must be `Valid`
+  and name `O=Microsoft Corporation`, and the folder is removed in `finally`. A wrong signer refuses before msiexec runs.
 
 msiexec returns `3010` or `1641` (restart required).
 
@@ -534,7 +544,7 @@ msiexec returns `3010` or `1641` (restart required).
 
 The download is blocked (offline VM, proxy).
 
-- Intended: the setup fails with the web request error, and the temp MSI is removed. Nothing is
+- Intended: the setup fails with the web request error, and the folder with the MSI is removed. Nothing is
   installed.
 
 ### Signing one file
@@ -749,11 +759,10 @@ Rows added by the implementation:
 | M33 | An elevated child starts with a user-writable working directory | After the swap the setup moves its working directory to `%WINDIR%`, so `BwcUpdate.exe` (close and launch steps) never inherits `%TEMP%` or the staging folder | Doc |
 | M34 | `/RELAUNCH` and the Hub is missing, or `BwcUpdate.exe` is missing (a rollback that did not finish) | The launch is skipped with a log line. The exit code does not change | Doc |
 | M35 | The uninstall entry write fails after the swap | Same as M23: rollback, and a first install leaves no key | Elevated |
-| M36 | A refusal in `.onInit` (not elevated, newer version installed, bad folder) | The setup exits before `.onInstFailed`, so no Hub is started by the installer. The helper's own refusals (EA4, EA5) make this case unreachable from an update | Doc |
-| M37 | The uninstaller copies itself to `%TEMP%` and runs from there (the NSIS default) while it is elevated | Replaced in I2b. `UninstallString` is `"$INSTDIRUninstall.exe" _?=$INSTDIR` and `QuietUninstallString` is `"$INSTDIRUninstall.exe" /S _?=$INSTDIR`, in the ship setup and the E2E `/MACHINE` setup, so the uninstaller runs in place from the admin-only install folder and no copy of it is ever run from a user-writable folder. A run without `_?=` (the E2E per-user sandbox, which starts `Uninstall.exe /S /RUNID=<id>` itself) keeps the copy behavior. The build requires NSIS 3.10 or newer | Build (the strings in the generated key), E2E (per-user sandbox uninstall), Elevated |
-| M38 | The uninstaller runs in place, so it cannot delete itself or the folder it runs from | `Delete "$INSTDIRUninstall.exe"` and `RMDir "$INSTDIR"` are tried first and are removed when the run was a copy (no `_?=`). When they fail, the same deletes are repeated with `/REBOOTOK`, so Windows removes them at the next restart. Only then. The working directory is moved to `%WINDIR%` before the folder is removed, so the folder is not held by the uninstaller's own current directory. The retry loop for payload files is unchanged | E2E (per-user: files and folder are gone), Elevated (in place: reboot-pending list) |
-| M39 | The uninstaller still unpacks its plugins folder (`$PLUGINSDIR`, for the System plugin) in `%TEMP%` while elevated | Not closed, and not closable from the script: NSIS creates that folder before the first script instruction, under a random `ns<hex>.tmp` name, with `CreateDirectory` (it must not exist). Recorded as an open risk for the user. The update path closes it for the installer (update-elevation.md HT1); a setup or uninstaller the user starts by hand does not have that protection. The environment of that hand-run setup is cleared by M48 and M49 records what is still open. When `System.dll` is still held at exit, NSIS queues that folder and the file for deletion at the next restart (seen in the first elevated run). The Elevated uninstall test accepts only `\??\%TEMP%
-s<letter><hex>.tmp` and the files directly in it, and records them as evidence | Doc, Elevated (restart queue) |
+| M36 | A refusal in `.onInit` (not elevated, newer version installed, bad folder) | The setup exits before `.onInstFailed`. An update can reach this: the Hub has already closed, and the update helper checks its own rules only (EA4, EA5), not the host, the folder rules, or a pending restart. So with `/RELAUNCH` each refusal after the target folder is known starts the installed Hub with the failure result (M88) | E2E (`Installer_RefusedUpdate_StartsTheInstalledHubAgain`) |
+| M37 | The uninstaller copies itself to `%TEMP%` and runs from there (the NSIS default) while it is elevated | Replaced in I2b. `UninstallString` is `"$INSTDIR\Uninstall.exe" _?=$INSTDIR` and `QuietUninstallString` is `"$INSTDIR\Uninstall.exe" /S _?=$INSTDIR`, in the ship setup and the E2E `/MACHINE` setup, so the uninstaller runs in place from the admin-only install folder and no copy of it is ever run from a user-writable folder. A run without `_?=` (the E2E per-user sandbox, which starts `Uninstall.exe /S /RUNID=<id>` itself) keeps the copy behavior. The build requires NSIS 3.10 or newer | Build (the strings in the generated key), E2E (per-user sandbox uninstall), Elevated |
+| M38 | The uninstaller runs in place, so it cannot delete itself or the folder it runs from | `Delete "$INSTDIR\Uninstall.exe"` and `RMDir "$INSTDIR"` are tried first and are removed when the run was a copy (no `_?=`). When they fail, the same deletes are repeated with `/REBOOTOK`, so Windows removes them at the next restart. Only then. The run then says so (M90). The working directory is moved to `%WINDIR%` before the folder is removed, so the folder is not held by the uninstaller's own current directory. The retry loop for payload files is unchanged | E2E (per-user: files and folder are gone), Elevated (in place: reboot-pending list) |
+| M39 | The uninstaller still unpacks its plugins folder (`$PLUGINSDIR`, for the System plugin) in `%TEMP%` while elevated | Not closed, and not closable from the script: NSIS creates that folder before the first script instruction, under a random `ns<hex>.tmp` name, with `CreateDirectory` (it must not exist). Recorded as an open risk for the user. The update path closes it for the installer (update-elevation.md HT1); a setup or uninstaller the user starts by hand does not have that protection. The environment of that hand-run setup is cleared by M48 and M49 records what is still open. When `System.dll` is still held at exit, NSIS queues that folder and the file for deletion at the next restart (seen in the first elevated run). The Elevated uninstall test accepts only `\??\%TEMP%\ns<letter><hex>.tmp` and the files directly in it, and records them as evidence | Doc, Elevated (restart queue) |
 | M40 | `_?=$INSTDIR` names a folder other than the one the uninstall entry says | NSIS sets `$INSTDIR` to the `_?=` value. The existing rule applies: the uninstall key is removed only when its `InstallLocation` is this folder (case-insensitive), and the payload lists are the ones built into this uninstaller | Elevated |
 
 Rows added by the second security review (I5). Written before the tests and the code, per AGENTS.md. The cases that need
@@ -792,7 +801,7 @@ names), so a fourth tool is one row in each table and not a hunt through the fil
 | M56 | `BwcGpedit.exe` is running from the install folder during an update or uninstall | The close step names it like the other tools: `ProcessCommands.ProcessNames` is `BetterWindowsConfig` plus every `ToolCatalog` exe, so the process is found by name and by image path (HC3) and closed (exit 0), or blocks with exit 3. The setup texts name "Registry Editor (BWC) or Local Group Policy Editor (BWC)". A copy of the name that runs from another folder never blocks (`RunningImageRule`) | Update tests (`CloseRunning_*` for each tool of the catalog), E2E (the Hub refusal names both open tools) |
 | M57 | Signing | `BwcGpedit.exe` and `BwcGpedit.dll` are signed with the other BWC root binaries. The match list is built from `BWC_ROOT_APPS` (`BetterWindowsConfig`, `BwcRegedit`, `BwcGpedit`, `BwcUpdate`) plus `Bwc.*.dll`; nothing else gets a signature. `--dry-run` and the verify step list the new files | Selftest (`artifact-signing-selftest.js`: the target list of the fixture folder) |
 | M58 | A publish folder without `BwcGpedit.exe` | The required-file check (`REQUIRED_PUBLISH_FILES`, built from `BWC_ROOT_APPS`) exits `1` and names the file, exactly as for `BwcRegedit.exe`. The installer E2E publish builds `Bwc.Gpedit.App` too, so its installers carry the exe | Build, E2E (`test-installer-e2e.js` publish) |
-| M59 | Notices include NuGet packages or a runtime version from another build flavor | Installer builds and E2E fixture builds pass the selected flavor and exact publish directory to `scripts/generate-nuget-licenses.js`. All product project assets use only `obj/ship` or `obj/E2E`; the runtime version uses the selected publish folder. A missing selected file fails even if the other flavor or a legacy unflavored file exists. Standalone notice generation defaults to ship and retains its both-RID mode | Build; `artifact-signing-selftest.js` flavor fixture |
+| M59 | Notices include NuGet packages or a runtime version from another build flavor | Installer builds and E2E fixture builds pass the selected flavor and exact publish directory to `scripts/generate-nuget-licenses.js`. All product project assets use only `obj/ship` or `obj/E2E`; the runtime version uses the selected publish folder. A missing selected file fails even if the other flavor or a legacy unflavored file exists. Standalone notice generation defaults to ship and retains its both-RID mode. Every published `.dll`, `.exe` and `.winmd` that is not BWC's own must belong to a listed package, or the build stops and names the file (`build-scripts.md`, "Third-party notices leave out a shipped file") | Build; `artifact-signing-selftest.js` flavor fixture |
 
 ## Audit fixes (0.2.0): first-install rollback and template cleanup on uninstall
 
@@ -806,7 +815,7 @@ decision that uninstall removes the imported policy templates and keeps the poli
 | M62 | Uninstall and the imported policy templates | The Local Group Policy Editor imports ADMX/ADML files into `%ProgramData%\BetterWindowsConfig\PolicyDefinitions` (and `<language>\*.adml` below it). The uninstaller deletes only `*.admx` files directly in that store folder and `*.adml` files directly in its language folders (the extension is compared in the script, so a short-name match such as `x.admxold` is never deleted). It then removes each language folder and the store folder only when they are empty (`RMDir` without `/r`), then `%ProgramData%\BetterWindowsConfig` only when that is empty. An unrelated file in the store folder or in a language folder stays, and so does the folder that holds it. Failing to delete or remove anything is a log line and never fails the uninstall | E2E (`Installer_Uninstall_RemovesTemplatesKeepsBackupsAndOthers`, `Installer_Uninstall_TemplatesOnlyRemovesTheDataRoot`) |
 | M63 | The policy backups | `%ProgramData%\BetterWindowsConfig\gpedit\backup` (`SystemGpoStorePolicy`) is never entered, listed, or deleted by the uninstaller. The data root stays because it holds `gpedit`, so the backups survive byte for byte | E2E (`Installer_Uninstall_RemovesTemplatesKeepsBackupsAndOthers`) |
 | M64 | A link on the path | The step is skipped as a whole, with a log line, and nothing is deleted when the data root, the store folder, or any language folder is a reparse point (junction or symbolic link), is a file, or cannot be read. The check is `GetFileAttributesW` with the directory bit and the reparse bit (the same test `BWC_PROTECTED_CLEAN_BODY` uses for `<install dir>.upd`), made for every folder before the first delete, so a link found late never leaves half the work done. There is no `RMDir /r` and no wildcard delete across a folder: each file is deleted by its own name after its attributes show a plain file. A junction target is never touched | E2E (`Installer_Uninstall_LinkedStoreFolderIsNotFollowed`, `Installer_Uninstall_LinkedLanguageFolderSkipsTheStep`) |
-| M65 | The E2E flavor and the real `%ProgramData%` | The ship uninstaller takes the data root from the all-users Common AppData folder (`$APPDATA` with the all-users shell context, which is `%ProgramData%`) and reads no environment variable. The E2E flavor never reads the real folder: `BWC_E2E_INSTALLER_PROGRAMDATA` names a folder that stands in for `%ProgramData%` (the store is `<that folder>\BetterWindowsConfig\PolicyDefinitions`), set by the test inside its run folder. When it is unset, empty, or not a plain absolute path, the E2E uninstaller skips the step and logs why. The ship build never reads the variable | E2E (`Installer_Uninstall_RemovesFilesShortcutsAndKey` runs without the variable and compares the real folder before and after), Build (the variable appears only under `!ifdef BWC_E2E`) |
+| M65 | The E2E flavor and the real `%ProgramData%` | The ship uninstaller takes the data root from the all-users Common AppData folder (`$APPDATA` with the all-users shell context, which is `%ProgramData%`). Windows finds that folder and the all-users Start menu through the variables `SystemDrive` and `ProgramData`, so a per-machine run sets them from the system first (M82). The E2E flavor never reads the real folder: `BWC_E2E_INSTALLER_PROGRAMDATA` names a folder that stands in for `%ProgramData%` (the store is `<that folder>\BetterWindowsConfig\PolicyDefinitions`), set by the test inside its run folder. When it is unset, empty, or not a plain absolute path, the E2E uninstaller skips the step and logs why. The ship build never reads the variable | E2E (`Installer_Uninstall_RemovesFilesShortcutsAndKey` runs without the variable and compares the real folder before and after), Build (the variable appears only under `!ifdef BWC_E2E`) |
 | M66 | M24 and the "never touches a data root" lines | They now read: the uninstaller never touches a user's data folder (`%LOCALAPPDATA%\BetterWindowsConfig`) or `%TEMP%`, and touches `%ProgramData%\BetterWindowsConfig` only as M62 to M64 say | Doc |
 | M67 | The data root is owned by someone else (audit finding PD-1) | A standard user can create `%ProgramData%\BetterWindowsConfig` and own it, and an owner can swap the store folder for a junction between the link check (M64) and the deletes (an oplock race), so the elevated uninstaller would delete `*.admx` and `*.adml` in a folder of the user's choice, for example `C:\Windows\PolicyDefinitions`. The link check alone does not close that. Before the first delete, the data root, the store folder, and every language folder must be owned by `BUILTIN\Administrators` (S-1-5-32-544) or `LocalSystem` (S-1-5-18), read with `GetNamedSecurityInfoW` (`SE_FILE_OBJECT`, `OWNER_SECURITY_INFORMATION`) and `IsWellKnownSid` (26 and 22). Any other owner, or an owner that cannot be read, skips the whole step with a log line, as a link does, and nothing is deleted. Only the E2E flavor (`!ifdef BWC_E2E`) also accepts the current user's SID (`EqualSid` against the process token), because the unelevated test makes the sandbox folders. The ship build never accepts it. The old ship behavior of a user-owned data root (the Hub made it unelevated) is a skip until PD-1 is fixed in the app | E2E (the positive path: the sandbox folders owned by the current user are cleaned in the E2E flavor), Build (`auditTemplateCleanup`: the ship branch has the owner check and no current-user acceptance and does not read the E2E variable). The refusal of a stranger owner cannot be shown unelevated: an unelevated process can make files owned only by its own user, and handing a folder to another principal needs `SeRestorePrivilege` or `SeTakeOwnershipPrivilege` |
 | M68 | Upgrade moves listed files of the previous version to `<install folder>.old` | `installed-files.txt` lines end with CR LF, and NSIS `FileRead` keeps both trailing characters (`$\r$\n`), so stripping `$\r` alone leaves `$\r$\n` and skips every listed file. `BWC_MOVE_OUT_LISTED_BODY` strips `$\n` first and then `$\r`, moves every listed file to `.old`, and removes empty parent folders up to `$INSTDIR`. A file listed in the previous manifest that the new version no longer ships is gone after upgrade; an unlisted user file stays | E2E (`Installer_Upgrade_RemovesStaleManifestFilesAndKeepsUnlisted`) |
@@ -848,3 +857,37 @@ The NSIS log is not captured by the E2E runner, so the rollback is proved by its
 | M79 | The "running in another Windows session" and "still running" messages name three apps, and the setup window caption has no version | Both messages name all five apps: Better Windows Config, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), and Local Security Policy (BWC). The setup caption shows the product name and the version | Doc (silent runs show no message box; check the caption by hand on a visible run) |
 | M80 | Uninstall leaves `<install folder>.old` behind after a finished upgrade | The uninstaller removes `<install folder>.old` only when `upgrade-cleanup-pending` exists in the install folder and `.old` is a plain folder (never a link or junction). The finish step writes the marker before it removes `.old`, so the marker says the backup is safe to remove | E2E (`Installer_Uninstall_RemovesFinishedBackupWithMarker`, `uninstallBackup.oldRemoved`) |
 | M81 | The setup decides whether earlier apps must be closed by testing for `BwcUpdate.exe` in the install folder | The close step runs when `installed-files.txt` is in the install folder. A non-empty install folder without that manifest is already refused (M8), so every earlier install the setup accepts still gets the close step. A folder with the manifest and no updater also gets the close step, which uses the staged updater | Doc (every E2E upgrade runs the close step; `upstale` and `upfail` cover the path) |
+
+## Audit fixes (0.4.2): cut-off upgrades, system folders, refusals during an update
+
+Written before the tests and the fixes, per AGENTS.md. "Cut off" means that the setup process ended without running its own
+failure path: power loss, a stopped process, a crash. The names below: A is the installed version, B the version of the setup
+that was cut off, C the setup that runs next (often B again). `.old` and `.new` are `<install folder>.old` and
+`<install folder>.new`.
+
+Ways the recovery itself can go wrong, and the rule against each:
+
+- It deletes the only copy of an old file. Nothing is deleted from `.old` before every listed file is back, and a file that the
+  walk does not know stops the run instead of being deleted.
+- It takes a folder of the user for its own. It acts only on marks that a setup leaves. The swap makes `.old\rollback-state`
+  before it moves the first file, so a backup with that folder is the work of a setup. Setups up to 0.4.1 made it only after the
+  swap. For them the mark is a `.new` that still has its manifest (cut in the swap) or that has no file except `Uninstall.exe`
+  (cut after it), or a `.old` without any file except `Uninstall.exe`. Without a mark the refusal stays (M87).
+- It is cut off too. Every step can run again: the manifest of A moves last, so until then the next run sees the same state.
+- It leaves files of B that neither A nor C lists. Files of B that were already moved in are added to A's manifest before it goes
+  back, so the next move-out takes them away.
+- It changes something while the user still reads the first page. `.onInit` only looks; the section makes the changes, and it
+  looks again first.
+
+| ID | Case | Required result | Proof |
+|----|------|-----------------|-------|
+| M82 | A user sets `ProgramData`, `ALLUSERSPROFILE`, or `SystemDrive` in `HKCU\Environment`. Windows builds the environment of the elevated setup and uninstaller from there (update-elevation.md HE2), and it resolves the all-users Start menu and `%ProgramData%` through these variables | A per-machine run sets the three variables of its own process before it uses either folder: `SystemDrive` from `$WINDIR` (not from the environment), then `ProgramData` and `ALLUSERSPROFILE` from the all-users `$APPDATA`, which Windows then resolves with the right drive. The shortcuts, the AUMID step, and the template cleanup use the real folders, and the children inherit the right values. The E2E per-user sandbox keeps its environment, as with M48 | Elevated (`InstallerMachine_SystemFoldersDoNotFollowTheEnvironment`) |
+| M83 | B is cut off in the swap: the install folder has no `installed-files.txt`, and `.old` has the one of A. The install folder then holds a mix of A and B or nothing, and the shortcuts lead to missing files | The next setup does not refuse the mixed folder. It adds each file that B had moved in (listed in `.new`, no longer in `.new`, present in the install folder) to A's manifest in `.old`, moves every listed file back, then `Uninstall.exe`, then the manifest. It removes `.old` when no file is left in it. A is then complete, and the upgrade to C runs as usual. When a file cannot be moved back, the setup stops, keeps `.old`, and says to close the programs and run it again | E2E (`Installer_CutOffUpgrade_PutsThePreviousVersionBackAndUpgrades`, and `Installer_StoppedSetup_IsRepaired` with a setup that really ends there) |
+| M84 | A first install is cut off in the swap: files are in the install folder, no manifest is there, `.old` holds no file, and `.new` still has B's manifest | The files that B had moved in are listed in a manifest for the install folder, so it counts as an earlier install, and the setup replaces them. A file that `.new` does not list is never touched | E2E (`Installer_CutOffFirstInstall_RunsAgain`) |
+| M85 | B is cut off after the new files are in place (while it writes the shortcuts, the uninstall entry, or the AUMIDs): the install folder has a manifest, and `.old` has no marker | The backup is not needed any more. The setup moves a missing `Uninstall.exe` in, writes the marker, and removes `.old` as after a finished upgrade | E2E (`Installer_CutOffAfterTheSwap_FinishesTheUpgrade`) |
+| M86 | The rollback of B is cut off | B's manifest leaves the install folder before B's files do, and A's manifest comes back after everything else. Every cut in between is M83, and a cut after the last step is M85. A 0.4.1 rollback that was cut while it deleted B's files still has B's manifest in the install folder and looks like M85. The run then drops the backup and installs a complete version, so nothing is missing at the end | E2E (`Installer_StoppedSetup_IsRepaired`) |
+| M87 | `.old` exists and none of the marks of M83 to M85 is there (a copy that the user made, a folder of another program) | The refusal stays: the run stops before any change and names the folder | E2E (`Installer_UnknownBackupFolder_IsKept`) |
+| M88 | An update is refused in `.onInit`. The Hub closed itself for the update, and nothing starts it again | With `/RELAUNCH`, every refusal after the target folder is known starts the installed Hub through `BwcUpdate.exe --launch-hub --update-result InstallerFailed`, after the message of an interactive run. A per-machine run knows the folder only after `BwcPickMachineTarget`, so the setup never starts a program from a folder that `/D=` names. Without `/RELAUNCH` nothing starts. The exit code stays the one of the refusal | E2E (`Installer_RefusedUpdate_StartsTheInstalledHubAgain`) |
+| M89 | A file in a leftover `.new` is held open, so `RMDir /r` and the later write of that file fail. The NSIS default lets a silent run skip the file | `AllowSkipFiles off`. After the removal of `.new` the setup checks that no file is left, and stops with the folder's name when one is. The installed version is unchanged and still complete | E2E (`Installer_HeldStagingFile_StopsBeforeTheSwap`) |
+| M90 | The uninstaller runs in place, so Windows removes `Uninstall.exe` and the folder at the next restart. Nobody tells the user, and a new install is refused until then (M51) | When a delete was queued for the restart, the uninstaller logs it, and an interactive run shows one message: Windows removes the last file at the next restart, and a restart is needed before a new install. A silent run shows nothing | Elevated (the restart queue), Doc (the message on a visible run) |
+| M91 | A file cannot be written while the payload goes to `.new` (the disk is full). The setup stops there (M89), and `installed-files.txt` in `.new` is still open, because it is written beside the payload. Windows does not delete an open file | `<install folder>.new` stays with that one file. The next setup removes it, but the uninstaller does not know it, so it stays for good when no setup follows. The open handle has a variable of its own (`$BwcStageManifest`), which is empty while no file is open. `.onInstFailed` closes it before it removes the folder. A register would not do: other functions use all of them, and a second close of a number that is free again can close another handle | E2E (`Installer_StagingWriteFails_RemovesTheStagingFolder`) |

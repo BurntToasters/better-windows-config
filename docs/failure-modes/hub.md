@@ -144,11 +144,12 @@ rectangle with `DisplayArea.GetFromRect(saved, Nearest)`, the same rule Regedit 
 on a second monitor returns to that monitor and not to the primary display. A saved rectangle on a
 display that is gone resolves to the nearest remaining display and is clamped into its work area.
 
-While the window is maximized, the saved bounds are the restored (normal) rectangle, read from
-`GetWindowPlacement`, and not the maximized rectangle. The settings file also records
+While the window is maximized, the saved bounds are the last normal rectangle, and not the maximized
+rectangle. The settings file also records
 `WindowMaximized`. A later start restores the normal rectangle and then maximizes when that flag is
-set. A minimized window still saves nothing. On the first run there are no saved
-bounds, so the window is sized to fit the tool list: the list is as tall as its header and rows, with
+set. A window that is closed while it is minimized saves its last normal rectangle too. The same rectangle is saved
+when Windows signs the user out. This is the shared window code of all tools (`Bwc.UI.Shell.ToolWindow`,
+`app-services.md`). On the first run there are no saved bounds, so the window is sized to fit the tool list: the list is as tall as its header and rows, with
 no empty band under the last row. The width is 600 DIP, and the height is measured from the layout
 after the first pass, so the client area matches the content at the current DPI.
 
@@ -161,14 +162,16 @@ update install post `WM_CLOSE` to the window, as the Local Group Policy Editor d
 | ID | Failure | What the user sees | Detection (check id) |
 |----|---------|--------------------|----------------------|
 | WC1 | File > Exit closes with `Window.Close`, which skips the closing handler, so the saved rectangle is not updated | After Exit and a new start, the window is back at its old place | `Hub_FileExit_SavesWindowBounds` (`hub.fileExit.menu`, `hub.fileExit.exited`, `hub.fileExit.saved`, `hub.fileExit.restored`) |
-| WC2 | The update install closes the Hub with `Window.Close`, so the session's bounds are not saved before the installer runs | After an update the Hub opens at an older rectangle | Code review: `InstallAsync` requests the close with `RequestClose`, and the save is in `OnAppWindowClosing` only |
-| WC3 | A second close request saves the settings again, or a close request reaches a window that is already gone | A second write of the same file, or a failed post | Code review: `RequestClose` does nothing once `IsClosed` is set; a `WM_CLOSE` queued behind the first is dropped when the window is destroyed |
+| WC2 | The update install closes the Hub with `Window.Close`, so the session's bounds are not saved before the installer runs | After an update the Hub opens at an older rectangle | Code review: `InstallAsync` requests the close with `RequestClose`, and `ToolWindow` saves when the window is about to close |
+| WC3 | A second close request saves the settings again, or a close request reaches a window that is already gone | A second write of the same file, or a failed post | Code review: `ToolWindow.RequestClose` does nothing once the window has closed; a `WM_CLOSE` queued behind the first is dropped when the window is destroyed |
+| WC4 | The Hub is moved, minimized, and closed from the taskbar, and nothing is saved | The next start opens at the old place | `Hub_ClosedMinimized_SavesTheMovedPlace` (`hub.minimized.saved`) |
+| WC5 | The saved rectangle cannot be used (no width or height), and the Hub still counts as restored | The window opens at the size that WinUI gives it, not at the size of its list | `Hub_DefaultSize_ShowsEveryRow` (`hub.size.unusable.*`) |
 
 ## Update check
 
 Help > Check for Updates runs `BwcUpdate.exe --check --manifest-url <url> --signature-url <url>
---channel <stable|beta> --current-version <version>` on a worker task. The check verifies the signed
-manifest only, so it downloads no installer and stages nothing. The UI thread never waits for it. The
+--channel <stable|beta> --current-version <version>` as a child process. The check verifies the signed
+manifest only, so it downloads no installer and stages nothing. The UI thread awaits it and is never blocked by it. The
 progress dialog has one Cancel button. Cancel kills the helper's process tree and reports nothing, so no
 result dialog follows a cancel. The check never blocks the window. The Hub kills a check that runs longer
 than 3 minutes (two manifest reads of at most 60 seconds each, with a margin).
@@ -185,7 +188,7 @@ Outcomes, in the order the Hub checks them:
 4. The helper does not finish within 3 minutes. Its process tree is killed and the Hub shows a
    timeout message.
 5. The helper prints no JSON line with an `ok` field, or the line is not the expected shape. The Hub
-   shows the exit code and that no result was returned.
+   shows that no result was returned. The exit code goes to the log.
 6. `TrustedKeysNotConfigured` (the release key is still the placeholder). The Hub shows the same
    deliberate "not configured" message as case 1, not an error, because the build has no release key
    yet.
@@ -199,8 +202,9 @@ Outcomes, in the order the Hub checks them:
 11. `ok: true`: an update is offered by the verified manifest. The Hub shows the version, the
    release notes link from the manifest (only the https URL the helper validated), and the buttons
    "Download and Install" and "Later".
-12. Any other failure (URL rejected, signature invalid, and so on): the Hub shows a plain sentence that the
-   update could not be verified and was not installed. The failure name and the helper's detail go to the log
+12. Any other failure (URL rejected, signature invalid, server error, disk full, and so on): the Hub shows one plain
+   sentence about this failure. A code that the Hub does not know gets the sentence that the update could not be
+   verified and was not installed. The failure name and the helper's detail go to the log
    only. A manual check shows the sentence; the startup check logs it.
 
 Each failure in 6 to 9 and 12 has its own plain sentence in `Strings/en-US/Resources.resw`, and the code name never
@@ -210,7 +214,8 @@ result (see "Settings version and startup check").
 ## Update install
 
 Download and Install first refuses while a tool process runs from the Hub folder (the Hub shows a message
-that names it and stops; the installer would refuse too, after the Hub had closed).
+that names it and stops; the installer would refuse too, after the Hub had closed). A tool that another signed-in
+user has open is named as such, because this user has no window to close.
 
 Then the download step runs: `BwcUpdate.exe --download` with the same arguments as the check. It
 re-verifies the manifest, reuses a verified staged installer for the same version and SHA-256 when one
@@ -218,8 +223,8 @@ exists, or downloads and verifies the installer. A progress window with Cancel i
 percentage from the helper's progress lines (the status line shows it too). A failed download is titled
 "Update Download Failed"; a canceled download says so and changes nothing. The download is killed after 35 minutes
 (the manifest pair's 2 minutes plus the helper's 30 minute installer limit, with a 3 minute margin). A cancel or a timeout
-kills the helper, and the Hub then removes any staging folder without a receipt. A failure shows the
-helper's failure name and detail.
+kills the helper. After every end without a staged installer the Hub removes the staging folder of this download, and no
+other folder. A failure shows one plain sentence; the helper's failure name and detail go to the log only.
 
 When the download finishes, the Hub checks that the staged version is still the offered version
 (otherwise "The update server now offers a different version. Check for updates again."). It then
@@ -231,7 +236,8 @@ again when it finishes. The installer is started with `/S /RELAUNCH /PARENTPID=<
 
 If the helper refuses before the installer starts (the path, receipt, downgrade, processes still running,
 an elevated helper, and so on), it starts the Hub again with `--update-result <failure>`. The Hub then
-shows a window titled "Update Not Installed". "Apps still running" and "elevated" have their own sentences.
+shows a window titled "Update Not Installed". When the user has opened a Hub in the meantime, the new one hands the
+result to it and ends (UR1). "Apps still running" and "elevated" have their own sentences.
 `InstallerFailed` (the installer did not finish) says that the update did not install and that the current
 version is still in place. Every other code gets a generic sentence that says the same thing. The failure name
 goes to the log only. Each message names the current version, so the user can see what is still installed.
@@ -265,7 +271,7 @@ installer does that per the update contract), and exits. The fixture signs the s
 Not covered by these two tests (each is covered elsewhere or is a documented limit):
 
 - A tool running from the install folder blocks the install before the download (`UpdateInstallBlocked`).
-  It is a separate Hub check, not part of the handoff.
+  It is a separate Hub check, not part of the handoff (UB1 below).
 - An elevated helper. The E2E run is never elevated, and the helper refuses `RunningElevated`
   (`update-verifier.md` H and N).
 - A staged installer from an earlier run that was signed by another key. `UpdateChecker.TryReuse` checks the
@@ -299,7 +305,8 @@ only kills a helper that has stopped responding.
 
 Help > Update Settings... stores the startup check flag (default on) and, when a beta manifest URL is
 built in, the channel (`stable` or `beta`). An unknown channel value loads as `stable`. Cancel changes
-nothing. A save failure is shown in the dialog and logged.
+nothing. A save that fails, or that the settings store refuses, is shown in a message and logged, and the old
+values stay in use.
 
 While `UpdateSources.BuildBetaManifestUrl` is empty, the dialog does not offer Beta (no channel group is
 shown), and a saved `beta` channel is treated as `stable` when it is read. Saving the dialog writes `stable`.
@@ -329,7 +336,7 @@ startup check's result is shown once: the waiting manual check handles it, so th
 | SS2 | The migration runs on every launch and turns a later "off" back on | The user's choice is lost | `hub.settings.migrate.keepsOff`: a version 2 file with `false` is still `false` after launch |
 | SS3 | A new install (no file) does not check at startup | Startup check silently absent | `hub.startup.default`: with no settings file the check runs (the log says it finished) |
 | SS4 | The startup check shows a dialog for up to date, not configured, or a failure | A popup on every launch | `hub.startup.noDialog`: after the check finished (log), no Check for Updates or Update Check Failed window of the Hub exists |
-| SS5 | A manual check during the startup check does nothing, or shows two results | The click seems ignored, or two windows | Not covered by E2E (timing). Code review only: `_pendingCheck` and `_waiterAttached` in `MainWindow.Updates.cs` |
+| SS5 | A manual check during the startup check does nothing, or shows two results | The click seems ignored, or two windows | `Hub_StartupManualHandoverShowsOneResultAfterProgress` (`hub.modal.handover.*`) |
 | SS6 | A saved `beta` channel with no beta manifest fails the check | The check reports a channel error | `hub.settings.betaIsStable`: a file with `UpdateChannel` `beta` is saved as `stable` after OK |
 
 ## Update messages (0.1.1)
@@ -342,7 +349,7 @@ and an unknown failure shows a generic sentence. The download and the check have
 |----|---------|--------------------|----------------------|
 | MS1 | A failed download is reported as "Update Check Failed" | The user thinks the check failed | `hub.refuse.title`: the window title is "Update Download Failed", and the status is "Update download failed." |
 | MS2 | The dialog shows the failure name (`InstallerHashMismatch`) | Technical text for the user | `hub.refuse.message`: the text has the plain sentence and not the failure name |
-| MS3 | The progress window has no percentage (the percentage is only in the status line behind the modal) | No sign of progress | Not covered by E2E (the fixture has no slow installer). Code review: `UpdateProgressDialog.SetProgress` |
+| MS3 | The progress window has no percentage (the percentage is only in the status line behind the modal) | No sign of progress | `Hub_DownloadHelperStopped_LeavesNoFiles` (`hub.download.stopped.percent`), with an installer that the fixture server holds back in the middle |
 | MS4 | The expired-manifest message is unclear or names the code | Confusing message | Not covered by E2E. Code review: `UpdateManifestExpired` text in `Resources.resw` |
 | MS5 | `--update-result InstallerFailed` shows nothing, or a code name, or says the install worked | The user does not know the update did not install | `hub.updateResult.installerFailed`: the dialog says the update did not install and names the current version, and it does not show `InstallerFailed` |
 | MS6 | The Hub with `--update-result` opens without its main window | No way to see the message | `hub.updateResult.window`: the Hub main window and the message both show |
@@ -362,7 +369,7 @@ so before the click, and it has a plain sentence for each new failure code of `u
 | UD3 | `--update-result NotElevated` | A vague text | `hub.updateResult.notElevated`: says the update did not install because it did not get administrator rights, names the current version, no code name |
 | UD4 | `--update-result RunningInOtherSession` | The user does not know why a closed Hub blocks the update | `hub.updateResult.otherSession`: says Better Windows Config is open in another Windows session, to close it there, names the current version, no code name |
 | UD5 | `--update-result DeElevationFailed` (the helper could not start the Hub at the user's level; in practice the Hub is not started at all in that case, so this text is a safety net) | A vague text | `hub.updateResult.deElevation`: says the Hub could not be started again after the update and to open it from the Start menu, no code name |
-| UD6 | A check or download that fails with one of the four codes shows the generic "could not be verified" sentence | A misleading reason | `FriendlyFailureKey` maps the four codes to their own `UpdateFail*` sentences. Code review of the switch and the resource keys (only the apply path produces these codes, so no check or download run reaches them) |
+| UD6 | A text for one of the four codes exists where no code can reach it | A text that nobody sees and that must still be kept right | Only the apply path produces these codes, so the switch for a check or a download (`FriendlyFailureKey`) does not name them |
 | UD7 | Any other unknown code | A blank or technical text | Unchanged: the generic sentence (`UpdateResultNotInstalled`, `UpdateFailGeneric`) |
 
 ## Release notes link (UPD-1)
@@ -394,14 +401,48 @@ single-result behavior while preventing either dialog from re-enabling the owner
 | HC2 | Hub closes during download progress | Download cancellation stops helper work and suppresses late progress/result UI after close | `Hub_CloseCancelsDownloadWork` (`hub.close.download.*`) |
 | HC3 | The accepted install handoff closes the Hub after starting the helper | Shutdown cleanup does not cancel the install helper that was already accepted | `Hub_UpdateAvailable_InstallRunsVerifiedInstaller` (`hub.install.*`) |
 
+## Download, result, settings and window faults (0.4.2)
+
+Written before the tests and the code, per AGENTS.md. The tests are in `tests/Bwc.E2E/Hub/HubTests.Download.cs` and
+`HubTests.Window.cs`. The fixture server can hold an installer back in the middle and can answer with an HTTP error, so
+these cases need no luck with the timing. No test reaches the real feed, and no real installer runs.
+
+| ID | Failure | What the user sees | Detection (check id) |
+|----|---------|--------------------|----------------------|
+| DL1 | The helper crashes or is stopped during the installer download, so it cannot remove its folder, and the Hub removes it only after a cancel or a timeout | Every try leaves a part of the installer in the temp folder, up to the full size | `Hub_DownloadHelperStopped_LeavesNoFiles` (`hub.download.stopped.*`): the test ends the helper of its own Hub in the middle of the installer |
+| DL2 | The Hub closes during the installer download. The Hub cancels when the close begins, and the removal must run before the window thread ends | The same files stay | `Hub_CloseDuringDownload_LeavesNoFiles` (`hub.download.close.*`), five times: the helper has ended, the Hub ended with code 0, and no staging folder is left |
+| DL3 | Windows ends the Hub during a download (sign-out, a crash) | The files stay | Not removed at once. The next successful download removes folders that are older than one day (`StagingCleanup.Prune`) |
+| DL4 | The removal takes the folder of another download, or a verified installer that a later try can use | A finished download is lost | Code review: only the folder with the id of this download is removed, and only when no installer was staged. `StagingCleanup` tests in `Bwc.Update.Tests` |
+| DL5 | Cancel is pressed when the helper has just ended with a good installer. The late result starts the install | The status says that nothing was installed, and then the Hub closes and Windows asks for permission | `Hub_CancelAtTheEndOfTheDownload_DoesNotInstall` (`hub.download.lateCancel.*`). An E2E-only delay holds the result back, so the press lands in that moment |
+| MS9 | The server answers the manifest request with an HTTP error, and the Hub says that the update could not be verified | It reads like a problem with the signature | `Hub_UpdateFailures_SayWhatFailed` (`hub.failure.http`) |
+| MS10 | The helper cannot create or write the installer file (full disk, no access), and the Hub says that the update could not be verified | No hint at the disk | `Hub_UpdateFailures_SayWhatFailed` (`hub.failure.io`): a file stands where the staging folder must be |
+| MS11 | Every reason gets the same sentence in front, for example "The update could not be downloaded." before "The downloaded update did not match the signed release" | A text that contradicts itself | `hub.failure.http`, `hub.failure.io`, `hub.refuse.message`: the message is the reason alone. The window title says what failed |
+| UB1 | Download and Install does not see an open tool, or does not name it | The Hub closes and the setup then refuses | `Hub_UpdateIsBlockedWhileAToolIsOpen` (`hub.blocked.message`) |
+| UB2 | The open tool belongs to another signed-in user, and the text asks this user to close it | A window that the user cannot find | Not covered by a run: it needs a second Windows session. Code review: `UpdateService.ToolsRunningFrom` compares the session of each process. A process whose session cannot be read counts as one of this session |
+| UB3 | A tool is open in both sessions and only one text shows | The user closes one, and the next try fails again | Code review: both sentences show in one message |
+| UR1 | The update fails while the user has opened the Hub again. The Hub that the helper starts only activates the open one | Nobody says that the update failed | `Hub_UpdateResult_ReachesTheRunningHub` (`hub.updateResult.running.*`) |
+| UR2 | The message over the pipe carries any text, and the Hub shows or logs it | A text from another program in the log | The same rule on both sides: 1 to 64 letters and digits. Everything else is no update result (`hub.updateResult.invalid`) |
+| UR3 | The running Hub has a dialog open when the result arrives | Two dialogs at once | The result uses the same queue as every dialog (HM2) |
+| ST1 | The settings file could not be read at the start (another program held it). The store refuses to save, and Update Settings closes as if it had saved | The choice is gone after the next start | `Hub_UpdateSettings_UnreadableFileIsReported` (`hub.settings.unread.*`): the message says that nothing was saved, and the file is unchanged |
+| ST2 | An elevated Hub has no safe settings folder and keeps the values in memory only | The same, or a reason that is wrong | Code review: that case has its own sentence |
+| ST3 | The migration of an old file was not written, and the log says that it was | A wrong line in the log | Code review: the line is written only when `Save` returned true |
+| WS1 | The Windows text size is above 100 percent. The menu bar gets taller, and the window height is computed with the old menu bar | The last tool is half hidden | `Hub_DefaultSize_ShowsEveryRow` (`hub.size.text150.*`) |
+| WS2 | At 125, 150 or 175 percent the layout draws a line of 1 DIP on whole pixels, and the size counts the fraction | The last row loses 2 pixels | `Hub_DefaultSize_ShowsEveryRow` (`hub.size.text100.*`) on a display with such a scale. The size uses the positions that the layout gave, not the numbers of the metrics |
+| WS4 | A row height is not a whole number of pixels, for example 40.5 at 150 percent with 150 percent text. The layout places the rows 41 pixels apart, but `ActualHeight` still says 40.5, so four rows need 2 pixels more than their heights add up to | The last row ends 2 pixels below the list | `Hub_DefaultSize_ShowsEveryRow` (`hub.size.text150.lastRow`) on a display with 150 percent. The size uses the distance between two rows |
+| WS3 | The fix makes the window too tall | An empty band under the last row | The same test: the band is at most 2 pixels |
+| AB1 | About has a button with an id of the Yes/No set, so the dialog refuses Escape and the close box | Only the two buttons close About in an installed copy | `Hub_About_ClosesWithEscapeAndCloseBox` (`hub.about.escape`, `hub.about.closeBox`), with a notices file beside the Hub |
+| SR1 | The status line changes and no screen reader is told, because the line never has the focus | A failed or canceled launch is silent | `Hub_StatusChangesAreAnnounced` (`hub.live.status.*`): the line is a polite live region and raises the event when its text is set. What Narrator says was not checked |
+| SR2 | The same text is set twice (two failed launches), and the second one is silent | The user thinks that nothing happened | Code review: `LiveText.Set` raises the event also when the text stays the same |
+| SR3 | Each percent of the download is announced | A stream of numbers | `hub.live.progress`: the progress text raises the event at most once for each 25 percent |
+
 ## Single instance race
 
 The first Hub instance creates the named mutex and starts the pipe server. A second instance opens
-the same mutex, sees that it is not the owner, sends `activate`, disposes its own gate, and exits
+the same mutex, sees that it is not the owner, sends `activate` (or `update-result:<code>`, UR1), disposes its own gate, and exits
 without creating a window. The mutex creation is atomic, so two simultaneous starts cannot both
 become first.
 
-`SendActivate` retries three times with a 200 ms pause, which covers the small window where the
+`SendToRunningInstance` retries three times with a 200 ms pause, which covers the small window where the
 first instance owns the mutex but has not created its pipe yet. If every attempt fails, the second
 instance logs a warning and exits. It never shows a dialog and never creates a second window. If
 the first instance exits during the handoff, the second instance still exits, and the next start
@@ -415,10 +456,10 @@ the first instance then shows its window without the foreground rights.
 ## Activation restore
 
 The first instance receives `activate` on the thread pool and marshals the work through
-`DispatcherQueue.TryEnqueue`. It calls `Activate` and restores the window when the presenter is
-minimized. An unknown message is ignored. If the window reference is not assigned yet, the message
-is dropped without crashing. If the window has already closed, the dispatcher queue no longer
-accepts the work and nothing happens. `Window.Closed` calls `App.Shutdown`, which unsubscribes the
+`DispatcherQueue.TryEnqueue`. `WindowActivation.BringToFront` restores a minimized window, activates it and asks
+Windows for the foreground. An unknown message is ignored. A message that arrives before the window exists runs
+right after it was created, because the start runs on the same thread. If the window has already closed, nothing
+happens. `Window.Closed` calls `App.Shutdown`, which unsubscribes the
 message handler and disposes the gate so a later start is a clean first instance.
 
 ## Duplicate launch
@@ -433,10 +474,10 @@ line reflects the most recent launch.
 Window bounds and update settings load from `AppPaths.SettingsFile("hub")` through the
 source-generated `HubSettingsContext`. `SettingsStore` moves malformed JSON aside to a
 `.bad-<timestamp>` file and returns default settings. An IO error is logged and the Hub opens with
-default settings. Bounds are clamped to the current display work area, with a minimum size where
+default settings; the store then refuses every save of that run, so the file on disk stays as it is. Bounds are clamped to the current display work area, with a minimum size where
 space allows, so a saved position from a removed monitor cannot put the window off screen. Saving
 during close is best effort: a failure is logged and does not block the close, and a minimized
-window does not overwrite the last normal bounds. The settings file lives under `BWC_DATA_ROOT`
+window saves its last normal bounds. The settings file lives under `BWC_DATA_ROOT`
 when that variable is set.
 
 ## Crash handler
@@ -485,7 +526,8 @@ Editor row, and then only considers ids that did not exist before and whose star
 than the test start. This prevents the test from closing a Registry Editor window that the user or
 another test opened. If no matching process appears within 15 seconds, the test records a failed
 check and closes nothing. A matched child is closed with `CloseMainWindow` first; a kill is only
-used on that specific new pid and only after the graceful close times out. The Hub itself is closed
+used on that specific new pid and only after the graceful close times out. That kill is a failed check
+(`session.close.<exe>`), because an app that does not close is a fault. The Hub itself is closed
 through its `AppSession`.
 
 ## E2E-only seams
@@ -495,6 +537,7 @@ and never reads them.
 
 - `BWC_E2E_UPDATE_MANIFEST_URL` (Hub): replaces the configured manifest URL. The signature URL is
   the same URL with `.minisig` appended. The value must be an http or https URL on loopback.
+- `BWC_E2E_UPDATE_HOLD_RESULT_MS` (Hub): how long a finished download waits before the Hub sees its result, for DL5.
 - `BWC_E2E_UPDATE_TRUSTED_KEY` (BwcUpdate, E2E builds only): base64 of a minisign public key text.
   When set, the check trusts only this key instead of the placeholder list.
 - `BWC_E2E_UPDATE_ALLOW_HTTP` (BwcUpdate, E2E builds only): when `1`, the check and the download accept

@@ -169,9 +169,10 @@ surrogate; a dead key or an IME composition arrives as several characters.
 The host refreshes the list while the user is at the end of 3,000 rows and the new list has 100: the scroll offset is past
 the new extent, an element for a removed row is still prepared, the selection points at rows that no longer exist.
 
-- Handling: `SetRows` swaps the whole list in one step (the repeater source is set to null and then to the new list), then
-  puts the old scroll offset back, clamped to the new extent. `SetRows(rows, keepSelectionByTag: true)` re-selects the rows whose tag equals a selected row's tag
-  and drops the others; the default clears the selection. A refresh while a sort is set re-applies the sort.
+- Handling: `SetRows` swaps the whole list in one step (the repeater source is set to null and then to the new list).
+  `SetRows(rows, keepSelectionByTag: true)` is a refresh of the same list: it puts the old scroll offset back, clamped to the
+  new extent, re-selects the rows whose tag equals a selected row's tag and drops the others. `keepScroll: true` keeps only the
+  offset. The default is another list: it clears the selection and starts at the top (section 21). A refresh while a sort is set re-applies the sort.
 - Detector: `Console_List_Large3000` scrolls to the end, presses the host's Refresh (the seam replaces 3,000 rows with 100,
   then 0) and checks every realized row carries the new name, the old offset is clamped so the view shows the end of the 100 rows (the offset is kept, not reset to the top), the app answers UIA and the selection is dropped because the tags are gone.
 
@@ -244,6 +245,11 @@ that names a column the caller no longer defines must not fail.
 | `Console_List_TypeAhead` | 12 |
 | `Console_List_Large3000` | 1, 2, 13 |
 | `Console_List_ColumnState` | 17 |
+| `Console_List_FocusRectangleSpansTheRow` | 23 |
+| `Console_List_GetItemOfADistantRowIsNull` | 22 |
+| `Console_List_SelectionEventsFollowTheKeyboard` | 25 |
+| `Gpedit_List_NewNodeStartsAtTheTop` | 21 |
+| `Secpol_List_ColumnWidthsSurviveARefresh` | 24 |
 
 Bounds of `Console_List_Large3000` (constants at the top of `ConsoleListScaleTests.cs`; the measured values are in the
 measurements file): open to row 0 on screen 15 s; End to the last row focused 3 s; one UIA read of the realized rows 2 s;
@@ -267,3 +273,65 @@ is single select would still report multiple selection, and a screen reader woul
 - Detector: `Console_List_MultiSelect` (`selectionPattern`) reads `CanSelectMultiple` of the default multi select list and
   checks it is true. The single select value has no E2E list seam, so the false path is not checked; the check guards the
   default mode only.
+
+## 21. A new node opens in the middle of its list (0.4.2)
+
+Failure mode: `SetRows` always put the old scroll offset back. In Local Group Policy Editor a node with many policies, scrolled
+to its end, was followed by another long node, and that one opened at the same offset: its first policies were above the view.
+The offset belongs to the list that was shown, not to the control.
+
+- Handling: the offset is kept only for a refresh of the same list, and the host says so: with `keepSelectionByTag`, or with
+  `keepScroll` when the selection is dropped or restored by the host. Every other call starts at 0, 0.
+- Failure mode of the rule: a host refreshes without a flag, and the list jumps to the top. The refreshes that passed none were
+  changed with the rule: Local Group Policy Editor when the node is the one that was shown (Refresh and a changed filter), and
+  Security Policy after a saved value, after a changed firewall rule and when one of its two lists drops its selection. Its F5
+  empties the list first, so that still starts at the top. The summary of `SetRows` tells a new caller.
+- Failure mode of the rule: the horizontal offset stays while the vertical one is reset, so the names of the new list are cut off
+  at the left. Both are reset, and the header follows because it reads the offset of the body.
+- Detector: `Gpedit_List_NewNodeStartsAtTheTop` scrolls one node to its end, opens another node with more rows than fit, and
+  requires row 0 on screen at the top; then it scrolls, refreshes the same node with F5, and requires the offset to stay.
+
+## 22. The cell of a row that is not on screen (0.4.2)
+
+Failure mode: `ConsoleListAutomationPeer.GetItem` returned the list itself for a row that is not realized and for a column that
+does not exist, so a client read the name of the list as the text of the cell. The details list was fixed in 0.4.1 (`list.md`
+section 12) and this copy was not.
+
+- Handling: it returns null, as the grid contract wants. A client scrolls the row into view and asks again.
+- Detector: `Console_List_GetItemOfADistantRowIsNull` (3,000 rows, row 2999 from the top, a column past the last, and a row on
+  screen that still gives its cell).
+
+## 23. The focus rectangle is too narrow (0.4.2)
+
+Failure mode: in Detail the row is measured without a bound because the list can scroll sideways, so the measured width is the
+sum of the columns. The focus rectangle got that width as a fixed size. In a list wider than its columns the row is arranged
+wider, and the layout centers an element with a fixed size: a short dotted rectangle in the middle of the row.
+
+- Handling: the rectangle has no fixed size and takes the size it is arranged in, as the selection fill does.
+- Detector: `Console_List_FocusRectangleSpansTheRow` looks for the dotted line in a picture and compares its left and right end
+  with the row, with columns narrower than the list and with columns wider than the list.
+
+## 24. Column widths after a refresh (0.4.2)
+
+Failure mode: `SetColumns` replaced the column objects, and the width, the order and the visibility live in them. The Security
+Policy window sets its columns on every refresh, so a column the user made wider went back to its default width after F5 or a
+saved value.
+
+- Handling: a call with the same columns (the same ids in the same order, with the same header, alignment and default width)
+  keeps the width, the order and the visibility. The list still takes the new objects, because their comparers can read new data.
+- Failure mode of the rule: two pages use the same ids for different columns and the second page inherits the widths of the first.
+  The header text and the default width are part of the comparison. Two pages with the same ids, headers and widths show the
+  same columns, and the user sees them as one list.
+- Failure mode of the rule: a hidden sort column. The visibility stays, so the sort stays hidden or shown as it was.
+- Detector: `Secpol_List_ColumnWidthsSurviveARefresh` drags a header, refreshes, and compares the width.
+
+## 25. Selection events for screen readers (0.4.2)
+
+See `accessibility.md` section 2.3. `GetSelection` also left out a selected row that is scrolled away; it gives a stand-in for it
+now, with the name of the row and the SelectionItem and ScrollItem patterns.
+
+## 26. Font face on items on screen (0.4.2)
+
+Failure mode: an item compared only the font size when the metrics changed, so a face change with the same size did not reach the
+items on screen. The tree and the details list were fixed in 0.4.1 and this copy was not. Handling: the face name is compared too.
+Detector: none, UI Automation does not expose the family of a text cell (as for the other two lists).

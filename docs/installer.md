@@ -85,7 +85,8 @@ the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
 cache. Two shipped components are not library entries in the assets, so they are added explicitly:
 the .NET runtime pack (version from `publish/<rid>/BetterWindowsConfig.runtimeconfig.json`) and
-`Microsoft.WindowsAppSDK.Runtime` (version from the Windows App SDK packages). A RID whose publish
+`Microsoft.WindowsAppSDK.Runtime` (version from the Windows App SDK packages). Every published `.dll`, `.exe` and `.winmd`
+that is not BWC's own must belong to a listed component, or the build stops and names the file. A RID whose publish
 folder does not exist is skipped with a note when no `--rid` is given, and it is an error when one
 is given. The output is `artifacts/notices/THIRD-PARTY-NOTICES.txt`, sorted and without timestamps,
 so two runs produce identical bytes.
@@ -126,9 +127,11 @@ or a build first.
   - `Local Security Policy (BWC)` runs `BwcSecpol.exe` and shows the Local Security Policy icon (`resources/bwc-secpol.ico`, embedded in the exe).
   The shortcuts carry the AppUserModelIDs the apps set at startup (`BetterWindowsConfig.Hub`,
   `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, `BetterWindowsConfig.Services`, and `BetterWindowsConfig.Secpol`). Failing to write the AppUserModelID is a logged warning. Failing to
-  write a shortcut is an error: the install rolls back. The AppUserModelID script is written into
-  `<install folder>.new` (under Program Files) and run from there, never from `%TEMP%`, because the
-  setup is elevated.
+  write a shortcut is an error: the install rolls back. The AppUserModelIDs are written by the installed
+  `BwcUpdate.exe --set-aumid`, never by a script, because the setup is elevated.
+- Finds the all-users Start menu and `%ProgramData%` without the environment. Windows resolves both through the
+  variables `SystemDrive`, `ProgramData`, and `ALLUSERSPROFILE`, which a user can set in `HKCU\Environment`, so
+  the setup and the uninstaller first set the three from the Windows folder.
 - Registers an uninstall entry under
   `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\BetterWindowsConfig` (64-bit view), with
   `DisplayName`, `DisplayVersion`, `Publisher`, `DisplayIcon`, `InstallLocation`,
@@ -166,14 +169,19 @@ User settings and data live in the data root, not in the install folder.
 The install folder is checked before any file changes.
 
 - Refused: a drive root (`C:\`, `D:`), a network share root (`\\server\share`), a file, and a folder
-  that is not empty and has no `installed-files.txt` (it is not a BWC install). A trailing `\` is
+  that holds a file and has no `installed-files.txt` (it is not a BWC install). A trailing `\` is
   removed first. A refused folder is never changed, and a silent run exits with code `2`.
-- Accepted: a folder that does not exist yet, an empty folder, and a folder with `installed-files.txt`
-  from an earlier install of this product.
-- `<install folder>.new` must also be absent, empty, or a leftover staging folder of this product (it
-  has `installed-files.txt`). Any other folder with that name is refused, and it is never removed.
+- Accepted: a folder that does not exist yet, a folder without any file, a folder with
+  `installed-files.txt` from an earlier install of this product, and a folder that a setup left when it was
+  cut off in the swap (see "A setup that was cut off").
+- `<install folder>.new` must also be absent, without any file, or a leftover staging folder of this product
+  (it has `installed-files.txt`). Any other folder with that name is refused, and it is never removed.
+- `<install folder>.old` must be absent, or be the backup of a finished or cut-off upgrade. Any other folder
+  with that name is refused, and it is never removed.
 - A line in `installed-files.txt` that contains `..`, `/`, or `:`, or that starts with `\`, is never
-  moved or restored. Such a line is skipped with a log line.
+  moved or restored. Such a line is skipped.
+- A refusal during an in-app update (`/RELAUNCH`) starts the installed Hub again, because the Hub closed
+  itself for the update.
 
 ## Update in place
 
@@ -183,8 +191,9 @@ new version is complete on disk, and a failure puts the old version back.
 1. **Stage.** The new files, the manifest (`installed-files.txt`), `LICENSE`,
    `THIRD-PARTY-NOTICES.txt`, and `Uninstall.exe` are written to `<install folder>.new`. The install
    folder is not touched in this step. A failure here removes the staging folder (only if this run
-   confirmed it is ours). A leftover `<install folder>.old` without the upgrade marker (see below) stops
-   the install before any change, because it may hold the only copy of the old files.
+   confirmed it is ours). A file that cannot be written ends the setup, also in a silent run. A leftover
+   `<install folder>.new` that cannot be removed completely, because a file in it is in use, stops the install
+   before the first new file is written.
 2. **Close.** The installer runs the copy of `BwcUpdate.exe` in the staging folder. The helper is
    NativeAOT, a standalone exe, so that copy starts there with nothing beside it. With `/PARENTPID=` first it runs
    `BwcUpdate.exe --wait-pid <PARENTPID> --timeout-seconds 30`, so the updater that launched the setup
@@ -200,11 +209,13 @@ new version is complete on disk, and a failure puts the old version back.
    with exit code `4`; the helper's output lines above it name the session. Any other result aborts.
    Nothing installed has changed yet. No PowerShell runs in this step, so a 32-bit installer reaches
    64-bit and ARM64 processes.
-3. **Swap.** The files that the previous manifest lists are moved to `<install folder>.old`, and the
-   new files are moved in from `<install folder>.new`. A failed move puts every old file back, removes
+3. **Swap.** The folder `<install folder>.old\rollback-state` is created first. It marks `.old` as the work of a
+   setup. The previous manifest and the files that it lists are moved to `<install folder>.old`, and the
+   new files are moved in from `<install folder>.new`, the new manifest after all other files. A failed move puts every old file back, removes
    the new files that were moved in (and the folders the move-in created, when empty), and ends with "The upgrade was
    rolled back". A first install that fails here also removes its empty install folder and ends with "The first install
-   failed and was rolled back". If the restore itself fails, both folders are kept and the message names them.
+   failed and was rolled back". If the restore itself fails, both folders are kept, and the message says to close the
+   programs that use the files and to run the installer again, which puts them back first.
 4. **Finish.** The all-users shortcuts, the uninstall entry, and AppUserModelIDs are written (a shortcut or
    entry that cannot be written rolls the install back as a whole; a first install then leaves neither).
    Then the finish step
@@ -212,6 +223,24 @@ new version is complete on disk, and a failure puts the old version back.
    `<install folder>.new`, and deletes the marker. If `.old` cannot be removed, the install still
    succeeds, a warning is logged, and the marker stays. The next run removes `.old` and the marker
    before it does anything else. The marker is not in `installed-files.txt`; the uninstaller deletes it.
+
+### A setup that was cut off
+
+When the setup process ends in the middle of the swap (power loss, a stopped process), no failure path runs. The
+install folder then holds a mix of old and new files, or nothing. The next run of any setup repairs this before
+it installs, and nothing has to be moved by hand:
+
+- **No `installed-files.txt` in the install folder:** the swap did not end. The files of the previous version go
+  back from `.old`, `Uninstall.exe` and the manifest last. The new files that were already moved in are added to that
+  manifest, so the upgrade that follows removes them too. When a file is in use, the setup stops, keeps `.old`,
+  and can run again after the program is closed.
+- **`installed-files.txt` is there:** the new version is complete, and the setup was cut off while it wrote the
+  shortcuts or the uninstall entry. The backup is removed.
+
+The setup does this only when `.old` is known to come from a setup: it has `rollback-state`, or no file except
+`Uninstall.exe`, or the staging folder of the cut-off setup is still beside it (setups up to 0.4.1 made
+`rollback-state` later). Any other `.old` stops the install before any change, because it may hold the only copy of
+somebody's files.
 
 With `/RELAUNCH`, the installer ends by starting the Hub through
 `"<install folder>\BwcUpdate.exe" --launch-hub` (the helper starts `BetterWindowsConfig.exe` beside it at the
@@ -256,6 +285,9 @@ backups in `gpedit\backup` stay, and a link (junction or symbolic link) anywhere
 The entry is removed only when its `InstallLocation` is the folder being uninstalled (compared without case).
 An entry that names another folder is kept, and the log says why. The files are still removed.
 
+`Uninstall.exe` runs in place and cannot delete itself, so it and the folder are removed at the next restart. An
+interactive uninstall says so at the end, because a new install is refused until that restart.
+
 ## E2E variant
 
 ```powershell
@@ -292,8 +324,9 @@ Never publish the E2E installer. It is for tests only.
 `node scripts/test-installer-e2e.js --rid <rid>` (unelevated) builds E2E installers A and B and runs, in the
 per-user sandbox: the in-app update from A to B through the Hub (the protected copy of the installer is placed
 under the run's temp folder with `BWC_E2E_UPDATE_PROTECTED_ROOT`, and the relaunch goes through
-`BwcUpdate.exe --launch-hub`), the same with Registry Editor and Local Group Policy Editor open, an uninstall, the refusal of an older setup over
-a newer one and the repair by the same version, and the refusal of `/MACHINE` without an elevated token
+`BwcUpdate.exe --launch-hub`), the same with Registry Editor and Local Group Policy Editor open (the Hub refuses), an uninstall, the refusal of an older setup over
+a newer one and the repair by the same version, upgrades over the state of a setup that was cut off, a held staging
+file, the Hub start after a refused update, and the refusal of `/MACHINE` without an elevated token
 (nothing written). It cannot run the per-machine paths: Program Files and HKLM writes, all-users shortcuts, the
 64-bit registry view, `<install folder>.upd` cleanup, the elevated close step, the de-elevated Hub start, and the
 elevated uninstall. Those are proved by the `Elevated` tests of the elevated runner (I4).

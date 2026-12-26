@@ -197,12 +197,11 @@ flavor's tree. The flavor check above enforces the published levels.
 
 The SDK may reuse the apphost and merged manifest in `obj` when only the manifest selection changes. The flavor roots
 are assigned early by `Directory.Build.props`; build cleanup reads and removes files only inside the selected flavor,
-platform, configuration, TFM, and RID path. The updater's `BwcDropFlavorManifestOutputs` stamp and manifest files are
-also under its selected root. Legacy `obj/<platform>` and `bin/<platform>` outputs are left untouched.
+platform, configuration, TFM, and RID path. Legacy `obj/<platform>` and `bin/<platform>` outputs are left untouched.
 
 Adding a new exe head or changing a manifest level: set the ship level in its source
 manifest, and add an `app.e2e.manifest` with `asInvoker` if the level differs. Then add the
-head to `EXE_HEADS` in `scripts/flavor-metadata.js`.
+head to `scripts/lib/tools.js`. The flavor check and the other scripts read their lists from it.
 
 ### Launching without a UAC prompt
 
@@ -279,16 +278,16 @@ extra, or repeated entry is reported by name. The failure modes behind this are 
 | Script | What it runs |
 |---|---|
 | `npm run build:win:x64`, `build:win:arm64` | `scripts/dotnet-build.js` for one RID (ship flavor) |
-| `npm run build:win:e2e` | `scripts/dotnet-build.js` for arm64 in the E2E flavor |
-| `npm run test:all`, `npm run gate` | `scripts/test-all.js` (the full gate) |
+| `npm run build:win:e2e` | `scripts/dotnet-build.js` for x64 and then arm64 in the E2E flavor |
+| `npm run test:all`, `npm run gate` | `scripts/test-all.js` (the full gate; its step `secpol-checks` needs PowerShell 7.6 or later) |
 | `npm run test:e2e` | `scripts/test-e2e.js` |
 | `npm run test:installer-e2e` | `scripts/test-installer-e2e.js` (real NSIS installers, unelevated) |
 | `npm run installer:x64`, `installer:arm64` | `scripts/build-installer.js` (needs NSIS 3.10 or newer) |
 | `npm run run:hub`, `run:regedit`, `run:gpedit`, `run:services`, `run:secpol` | `scripts/run-app.js` (starts the app with RunAsInvoker) |
 | `npm run oracle` | `scripts/oracle.js` (regenerates the classic regedit captures) |
 | `npm run sync-version` | `scripts/sync-version.js` |
-| `npm run icons:normalize`, `-- --check` | `scripts/normalize-icons.js` (regenerates or verifies the app `.ico` files) |
-| `npm run validate` | em dash check, changelog version check, comment lint, regedit strings, tracked paths, oracle JSON, E2E timing self-test, the registry, policy, and SCM writer guards, and `sync-version --check` |
+| `npm run icons:normalize`, `-- --check` | `scripts/normalize-icons.js` (regenerates or verifies the app `.ico` files and `resources/icon-sources.json`) |
+| `npm run validate` | em dash check, changelog version check, comment lint, comparison with the classic strings, tracked paths, oracle JSON, E2E timing self-test, the registry, policy, and SCM writer guards, and `sync-version --check` |
 
 `npm run oracle` and the oracle files are described in
 [docs/parity/oracle/README.md](parity/oracle/README.md). The installer is described in

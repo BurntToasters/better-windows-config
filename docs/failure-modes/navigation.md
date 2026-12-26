@@ -40,11 +40,10 @@ the remaining chunks.
 ## Access denied
 
 `RegistryReader` opens keys with `KEY_READ` and reports failures as
-`RegistryOperationException`. Both sources catch that exception, log the display path and the
-Win32 error with `Bwc.Core.Log.Warn`, and return an empty result. An unreadable key still appears
-as a tree node (it has a chevron because `HasChildren` is true), can be selected, and shows an
-empty value list. Expanding it again reuses the empty cached child list, so the UI does not retry
-in a loop.
+`RegistryOperationException`. An unreadable key still appears as a tree node (it has a chevron because `HasChildren` is
+true), can be selected, and shows an empty value list. An expand that fails closes the node again and shows the classic
+"Cannot open key" message, and the next expand reads the key again. Check:
+`Robustness_ExpandOfDeniedKeyShowsClassicError`.
 
 ## Key deleted between enumeration and selection
 
@@ -53,6 +52,21 @@ selects it. Selecting the stale node opens the key for value enumeration; the op
 `ERROR_FILE_NOT_FOUND` or `ERROR_ACCESS_DENIED`, so the value source logs the failure and shows no
 values. The stale node is not removed automatically. A later refresh or relaunch rebuilds the
 tree. This matches classic regedit, which also does not watch for changes.
+
+## Key created after its parent was read
+
+Failure: the child list of an expanded key is a snapshot, and a walk to a path looked only into the snapshot. A key that
+another program created later exists, but the address bar said that it does not, a favorite to it did the same, and Find
+stopped at its hit without showing it. Guard: a walk that does not find a name in a loaded list reads that one name from the
+registry (`TreeNode.ReadMissingChildAsync`) and puts the key into the tree at its sorted place. Only a name that the registry
+does not have is a missing path. Checks: `tests/Bwc.E2E/Navigation/AddressBarNewKeyTests.cs`.
+
+## Names that only .NET takes for the same
+
+Failure: the walk compared names with the case rules of .NET. The registry keeps some letters apart that .NET folds, such as
+U+03C2 and U+03A3, so the walk could end at the sibling of the key. Guard: `RegistryNameComparer` has the rules of the
+registry and is used for every comparison of key and value names. Engine: `RegistryNameComparer` tests in
+`tests/Bwc.Registry.Tests`. Check in the window: `Editing_RenameRefusesANameThatOnlyDotNetFolds`.
 
 ## Stale async value loads
 
@@ -71,6 +85,10 @@ failure surfaces as `IOException`; `MainWindow` logs it, keeps defaults, and con
 not attempted on every selection. `AppWindow.Closing` captures the current key, address bar
 visibility, and column widths, then writes the file atomically through a temporary file. A failed
 save is logged and never blocks the close.
+
+Column widths are written only when the user has set one (`DetailsList.HasSetColumnWidths`). A saved width stops the last
+column from filling the list, so a width that nobody chose must not be saved. Check: `appsvc.columns.untouched` and
+`appsvc.columns.saved` in `tests/Bwc.E2E/AppServices/AppServicesTests.cs`.
 
 ## Data root override
 
@@ -132,12 +150,10 @@ before exit. The Navigation test closes the first process before launching the s
 settings file is complete when the restore runs. The assembly GUI mutex is held for the whole
 test assembly, so two E2E runs cannot race on the sandbox or on the settings directory.
 
-## Deferred tree width
+## Tree width
 
-The shell has no public setter for the tree pane width; the width lives in a private field and is
-changed only by the splitter. Persisting `TreeWidth` would require a new public
-`ClassicWindowShell` API, so this batch persists only LastKey, address bar visibility, and list
-column widths. The splitter continues to reset to the 216 DIP default on every launch.
+The width of the tree pane is saved with the other settings (`ClassicWindowShell.TreePaneWidth`) and set again at the next
+start. Check: `appsvc.split.saved`.
 
 
 ## Out-of-band changes and F5 (BEH-007, F2a)
@@ -182,6 +198,13 @@ under an expanded parent, holds the rebuild with `BWC_E2E_DELAY_TREE_REFRESH_MS`
 checks the new key row after navigating back (checks `rebuild.*`). Before the fix the rebuild was dropped, so the row was
 missing.
 
+### Change lost to a refresh
+
+Failure mode: F5 during a change rebuild replaced the rebuild, and it did not know about the change. If the user then selected
+another key, the refresh gave way to the navigation as F5 does, and nobody built the tree again. The renamed or deleted key
+stayed in the tree. Guard: a refresh that replaces an unfinished change rebuild takes the change over, with the key that it
+selects. E2E: `Navigation_RefreshDuringARebuildKeepsTheChange` in `tests/Bwc.E2E/Navigation/RefreshTests.cs`.
+
 ### Pending rows applied to another key
 
 Failure mode: F5 stores the list rows and the scroll position to restore. If the user navigates before the old key's value
@@ -207,6 +230,7 @@ on the pre-fix code too.
 
 Failure mode: File > Exit, and a close deferred behind a registry write, called `Window.Close`, which skips
 `AppWindow.Closing`, so the window size and position were not saved. Guard: both paths post `WM_CLOSE` (`RequestClose`), so
-the closing handler saves once. A close that arrives during a write is cancelled once and replayed after the write ends,
-and the replayed close is not cancelled again. E2E: `Navigation_ExitThroughFileMenuSavesWindowSize` in
+the closing handler saves once. A close that arrives during a write is cancelled once and replayed when the window is idle,
+which is after the write and after the message about its result, and the replayed close is not cancelled again. The log has
+a line for the close that waits and one for the close that ends the window. E2E: `Navigation_ExitThroughFileMenuSavesWindowSize` in
 `tests/Bwc.E2E/Navigation/ExitWindowSettingsTests.cs`.

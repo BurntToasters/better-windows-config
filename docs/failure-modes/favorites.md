@@ -18,8 +18,8 @@ Remove Favorite. Add creates the key through the write policy before writing the
 
 ### Duplicate names and case
 
-Names are compared with `StringComparer.CurrentCultureIgnoreCase`, matching the Windows registry's
-case-insensitive value-name lookup. `Alpha` and `alpha` are the same favorite. The prompt validates
+Names are compared with `RegistryNameComparer`, which has the case rules of the registry's value-name lookup.
+`Alpha` and `alpha` are the same favorite. The prompt validates
 before it accepts and shows RT_STRING 171, "There is already a favorite with that name.", inside the
 dialog. `FavoritesStore.Add` repeats the check as a safety net so a caller that bypasses the dialog
 still cannot overwrite an existing name. The store never silently replaces a value.
@@ -30,9 +30,14 @@ The dialog rejects an empty or whitespace-only name. The store also rejects name
 characters and names containing NUL, matching the value-name limit in `RegistryWriter`. A rejected
 name leaves the dialog open and the existing favorites untouched.
 
+A space at the start or the end is a part of the name, in the registry and in classic. Failure: the prompt compared the name
+without its outer spaces and the store wrote it with them. `a ` next to a favorite `a` was refused as a duplicate, and a
+second `a ` passed the prompt and failed in the store with a general error. Guard: the prompt checks the name as it is
+written. Check: `addfav.space.*` in `AddFavoriteDialog_ClassicLayoutTabOrderAndDuplicateError`.
+
 ### Sorting
 
-`Favorites` is sorted with `StringComparer.CurrentCultureIgnoreCase`. The menu and the Remove list
+`Favorites` is sorted with `RegistryNameComparer`. The menu and the Remove list
 show the same order. Sorting is a view concern: the registry enumeration order is never assumed.
 Adding or removing one entry rebuilds the list from a fresh read, so the order cannot drift after a
 classic regedit edit.
@@ -64,6 +69,13 @@ Favorites can outlive the key they point at. Clicking such an entry resolves the
 `RegistryTreeSource.FindPathAsync`; when the key no longer exists, the host shows the address bar
 key-not-found error with the attempted path, leaves the current selection in place, and stays
 usable. It never crashes and never writes the missing path back to the store.
+
+### A favorite from a Windows in another language
+
+Classic writes the word for Computer in the language of Windows, for example `Equipo\HKEY_CURRENT_USER\...`. Failure: only
+the English word was accepted, so such a favorite, and the last key that classic saved, did not open. Guard: any first word
+before a root key name is taken for it (`RegistryPath.TryParse`), and new favorites keep the English form. Check:
+`favfix.language.navigates` in `FavoritesFixes_DefaultValueWhitespaceAndCulture`.
 
 ### Computer is not a favorite
 
@@ -147,7 +159,7 @@ terminating the application.
 Failure mode: `FavoritesStore` compared names with `CurrentCultureIgnoreCase`. Culture collation
 treats some different strings as equal, such as `ab` and `a` + soft hyphen + `b`, so a new favorite
 was refused as a duplicate of an existing one that it does not match. Names now compare with
-`OrdinalIgnoreCase`, the same rule the value list uses for duplicate names. Test:
+`RegistryNameComparer`, the same rule the value list uses for duplicate names. Test:
 `FavoritesFixes_DefaultValueWhitespaceAndCulture` in `tests/Bwc.E2E/Favorites/FavoritesFixesTests.cs`, which adds the soft-hyphen name.
 
 ### A default value under the Favorites key

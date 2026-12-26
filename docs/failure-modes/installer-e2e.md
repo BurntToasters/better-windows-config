@@ -333,6 +333,7 @@ for the original Gpedit requirements and M73 to M76 for Services.
     checks the Hub row icons in light and dark captures; the app `.ico` assets are listed in `resources/`.
 95. **The Hub refuses while both tools are open.** The "regedit" update case now also starts `BwcGpedit.exe` from the install folder
     (`regedit.gpedit.open`), and the Hub's refusal text must name `Registry Editor` and `Local Group Policy Editor` (`regedit.hub.refusesWhileToolsOpen`).
+    Nothing may be downloaded or installed after the refusal (`regedit.hub.installsNothing`).
     The process names the test stops at cleanup come from the same table.
 96. **Uninstall removes every shortcut.** `uninstall.shortcuts` requires 0 remaining, including Gpedit, Services, and Secpol links.
 
@@ -596,3 +597,59 @@ Written before the tests and the fixes, per AGENTS.md. All three run unelevated 
      `<install folder>.old` and the `upgrade-cleanup-pending` marker in the install folder, then uninstalls. Required: the uninstall
      completes (`uninstallBackup.files`) and `<install folder>.old` is gone (`uninstallBackup.oldRemoved`). The branch without the marker is
      not covered by this case. Proof id `uninstallBackup.oldRemoved` is required in `scripts/test-installer-e2e.js`.
+
+## Audit fixes (0.4.2): cut-off upgrades, refused updates, staging files (installer.md M83 to M91)
+
+Written before the tests and the fixes, per AGENTS.md. All of them run unelevated in the per-user sandbox. A real cut needs the
+setup to be stopped at an exact moment, which a test cannot hit twice. So each case installs A and then builds the folders of the
+cut state by hand from A and from B's published files, in the order in which `BwcCommit` moves them. What this does not prove: that
+a real cut leaves no other state.
+
+144. **The cut in the swap (M83).** The cases make the moves of the swap by hand up to one point, as a 0.4.1 setup made them (without
+     `rollback-state`), so the same test shows the failure of 0.4.1. The new files are small stand-ins, so one that survives is
+     found by its bytes. `cutswap` installs A, moves all of A to `.old`, and moves half of the new files in, one of them in a folder
+     that neither A nor the next B has. `cutmoveout` stops earlier: one third of A's files are in `.old` and nothing new is in place.
+     The next setup must exit 0, the installed files must be B's files byte for byte and nothing else, an unlisted file of the user must
+     be unchanged, and there is no `.new` or `.old` (`<case>.b.setup`, `<case>.payload`, `<case>.cutVersionGone`,
+     `<case>.userFileKept`, `<case>.noLeftovers`).
+145. **The restore cannot finish (M83).** `cutheld` is the `cutmoveout` state with one file of `.old` held open. The setup must exit with
+     a refusal, `.old` must still hold that file, and the same setup must succeed after the file is released (`cutheld.refused`,
+     `cutheld.backupKept`, `cutheld.rerun.payload`). A refusal that comes for another reason would pass the first check alone, so the case also
+     requires that the other files are back in the install folder (`cutheld.othersBack`).
+146. **The cut first install (M84).** `cutfirst` builds the state without A. It adds a file that B does not list to the install folder.
+     The setup must exit 0 with B's files complete, and the other file unchanged.
+147. **The cut after the swap (M85).** `cutlate` has B in place, A in `.old` with `rollback-state`, and empty folders in `.new`.
+     `cutuninst` has no `rollback-state` and `Uninstall.exe` still in `.new`. Both must end as in 144, and `Uninstall.exe` must exist.
+148. **An unknown backup folder (M87).** `cutforeign` installs A and makes a full copy of the install folder as `.old`, as a user might. The
+     setup must refuse, and both folders must be byte for byte what they were (`cutforeign.refused`, `cutforeign.unchanged`).
+149. **A refused update leaves the user without a Hub (M88).** `refused` installs B and runs A with `/RELAUNCH`, which refuses
+     because a newer version is installed. The run must exit with the refusal, and the Hub of the install folder must start
+     (`refused.newer.hub`). A bad `/PARENTPID` is a second refusal, at another place (`refused.parentPid.hub`). A run without
+     `/RELAUNCH` must start nothing (`refused.quiet.hub`); this control comes first, so a Hub of the second run cannot hide a failure.
+150. **A held file in the staging folder (M89).** `stageheld` installs A, builds a `.new` with a manifest and B's `LICENSE` with changed
+     bytes, holds that file open without write or delete sharing, and runs B. The setup must exit with a refusal, A must be unchanged, and
+     the held file must still have its bytes (`stageheld.refused`, `stageheld.unchanged`, `stageheld.heldFile`). A setup that goes on and
+     rolls back later ends in the same state, so the case also watches for the `.old` folder, which only the swap creates
+     (`stageheld.noSwap`). After the release the setup must succeed.
+151. **The states made by hand are not the states of a real setup (M83, M86).** `cutreal` runs B with
+     `BWC_E2E_INSTALLER_CUT_AT=swap`, which ends the setup process with `TerminateProcess` and exit code 41 between two moves.
+     `cutrollback` makes B fail at the uninstall entry and ends the process inside the rollback (`CUT_AT=rollback`). The next run must
+     end as in 144. The variable is read only by the E2E flavor. The checks `<case>.cut` and `<case>.state` prove that the process
+     ended at that point and left no manifest, so a setup that ignored the variable cannot pass.
+152. **A planted `ProgramData` (M82, Elevated).** `sysdir` runs the `/MACHINE` setup and then the uninstaller with `ProgramData`,
+     `ALLUSERSPROFILE`, and `SystemDrive` set to other places. The shortcuts must be in the real all-users folder, nothing may appear in
+     the planted folder or in the user's own Start menu, and the uninstall must remove the shortcuts again (`sysdir.shortcuts.*`,
+     `sysdir.plantedEmpty`, `sysdir.unin.shortcuts`). The planted folder is inside the run's own admin-only folder. Without the fix
+     Windows falls back to the user's own Start menu, so the test removes a folder with the run's name there.
+153. **A pass that proves nothing (HUB-22, BLD-36).** `unin.reinstallPending` and `close.debugPrivilege.enabled` were recorded as
+     passed when the case did not apply. They are now an evidence note named `<check>.notRun` and no check, so the artifact shows a
+     missing proof as missing. The file lists of `fresh.files` and `unin.payload` come from `InstallerRun.ProductShortcuts`, so a new
+     tool cannot be left out.
+154. **A tool hangs at close (BLD-33).** The layout cases start BwcServices and BwcSecpol and then close them. A tool that did not close
+     was killed in silence. `<case>.after.services.closes` and `<case>.after.secpol.closes` fail now, with the cause that `AppClose` reports.
+155. **A file cannot be written during staging (M91).** A test cannot fill the disk. `stagefail` starts the setup, waits for the manifest in
+     `.new`, and then makes a folder with the name `LICENSE`, which the setup writes after the whole payload. That write fails like the one
+     on a full disk. The setup must exit with an error, and `.new` must be gone (`stagefail.first.stagingGone`, `stagefail.upgrade.stagingGone`):
+     once as a first install, which must leave nothing, and once over A, which must stay unchanged. The setup must succeed after each.
+     How the case can lie: the folder comes too late and the file is there already (the case then fails, because the folder cannot be made),
+     or the setup stops for another reason before it writes the payload (`stagefail.*.blocked` needs the manifest first).

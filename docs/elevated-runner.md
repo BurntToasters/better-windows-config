@@ -54,14 +54,15 @@ Read this before you install it.
 
 When the task runs, `run-elevated.ps1` does only this:
 
-1. disables the scheduled task "BWC Elevated E2E" before any other step. If that fails, it stops
-   before running anything and records `status=fail` with `taskDisabled=no`;
+1. limits `PSModulePath` to the module folders of Windows, so no command loads a module from the user
+   profile, then disables the scheduled task "BWC Elevated E2E" before any other step. If that fails,
+   it stops before running anything and records `status=fail` with `taskDisabled=no`;
 2. checks that it is elevated and that it takes no arguments;
 3. reads the repo and node paths from `config.json`, checks that the repo is a real folder (not a
    link or junction) and a BWC checkout, and checks that the node file exists;
 4. sets the PATH to `System32` and the machine PATH only, removes `NODE_OPTIONS`, `NODE_PATH`,
-   `BWC_*`, `DOTNET_*`, `MSBuild*`, `COMPlus_*` and `CORECLR_*` from its environment before any node,
-   dotnet or test process starts, then maps the node architecture to the host RID (`win-arm64` or
+   `BWC_*`, `DOTNET_*`, `MSBuild*`, `COMPlus_*`, `CORECLR_*` and `TESTINGPLATFORM_*` from its environment
+   before any node, dotnet or test process starts, then maps the node architecture to the host RID (`win-arm64` or
    `win-x64`);
 5. checks the E2E publish folder `publish/<rid>-e2e` and the ship publish folder `publish/<rid>`
    with `scripts/flavor-metadata.js`. The E2E folder must be flavor E2E, with `asInvoker` in every
@@ -154,10 +155,10 @@ run from a normal shell exits 3 with NOT RUN.
 The runner selects tests tagged `[TestCategory("Elevated")]`. Its preflight checks elevation before starting the test host. Individual tests also check the privileges and fixtures they require.
 
 The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`.
-That filter selects 30 cases: 26 tagged test methods, and the four shared SCM contract cases that
+That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM contract cases that
 `RealScmContractTests` inherits. The list below names them by file:
 
-- `Services/RealScmContractTests.cs` runs four shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for four passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
+- `Services/RealScmContractTests.cs` runs ten shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop (also for a service that gives no wait hint or reports its pending state late), change and restore the start mode and the recovery actions, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for ten passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
 - `Permissions/PermissionsTests.cs`: `Permissions_ElevatedAddAndRemoveAudit` (adds and removes an audit entry on
   a sandbox key; SeSecurityPrivilege) and `Permissions_ElevatedOwnerToAdministratorsAndBack` (owner to
   Administrators and back; SeRestorePrivilege and SeTakeOwnershipPrivilege).
@@ -167,9 +168,9 @@ That filter selects 30 cases: 26 tagged test methods, and the four shared SCM co
   mount is gone. Its `finally` unloads a mount that is left and deletes the hive file. It needs SeBackupPrivilege and
   SeRestorePrivilege. Failure modes: `docs/failure-modes/hives.md` section 14.
 
-- `Installer/InstallerMachineTests.cs`: eight tests that run the E2E `/MACHINE` setup (it needs the elevated token the
+- `Installer/InstallerMachineTests.cs`: nine tests that run the E2E `/MACHINE` setup (it needs the elevated token the
   task has, and never prompts). They need `--prepare` (above). Failure modes: `docs/failure-modes/installer-e2e.md`,
-  43 to 81. Each test uses its own run id and writes only the names below; `finally` removes them.
+  43 to 81, 152 and 153. Each test uses its own run id and writes only the names below; `finally` removes them.
   - `InstallerMachine_FreshInstallOfB`: installs B. Checks the files, the HKLM key (64-bit view, nothing under
     WOW6432Node), the `_?=` uninstall strings, the five all-users shortcuts and their AppUserModelIDs, and that the
     folder inherits from Program Files with no write access for Users.
@@ -187,6 +188,9 @@ That filter selects 30 cases: 26 tagged test methods, and the four shared SCM co
     shortcuts, files, and `.upd`. Only `Uninstall.exe` may be left, queued for the restart.
   - `InstallerMachine_DowngradeIsRefusedAndSameVersionRepairs`: A over B is refused with no change, and B over B
     repairs.
+  - `InstallerMachine_SystemFoldersDoNotFollowTheEnvironment`: installs and uninstalls B with planted `ProgramData`,
+    `ALLUSERSPROFILE`, and `SystemDrive` values. The shortcuts must be in the real all-users Start menu, and the planted
+    folder stays empty.
   - `InstallerMachine_UninstallerRefusesAnotherFolder`: an uninstaller started with `_?=` that names another
     folder stops.
   The tests write only these paths, all named for the run id: `%ProgramFiles%\BWC-E2E<id>` and its siblings
@@ -282,9 +286,12 @@ them yourself from an elevated shell, for example
 - `RegistryHiveTests.cs`: `ElevatedSaveAndRestoreRoundTripStaysInsideTheSandbox`.
 - `RegistryExportHiveTests.cs`: `ElevatedHiveExportReloadsInsideTheSandbox`.
 - `RegistrySecurityPropagationTests.cs`: `PropagationOverAnAdministratorsOwnedChild`.
+- `RegistrySecurityApplyTests.cs`: `ApplyPassesAuditEntriesDown`, `TakingOwnershipComesBeforeThePermissions`, and
+  `ApplyWritesAForeignOwnerLast`.
 
 Their rows in `docs/parity/regedit-audit.md` (MENU-005, MENU-006, DLG-007, DLG-008) cite a recorded elevated run as
-their evidence. A new run through the runner is needed to change that evidence.
+their evidence. No runner and no gate step renews that evidence. Run the command above again after a change to the hive
+or permission code, and record the date and the result in those rows.
 
 ## Files
 
@@ -295,6 +302,7 @@ their evidence. A new run through the runner is needed to change that evidence.
 | `scripts/elevated-runner/uninstall.ps1` | Elevated: removes the task and the ProgramData folder. |
 | `scripts/elevated-runner/run.js` | Non-elevated entry point. Starts the task and waits. |
 | `scripts/elevated-runner/elevation.mjs` | Elevation check shared with `test-e2e.js` and the launch helper. |
+| `scripts/elevated-runner/selftest.js` | Gate step: checks the first statement and the cleaned names of the three scripts. It runs none of them. |
 | `%ProgramData%\BwcElevatedRunner\config.json` | Repo and node paths recorded by `install.ps1`. |
 | `%ProgramData%\BwcElevatedRunner\last-run.txt` | Status of the latest run, read by `run.js`. |
 | `%ProgramData%\BwcElevatedRunner\real-save.marker` | Empty administrator opt-in for the real policy save; written by `install.ps1 -Marker`. |

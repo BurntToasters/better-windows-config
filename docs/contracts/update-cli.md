@@ -45,8 +45,8 @@ the Hub, in `--update-result <code>`.
 `--download` accepts the optional `--staging-id <32 lowercase hex>` value. The Hub supplies a fresh id for each helper
 process, and the helper stages the installer in `%TEMP%\\BWC-Update\\<id>`. Omitting the value keeps the existing behavior:
 the helper chooses a random folder name. The id is validated before network access, and an existing folder with that id is
-never reused or overwritten. On cancel or timeout, after the helper has exited, the Hub removes only that operation's
-folder. Normal stale-folder pruning continues to keep other recent stages.
+never reused or overwritten. The helper removes the folder itself when the download does not succeed, whatever the reason.
+On cancel or timeout, after the helper has exited, the Hub removes only that operation's folder. Normal stale-folder pruning continues to keep other recent stages.
 
 ## `--close-running`
 
@@ -227,7 +227,8 @@ option is a usage error (exit `2`). It writes no log file; results are one JSON 
    a second reader (`FileShare.Read`) is opened and compared (size and SHA-256) before the first is closed.
 8. The copy is started with the raw command line `/S /RELAUNCH /PARENTPID=<this pid> /D=<install dir>` (`/D=` last and
    unquoted), working directory the system folder. The installer's `TEMP` and `TMP` are `<copy folder>\tmp`, and its
-   environment has no .NET runtime variable (`DOTNET_*`, `COREHOST_*`, `CORECLR_*`, `COMPlus_*`) and no `__COMPAT_LAYER`.
+   environment has no .NET runtime variable (`DOTNET_*`, `COREHOST_*`, `CORECLR_*`, `COMPlus_*`) and no `__COMPAT_LAYER`. The
+   values of the system names (`PATH`, `SystemDrive`, `ProgramData` and others) come from Windows (update-elevation.md HE6, HE7).
    There is no verb: the helper is already elevated. The helper then exits.
    `/PARENTPID` is the elevated helper, so the installer waits for the helper that holds the lock.
 9. Every refusal removes the new copy and starts the Hub at the shell's integrity level (see `--launch-hub`) with
@@ -263,7 +264,8 @@ installer.exe /S /RELAUNCH /PARENTPID=<elevated helper pid> /D=<install dir>
    start an elevated Hub). `/RELAUNCH` is the request.
 3. On failure, starts the still-installed Hub with `--launch-hub --update-result InstallerFailed`, so the Hub shows
    the reason. The Hub is started only after the helper's pid has exited, because a second Hub would
-   only activate the first one.
+   only activate the first one. A refusal before any change (the folder checks, a newer version, a damaged switch) starts it
+   at once: the Hub has exited before the elevated helper was started.
 
 Failure cases: `docs/failure-modes/update-verifier.md`, sections HL9, HL14, N15, and N16, and `update-elevation.md`.
 

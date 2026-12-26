@@ -244,7 +244,7 @@ read-only check must avoid.
   are the same applicability. A strict subset never equals `any`, a missing profile never matches, and the
   read mapping itself is unchanged (an unsupported bit pattern still reads as unsupported). Detection: the
   create reread and a profiles edit reread compare the normalized sets. Containment: the equivalence applies
-  to the `profiles` token only; every other list stays an exact ordinal sequence.
+  to the `profiles` token only. F87 and F102 describe how the other lists are compared.
 - **F81. A readback mismatch names no field.** `ReadbackMismatch` could only say that one of thirteen
   fields differed, so a failed elevated run could not be fixed without another elevated run. When
   `RuleChangesMatchSnapshot` fails for a create, a rule edit (including the enabled edit), or a delete, the
@@ -288,14 +288,14 @@ read-only check must avoid.
 - **F86. Connection-security Mode uses the wrong native values.** `NetSecurity.IPsecMode` in the installed
   `NetIPsecRule` CDXML is None 0, Tunnel 2 and Transport 3. The provider maps 0 to `none`, 2 to `tunnel`
   and 3 to `transport`; a value outside the map keeps its Unsupported read with the native number. The
-  provider has no label-to-native direction for Mode, because connection-security mutations are refused,
-  so the map is read-only. Existing E2E: `SecpolFirewall_ConnectionSecurityRowsShowConfiguredDetailsAndUnknownEffectiveValues`
+  provider has no label-to-native direction for Mode, because only the Description of a connection-security rule can be
+  edited, so the map is read-only. Existing E2E: `SecpolFirewall_ConnectionSecurityRowsShowConfiguredDetailsAndUnknownEffectiveValues`
   checks the `Mode: Tunnel` label from a fixture that stores `tunnel`; none reads a native Mode number.
 - **F87. A string-list field is compared in Windows order and case.** Windows may return the members of an
   address, port or interface list in another order or case, so an ordinal sequence compare reported a
   mismatch for the same set. The readback compares each string-list field as a set with case-insensitive
-  members. Scalar fields keep their exact comparison, `profiles` keeps the set rule of F80, and the
-  integer `interface-types` field is a scalar and stays exact. Containment: a missing or extra member still
+  members (addresses and ports by value, see F102). Scalar fields keep their exact comparison except `protocol` and
+  `program`, `profiles` keeps the set rule of F80, and the integer `interface-types` field is a scalar and stays exact. Containment: a missing or extra member still
   mismatches. Existing E2E: none; the port-wizard and Program/Custom wizard tests read fixtures that keep the
   drafted order.
 - **F88. A rule delete is confirmed by a failed rule read.** The delete check treated a snapshot without rule
@@ -336,7 +336,8 @@ read-only check must avoid.
   direction the wizard was opened with. Detection: the window title is checked on both pages. Containment: only
   the caption and its string change. Existing E2E: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters`
   creates an outbound rule but does not read the title. Added: `SecpolFirewall_WizardTitleFollowsRuleDirection`.
-- **F94. The E2E fixture stores the "Any" program as a real value.** A Port or Custom wizard rule with no
+- **F94. The E2E fixture stores the "Any" program as a real value.** Replaced by F125: since F84 the engine returns `Any` for
+  a rule without a program. A Port or Custom wizard rule with no
   program sends `Program` = "Any", and the fixture echoed it as configured text, so the readback looked like
   a stored program. Windows stores no value there (NULL `AppPath`). The fixture now stores an absent program
   as `NotConfigured`, so the readback shows an unset program. Detection: the Custom wizard case checks that the
@@ -351,6 +352,206 @@ read-only check must avoid.
   the request entry ID stays. Detection: `SecpolFirewall_WizardCreatesRuleWithDuplicateDisplayName` creates a
   rule named like the sample and reads two entries with that name. Containment: `ValidateChanges`,
   `HasFirewallRuleName` and the key in `AddFirewallRule` only.
+
+- **F96. A saved change is not in force.** The NetSecurity provider writes the local Group Policy object and asks for
+  no policy refresh: three elevated runs created, edited and deleted a rule and no Group Policy event followed. The app
+  said "Created and verified" while Windows still used the old rules until the next periodic refresh. After an apply
+  that wrote something, the engine now asks for the same refresh as the other policy families
+  (`IPolicyRefresher.Refresh(GpoSide.Machine)`, the only place that names the native call is `Bwc.Gpo`). Profiles,
+  rules and connection-security descriptions share one place that does this. Detection:
+  `SecpolFirewallEngine_WriteRequestsOneRefresh`; the live case waits until the rule is in `ActiveStore`.
+- **F97. A failed refresh is reported as a failed save.** The rule is saved and verified, only the request to use it at
+  once failed. Such a result keeps `Wrote=true`, the completed write and verify steps, the fresh snapshot and
+  `Validation` valid, and adds a failed step `RefreshLocalPolicy` with the Win32 code, the shape of the other families.
+  `FirewallPolicyProvider.IsSavedButNotRefreshed` tells the callers this case, so that they can say "saved, not in use
+  yet". An error of the write itself stays the primary error. Detection: `SecpolFirewallEngine_RefreshFailureKeepsTheSave`.
+- **F98. The refresh runs without a write, more than once, or before the write is finished.** A refused, stale,
+  unchanged or cancelled apply that wrote nothing must not refresh. An apply with many steps refreshes once, after the
+  last step and its reread. An apply that failed or was cancelled after its first write refreshes too, because that
+  part is saved. The E2E flavor compiles the refresh out together with the native writes. Detection:
+  `SecpolFirewallEngine_NoWriteRequestsNoRefresh`, `SecpolFirewallEngine_PartialWriteStillRefreshesOnce`.
+- **F99. Closing the CIM session loses the result.** `Dispose` rethrew the first error of closing a native object. After
+  a finished write that error replaced the apply result, so a saved change looked failed and no refresh followed. Closing
+  is cleanup: it now never throws. Detection: `SecpolFirewallEngine_SessionCloseErrorKeepsTheResult`.
+- **F100. The own refresh makes the next edit stale.** The revision contained the effective values from `ActiveStore`
+  and the errors of reading them. The refresh is asynchronous and changes them a moment after the save, so the next Apply
+  on the same page was refused as "changed since it was read". The revision now holds only what the local store says:
+  configured values, native identities, and read errors of the local store. A change of a configured value, a failed
+  local read, and an added or removed rule still change it. Detection:
+  `SecpolFirewallEngine_EffectiveValuesDoNotMakeAnEditStale`, `SecpolFirewallEngine_ConfiguredChangeMakesAnEditStale`.
+- **F101. A second rule with an existing name is refused by the engine.** Windows allows it (128 names on the reference
+  host belong to more than one rule), and F95 fixed only the fixture. The engine still compared display names before a
+  create. The identity is the generated native name, so the check is removed. Detection:
+  `SecpolFirewallEngine_SecondRuleWithTheSameNameIsCreated`.
+- **F102. Windows returns the same value in another form and the reread calls it a mismatch.** Windows returns
+  `10.0.0.0/8` as `10.0.0.0/255.0.0.0`, `10.1.2.3/8` as `10.0.0.0/255.0.0.0`, `10.0.0.1-10.0.0.1` as `10.0.0.1`, a port
+  range `80-80` as `80`, protocol 6 as `TCP`, the order of a list as it likes, and IPv6 texts in short form. The compare
+  was by text, so a correct save ended as `ReadbackMismatch`. A rule that covers one address family comes back with
+  `LocalSubnet4` or `LocalSubnet6`: both are valid texts, and only the two together mean the same as `LocalSubnet`.
+  Addresses are now compared by family, first and last address, ports by first and last number, protocols by number, and
+  words without case. Detection: `SecpolFirewallEngine_AddressFormsOfWindowsAreVerified`,
+  `SecpolFirewallValidator_SameValue`.
+- **F103. The value compare becomes too loose and hides a real mismatch.** Another mask, another range end, a missing or
+  extra member, IPv4 against IPv6, `LocalSubnet` against only `LocalSubnet4`, TCP against UDP, and `Any` against a list
+  must stay different. A text that the parser does not know is compared as text. Detection: the unequal rows of
+  `SecpolFirewallValidator_SameValue`, `SecpolFirewallEngine_WrongAddressReadbackIsAMismatch`.
+- **F104. An address text that Windows refuses or reads as another address is accepted.** `IPAddress.TryParse` takes `10`
+  as `0.0.0.10`, `192.168.1` as `192.168.0.1`, and `010.0.0.1` as an octal number. The wizard took `10.0.0.0/abc`.
+  An IPv4 address now needs four decimal parts without leading zeros. A mask must be contiguous, a prefix must fit the
+  family, a range needs two addresses of one family in rising order, and a zone (`fe80::1%5`) is refused. Accepted are
+  the forms that Microsoft documents for the firewall cmdlets: single address, prefix, IPv4 mask, range, and words. The
+  prefix 0 is accepted for both families and left to Windows: its firewall API takes `::/0` and refuses `0.0.0.0/0`.
+  Detection: `SecpolFirewallValidator_Addresses`.
+- **F105. An address word is refused or used where Windows does not allow it.** The remote address words are Any,
+  LocalSubnet, DNS, DHCP, WINS, DefaultGateway, Internet, Intranet, IntranetRemoteAccess, PlayToDevice and CaptivePortal,
+  all but Any also with a 4 or 6 at the end. Windows itself returns `LocalSubnet4` and `LocalSubnet6`, so refusing them
+  blocked every edit of such a rule's addresses. A local address takes only Any and literal addresses (MS-FASP: the
+  keywords of `LocalAddresses` MUST be 0), so a word there is refused before the write and not by a native error after
+  it. `Any` stands alone. Detection: `SecpolFirewallValidator_Addresses`.
+- **F106. A program path with a variable, or the program System, is refused.** 257 of 579 rules on the reference host
+  start with a variable such as `%SystemRoot%`, and 137 have the program `System`. The path check looked at the raw text.
+  It now looks at the expanded path and sends the text as typed, so that Windows keeps the variable. A path that is not
+  absolute after expansion, a variable that does not exist, an empty text, and characters that Windows forbids
+  (`/ * ? " < > |`) stay refused. Detection: `SecpolFirewallValidator_Programs`,
+  `SecpolFirewallEngine_ProgramWithVariableAndServiceIsCreated`.
+- **F107. A rule with a program and a service is refused.** 171 rules on the reference host have both; a service that
+  runs in `svchost.exe` needs both. The check is removed. Detection:
+  `SecpolFirewallEngine_ProgramWithVariableAndServiceIsCreated`.
+- **F108. The port words of Windows are refused, or accepted where they cannot work.** `RPC` and `RPCEPMap` (24 and 17
+  rules on the reference host), `IPHTTPSIn`, `Teredo` and `PlayToDiscovery` are local ports of inbound rules, the first
+  three for TCP, the last two for UDP; `IPHTTPSOut` is a remote port of an outbound TCP rule. The word itself is checked
+  per field. A draft is also checked for its protocol and direction, because all of them are known there. For an edit of
+  one field Windows decides, its refusal is reported, and nothing is written. Port 0 is a documented port and is
+  accepted. Detection: `SecpolFirewallValidator_Ports`, `SecpolFirewallValidator_Drafts`,
+  `SecpolFirewallEngine_PortWordsAreSavedAndKept`.
+- **F109. The engine, the wizard, the sheet and the fixture check the same field differently.** The wizard refused
+  `10.0.0.1-10.0.0.9`, protocol 47 and the lower-case `tcp` that the engine or Windows takes, and accepted
+  `10.0.0.0/abc`, which failed only at Finish. `FirewallRuleValidator` is now the one check. It names the field, the
+  reason and the refused item, so that each caller can show its own message. The engine uses it for every rule change.
+  Detection: `SecpolFirewallValidator_*` and `SecpolFirewallEngine_RefusedValueWritesNothing`.
+- **F110. A word is sent to Windows in the case the user typed.** `tcp`, `any` or `localsubnet` now pass the check, and
+  Windows is only known to take its own spelling. Words are sent in the spelling of Windows; paths, names and numbers
+  are sent as typed. Detection: `SecpolFirewallEngine_WordsAreSentInTheSpellingOfWindows`.
+- **F111. A protocol number above 255 is accepted, or 6 and TCP count as different protocols.** The number range is 0 to
+  255. Ports are allowed for 6 and 17 like for TCP and UDP. Detection: `SecpolFirewallValidator_Protocols`.
+- **F112. A name, description or service with a character that Windows forbids is refused only after the write starts.**
+  Windows refuses the pipe character in all three, a name of 10,000 or more characters, the name `All`, and `/` or `\`
+  in a service name. The validator refuses them first. The description of a connection-security rule has the same
+  limits, because Windows stores both kinds of rules as one text with the pipe character between the fields. A stored
+  value is never changed by this, because only changed fields are checked. Detection: `SecpolFirewallValidator_Texts`.
+- **F113. A read that never returns blocks the page for good.** The CIM reads had no time limit and did not see the
+  cancel. Each read operation now has a limit and ends on cancel. Writes have none of both: an abandoned write has an
+  unknown result. A read that runs into the limit is a failed read with its native code. A cancel during a filter read
+  was recorded as a failed filter, so a cancelled read could return a snapshot with wrong errors. Detection:
+  `SecpolFirewallEngine_CancelledReadEndsAsCancelled`. The time limit is not tested, because no local provider hangs on
+  demand.
+- **F114. A stale or partly written apply returns no current state.** The wizard and the sheet can only show the truth
+  after a refused or partial save when the result carries it. Every apply that opened the store returns the snapshot of
+  the last read, and `Wrote` says whether something was saved. With `FirewallRuleValidator.SameValue` a page can
+  compare its draft with this snapshot and send only the fields that the user changed. Detection:
+  `SecpolFirewallEngine_ConfiguredChangeMakesAnEditStale`, `SecpolFirewallEngine_PartialWriteStillRefreshesOnce`.
+- **F115. The test store answers in the form that was written.** The fixture of the GUI tests echoes the text of the user,
+  so F101 to F107 passed all tests. The in-memory store of the engine tests answers like Windows: masks, short IPv6 texts,
+  a NULL for Any, `TCP` for 6. It writes nothing outside the process, and the recording refresher calls nothing native.
+- **F116. The check script tests an old build.** `check-secpol-firewall.ps1` took the Debug build when no path was given,
+  which can be days older than the source. It now takes the Release build like its sibling, and the artifact records the
+  SHA-256 and the write time of both files. `check-secpol-firewall-e2e-no-write.ps1` recorded only the path. It now
+  records both values too, before it loads the assembly, and leaves them empty when the file does not exist.
+
+### Pages: wizard, properties, rule list and test fixture
+
+- **F117. A second Finish makes a second rule.** Windows allows two rules with one name, and the engine does too since F101. The
+  wizard kept its Finish button active after each result that was not Complete, also when the rule was already written. As soon
+  as a result says `Wrote`, or the reread shows a new rule with the name of the draft, Finish, Next and Enter can create nothing
+  any more in this window. The fields are locked, Close takes the place of Cancel, and a text says what is known. The lock is set before
+  anything else runs, so an exception in the page behind the wizard cannot open Finish again. Detection:
+  `SecpolFirewall_WizardPartialCreateCannotRunAgain` (button, Enter and the number of operations).
+- **F118. A failed attempt that did write is repeated after the reread.** A native create can fail in a way that leaves the rule
+  behind (`Wrote=false`). The next Finish then meets a stale revision, and the one after it creates the second rule. After every
+  refused or failed create the wizard compares the rules of the old and the new snapshot. A new rule with the name of the draft
+  ends the wizard like F117.
+- **F119. The rule list behind the wizard is not updated after a partial create.** The result carries the current snapshot. The
+  wizard hands it to the page also when the create did not complete. When no snapshot can be read, the page reads the policy
+  again after the wizard closed. Detection: the same test finds the new row while the wizard is still open.
+- **F120. A saved change is called a failure, because only the policy refresh failed.** The wizard, the rule properties and the
+  rule commands ask `FirewallPolicyProvider.IsSavedButNotRefreshed` first. The snapshot is taken as after a complete save, no
+  edit stays open, and the text says that Windows uses the change at its next policy refresh. The wizard stays open with Close,
+  because a text that goes away after a moment cannot be read. Detection: `SecpolFirewall_SavedButNotRefreshedIsNoFailure`.
+- **F121. Apply after a refused save writes the old values of other fields.** The sheet compared every box with the newest
+  snapshot, so a field that another administrator changed looked like an edit of this user, with the old value. The sheet keeps
+  the value that filled each box. A field is an edit only when its box means something else than that value. After a refused
+  save the boxes without an edit show the new values. Detection: `SecpolFirewall_RefusedSaveDoesNotRevertAnotherChange`.
+- **F122. A field is sent although nobody edited it.** Windows returns subnets with a mask, lists in another order and
+  descriptions with line ends that a text box changes. The compare uses `FirewallRuleValidator.SameValue`, and the description
+  uses `ClassicEditText`. A list with the same members in another order is no edit. Detection:
+  `SecpolFirewall_RefusedSaveDoesNotRevertAnotherChange` (one field in the operation), and
+  `SecpolFirewall_SameValueInAnotherFormIsNoEdit`.
+- **F123. The wizard, the sheet and the fixture check values in their own way.** All three use `FirewallRuleValidator`. The wizard
+  checks the fields of a page at Next and the whole draft at Finish. The sheet checks the changed fields before Apply. The text
+  names the field and the refused part, because "ValidationRefused" tells nothing. A page whose fields are locked for the
+  chosen rule type is not checked for them. Detection: `SecpolFirewall_WizardTakesTheFormsOfWindows`,
+  `SecpolFirewall_WizardNamesTheRefusedValue`, `SecpolFirewall_SheetNamesTheRefusedValue`. Interface types are read in any
+  case, and from the texts that the box shows.
+- **F124. The fixture of the GUI tests returns the text that was typed.** So the faults F101 to F107 passed every GUI test. The
+  fixture now stores what Windows returns: an IPv4 subnet with a mask and without host bits, a range of one address or one port
+  as one, the protocol numbers 1, 6, 17 and 58 as names, words in the spelling of Windows. The seed uses the same forms.
+  Corrected tests: `SecpolFirewall_ProgramAndCustomWizardsCreateTypedLinkedFilters` typed `LocalSubnet` as a local address, which
+  Windows does not take, and expected a prefix back. `SecpolFirewall_RulePropertiesShowLinkedFiltersAndEditOnlyTheSelectedField`
+  expected the prefix of the old seed in the address box and in the other rule. Both have the mask of Windows now.
+- **F125. The fixture stores an absent program as `NotConfigured`.** F94 did this before F84. Since F84 the engine returns the
+  configured value `Any` for a rule without a program, so the program box can be edited. The fixture showed a locked box.
+  It now returns `Any` too. The Custom case of the wizard test checks the value and no longer the status.
+- **F126. The fixture says less than the engine after a stale save.** The engine returns the current snapshot with a stale
+  result (F114). The fixture returned none for the two firewall families, so the pages were tested with another path.
+- **F127. A failed save shows an internal name.** Without a Windows error code the pages showed the name of a status, an
+  operation or an exception type. Each status has its own sentence. A code is shown only when it is a number of Windows; the
+  internal name goes to the log. Detection: `SecpolFirewall_FailedCommandShowsASentence`.
+- **F128. Escape does nothing in the delete question.** The box had the buttons OK and Cancel but the behavior of Yes and No,
+  so Escape and the close box were refused. It is an OK and Cancel box now. Detection:
+  `SecpolFirewall_EscapeInDeleteQuestionKeepsTheRule`.
+- **F129. A rule command that throws is lost, or says that a refused change was saved.** The delete question ran outside every
+  guard, so an exception there was seen by nobody. When a refused command could not read the policy again, the page said that
+  the rule was changed. The question runs in the guard of the command now, and the outcome of the write decides the text. Only a
+  complete save whose rules cannot be read again gets the text about the failed reread.
+- **F130. The rule list does not say if a rule is on and what it does.** The list has the columns Enabled and Action, taken from
+  the entries of the rule. The column Direction is gone, because the page is the direction. A field that was not read shows
+  Unknown and no guess. Enable is offered only for a disabled rule and Disable only for an enabled one. A rule with an
+  unknown state offers both. Detection: `SecpolFirewall_RuleListShowsStateAndOffersOneCommand`.
+- **F131. Closing the window ends the process in the middle of a write.** Enable, Disable, Delete and the creation of the
+  software restriction policies write without a dialog, so the main window can be closed. The view says while such a write runs,
+  and the window waits for the end and closes then. A dialog that writes keeps the window disabled as before. Detection:
+  `SecpolFirewall_CloseDuringARuleCommandWaitsForTheWrite` with a slow fixture.
+- **F132. Nothing runs the two check scripts of the firewall.** A script that nobody runs breaks without a sign. `node
+  scripts/secpol-checks.js` runs both with the builds that it made, and their results have the names that the runner reads: `outcome`,
+  `comparisons`, `failures` and `assembly`. A comparison that Windows does not answer without administrator rights stays
+  "Unverified" and is no failure. Both scripts only read.
+- **F133. A description with a line break is refused, or it is changed on its way.** Both description boxes have several lines, and
+  [MS-FASP] FW_RULE forbids only the character | and 10,000 or more characters in a description. The ways to fail:
+  - The wizard, the sheet and the fixture refuse the line break. All three ask `FirewallRuleValidator`, which takes CR, LF and tab in
+    a description. The fixture has no rule of its own for this text, so it cannot be stricter or looser than the engine.
+  - Another control character, or a line break in the name, is taken too. Only the description takes them, and only these three.
+  - The box returns CR alone, and that is saved. The wizard passes `ClassicEditText.WithCrLf`, before the check, so the length that is
+    checked is the length that is saved. The sheet already keeps the stored line ends (F122).
+  - Enter in the description presses Finish and creates the rule too early. The dialog leaves Enter to a box with several lines.
+  - The text about a refused description still forbids line breaks. It names the character | and the length.
+  Detection: the check `secpol.firewall.wizard-description-keeps-its-lines` in `SecpolFirewall_WizardTakesTheFormsOfWindows`: Enter in
+  the description leaves the wizard open, and the stored text has CR LF.
+- **F134. After a refused or partial save the way back to the first value is no edit.** F121 measures an edit against the value
+  that filled the box. After the save the policy can hold another value, but an edited box kept its old measure. The user
+  cleared "Enabled", the save stopped after that change, the user ticked the box again, and OK closed the sheet without a save:
+  the box said "on" and the rule was off. Every field now takes the latest value as its measure, and only the text of the user
+  stays. Ways to get this wrong:
+  - The text of the user is replaced by the latest value.
+  - An edit that means the same as the latest value stays an edit, so Apply stays on and sends a field that is already right. Such
+    a field shows the latest value.
+  - A field without an edit keeps the old value (F121).
+  - A field that can no longer be edited keeps its text and says nothing. It shows the latest value and is off.
+  - The text of the description loses its stored line ends (F122).
+  Detection: `SecpolFirewall_FirstValueAfterARefusedSaveIsAnEdit`, `SecpolFirewall_FirstValueAfterAPartialSaveIsAnEdit`.
+- **F135. The policy cannot be read after a save that can have written, and the way back is no edit.** There is no latest value
+  then, so nobody knows what the policy holds. A field that was sent counts as an edit until the policy is read again, also with
+  its first value. The next save is refused as stale or writes that value, and no box is trusted without a read. Detection:
+  `SecpolFirewall_FirstValueAfterAnUnreadSaveIsAnEdit`.
 
 ## Rule authoring acceptance cases written before implementation
 
@@ -405,7 +606,9 @@ on the linked security filter. Raw local-user, remote-user and remote-machine
 descriptors stay read-only because no exact descriptor editor/picker is verified.
 Enable, Disable and Delete resolve the complete native identity from a fresh local
 read. The Program, Port and Custom wizard paths submit one staged `FirewallRuleDraft`
-on Finish. The current UI does not yet expose the Predefined wizard path.
+on Finish. There is no Predefined wizard path. The rule list shows the enabled state and the action of
+each rule, and Enable or Disable is offered to match. The page, its wizard and its Properties use
+`FirewallRuleValidator` for every value (F117 to F133).
 
 Connection-security rules are read with their inbound/outbound security levels, mode,
 profiles, endpoints and authentication/crypto-set references. Their Properties dialog
@@ -413,8 +616,9 @@ shows each available typed local value. A second read queries connection-securit
 from `ActiveStore`; on the reference VM Windows returns error 5 for this read while the
 `localhost` query succeeds with zero rules. The provider keeps these outcomes separate,
 reports access denied rather than a zero effective count, and only attaches effective
-fields when the complete native identity is unique in both enumerations. The provider
-refuses connection-security mutations because rule and authentication-set authoring
+fields when the complete native identity is unique in both enumerations. The only
+connection-security edit is the Description of one existing rule (F57 to F63). The provider
+refuses every other connection-security change, because rule and authentication-set authoring
 lacks positive readback evidence. No direct Group Policy file writes are permitted;
 policy I/O goes through the Windows `NetSecurity` provider.
 
@@ -483,8 +687,10 @@ SecurityPolicyApplyResult result = await provider.ApplyAsync(changes, cancellati
 Delete uses `SecurityPolicyRemoveValueChange` with
 `GetRuleIdentityEntryId(SecurityPolicyFamily.Firewall, nativeRuleId)`. Creation uses
 `FirewallRuleCreateChange` with a canonical request GUID and a typed `FirewallRuleDraft`
-containing the rule and linked filter values. Ship applies use sparse CIM edits against
-the explicit `localhost` provider and are followed by an independent provider reread;
+containing the rule and linked filter values. `FirewallRuleValidator.CheckDraft` and `CheckField`
+give the same answer as the engine before the apply, and `SameValue` compares two values like the
+readback does. Ship applies use sparse CIM edits against the explicit `localhost` provider, are
+followed by an independent provider reread, and then ask Windows once to refresh its policy;
 stale revisions, ambiguous identities, unsupported values and mismatched readback are
 reported without claiming completion. The E2E assembly compiles out all native profile
 and rule mutators, and its apply surface refuses nonempty changes.
@@ -496,21 +702,21 @@ restore strategy are independently proven. Its intended operation is one descrip
 edit on a unique, disabled inbound block rule created only in the local policy store.
 The sandbox rehearsal and read-only preflight do not authorize a real write.
 
-- **F42. A live edit mutates an unbounded or unidentified native store.** Capture the
+- **F42b. A live edit mutates an unbounded or unidentified native store.** Capture the
   complete Group Policy tree, including missing directories, file bytes, and sibling
   content before any future real write. Also capture the native rule and every linked
   filter from the explicit `localhost` store. If the NetSecurity provider's backing
   files or side effects cannot be mapped and restored exactly, stop before creating a
   rule; copying guessed files or deleting a whole firewall family is not a restore.
-- **F43. A local rule is mistaken for effective state.** The fixture and all independent
+- **F43b. A local rule is mistaken for effective state.** The fixture and all independent
   rule/filter reads must use `localhost`; never use `ActiveStore` as a creation target,
   baseline, or cleanup mechanism. The candidate is disabled and remains disabled for
   its entire lifetime.
-- **F44. The fixture collides with an existing rule or cleanup targets the wrong rule.**
+- **F44b. The fixture collides with an existing rule or cleanup targets the wrong rule.**
   Generate a cryptographically random native identity, verify it is absent in the full
   local enumeration before creation, and match by complete native identity afterward.
   If identity is missing, duplicated, or ambiguous, do not edit or remove anything.
-- **F45. The test creates an unsafe rule.** The only permitted future fixture shape is
+- **F45b. The test creates an unsafe rule.** The only permitted future fixture shape is
   an inbound Block rule that is disabled, scoped to loopback addresses and TCP, with no
   broad program, service, interface, or remote-address scope. Any unexpected enabled
   state or wider filter is a hard failure and requires immediate bounded recovery.

@@ -20,8 +20,9 @@ These heights hold one line of text that does not scale with the font size. They
 | Registry Editor status bar | none | not applicable | not applicable | none |
 
 Notes:
-- The hex editor glyph size is fixed in code at 12 DIP. Only its row height scales, so the glyphs keep their size and
-  the row grows around them.
+- The hex editor asks for 12 DIP text and XAML scales it with the Windows text size. The editor measures the character
+  width again when the text size changes, so the columns follow the glyphs. The E2E factor does not scale XAML text, so
+  no test shows this.
 - The Registry Editor shell has no status bar (`ClassicWindowShell`, matching the oracle), so there is nothing to scale and
   no check. A status bar would need its own row here.
 - `FindProgressDialog` has an 18 DIP height, but it is the drawn magnifier icon, not a text row. It is not scaled.
@@ -145,8 +146,30 @@ E2E override (no glyph growth happens there, so the checks cover the layout only
 
 Not changed, with the reason:
 - The Registry Editor shell has no status bar, so there is nothing to scale.
-- The popup (flyout) item widths are measured with GDI, as the bar items were, and are not scaled. A popup label at the real
-  150 percent setting can still be wider than its item. This is the next thing to check by eye.
+
+## Popup menus at a larger text size
+
+Failure mode (until 0.4.2): the rows of a popup kept their height (35 px at 150 percent display scale, 22 DIP elsewhere)
+while the text in them grew. At text size 225 percent the labels were cut at the top and the bottom. The width came from GDI
+in the system menu font, which the text size does not change, so a long label ran into the accelerator text. A context menu
+of the Registry Editor was not sized at all.
+
+Rule: the row height is the height at 1.0 times the factor. In the width, only the text parts (the widest label and the
+widest accelerator) are multiplied, because the insets around them are fixed in the item templates. At 1.0 both are
+unchanged, so the comparison with the classic popups still holds.
+
+The ways this can go wrong:
+
+- The factor is applied to a height that was already multiplied (a popup is sized each time it opens). The height is always
+  worked out from the measured value or the style value, never from the height the item has.
+- The factor is applied to the insets too. The popup is then wider than its text needs. The width check uses the exact
+  formula.
+- A popup that is built once keeps the size of the old factor. Bar popups are sized when they open, so a change of the
+  text size while the application runs is followed at the next open.
+- A popup that grows above the height of the screen. It scrolls (see `menus.md`).
+
+Detector: `registry.popup.rowHeight`, `registry.popup.width` and `registry.contextMenu.rowHeight` in `TextScaleTests` (1.5
+against the default). A separator keeps its height, because it holds no text.
 
 ## Known gaps
 
@@ -156,4 +179,4 @@ Not changed, with the reason:
 - The ship scan does not cover `BWC_E2E_TEXT_SCALE` (see above).
 - The Hub sets its menu bar, list header, and rows when it starts (and its menu on rasterization change). A text size change
   while the Hub is open is not applied to its list until it restarts.
-- The popup item widths, and the tab and menu checks at the real setting, are verified by eye, not by E2E.
+- The tab and menu checks at the real setting, where the glyphs grow too, are verified by eye, not by E2E.

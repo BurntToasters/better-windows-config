@@ -81,8 +81,9 @@ The E2E and publish steps are excluded from `--quick` so local iteration and the
 CI unit gate stay deterministic. Full runs keep them as real blocking steps and
 exercise both flavors: the ship run proves the released binary still works, and
 the e2e run proves the sandbox fail-closed path. Failures are uploaded as
-artifacts; do not mark the step `continue-on-error` to hide a flake. Fix the
-harness or quarantine the specific check.
+artifacts. Do not hide a flake: fix the harness or quarantine the specific check. The
+GUI steps on the hosted runner are the one place with `continue-on-error`, for the reason in
+row H2, and row CI-1 says how a failure there is reported.
 
 ## Release gate proof integrity
 
@@ -97,7 +98,7 @@ treated as an E2E step that did not run.
 | G1 | `git.dirty` is missing, null, or not `false` | The artifact cannot prove that the gate ran on a clean checkout of HEAD | Refuse with `gate-dirty-tree`; require `git.dirty: false`. |
 | G2 | A full-gate E2E result has a missing, malformed, null, zero, negative, or unsafe `total`, `passed` differs from `total`, or `failed` is not zero | Empty or incomplete E2E evidence can be recorded as passing | Refuse with `gate-e2e-not-run`; require a positive safe-integer total, `passed === total`, and `failed === 0` for each required result. |
 | G3 | The checkout is dirty, unavailable, or changes commit between the start and end of `test-all.js` | Passing steps may describe different or uncommitted source than the artifact's single starting commit | Record both source identities and use `sameCleanSourceState` for release proof. A dirty developer quick run may finish its steps, but cannot certify release proof. |
-| G4 | `test-scm` or `test-scm-e2e` is missing from the quick gate | Ship and E2E SCM flavors can regress without the ordinary gate running the SCM test project | Run both `tests/Bwc.Scm.Tests` flavors as ordinary steps; a clean quick plan has 36 steps. |
+| G4 | `test-scm` or `test-scm-e2e` is missing from the quick gate | Ship and E2E SCM flavors can regress without the ordinary gate running the SCM test project | Run both `tests/Bwc.Scm.Tests` flavors as ordinary steps; a clean quick plan has 47 steps. |
 | G5 | Every selected E2E test is skipped or inconclusive while `dotnet test` exits 0, or Microsoft.Testing.Platform exits 8 with no run result because the filter selected zero tests | Passing setup checks can make an E2E artifact look successful even though no selected test ran; stale aliases can be mistaken for this invocation | Read `test.<class>.<method>.outcome` entries only from the identity-validated run result: a failed outcome or ordinary nonzero process remains failure; require at least one passed outcome for exit 0; all-skipped, all-inconclusive, or zero-outcome runs exit 3 as NOT RUN. MTP exit 8 is NOT RUN only when this run has no result file; an unexpected run file is refused, and prior aliases are never used. A real pass mixed with skips passes. |
 
 The harness only touches what it started. The test host gets a filtered environment (`BWC_E2E_*`, `BWC_DATA_ROOT`,
@@ -156,6 +157,9 @@ no parameters, so nothing it runs may take a path or a setting from that environ
 | E5 | The task disables itself at the end before `last-run.txt` has the final record. `run.js` sees the state leave Running while the fresh record still says `running`, concludes "the task stopped without writing a final result", and reports NOT RUN for a run that passed (run 20261124-070514-917cdec9: `status=pass` in `last-run.txt`, NOT RUN in the console) | A passing elevated run is reported as not run, and the artifact is ignored | `run.js` waits a 60 s grace from the first poll that sees the task stopped, re-reads `last-run.txt` at the end of the grace, and reports the final record. A record that still says `running` after the grace is NOT RUN. |
 | E6 | A test that saves the real policy runs from a developer shell, or the administrator opt-in is missing | The real Local Group Policy files are written without an explicit administrator decision | `tests/Bwc.E2E/Gpedit/Interop` checks `%ProgramData%\BwcElevatedRunner\real-save.marker` after elevation and reports Inconclusive with the `install.ps1 -Marker` command. `install.ps1` writes the empty file with the same protected runner ACL, an install without `-Marker` removes it, and `uninstall.ps1` removes it. |
 | E7 | `Disable-RunnerTask` fails, or startup state/log writing fails before the disable routine is available | A one-shot elevated task stays enabled, and a successful test could be reported as `pass` | Make disable/finalization available before startup writes, attempt disable after startup errors when possible, mark disable failure as `fail`, and let `run.js` accept `status=pass` only with `taskDisabled=yes`. |
+| E8 | A folder named like a Windows module (`ScheduledTasks`, `Microsoft.PowerShell.Utility`) lies in `Documents\WindowsPowerShell\Modules`, or `PSModulePath` names another folder a normal account can write | Windows PowerShell loads a module at the first use of one of its commands and searches the profile folder first, so an elevated script runs the code in that folder | The first statement of `run-elevated.ps1`, `install.ps1` and `uninstall.ps1` sets `PSModulePath` to the module folders of the running PowerShell and of Windows, which only an administrator can change. The statement uses no command, because a command would already load a module. |
+| E9 | A `TESTINGPLATFORM_*` variable is set for the task | The elevated tests fail and the test platform still exits 0 | Removed with the other inherited names before node starts. `test-e2e.js` drops them too, so a copy that was installed before this change is covered. |
+| E10 | The runner scripts change and nothing runs them, because they need an administrator | A mistake shows up only in the next elevated run | `node scripts/elevated-runner/selftest.js` is a gate step. It reads the scripts, runs only their first statement with a planted module folder, and checks which inherited names they remove. It never runs a script as a whole: in an administrator shell that would change the real task. |
 
 ## Workflow permissions
 
@@ -248,7 +252,7 @@ Written before the code, per AGENTS.md. Each row names what goes wrong and how t
 | GATE-1 | The self-tests of `check-registry-writer.js`, `check-policy-writer.js` and `validate-no-em-dash.js`, and `check-regedit-strings.js`, run in no gate step (the last one only in `npm run validate`) | A guard stops detecting and nothing fails, because the guard's own proof never runs | The quick gate has the steps `registry-writer-selftest`, `policy-writer-selftest`, `no-em-dash-selftest`, `regedit-strings`, `tracked-paths-selftest` and `tracked-paths`. The regedit guard's self-test runs in the step `regedit-strings-selftest` (GS-7). Each runs the script that proves the guard, and a non-zero exit fails the gate. |
 | GATE-2 | `scripts/test-e2e.js --flavor ship` runs from an elevated shell, because elevation was checked only for Elevated tests | The ship tools run with an administrator token against the real registry and, later, a writable real policy object | `--flavor ship` checks `elevationState()` before any build or test. An elevated process, or one whose elevation cannot be checked, prints `NOT RUN:` with the reason and exits 3. The e2e flavor stays allowed when elevated, because its apps are sandboxed. `BWC_E2E_FORCE_ELEVATED=1` can only force the refusal, never make an elevated process look unelevated. In `test-all.js` an exit of 3 is not 0, so a NOT RUN of a required step is a failed step. |
 | GATE-3 | `tests/Bwc.Update.Tests` runs only in the ship flavor, so the `#else` branch of `#if !BWC_E2E` (`Non_Elevated_With_E2E_Root_Proceeds` in `ElevatedApplierTests.cs`) is in no gate run | A break in the E2E-root path of the elevated applier goes unseen | A `test-update-e2e` step runs the same project with `-p:BwcFlavor=E2E`, right after `test-update`, like `test-registry-e2e`. |
-| PRIV-1 | A tracked oracle file holds an absolute path with the Windows account name of the machine that captured it, and a test comment uses the same name as an example | A private account name is published, and the capture cannot be repeated on another machine with the same output | Both captures write the repo root as `<repo>`. `scripts/check-tracked-paths.js` fails on any tracked text file that holds a drive, `:`, `Users`, and a name segment with `\`, `\\` (JSON-escaped) or `/` separators, unless the name is a placeholder (starts with `<`, `%` or `$`), `Public`, `Default`, `All Users`, or one of the explicit neutral example names `user`, `x`, `someone` and `test`. A name outside that list, including an 8.3 short name, fails. It prints each hit as `path:line` and never prints the content. Its `--self-test` plants one path in each separator style and requires a failure, and requires the allowed forms to pass. It runs in the quick gate and in `npm run validate`. |
+| PRIV-1 | A tracked oracle file holds an absolute path with the Windows account name of the machine that captured it, and a test comment uses the same name as an example | A private account name is published, and the capture cannot be repeated on another machine with the same output | Both captures write the repo root as `<repo>`. `scripts/check-tracked-paths.js` fails on any tracked text file that holds a drive (`C:`, or `/c` and `/mnt/c` as Git Bash and WSL write it), `Users`, and a name segment with `\`, `\\` (JSON-escaped) or `/` separators, unless the name is a placeholder (starts with `<`, `%` or `$`), `Public`, `Default`, `All Users`, or one of the explicit neutral example names `user`, `x`, `someone` and `test`. A name outside that list, including an 8.3 short name, fails. It prints each hit as `path:line` and never prints the content. Its `--self-test` plants one path in each separator style and requires a failure, and requires the allowed forms to pass. It runs in the quick gate and in `npm run validate`. |
 | CI-1 | `ci.yml` pins actions by tag, installs any NSIS version, and the two `continue-on-error` E2E steps fail with nothing reporting it | A moved tag changes what runs, a new NSIS changes the installer under test, and a red E2E step looks the same as a green one | Actions are pinned by commit with the tag in a comment. NSIS is installed at 3.13.0. Both E2E steps have an `id`, and a last `if: always()` step prints a `::warning::` annotation for each one whose outcome is `failure`. `continue-on-error` stays, so the quick gate still decides the job. |
 
 ## GT1: gate hygiene (category of GUI tests, tracked oracle files)
@@ -333,3 +337,149 @@ run that passed. The session check is `e2eProof` in `scripts/lib/release-policy.
 | E2EP-3 | A full run passes but writes no proof, or a full run that fails writes one | A stable release has no proof after a good run, or a failing run passes as proof | `writeArtifact` writes the proof with the same content as `result.json` only when `quick` is false and `pass` is true. `test-all.js --self-test` covers a quick pass, a full failure and a full pass. |
 | E2EP-4 | The proof is copied to the release machine for another commit than HEAD, or from an edited tree | A proof for other code stands for the release | `e2eProof` refuses `gate-commit-mismatch` and `gate-dirty-tree` (Q18), the same checks the gate proof uses. |
 
+
+## Test run verdicts (release 0.4.2)
+
+Written before the code, per AGENTS.md. `scripts/lib/test-run.js` holds what the scripts that start `dotnet test` share:
+which inherited variables a test run may see, and how its printed result is read. `test-all.js`, `test-e2e.js` and
+`test-installer-e2e.js` use it. `node scripts/test-all.js --self-test` and `node scripts/test-e2e.js --self-test` hold a
+case for each row that needs no build.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| TR-1 | A shell, the user or the machine sets a `TESTINGPLATFORM_*` variable, for example `TESTINGPLATFORM_EXITCODE_IGNORE=2;8` | Microsoft.Testing.Platform then exits 0 for a run with failed tests, and a gate that trusts the exit code records a pass | Every name that starts with `TESTINGPLATFORM_`, in any letter case, is dropped from the environment of each gate step, of the E2E and installer test hosts, and of the elevated runner. |
+| TR-2 | `dotnet test` exits 0 but its summary says `failed: N` with N above 0 | A changed exit code rule hides failed tests | The step fails and says so. The printed count is a second lock beside the exit code. |
+| TR-3 | Every selected test of an engine project is skipped (`Test run summary: Zero tests ran`), and `dotnet test` exits 0 | A changed machine or a broken test setup turns a whole project into a pass that proves nothing | The step fails when its summary has no passed test. |
+| TR-4 | A test of an engine project is skipped and its name is not in `tests/<project>/expected-skips.txt` | A new skip is only a number in the log, and nobody reads it | The step fails and prints each name that is not listed. The file has one `<class>.<method>` per line, `#` starts a comment, and each entry has its reason. An entry can end with `when <condition>` (SK-1). A missing file lists nothing. |
+| TR-5 | The summary counts more skipped tests than the output names | A skip without a name cannot be judged | The step fails with both counts. |
+| TR-6 | The .NET CLI prints its summary in another language (`DOTNET_CLI_UI_LANGUAGE`, or a Windows display language that is not English), or a new SDK changes the format | The parser finds no count. The gate then checks nothing and stays green | Each step runs with `DOTNET_CLI_UI_LANGUAGE=en`. A test step that exits 0 without a readable summary fails. `test-e2e.js` treats a missing skipped count of a run that exits 0 the same way. |
+| TR-7 | A listed test runs instead of being skipped | The list is stale, or the machine can do more than the usual one (for one, the Remote Registry service runs) | Not a failure, because a run test is judged as usual. The gate prints the entry as a note. |
+| TR-8 | The SCM steps of a quick release gate over SSH skip three live snapshot tests, because Windows denies enumeration there | The skips fail the release gate, or an ordinary run inherits the exception | The names are in `tests/Bwc.Scm.Tests/expected-skips.ssh-denied.txt`. The gate reads that file only when the test process proved the denial (`denied-5`). |
+| TR-9 | A failed or skipped test prints text that looks like a summary line, for example `skipped: 0` | The parser reads the wrong count | Only the block after the last `Test run summary:` line counts. |
+| TR-10 | The output names only the method of a skipped test, and another class of the project has a test with the same method name | An entry for one class covers the skip of another one | Known limit. The count in TR-5 still holds, and the entry in the list names the class for the reader. |
+| TR-11 | `test-e2e.js` passes the exit code of the test platform on: 2 for failed tests, 3 for an aborted session | In the script's own list 2 is a usage error and 3 is NOT RUN, so the elevated runner records an aborted run as "no elevated test ran" | Every run that failed exits 1. Only a run that the script itself judges NOT RUN exits 3. The original code is in the printed text and in `testRun.exitCode` of the result file. |
+| TR-12 | `test-installer-e2e.js` gives its test host the whole environment of the shell | A `BWC_E2E_*` switch, `BWC_DATA_ROOT` or `NODE_OPTIONS` left in the shell starts the installed apps in another state than the test expects | The installer test host gets the same filtered environment as the E2E test host. |
+| TR-13 | Nothing runs `test-all.js --self-test` | A change to these rules, or to the rule that only a full passing run writes the E2E proof, breaks with a green gate | The quick gate runs it as the step `gate-selftest`. |
+| TR-14 | `git config status.showUntrackedFiles no` is set, and an untracked source file is in the tree | `git status` lists nothing, so the gate records a clean tree although the SDK compiled a file that no commit holds | The gate asks for untracked files itself (`--untracked-files=normal`). The self-test runs the check in a temporary repository with that setting. |
+| TR-15 | A test step runs with the restricted token of `run-restricted.ps1` (elevated shell: the release VM over SSH, CI). That token holds no privilege but `SeChangeNotifyPrivilege` | A test that needs another privilege is skipped there and nowhere else, so the gate fails in every elevated shell. An ordinary list entry would hide the same skip in a normal shell | No test of the gate needs such a privilege. `Privilege_Scope_Restores_State` turns the one privilege that every token holds off for itself, and back on at its end. `runRestrictedSync` works from a normal shell too, so a new skip of this kind can be found there. |
+
+### Skips that depend on the computer
+
+Some tests need a thing that not every computer has: the right to make a symbolic link, 8.3 file names, or a local policy
+that was saved once. An entry of a skip list can name the condition: `<class>.<method> when <condition>`. The conditions are
+in `scripts/lib/skip-conditions.js`, and `node scripts/test-all.js --self-test` has a case for each row. The file that knows
+the folder of the local policy (`scripts/lib/local-policy-files.js`) only looks, and the one that makes temporary files does
+not know it. The `policy-writer` guard fails when one file does both.
+
+| Condition | True when | Tests |
+|-----------|-----------|-------|
+| `no-symbolic-links` | An account may not make a symbolic link in the temporary folder (Developer Mode is off) | One or two tests in the Core, Gpo, Policy and Update projects |
+| `no-short-names` | A new folder with a long name in the temporary folder gets no 8.3 name | `ApplierHardeningTests` |
+| `no-registry-pol` | `System32\GroupPolicy` has no `Registry.pol` for the computer or for the user | `PolRoundTripTests` |
+| `no-policy-files` | It has no `gpt.ini` and no `comment.cmtx` | `GpoStoreRealFolderTests` |
+| `no-policy-folder` | It does not exist | `GpoStoreRealFolderTests` |
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| SK-1 | A test is skipped because this computer lacks the thing it needs, and no list has it | The gate fails on a new release VM or a hosted runner although nothing is wrong | The skip is accepted when the entry names a condition and the gate finds the condition true. The gate prints the condition and stores it in the step's entry of `result.json`. |
+| SK-2 | The same test is skipped for another reason, on a computer that has the thing | An entry without a condition hides it for good | The entry does not count while its condition is false, so the step fails like for an unknown skip. |
+| SK-3 | The condition is read from a sign (a registry value for Developer Mode, a setting of the volume) and not from the thing | The sign and the thing can differ: a policy grants the right without Developer Mode, 8.3 names are set for each volume | The gate does what the test does: it makes a link and a folder with a long name in the temporary folder that the tests use, and looks for the policy files. |
+| SK-4 | The gate is elevated and its test steps run restricted | The gate may make a link and the tests may not, so the condition looks false and the step fails | The attempt runs with the token of the step. |
+| SK-5 | The attempt itself fails: the temporary folder cannot be written, the restricted start is refused, the output cannot be read | Each error looks like "not possible here" and lets every listed skip through | Only a refused link beside a file that could be written, or a folder without a short name, makes a condition true. Any other error makes it false, and the gate prints the reason. |
+| SK-6 | `Registry.pol` or another policy file exists and cannot be read, or a folder has its name | The skip has another cause than a computer without a policy | The file exists, so the condition is false. A folder that cannot be read at all also makes it false. |
+| SK-7 | A condition is misspelled in a list, or `when` stands without one | The entry never counts, and nobody sees it on the developer's computer | The list is refused, and the step fails with the file and the line. |
+| SK-8 | A test in a list was renamed or removed | An entry with a condition is not used on most computers, so the note of TR-7 never appears | The self-test looks for the class and the method of each entry in the source of its project. |
+| SK-9 | The E2E lists get an entry with a condition | `test-e2e.js` knows no condition, and could take the whole line for a name | The list is refused, as in SK-7. |
+
+## Git hooks and the co-author rule (release 0.4.2)
+
+Written before the code, per AGENTS.md. `node scripts/git-hooks-selftest.js` is a gate step. It works only in temporary
+repositories.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| HK-1 | `core.hooksPath` holds the absolute path of this checkout's `.githooks`, in another letter case, with `/`, or with a separator at the end | `install-git-hooks.js` says the hooks are not active when they are. The absolute value also stays when the folder is moved or copied, and git then runs the hooks of the old folder, or none | The script compares the full paths. For the same folder it writes the relative form `.githooks` and prints nothing. |
+| HK-2 | `core.hooksPath` names another folder | The script takes over a setting of the developer | The value stays, and the script prints it with the command that turns the repository hooks on. It exits 0. |
+| HK-3 | `CI` is set, or the folder is no git checkout | A build machine gets a changed git configuration | Nothing is read or written. Exit 0. |
+| HK-4 | A commit is made on the GitHub web page, or in a clone where the hooks are not active, and names an agent as co-author | The rule of `AGENTS.md` holds only on computers with the hook | CI runs `strip-coauthor-trailers.js --check-range` over the commits of the push or the pull request, and a hit fails the job. The checkout has the full history (`fetch-depth: 0`), because a shallow clone does not hold the base commit. |
+| HK-5 | The base commit of a push is unknown: a new branch (all zeros) or a force push whose old commit is gone | `git log` fails and the job is red for no reason, or the step checks nothing | The step then checks the commits that `origin/main` does not hold. The script prints how many commits it checked. |
+| HK-6 | The `commit-msg` hook stops working (path form, missing node, changed trailer pattern) | Agent co-authors reach the history | The self-test makes a real commit through the hook and reads the stored message. An agent line is gone, and a line marked `<!email>` is kept without the mark. |
+
+## Source guards (release 0.4.2)
+
+Written before the code, per AGENTS.md. The three writer guards (`check-registry-writer.js`, `check-policy-writer.js`,
+`check-scm-writer.js`) share the tokenizer in `scripts/lib/source-tokens.js`. Each guard has a fixture for SG-6 to SG-10
+in its `--self-test`, and each guard of SG-1 has a case with an empty folder.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| SG-1 | A guard walks a folder that was renamed, or gets a wrong `--root`, and finds no file. This holds for `validate-no-em-dash.js`, `lint-comments.mjs` and the three writer guards | It prints "passed" and proves nothing | The guard fails and says that it scanned no file. A pass prints the number of files. |
+| SG-2 | A writer file that a guard exempts by its path was moved or renamed | The exemption is for a path that anybody can fill again, and the guard no longer looks at the real writer with the rules made for it | On the real tree each writer guard fails when a named writer file was not among the scanned files. |
+| SG-3 | An allowlist entry exempts nothing, because the file is gone or no longer has the call | The entry is an open door: the file can get such a call later and nobody has to give a reason | On the real tree each writer guard fails and names the entry. An entry for a whole folder (`/**`) counts as used while the folder has a scanned file, because it stands for a decision about the folder. |
+| SG-4 | The self-tests of the guards scan small temporary trees that hold no writer and no allowlisted file | SG-2 and SG-3 fail every self-test, or somebody turns them off for the real tree too | With `--root` the two checks run only when `--complete` is given. Without `--root` they always run. |
+| SG-5 | `lint-comments.mjs` has no self-test | A change to its reader of strings lets every marker pass | `--self-test` holds a comment of each rejected form, also in a block comment, an XML doc comment and the hole of an interpolated string, and forms that must pass: a marker in each kind of string, a link, and a generated file. |
+| SG-6 | A directive line has an apostrophe: `#region The user's keys` | The tokenizer takes it for the start of a character literal and skips the code up to the next quote. A forbidden call in between is not seen | A line whose first character is `#` is read up to its end as text. |
+| SG-7 | An interpolated raw string (`$"""` or `$$"""`) holds quotes, or a hole of an interpolated string holds a string of its own | The tokenizer loses the border of the string, with the effect of SG-6 | The prefix, the number of quotes and the holes are read as C# reads them. |
+| SG-8 | An apostrophe has no partner on its line, for one in prose of a disabled `#if` block | As in SG-6 | A character literal ends on its line. Without a partner the apostrophe is one character of text. |
+| SG-9 | A forbidden call sits in the hole of an interpolated string: `$"{key.DeleteValue(name)}"` | The hole is blanked with the text around it | The code in a hole is scanned as code. The same holds for `${}` in a JavaScript template. |
+| SG-10 | `DeleteSubKeyTree` or `DeleteValue` is called in a file that names no registry type (`var key = Open(); key.DeleteValue("a")`) | The registry guard looks for these two only in files that name a type | They count beside `SetValue` and `CreateSubKey` in such a file, in C# and in scripts. |
+| SG-11 | A guard has its own copy of the tokenizer | A fix reaches one guard and not the others | One module. The self-tests of all three guards run in the quick gate. |
+| SG-12 | `validate-no-em-dash.js` walks the root, and `.claude/worktrees` holds other checkouts of the repository | A finding in another checkout fails this gate, the step takes ten times as long, and a worktree that is removed during the walk ends the step with ENOENT | The walk leaves out `.claude/worktrees`. The self-test puts an em dash there and expects no finding from it. |
+| SG-13 | A `.cmd` or `.bat` file starts PowerShell with a service command: `powershell -Command Stop-Service Spooler`, or the same with the command in quotes | A rule that is meant for scripts is bound to `.ps1`, so a batch file passes. In a batch file the quotes are no string: cmd.exe hands their text on as a command | The rules for service commands of the service guard cover `.ps1`, `.psm1`, `.cmd` and `.bat`. In a batch file they also read the text in quotes. |
+
+Known limits of the writer guards. They read text and know no types, so these forms pass. A review has to see them:
+
+- Registry: a PowerShell write whose path is in a variable, `Start-Process reg.exe`, and the aliases `sp` and `ni`.
+- Policy: `using static System.IO.File`, `RandomAccess.Write`, `ZipFile.ExtractToDirectory`, and a `StreamWriter` or a
+  `Save` on a variable whose name contains `stream` or `buffer` (A7 in `policy-writer.md`).
+- Services: a `ServiceController` that comes from `GetServices()` in a variable or a `foreach`, `Start-Process sc.exe`,
+  and `spawnSync("sc.exe", [...])` with a server name first.
+- All three: a call inside `$( )` in a PowerShell string, reflection, and names that are put together at run time.
+
+## Security policy check scripts (release 0.4.2)
+
+Written before the code, per AGENTS.md. The scripts `scripts/e2e/check-secpol-*.ps1` load the built assemblies into
+PowerShell and test the template store, the audit store and the providers: in a sandbox folder, or by reading this
+computer. No other test covers their rollback, conflict and native read cases without administrator rights.
+`node scripts/secpol-checks.js` builds the assemblies and runs them. The full gate runs it as the step `secpol-checks`.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| SC-1 | Nothing runs the scripts | They break without a sign. Two of them did not start on PowerShell 7.7, because `Add-Type` stopped on a compiler warning about the newer .NET | The full gate runs each script. |
+| SC-2 | A script loads a Debug build, or an old Release build | It passes and proves nothing about the code of today | Every script takes the Release build when no path is given. The runner builds both flavors first and hands each script the path. |
+| SC-3 | The result does not say which build was tested | A pass cannot be tied to a commit | Each result file has the SHA-256 and the time of the assembly. The runner fails when the hash is not that of the file it built. |
+| SC-4 | A script exits 0 without a result file, or its result has a failure or no comparison | The runner reports a pass for a script that checked nothing | The runner reads the result file. It needs `outcome: passed`, no failure, and at least one comparison. |
+| SC-5 | PowerShell 7 is missing, or its .NET is older than the one the assemblies need | The step fails with a text that nobody understands, or it is skipped and nobody sees it | The step fails and names the needed version. It is not in the quick gate, because the hosted CI computer has an older PowerShell. |
+| SC-6 | `check-secpol-account-policy-reader.ps1` needs a captured export that git does not track | It cannot run on another computer, and an old capture fails on a computer whose policy changed since | It always compares with `net accounts`. It compares with an export only when `-ReferencePath` names one. |
+| SC-7 | A script writes the real policy | The computer changes | Not new: a script that writes first checks that its paths are in the sandbox, and `check-policy-writer.js` fails when such a check is gone. |
+
+## Classic string check (release 0.4.2)
+
+Written before the code, per AGENTS.md. `scripts/check-regedit-strings.js` compares the classic tools' texts with ours.
+`docs/failure-modes/oracle.md`, sections 19 and 24, has the rules of the comparison. This section is about the gate step.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| STR-1 | A text of ours that equals a classic text is changed | The check wrote the new result over the tracked file and passed. The only sign was a changed file | A run compares with the tracked `string-parity.json`, names each id with its old and new state, and exits 1. |
+| STR-2 | A check run writes a tracked file | The gate changes the tree that it tests | Only `--write` writes. A run without it leaves every file as it is. |
+| STR-3 | The tracked file is missing, or it was made by an older version of the script | There is nothing to compare with, and the run passes | Exit 1, and the message names `--write`. |
+| STR-4 | A comment cites a classic text, and our text is another one | Three such ids were there at all times, so nobody could ask for zero | Every such id fails the run, whatever the tracked file says. A text that differs on purpose does not cite the classic one. |
+| STR-5 | A classic file filter has all its labels in one string (`label#pattern#label#pattern#`), and ours has one text for each label | The id differs although every label is right, and a wrong label is not seen | The labels are compared one by one. Each has to be a text of ours, and a text that cites the filter has to be one of its labels. |
+| STR-6 | A resource has the classic text, but no code of the shipped app names its key | The text counts as shown, and no user can see it | State `unused`, not `equal`. The run prints the keys. |
+| STR-7 | The code builds a key from parts (`"Tool" + id + "Description"`) | A used key is reported as unused | A key counts as named when code has its first part as a literal that is joined to something, or as a constant whose name ends in `Prefix`. |
+| STR-8 | A key is named only in a comment, or only in code of the test flavor | An unused text counts as used | Comments and test flavor code are left out. |
+| STR-9 | One of the five apps has no comparison | Its texts can change and nothing fails | `--tool secpol` compares the Local Security Policy texts. |
+
+## App icons and oracle tools (release 0.4.2)
+
+Written before the code, per AGENTS.md.
+
+| ID | Case | Risk | Required result |
+|----|------|------|-----------------|
+| IC-1 | `normalize-icons.js --check` compares file times | Git does not keep them. In a fresh clone the check fails for right icons, or passes for an old one | It compares the SHA-256 of the image and of the icon with `resources/icon-sources.json`. A normal run writes that file. |
+| IC-2 | An image is changed, and the icon is not made again | The app keeps the old icon | `--check` fails and names the image. |
+| IC-3 | An icon is changed by hand | It no longer shows the image beside it | `--check` fails and names the icon. |
+| IC-4 | The record is missing, or has no entry for an icon, or one for an icon that is gone | Nothing is compared for that icon | `--check` fails and names the icon. |
+| IC-5 | Nothing runs `--check` | Nobody sees any of this | The gate has the step `icons`. It needs no ImageMagick. |
+| OT-1 | The two tool projects under `tools/` are in no build that the gate runs | They stop building, and it shows only at the next capture | The gate has the steps `build-oracle-capture` and `build-oracle-resources`. |
+| OT-2 | The code that empties and restores the real policy folder has a self-test that nothing runs | A broken restore is found when it has lost a policy | The gate has the steps `oracle-registry-selftest`, `oracle-gpedit-selftest`, `oracle-services-selftest` and `oracle-secpol-selftest`. They work in `artifacts/oracle`, open no window and need no administrator. The first two also use one key of their own below `HKCU\Software`. |

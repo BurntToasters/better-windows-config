@@ -13,11 +13,11 @@ refuses every device except Microsoft Print to PDF, and the PDF test is the only
 
 ### Chosen range
 
-The command prints the selected branch only. It does not implement the classic All and Selected
-branch radio panel from DLG-016, and it does not offer a page range. The Windows print dialog is
+The command prints the selected branch at a key and the whole registry at Computer. It does not
+implement the classic All and Selected branch radio panel from DLG-016, and it does not offer a page range. The Windows print dialog is
 therefore opened with `PD_NOSELECTION`, `PD_NOPAGENUMS`, `PD_RETURNDC`,
 `PD_USEDEVMODECOPIESANDCOLLATE`, and `PD_HIDEPRINTTOFILE`. The Print to File check box is hidden
-because the implementation prints through the device context that `PrintDlgW` returns.
+because the implementation prints through the device context that `PrintDlgExW` returns.
 
 The range panel (template 108, DLG-016) is not passed to the dialog. See "Print dialog: PrintDlgEx, range, and
 remote names" below for the decision and the measurement. The progress window (template 105) is implemented.
@@ -69,11 +69,9 @@ connection's store, so the walk reads the remote computer.
 
 ## No printer installed
 
-`PrintDlgW` can fail before showing a usable dialog when no printer is installed or no default
-printer exists. Windows may show its own message box first. When `PrintDlgW` returns false,
-`CommDlgExtendedError` is checked. A value of zero means the user cancelled and produces no output
-and no error dialog. A nonzero common dialog error, including `CDERR_NODEFAULTPRN` (0x0008), is
-returned as a failure with that code. The view then shows the standard error dialog with the
+`PrintDlgExW` can fail before showing a usable dialog when no printer is installed or no default
+printer exists. Windows may show its own message box first. A failed HRESULT is returned as a failure
+with that code. A cancel is not a failure: it produces no output and no error dialog. The view then shows the standard error dialog with the
 selected key path and the code. No GDI job is started, so a missing printer cannot leave a partial
 document. When the environment has no printer, the E2E test does not pass "no print dialog, no crash, main
 window usable". It is Inconclusive with the reason, because a test machine cannot be assumed to have a
@@ -84,29 +82,29 @@ no longer usable, is a failed check.
 
 ### Owner and disabled owner
 
-`PrintDlgW` receives `_windowHwnd` as `hwndOwner`. Windows disables the owner for the lifetime of
+`PrintDlgExW` receives the main window as `hwndOwner`. Windows disables the owner for the lifetime of
 the dialog, which is the same observable behavior as the COM file dialogs and the aclui security
 editor. On Windows 11 25H2 with an owner HWND, comdlg32 hands the request to the Windows system
 PrintDialog (`PrintDialog.exe`, an `ApplicationFrameWindow`) instead of creating a classic `#32770`
 common dialog. That host runs in another process and exposes no `GW_OWNER`, but the caller's window
-is still disabled for the duration and `PrintDlgW` does not return until the host closes. The
-implementation keeps using `PrintDlgW`; it does not attempt to bypass the platform dialog. The E2E
+is still disabled for the duration and `PrintDlgExW` does not return until the host closes. The
+implementation does not attempt to bypass the platform dialog. The E2E
 test accepts both shapes: a classic `#32770` owned by the main window, or the system
 `ApplicationFrameWindow` titled `<app> - Print` while the main window is disabled.
 
 ### Cancel
 
-Cancel is not an error. `PrintDlgW` returns false with `CommDlgExtendedError` equal to zero. The
+Cancel is not an error. `PrintDlgExW` returns `S_FALSE`, or `S_OK` with `PD_RESULT_CANCEL`. The
 method returns `PrintResult` with status `Cancelled`, the view logs nothing beyond the normal
 command path, shows no dialog, prints nothing, and returns focus to the tree or list. A second
-print request while the dialog is open is ignored by the `_dialogOpen` gate. A cancel after the
+print request while the dialog is open is ignored by the `DialogOpen` gate of `RegeditContext`. A cancel after the
 dialog has already returned cannot happen because no state is kept between requests.
 
 ### Reentrancy
 
-The print command holds `_dialogOpen` for the print dialog and for the background GDI job. Menu
+The print command holds `DialogOpen` for the print dialog and for the background GDI job. Menu
 commands, keyboard commands, context menus, and other modal dialogs that already check
-`_dialogOpen` therefore cannot start a second print, a Find, or a file dialog while the job is in
+`DialogOpen` therefore cannot start a second print, a Find, or a file dialog while the job is in
 progress. The WinUI window remains responsive because the GDI work runs on the thread pool after
 the native dialog returns; only the dialog itself runs on the UI thread, which is required for an
 owned modal dialog.
@@ -116,21 +114,19 @@ owned modal dialog.
 File > Print is enabled when the tree selection is Computer or resolves to a key, local or remote
 (`RegeditContext.UpdateCommandStates`). Ctrl+P is window-wide in the root key handler, so it also prints
 from the address bar. The state is recomputed on every tree and list selection
-change and after refreshes, like the other selection-dependent commands. Ctrl+P is handled in the
-existing root key handler and only when focus is inside the tree or the details list. Ctrl+F, F3,
-and F5 keep their existing order and behavior. Ctrl+P from the address bar or another editor does
-not start a print. After the dialog closes, focus returns to the list when the list had focus before
+change and after refreshes, like the other selection-dependent commands. Ctrl+F, F3,
+and F5 keep their existing order and behavior. After the dialog closes, focus returns to the list when the list had focus before
 the command, otherwise to the selected tree row.
 
 ## GDI failures and handle ownership
 
 ### Checked calls
 
-Every GDI call is checked. The device context comes from `PrintDlgW` with `PD_RETURNDC`. A
+Every GDI call is checked. The device context comes from `PrintDlgExW` with `PD_RETURNDC`. A
 `Consolas` 9 point font is created for the device's vertical DPI with `CreateFontW` and selected
 with `SelectObject`. `GetDeviceCaps` supplies `HORZRES`, `VERTRES`, `LOGPIXELSX`, and
-`LOGPIXELSY`. `GetTextExtentPoint32W` measures a representative digit string for the character
-width and `Ag` for the line height, so the layout follows the printer's actual font metrics rather
+`LOGPIXELSY`. `GetTextExtentPoint32W` measures `Ag` for the line height, and `GetTextExtentExPointW` gives the number of
+characters of a line that fit, so the layout follows the printer's actual font metrics rather
 than hard-coded pixels. A zero or negative page size, an unmeasurable font, or a failed
 `CreateFontW` returns a failure before `StartDoc`.
 
@@ -144,20 +140,24 @@ returned so the user sees the actionable error.
 
 The device context is deleted with `DeleteDC` exactly once by `PrintDevice.Dispose`. The selected
 old font is restored before the created font is deleted. The DEVMODE and DEVNAMES handles returned
-by `PrintDlgW` are freed with `GlobalFree` even when the dialog succeeds, fails, or the job throws.
+by `PrintDlgExW` are freed with `GlobalFree` even when the dialog succeeds, fails, or the job throws.
 The E2E test checks that the process is still alive after cancel, which catches an obvious crash
 from a double free; it does not attempt to measure GDI handle counts, because a short-lived test
 process cannot prove a leak rate.
 
 ### Page width and wrapping
 
-Margins are 0.75 inch on each side. The printable width is `HORZRES` minus the two margins, divided
-by the measured character width. Lines longer than that column count are wrapped at the character
-boundary, not at a word boundary, so a long registry value keeps every character and the report
+Margins are 0.75 inch on each side. The printable width is `HORZRES` minus the two margins. A longer line is wrapped at the
+character boundary, not at a word boundary, so a long registry value keeps every character and the report
 stays aligned. The line height is the measured text height plus one fifth of that height, and a new
-page starts before a line that would cross the bottom margin. If the measured character width is
-zero, printing fails instead of looping with a zero-width column. A page that fits no line fails
+page starts before a line that would cross the bottom margin. A page that fits no line fails
 with a clear error rather than printing an empty document forever.
+
+Failure: the line was cut after a fixed number of characters, from the width of a digit. The print font has no Chinese,
+Japanese, or Korean characters, so GDI takes them from another font where each one is nearly twice as wide. The end of such
+a line was outside the page, and the text there was lost. Guard: each line is measured with its own text. A line gets at least
+one character, so a character that is wider than the page cannot loop, and the two halves of a surrogate pair stay together.
+Check: `Print_WideCharactersStayInsideThePage`, which reads the ends of the lines from the PDF.
 
 ## Huge subtrees, cancellation, and size
 
@@ -187,15 +187,16 @@ and finishes or fails, then disposes its GDI objects.
 
 If the selected key cannot be read, the start key check fails before `StartDocW`, as the text export
 does for its start key. The command returns a failure with the Win32 code and the reader's operation and
-path in the message. No print job is started. The view shows the standard `ErrorDialog` with
-`DialogErrorTitle`, the selected path, the code, and the message.
+path in the message. No print job is started. The log has the path, the code, and the message, and the user sees a classic
+text: string 146 when the registry could not be read, 144 when there was not enough memory, and 145 for every other
+failure.
 
 ### Access denied on a descendant
 
 A descendant that cannot be read with error 2, 5, or 1018 is skipped together with its whole subtree,
 as the text export does (`import-export.md`, section 18). The report does not carry a marker line for
-it. The skip is silent, so the printed report can be missing a protected subtree. This is the same
-known gap as the text export; it is not hidden from the user only because the report has no marker.
+it. After the job a warning gives the number of keys that are missing, as after an export, so the user does not take the
+report for a complete one. Check: `Print_SkippedKeyIsReported`.
 
 ### Key or value deleted under the print job
 
@@ -231,9 +232,7 @@ UTF-16LE with a byte-order mark and the report is UTF-8 without one. The seeded 
 5000-character REG_SZ and a 4 KB REG_BINARY. The string must be complete in both files, and the first and
 last hex rows of the binary must be complete in both.
 
-`RegistryPrinter.PrintToDevice` (the GDI page writer) has no automated test. A test would need a printer
-device context, and the test rules forbid printing. The E2E checks cover the text that the page writer
-draws, not its page layout.
+The page layout of `RegistryPrinter.PrintToDevice` (the GDI page writer) is checked only in the PDF tests below.
 
 ## E2E guard, progress window, and PDF test
 
@@ -271,5 +270,5 @@ restores it in a finally block with `SetDefaultPrinterW`, only to the saved name
 | A start key that cannot be read still starts a job | It is checked with `GetKeyInfo` before `StartDocW`, and no job starts |
 | The layout differs from the classic text layout | The printed text is the text export, which is the golden layout in `export.md` section 2. Layouts not in the golden are open points there |
 | Print is disabled at Computer | Print is enabled at Computer, a hive root, and a key, local or remote. Computer prints with a null start key (the whole registry). E2E: `Print_OwnedDialogCancelsAndCommandStateFollowsSelection` |
-| The labels come from `Resources.resw` | The labels are the text export's constants (`export.md` section 2). Strings 8101 to 8110 in `Resources.resw` are no longer used for printing, and 8107 (`Data Size:`) contradicts the golden |
+| The labels come from `Resources.resw` | The labels are the text export's constants (`export.md` section 2). Classic's strings 8101 to 8110 have no key in `Resources.resw`, and 8107 (`Data Size:`) is not in the golden |
 | The E2E check sends a real job to the spooler | The E2E build writes the report through the shared source to an artifact file when `BWC_E2E_PRINT_REPORT_PATH` is set, and skips the spooler. Microsoft Print to PDF is not used |

@@ -5,8 +5,8 @@ This document covers the classic Win32-style dialog system in `src/Bwc.UI/Dialog
 and `ClassicDialogMetrics` (the DLU-to-DIP conversion), `ClassicDialogStyles.xaml` (dense control
 styles), `ClassicMessageBox` (the message box used by `ConfirmDialog` and `ErrorDialog`), and the
 migrated Edit String, Edit DWORD, and Edit QWORD editors. The oracle is the classic `regedit.exe`
-dialog templates in `docs/parity/oracle/regedit-resources.json`. The Fluent `ModalDialogWindow`
-layout that the other dialogs still use is covered by `ui-shell.md`.
+dialog templates in `docs/parity/oracle/regedit-resources.json`. Every dialog of the apps is a
+`ClassicDialog`. `ModalDialogWindow` is its base and holds the owner handling only.
 
 The rule for this system is that a classic dialog keeps the template's client size, control
 rectangles, tab order, mnemonics, and default and cancel buttons, at every DPI. Anything that
@@ -103,17 +103,27 @@ E2E: after the import result message appears, Enter must close it (`dialog.messa
 last run still failed this check: the restored focus is inside the dialog, but Enter never reaches
 `DialogRoot`, so the input is lost below the XAML focus, which is still open.
 
-### 1.8 Enter swallowed by a focused button
+### 1.8 Enter on a focused button is lost, or presses the button twice
 
-A focused button marks the Enter key handled on KeyDown without raising Click, so a root `KeyDown` handler
-never sees Enter, and the dialog ignores it. The import result message stayed open for that reason.
+A focused button takes Enter for itself: it marks the key handled on key down and raises Click on key up. A
+root `KeyDown` handler that ignores handled keys never sees Enter. The first guard answered the key down for the
+button and left the key up alone, so one press ran the command two times: once on key down from the dialog and once
+on key up from Click. In a dialog that stays open the second command did real work, for example a second column
+was removed in Add/Remove Columns. A held Enter had one more way in: the repeat key down of the key that opened the
+box armed the focused button, and the release then pressed it.
 
-Guard: the dialog root registers its key handler with `handledEventsToo`. A handled key is ignored, except
-Enter while a button has focus, which is answered by the dialog's default or focused button. Escape keeps
-the rule that a handled key is ignored. The key-down path for a multi-line edit still lets Enter insert a
-newline.
-E2E: after the import result message appears, Enter closes it (`dialog.message.dismissed`). Not yet
-confirmed in a passing run; the import step failed at the file dialog Save click in the last runs.
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Enter on a focused button does nothing | The button is pressed once, on key down |
+| The dialog answers key down and the button answers key up | One press runs one command and one Click |
+| The repeat of a held Enter arms the button, and the release presses it | A repeat never arms the button and never presses it |
+| Enter in a multi-line edit is taken by the dialog | It inserts a line break |
+| Enter in a list box does nothing, because the list takes the key | The default button is pressed once |
+
+Guard: the dialog root answers Enter for a focused button or list box in `PreviewKeyDown`, before the control sees
+the key, and marks it handled. The button is never armed by Enter, so its key up does nothing.
+E2E: `ClassicInput_OnePressIsOneCommand` (host scenarios `literal` and `press`), and `dialog.message.dismissed`. For a
+list box: `PublicKeyUi_EnterPressesTheDefaultButtonOfEachWizardPage`.
 
 ### 1.9 A close request re-enables the owner while the window stays open
 
@@ -140,6 +150,15 @@ resolves to the box (`WindowFromPoint` and its root) before the press. A press i
 that does not resolve to the box, so a missed press is a wait, not a second click. A note records the
 state at each attempt that does not close the box.
 E2E: `ImportResult_MalformedLineIsSkippedWithoutStringThirtyTwo` and the other import result tests.
+
+### 1.11 A dialog enables an owner that it did not disable
+
+Two dialogs can have the same owner, or an owner can be disabled for another reason. `EnableWindow(owner, FALSE)`
+returns nonzero when the window was disabled before. A dialog that ignores this result enables the owner when it
+closes, while the other dialog is still open, and the main window takes input under a modal dialog.
+
+Guard: `ModalDialogWindow` and `NativeProgressDialog` enable and activate the owner on close only when their own
+call disabled it. E2E: `ClassicInput_SecondDialogKeepsTheOwnerDisabled` (host scenario `owner-held`).
 
 ## 2. DPI and geometry
 
@@ -176,8 +195,27 @@ client rectangle of the dialog.
 metrics use the name and the text uses a different face, the controls are sized for one font and
 the text is drawn in another. Labels then clip or leave large gaps.
 
-Guard: the metrics and the XAML text use the face resolved from the template font name
-(`Microsoft Sans Serif` on this machine), and the size is the template's 8 pt.
+XAML does not read `FontSubstitutes`. For the name `MS Shell Dlg` it takes its fallback, which has the
+shape of Segoe UI. The table compares the widths of the 324 texts of the regedit templates with GDI, which
+draws the classic dialogs.
+
+| Display scale | Mean difference, fallback | Mean difference, Microsoft Sans Serif |
+| --- | --- | --- |
+| 100 % | 3.7 % | 1.9 % |
+| 150 % | 3.0 % | 2.0 % |
+| 200 % | 4.0 % | 1.0 % |
+
+Guard: `ClassicDialog` resolves the face once, before it creates a control, so the metrics and the XAML text
+use the same face (`Microsoft Sans Serif` on this machine). The size is the template's 8 pt. A message box
+names its font itself (Segoe UI) and is not changed.
+
+| Way it could fail | Check |
+| --- | --- |
+| The text is drawn in another face than the one the dialog was measured with | `DialogText_UsesTheTemplateFont`: the drawn width of five labels of a service sheet, and the row where the letters start, against the same texts drawn with GDI+ in the template face |
+| The rows of a list keep the font of their WinUI style, because that style sets the face and the size and so the font of the list does not reach them | `DialogText_ListRowsUseTheTemplateFont`: a row of Binary Data and a row of a column list, against the same texts drawn with GDI+ |
+| A row that a program builds from a panel with several texts keeps the font of WinUI: the row template of the list is only used for a text. The rows of the auto-enrollment sheet and of the template window were drawn wider (152 px for "Configuration Model", 141 px in the classic font) | `DialogText_ListRowsUseTheTemplateFont`, check `labels.rows.panel`. The check `labels.rows.list-items` measures a `ListBoxItem` with a text, which was right before |
+| The end of a letter that goes below the line is cut | `DialogText_UsesTheTemplateFont`: the drawn height |
+| A text of the template does not fit any more | The widths of the 324 texts: only `Maximum Channel:` (RT_DIALOG 1900) is wider than its control, by less than 1 px of empty space after the colon, and it is so in classic at 200 % too |
 
 ### 2.5 Control rectangle off by a fraction of a DIP
 
@@ -284,7 +322,8 @@ Double activation is a failure: a default button invoked by Enter and then again
 or a second Enter. The dialog accepts once, and `Accept` is ignored after the first success.
 
 Guard: `Accept` and `Cancel` are idempotent and check `_accepted` and the closing state. The
-E2E check presses Enter and Escape and checks the registry value only changed on Enter.
+E2E check presses Enter and Escape and checks the registry value only changed on Enter. A dialog that stays open
+needs one more guard, see 1.8.
 
 ### 3.9 Default button absent or wrong
 
@@ -366,6 +405,75 @@ the spin box and the grid do. The list keeps its tab stop, and focus inside the 
 control. E2E: `classic-dialog.focus.tab-reaches-column-list` (Tab from the `&Gamma` check box focuses the column list's
 inner list, which carries the column list's automation id).
 
+### 3.15 An access key runs the command but not the Click handlers
+
+A dialog can react to a button in two ways: `OnCommand` with the control id, or a handler on the button's `Click`.
+Access keys, the default button and Escape called only `OnCommand`. Browse on the Log On page and Restart Computer
+Options on the Recovery page listen to `Click`, so Alt+letter gave them focus and did nothing.
+
+Guard: the dialog has one way to press a button (`PressButton`). It goes through the button's automation peer, which
+raises Click, and Click runs `OnCommand`. A disabled button is not pressed. E2E: `ClassicInput_OnePressIsOneCommand`
+(host scenario `press`) and `ServicesDialog_AccessKeyPressesButtonsWithAClickHandler`.
+
+### 3.16 Radio buttons cannot be reached or changed with the arrow keys
+
+The classic templates mark at most one radio button of a group as a tab stop. Windows moves the tab stop with the
+selection: an automatic radio button gets WS_TABSTOP when it is selected and loses it when it is not. The arrow keys
+move the selection inside the group. BWC took the template flag as it is.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Decimal is selected and Tab still goes to Hexadecimal | The selected radio button is the tab stop of the group |
+| No radio button of the group is a tab stop in the template (Binary Data) | The selected one is a tab stop |
+| Arrow keys do nothing | An arrow key moves the focus and the selection to the next radio button of the group, around its ends |
+| An arrow key moves only the focus, as WinUI does | The dialog answers the key before the button sees it and selects the button too |
+| A dialog that declares each radio button as a tab stop changes (policy setting, Services, Hub) | It keeps the order it declares |
+
+Guard: `ClassicDialogSurface.TabStops` and `ClassicDialogSurface.NextRadio`. E2E:
+`ClassicInput_RadioGroupFollowsTheSelection` (Edit DWORD) and `binary.tab-order`.
+
+### 3.17 Find takes the focus back to the text on each activation
+
+The Find dialog set the focus to the search text each time its window became active. After a switch to another
+program and back, the focus was not on the control that the user left. Guard: the text gets the focus once, when the
+dialog is loaded. `ClassicDialog` puts the focus back inside the dialog when nothing in it has focus (1.7).
+E2E: `ClassicInput_FindKeepsTheFocusedControl`.
+
+### 3.18 A double click beside the rows of a column list opens a row
+
+`ClassicColumnList` opens the selected row on a double click and does not check where the click was. In a run a double
+click in the empty area below the last row opened nothing, so there is no check in the code, and a test watches it. A
+double click on the scroll bar was not measured. E2E: `ClassicInput_ColumnListActivatesRowsOnly` (host scenario
+`columns`).
+
+### 3.19 The default button is hidden
+
+A wizard hides its Next button on the last page. The hidden button is still the default of the template, so Enter ran
+its command on a page that does not show it.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Enter runs the command of a hidden default button | A hidden button takes no part in Enter or Escape |
+| The last page has no default button | The dialog can move the default to another button (`SetDefaultButton`), as DM_SETDEFID does, and the frame of the button follows |
+| Enter on a disabled default button does nothing where a message is expected | The Find dialog still shows its message for an empty text (12.4) |
+
+Guard: `ClassicDialog.DefaultButton` skips hidden buttons. E2E: `ClassicInput_HiddenDefaultButtonIsSkipped` (host
+scenario `wizard-default`).
+
+### 3.20 Tab does not leave a list
+
+In a list box or a tree a row has the focus and not the control. The dialog compared the focused element with the
+control only, found no current tab stop, and started again at the first one. In Binary Data the first stop is the list,
+so Tab went from a row back to the list, and the user had to press it several times to get to OK.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Tab on a row goes to the first stop | It goes to the stop after the list, and Shift+Tab to the stop before it |
+| A control inside a list takes Enter or an arrow key for a button or a radio button | Only the kind of the control that contains the focus decides |
+
+Guard: `ClassicHostedControl.OwnsFocus` is true for each element inside the control. E2E: `binary.tab-order` goes around
+the dialog two times.
+
 ## 4. Placement and sizing
 
 ### 4.1 Centered outside the work area
@@ -401,11 +509,11 @@ template width. A localized label that does not fit is a known gap for the local
 
 ### 4.5 Heading text leaking into a classic dialog
 
-The Fluent layout shows a bold heading above the body. The classic layout must not. A heading that
-appears above the template controls moves them down and breaks every rectangle check.
+A classic dialog has no heading. A heading above the template controls moves them down and breaks every
+rectangle check. The first dialogs had a Fluent layout with one, and it was removed after the last of them was migrated.
 
-Guard: classic dialogs do not use the Fluent `DialogHeading` element. The E2E check reads
-`DialogHeading` and expects no text.
+Guard: `ModalDialogWindow` has no layout of its own. The E2E check reads `DialogHeading`, the id of the old
+heading, and expects no text.
 
 ### 4.6 Title-bar icon shown
 
@@ -448,6 +556,8 @@ Guard: `NativeProgressDialog` reads `BwcTheme.Current` when it is shown and when
 | Dark client stays the system face | The default erase paints the system face, so `WM_ERASEBKGND` fills the client with the dark brush and returns TRUE |
 | Dark static text stays black on the system face | `WM_CTLCOLORSTATIC` returns the dark brush itself and also stores it in `DWLP_MSGRESULT`; the text color is set on the DC |
 | Dark progress track stays light | `CCM_SETBKCOLOR` sets the track to the dark face; light mode resets it with `CLR_DEFAULT` |
+| A Cancel button stays light in dark mode | The button gets the dark visual style, and `WM_CTLCOLORBTN` returns the dark brush |
+| Cancel runs the callback twice, or closes the window while the work still stops | The first press disables the button. The window stays until the work calls `Complete`. E2E: `Permissions_LongChangeShowsProgressAndCanBeCancelled` |
 | E2E samples the face while the window is still animating | The E2E check reads the bottom-margin samples until they settle on the face (5 s), so a blend with the desktop does not fail or pass it |
 
 ## 5. Text and values
@@ -479,8 +589,8 @@ Guard: the parser checks the range for the value width in the current base.
 
 ### 5.4 Multi-line editor losing newlines
 
-The expandable string editor is multi-line. Enter must insert a newline, not accept the dialog,
-and the saved text must keep its newlines.
+Edit Multi-String is multi-line. Enter must insert a newline, not accept the dialog, and the saved text must keep its
+newlines. Edit String is one line, also for an expandable string, except for a value that already has a line break (5.6).
 
 Guard: `AcceptsReturn` is on for the multi-line editor, and the default-button Enter path is
 skipped when the focused element is that editor.
@@ -492,6 +602,41 @@ Callers and E2E checks depend on `DialogRoot`, `DialogPrimary`, `DialogSecondary
 these breaks the existing suites even when the dialog works.
 
 Guard: the migrated dialogs keep those IDs. `ErrorDialog` text keeps `DialogErrorText`.
+
+### 5.6 Text with a line break is cut in a one-line edit
+
+A one-line WinUI `TextBox` keeps only the text before the first line break. A Win32 edit keeps the whole text. Edit
+String opened `one<CR><LF>two` as `one`, and OK without an edit saw a changed text and saved it. The rest of the value
+was lost. The same limit applies to every one-line edit and grid cell that shows stored data.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| OK without an edit returns the cut text, and the caller writes it | The dialog returns the text it was opened with, character for character |
+| A value with a line break cannot be read or edited in full | The box accepts line breaks and holds the whole text, and Edit String gives it more lines |
+| WinUI turns each line end into CR, and an edit at one place changes the other line ends | The line ends the user did not touch stay as they were stored (CR LF, LF, CR, or a mix); a new line gets the first line end of the text |
+| A text that starts with a line break opens as an empty box | It opens with an empty first line |
+| Line tabulation, NEL, or the Unicode line and paragraph separators are cut or replaced | OK without an edit keeps them |
+| A value without a line break now takes Enter as a line break | It keeps the one-line box, and Enter is OK |
+
+Guard: `ClassicEditText` loads a box, remembers what the box shows, and gives the stored text back while the box still
+shows it. E2E: `StringLineBreak_ModifyWithoutEditKeepsTheBytes` and `StringLineBreak_EditKeepsTheOtherLineEnds`.
+
+### 5.7 The text of a multi-line box has CR only
+
+A multi-line WinUI box returns CR for each line break. A caller that saves this text writes CR where the stored text
+had CR LF, or compares it with the stored text and finds a difference that the user did not make.
+
+Guard: `ClassicEditText.WithCrLf` returns the text with CR LF, and `ClassicEditText.Text` keeps the stored text of a box
+that was not edited. E2E: the edit case of 5.6 reads the stored line ends.
+
+### 5.8 A dialog cannot say whether the user changed the text
+
+The caller of an editor must not write a value that the user did not change. A comparison of the box text with the
+stored text is not enough: the box can show less than the stored text (5.6), and a list of strings can have an element
+with a line break that the box shows as two lines.
+
+Guard: `StringValueDialog.Changed` and `MultiStringValueDialog.Changed`. Empty strings that the warning removed count
+as a change. E2E: 5.6 for Edit String. Edit Multi-String needs the caller to ask `Changed`.
 
 ## 6. Styles and resources
 
@@ -539,6 +684,22 @@ dialog is on screen and its pixels were not read. When the window is not visible
 reason (`Assert.Inconclusive`), which is neither a pass nor a fail. The E2E check is the contrast check of each
 dialog test (`dialogs.string.contrast`, `dialogs.messagebox.contrast`).
 
+### 6.5 Alt puts the template text back into a label
+
+A label gets its text again each time the access key underline is shown or hidden. The text came from the template, so
+a label that the dialog filled after it was created (Value Type in Binary Data, the status of a service, a status
+line) was empty or old after one press of Alt. The UI Automation name stayed right, so the text checks passed.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| A label without an access key is drawn again from the template | It is left alone |
+| A label with an access key gets a new text and Alt brings the old one back | `SetStaticText` replaces the text that is drawn, and an ampersand in the new text is shown |
+| A label that was changed on a page that is not active is drawn again when its page opens | It keeps the new text |
+
+Guard: `ClassicHostedControl.RenderMnemonic` and `SetStaticText`. E2E: `ClassicInput_AltKeepsLabelsSetAtRunTime` (host
+scenario `runtime-labels`), and `DialogLabels_*`, which compare the pixels of the label before and after Alt in the
+binary viewer and in a service sheet.
+
 ## 7. Message box
 
 ### 7.1 Wrong default or cancel for a button set
@@ -578,11 +739,23 @@ with one of those ids and no Cancel does nothing. A dialog with only an OK or Cl
 caption close box refuses to close a set with no Cancel and with Yes, No, Abort, Retry, or Ignore (`ClassicDialog.IsCloseAllowed`). A caption
 close on a box with a Cancel closes it as before.
 
-Guard: `ClassicDialog.InvokeEscapeButton` and `ClassicDialog.IsCloseAllowed` use one test, `EscapeIsRefused`.
+The rule belongs to the message box, because only its ids are the ids of a Win32 message box. The first guard put it
+into `ClassicDialog` and guessed from the ids 3 to 7 of any dialog. The About box of the Hub uses id 3 for its notices
+button, so Escape and the close box did nothing there.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Escape or the close box presses Yes on a Yes/No box | Both do nothing |
+| A dialog with OK and its own button with an id from 3 to 7 refuses Escape | Escape is OK, and the close box closes it |
+| A box that shows OK and Cancel is built as a Yes/No box with other labels | The caller uses the OK/Cancel set of `ClassicMessageBox`, so Escape is Cancel. `ConfirmDialog` is for Yes/No only |
+
+Guard: `ClassicDialog.InvokeEscapeButton` and `ClassicDialog.IsCloseAllowed` use one test, `EscapeIsRefused`, which is
+false for a dialog and true for a message box with the Yes/No set.
 Callers that relied on the old Yes fallback: `ConfirmDialog` (Yes/No) and the Services Yes/No boxes. Their Escape
 now does nothing, and No still closes them. E2E: Escape on the decimal overflow prompt keeps the prompt and the
 stored value (`overflow.dword.escape`, `overflow.qword.escape`); Escape on "Confirm Key Delete" keeps the box and
-the value, and No then closes it (`dialogs.messagebox.escape`).
+the value, and No then closes it (`dialogs.messagebox.escape`); `ClassicInput_EscapeClosesADialogWithItsOwnButton`
+(host scenario `notice-button`).
 
 ### 7.5 Error message shows the error icon for a warning or information
 
@@ -593,6 +766,20 @@ Guard: `ErrorDialog.ForMessage(title, message, icon)` takes the kind, and `ForMe
 icon. The icon has the automation id `DialogIcon` and the automation name of its kind (Error, Warning, Information,
 or Question). E2E: the confirmation box, which has the question icon, is checked for `DialogIcon` named Question
 (`dialogs.messagebox.icon`).
+
+### 7.6 A long message pushes the buttons off the screen
+
+The box is as high as its text and is cut at the height of the work area. The button row is below the text, so with a
+long text (a list of failed keys, a long error) no button was visible.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| The button row is outside the client area | The text scrolls, and the buttons stay below it inside the client area |
+| The end of the text cannot be read without a mouse | Page Up, Page Down, Ctrl+Home, and Ctrl+End scroll the text |
+| A short message gets a scroll bar or another size | It looks as before |
+
+Guard: `ClassicMessageBox` limits the height of its text to the work area less the caption, the margins, and the button
+row. E2E: `ClassicInput_LongMessageKeepsItsButtons` (host scenario `long-message`).
 
 ## 8. Re-entrancy and exceptions
 
@@ -609,8 +796,9 @@ owner.
 `TryAccept` runs on OK. A parse or validation exception must not close the dialog with a
 half-set `Value`.
 
-Guard: `Value` is assigned only after the parse succeeds. An exception keeps the dialog open and
-logs the error.
+Guard: `Value` is assigned only after the parse succeeds. `ModalDialogWindow.Accept` catches the exception, writes it to
+the log, and shows its message in an error box owned by the dialog. The dialog stays open, and OK works again after the
+input is corrected. E2E: `ClassicInput_AcceptFailureIsShown` (host scenario `accept-throws`).
 
 ### 8.3 Dialog opened from a closing dialog
 
@@ -693,12 +881,11 @@ Values, Data), Match whole string only, Search in subtree, Find Next, and Cancel
 measures Search in subtree as visible, so it stays; the request's option list did not include it.
 Guard: each control rectangle is compared with the oracle rectangle within 1 DIP. Test: Find layout.
 
-### 9.12 Find dialog stays open during a search (known gap)
+### 9.12 Find dialog stays open during a search
 
 Classic closes the Find dialog when the search starts and shows "Searching the registry..." (RT_DIALOG
-109) with Cancel. The host (`FindController`, not owned by this batch) keeps the Find dialog open and
-reports progress in its status line. Closing on start needs the host to show the progress and
-finished messages, so it is not claimed here.
+109) with Cancel. Guard: Find Next accepts the dialog, and `FindController` shows `FindProgressDialog` while the
+search runs. See `find-ui.md`.
 
 ### 9.8 Find text and scope lost on reopen
 
@@ -706,11 +893,10 @@ The Find options are saved in the settings when the dialog closes, including an 
 Guard: `FindDialog.Options` is read in the host's `finally`, unchanged by the layout migration.
 Test: Find state survives reopen.
 
-### 9.9 Binary Data viewer still a hex control
+### 9.9 Binary Data viewer is a hex control
 
 Classic Binary Data (RT_DIALOG 2020 and 2021) is a listbox with Byte, Word, Dword, and Qword format
-radios. The current viewer is the hex control and keeps that layout until the listbox is migrated.
-The gap is reported as a known difference, not verified as parity.
+radios. Guard: `HexViewerDialog` uses that template with a list box. See `hex-viewer.md`. Test: `BinaryViewerTests`.
 
 ### 9.10 Remove Favorites list not sorted or not multi-select
 
@@ -741,6 +927,19 @@ reported, not claimed. Guard: rectangles are compared with RT_DIALOG 104 only.
 | Enter and Escape | 3.8 | Enter saves once, Escape cancels |
 | Held Enter does not accept a new editor | 3.11 | `ValueEnter_HeldEnterOpensOneEditor` |
 | Escape and caption close on a Yes/No box | 7.4 | `overflow.dword.escape`, `overflow.qword.escape`, `dialogs.messagebox.escape` |
+| One press runs one command, also for Click handlers | 1.8, 3.15 | `ClassicInput_OnePressIsOneCommand`, `ServicesDialog_AccessKeyPressesButtonsWithAClickHandler` |
+| Escape with a button of the dialog's own | 7.4 | `ClassicInput_EscapeClosesADialogWithItsOwnButton` |
+| Font of the text | 2.4 | `DialogText_UsesTheTemplateFont`, `DialogText_ListRowsUseTheTemplateFont` |
+| Hidden default button | 3.19 | `ClassicInput_HiddenDefaultButtonIsSkipped` |
+| Radio group and arrow keys | 3.16 | `ClassicInput_RadioGroupFollowsTheSelection`, `binary.tab-order` |
+| Tab from a row of a list | 3.20 | `binary.tab-order` |
+| Focus in Find after a switch to another program | 3.17 | `ClassicInput_FindKeepsTheFocusedControl` |
+| Double click in a column list | 3.18 | `ClassicInput_ColumnListActivatesRowsOnly` |
+| Two dialogs with one owner | 1.11 | `ClassicInput_SecondDialogKeepsTheOwnerDisabled` |
+| Text with line breaks | 5.6, 5.7, 14.21 | `StringLineBreak_ModifyWithoutEditKeepsTheBytes`, `StringLineBreak_EditKeepsTheOtherLineEnds`, `Additions_EditableGridKeepsLineBreaks` |
+| Labels after Alt | 6.5 | `ClassicInput_AltKeepsLabelsSetAtRunTime`, `DialogLabels_*` |
+| Long message | 7.6 | `ClassicInput_LongMessageKeepsItsButtons` |
+| Failure in the primary action | 8.2 | `ClassicInput_AcceptFailureIsShown` |
 | Error icon kind and automation id | 7.5 | `dialogs.messagebox.icon` |
 | Unjudged contrast capture | 6.4 | Contrast checks fail or are inconclusive (`DialogContrast`) |
 | Base conversion | 5.1 | 0x1388 shows 5000 in Decimal |
@@ -772,13 +971,13 @@ work area. These are listed in the report, not claimed as covered.
 - A dialog whose `ShowAsync` fails never raises Closed. `ModalDialogWindow` calls `OnShowAbandoned`, and
   `ClassicDialog` drops its `BwcTheme.Changed` subscription there.
 - Window setup exceptions are caught (`ModalDialogWindow.ShowAsync` and `ClassicDialog.OnRootLoaded`) and each
-  catch calls `UiDiagnostics.Warn`. Bwc.UI does not reference Bwc.Core. `src/Bwc.UI/UiDiagnostics.cs` holds the
-  hook, and both app startups set it to `Log.Warn`. A null hook drops the message. The catches are not narrowed
-  to typed exceptions any more, so an unexpected exception still gives the owner back.
+  catch calls `UiDiagnostics.Warn`, the hook in `src/Bwc.UI/UiDiagnostics.cs` that each app sets to `Log.Warn`. A
+  null hook drops the message. Bwc.UI also references Bwc.Core, and newer code in the folder calls `Log` itself. The
+  catches are not narrowed to typed exceptions any more, so an unexpected exception still gives the owner back.
 - **E2E status.** `tests/Bwc.E2E/Dialogs/ValueEnterTests.cs` `ValueEnter_TwoFastPressesOpenOneEditor` presses Enter
   twice with no pause on a string value. It counts the visible "Edit String" windows of the app process (at most
   one), cancels the editor, and checks the owner is enabled and foreground. The log hook has no E2E trigger: a
-  failed dialog show cannot be forced with real input, so it is checked by build and by the no-Bwc.Core rule only.
+  failed dialog show cannot be forced with real input, so it is checked by the build only.
 
 ## 12. Small dialogs: Add to Favorites, Remove Favorites, Find (K1b)
 
@@ -1070,6 +1269,28 @@ Failure mode: the E2E host hook starts in a ship build or in a process that did 
 the dialog closed. Guard: the whole host is compiled only under `BWC_E2E`; it starts only when `BWC_E2E_DIALOG_HOST` names a
 scenario, and an unknown name or a startup exception is written to the report as a failed state, which the test turns into a
 failed check. The test reads the report only after the dialog is gone from the screen.
+
+### 14.21 Grid: a cell with a line break loses text
+
+Failure mode: a one-line cell shows the text of a stored cell up to its first line break. WinUI raises `TextChanged` for
+the text that the grid itself put into the cell, and it does so after the guard flag is off again. The grid then took the
+cut text as an edit, so opening Show Contents and pressing OK shortened the stored value. Escape in an edit put the cut
+text back. Guard: each cell is a `ClassicEditText` (5.6). The text the grid put there is never an edit, a cell with a
+line break holds the whole text, and Escape restores the stored text. Enter in such a cell still commits. E2E:
+`Additions_EditableGridKeepsLineBreaks` (host scenario `grid-lines`).
+
+### 14.22 Grid: the edit menu ends the edit
+
+Failure mode: the context menu of a cell takes the focus, the grid takes the lost focus as the end of the edit, and
+Paste, Cut and Delete then act on a cell that is read-only again. A row whose text was all deleted is even removed under
+the open menu. Guard: the edit stays open while the menu of its cell is open. When the menu closes and the focus is not
+in the cell, the edit is committed. E2E: `Additions_EditableGridMenuKeepsTheEdit`.
+
+### 14.23 Grid: rows do not grow with the text size
+
+Failure mode: the row height comes from the font size only, so at a Windows text size of 200 percent the text is cut at
+the top and the bottom. Guard: the height is multiplied by `BwcTextScale.Factor`, as in the dense lists. E2E:
+`Additions_EditableGridRowsFollowTheTextSize`.
 
 ## 15. Scoped control surfaces (A1)
 

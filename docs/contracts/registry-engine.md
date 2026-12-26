@@ -45,14 +45,15 @@ the owning package records the observed behavior as a golden before implementing
   regedit reaches them, no further. Value names with an embedded NUL are read with their own data
   (see Values), but reads and deletes by name cannot address them, so `RegistryWriter` refuses
   such names.
-- Limits: a key name component is at most 255 characters, a value name at most 16,383, and nesting
+- Limits: a typed key name component is at most 255 characters (a name that the registry lists may have
+  256), a value name at most 16,383, and nesting
   depth 512. `RegistryPath` and `RegistryWriter` validate the first two before any native call and
   throw `ArgumentException`, so the request never reaches Windows. Nesting depth is a platform limit;
   the sandbox link walk refuses deeper trees rather than recursing without bound.
 - The default value has the name `""`. The UI shows it as `(Default)` from the oracle string
   table.
-- Duplicate-name checks use `StringComparer.OrdinalIgnoreCase`, which matches the registry's
-  own case-insensitive names. Sorting uses the linguistic order described next. Find matching
+- Names are compared with `RegistryNameComparer`, which uses the upcase table of Windows as the registry
+  does. `StringComparer.OrdinalIgnoreCase` folds letters that the registry keeps apart. Sorting uses the linguistic order described next. Find matching
   is described under Find.
 - Display order of keys and values is linguistic, not registry enumeration order. The M1
   screenshot (`docs/parity/oracle/regedit-100dpi.png`, a local capture that Git ignores) shows the subkey `Ünïcødé Key ✓` between
@@ -94,13 +95,15 @@ the owning package records the observed behavior as a golden before implementing
 ## Symbolic links and redirection
 
 - Keys are opened with default semantics, so symbolic link keys are followed transparently,
-  as in regedit. The shipping policy keeps that behavior.
+  as in regedit. The shipping policy keeps that behavior for reads, for value writes, and for the security of the
+  named key. `DeleteKey` removes a link and never its target, `RenameKey` refuses a link, and the walks below a key
+  (delete, permissions, owner) do not follow links. This is a declared difference, see section L of
+  `docs/failure-modes/registry-writer.md`.
 - Under a policy that sets `RejectsSymbolicLinks` (the E2E sandbox), a write never follows a link.
   The writer walks the path from its predefined root, opens each component as a link node, and
   refuses the write with access denied when any component is a link. Creating a key over a link,
   deleting or renaming a link, deleting a tree that contains a link, and copying a tree that contains
-  a link are all refused. `REG_OPTION_OPEN_LINK` is passed only by these guard probes, never by a
-  write itself. Section A and C of `docs/failure-modes/registry-writer.md` list the cases.
+  a link are all refused. Section A and C of `docs/failure-modes/registry-writer.md` list the cases.
 - No WOW64 view switching. regedit shows the native view; so does BWC (64-bit view on x64 and
   ARM64 builds). `KEY_WOW64_64KEY` is passed explicitly on every open so an x64 build running
   under emulation on ARM64 still sees the native registry.
@@ -109,7 +112,7 @@ the owning package records the observed behavior as a golden before implementing
 
 - Every mutating native call (`RegSetValueExW`, `RegCreateKeyExW`, `RegDeleteKeyExW`,
   `RegDeleteValueW`, `RegDeleteTreeW`, `RegRenameKey`, `RegRestoreKeyW`, `RegLoadKeyW`,
-  `RegUnLoadKeyW`, `RegSetKeySecurity`, `RegReplaceKeyW`, `RegCopyTreeW`) lives in the single
+  `RegUnLoadKeyW`, `RegSetKeySecurity`, `RegReplaceKeyW`, `RegCopyTreeW`, and `NtDeleteKey` for a link node) lives in the single
   class `RegistryWriter`. A build check fails if any other file references them.
 - `RegistryWriter` takes a write policy at construction. The shipping policy allows everything.
   The E2E build flavor's policy accepts only paths under the `--sandbox-root` key and throws
@@ -127,6 +130,11 @@ the owning package records the observed behavior as a golden before implementing
   goes through the write policy, progress is reported per key, and cancellation is honored between keys.
   A propagation that removes the current user's access to a child is not refused. The owner recovers the
   child by opening it with `WRITE_DAC` (`failure-modes/permissions.md` sections 15, 18 and 26).
+- `HKEY_CLASSES_ROOT` is a merged view, not a stored key. Every call that writes security (`ApplyKeySecurity`, both forms of
+  `SetKeySecurity`, `SetKeyOwnerTree`) first replaces a path under it by the path of the stored key: the key under
+  `HKCU\Software\Classes` when the user has it, else the key under `HKLM\Software\Classes`. The write policy, the walk, the read
+  of the parent, progress, and the paths of all exceptions use that path. `RegistryReader.FindStoredPath` gives the same path to
+  a caller that shows the security of a key and its parent (`failure-modes/permissions.md` section 49).
 - `RegistryInheritanceModes` gives the ACE flags of the three key inherit types the Permissions dialog
   offers: this key only (0), this key and subkeys (`CONTAINER_INHERIT_ACE`), subkeys only
   (`CONTAINER_INHERIT_ACE | INHERIT_ONLY_ACE`).
@@ -232,8 +240,8 @@ the owning package records the observed behavior as a golden before implementing
   `docs/parity/oracle/import-behavior.json`, and is specified in `docs/failure-modes/reg-import.md`.
   The lenient entry points are `RegFileReader.ParseLenient` and `RegFileReader.ParseFileLenient`.
   A malformed line is skipped and listed in `RegFileDocument.Problems`. Only a file-level problem
-  refuses the whole file, and the refusal is a code on `RegFileRefusal`: `NotRegistryFile`,
-  `InvalidKeyPath`, or `ReadFailed`. A refused file writes nothing.
+  refuses the whole file, and the refusal is a code on `RegFileRefusal`: `NotRegistryFile` or
+  `ReadFailed`. A refused file writes nothing. A key line with a bad path skips its own section only.
 - `RegFileImporter.Apply` and `ApplyFile` return a `RegFileImportResult` and do not throw for a
   malformed or refused file, or for a rejected write. The result carries `KeysWritten`,
   `KeysDeleted`, `ValuesWritten`, `ValuesDeleted`, and `Failures`. Each failure has its file line,
@@ -262,16 +270,15 @@ the owning package records the observed behavior as a golden before implementing
   `HKEY_CLASSES_ROOT`, `HKEY_CURRENT_USER`, `HKEY_LOCAL_MACHINE`, `HKEY_USERS`,
   `HKEY_CURRENT_CONFIG`. A selected predefined root exports that root's subtree only.
   `RegFileExporter.ExportWholeRegistry` and `RegistryExportService` expose the whole-registry
-  form. An inaccessible root is skipped, and the remaining roots are exported.
+  form. An inaccessible root is skipped, and the remaining roots are exported. The writing methods
+  return a `RegistryExportSummary`; its `KeysSkipped` is not 0 when the file is not complete.
 - Text export (`RegistryTextExporter`, *Text Files*) is a streaming readable format. There is no
   oracle golden, so `docs/failure-modes/export.md` fixes the stable layout: UTF-16LE with BOM,
   CRLF, `Key Name` / `Class Name` / `Last Write Time` blocks, and indented value entries. It is
   display-only and lossy for the cases listed there.
-- Hive export (`RegistryHiveExporter.Save`, `RegistryExportService.ExportHiveFile`) saves one
-  subtree through `RegistryWriter.SaveKey`. It uses the same write policy and
-  `SeBackupPrivilege` / `SeRestorePrivilege` path as the hive tests. A predefined root is
-  refused, an existing destination is refused, and cancellation is observed before the native
-  save starts.
+- Hive export is `RegistryStore.SaveKey`, which saves one subtree through the writer with its write
+  policy and the `SeBackupPrivilege` / `SeRestorePrivilege` path. A predefined root and an existing
+  destination are refused.
 - A `.reg` value name with an embedded NUL still throws `RegistryOperationException`
   (`ExportValueName`, error 123). REG_SZ data after the first NUL is still dropped, and REGEDIT4
   still converts unrepresentable characters to `?`. Hive export is the only lossless whole-tree

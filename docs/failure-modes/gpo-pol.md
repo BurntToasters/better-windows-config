@@ -185,18 +185,19 @@ is absent). API, all on `PolDocument`:
 - `AddDeleteValuesInstruction(key)`: adds or moves `**delvals.` to the front of the key.
 - `RemoveDeleteValuesInstruction(key)`: removes it (false when absent).
 - `AddSoftInstruction(key, name)`: adds `**soft.<name>` at the end of the key.
-- `RemoveSoftInstruction(key, name)`: removes it (false when absent).
 
-Both instructions are written as type REG_SZ, size 4, data `20 00 00 00`, like `**del.` (*verify against oracle*: the
-bytes of `**delvals.` and `**soft.` in classic, capture group B lists and group D reading). Constants:
+Both instructions are written as type REG_SZ, size 4, data `20 00 00 00`, like `**del.`. Classic writes the same bytes for
+`**delvals.` (capture `B/Pol_List_Plain`). For a soft element it writes the number or text itself under the soft name
+(`B/Pol_Decimal_Soft`); that is `SetSoftValue`, and it is what the editor uses. `AddSoftInstruction` is for tests, which
+build the files of other tools with it. Constants:
 `PolFormat.DeleteValuesName`, `PolFormat.SoftPrefix`.
 
 Failure modes and the chosen behavior:
 
 1. **Position of `**delvals.`.** A record in front of `**delvals.` is deleted when the file is applied, so a new
    `**delvals.` goes to the front of its key, before every other record (instructions included). Rule
-   `PolOrderRules.PlaceDeleteValues`, *verify against oracle* (classic may put it right before the first list entry or at
-   the end of the values that were removed).
+   `PolOrderRules.PlaceDeleteValues`, settled by the captures `B/Pol_List_Plain`, `B/Pol_SharedList_Two` and
+   `C/SharedList_TwoThenOne`.
 2. **`**delvals.` repeated on re-apply.** One record per key (names compare case-insensitively), so it cannot stack. When
    the record is already first and has the canonical bytes the call changes nothing: same bytes, `Version` unchanged,
    `HasChanges` false.
@@ -251,9 +252,9 @@ side (`B/Pol_List_Additive` step 6, `C/Clear_LastSetting_Machine`); the choice i
 Keys are written in registry order: segments split on `\`, each segment compared ordinally by uppercase, a key before
 its descendants (a shorter prefix sorts first), then ties broken by ordinal compare for determinism. This is a tree
 walk, not a flat string compare: with a flat compare `A1` would sort before `A\B`, with the tree order `A\B` (child
-of `A`) sorts before `A1`. *verify against oracle*: rule `PolOrderRules.KeyComparer`. The `Bwc.Registry` regedit
-display comparer was deliberately not reused: it uses NLS comparison at the user locale, which would make saved bytes
-depend on the machine's locale.
+of `A`) sorts before `A1`. Rule `PolOrderRules.KeyComparer`, settled by the captures `D/Order_KeysDescending`,
+`D/Order_KeysInterleaved` and `D/Order_ParentAfterChild`. The `Bwc.Registry` regedit display comparer was deliberately
+not reused: it uses NLS comparison at the user locale, which would make saved bytes depend on the machine's locale.
 
 ### 3.2 Non-ASCII key letters
 Uppercasing follows .NET `OrdinalIgnoreCase` (Unicode simple case mapping, culture independent), so the order is the

@@ -76,7 +76,7 @@ npm run release:win
 This runs, in order:
 
 1. The stable policy (no beta overrides, no non-canonical GitHub target).
-2. `release:preflight --require-trusted-key`. Before anything is built, it checks the update key (decrypts, and is embedded in `TrustedKeys.cs`), the GPG key (a probe file is signed in a temporary folder), `AFTER_PACK_LOC` (exists, is writable, is outside the repository), the Azure variables and SignTool, `makensis.exe`, the Node version, that HEAD is pushed to `origin/main`, `gh auth status`, that no published release exists for the tag, and that the version is newer than the latest published release. Every local failure is listed in one run. The reasons are RP1 to RP24 in [failure-modes/release.md](failure-modes/release.md).
+2. `release:preflight --require-trusted-key`. Before anything is built, it checks the update key (decrypts, and is embedded in `TrustedKeys.cs`), the GPG key (a probe file is signed in a temporary folder), `AFTER_PACK_LOC` (exists, is writable, is outside the repository), the Azure variables and SignTool, `makensis.exe`, the Node version, that HEAD is pushed to `origin/main`, `gh auth status`, that no published release exists for the tag, that the version is newer than the latest published release, and that the tag `v<version>` is not on GitHub yet or is already at HEAD. Every local failure is listed in one run. The reasons are RP1 to RP26 in [failure-modes/release.md](failure-modes/release.md).
 3. The VM quality gate (`node scripts/test-all.js --quick --release-gate --rid all`). It runs all static checks and self-tests, builds the solution for both architectures, runs the non-GUI `dotnet test` projects once on the host architecture, and runs `test-policy-release-gate` last on the host architecture (automatically de-elevated through `scripts/run-restricted.ps1` when called from an elevated OpenSSH shell). GUI E2E steps are skipped here because they run locally before releasing. The gate stops at the first failure and writes `artifacts/gate/result.json`. Its steps run in this order:
    - Shared steps, run once: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
      `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
@@ -90,8 +90,8 @@ This runs, in order:
 5. A clean `artifacts/release/<version>/` folder, then `npm run release:win:continue`.
 
 The continuation starts with the same gate (policy, preflight, session verify). It then builds both
-RIDs (ship flavor), builds the two signed setup EXEs, assembles and signs the bundle, adds GPG
-signatures, checks Authenticode, creates or reuses the single draft and uploads its assets, verifies
+RIDs (ship flavor), builds the two signed setup EXEs, assembles and signs the bundle (only from signed
+installers that were built from HEAD), adds GPG signatures, checks Authenticode, creates or reuses the single draft and uploads its assets, verifies
 the draft, and runs `release:mirror`, which copies the release folder to `AFTER_PACK_LOC`. **The automatic
 flow ends at the mirror. No step runs a git command.** Publishing and cleanup are separate steps
 (section 5).
@@ -117,6 +117,23 @@ after a draft exists: re-signed bytes do not match the draft, and a stable draft
 
 A wrong `--from` step is refused with exit 2 and the valid names, before any step runs. `--from`
 without `--continue` is refused with exit 2.
+
+A resume works only while HEAD is the commit the installers were built from. After a new commit, the assembler
+refuses the old installers (`setup-record-mismatch`) and the draft step refuses the old bundle
+(`assembly-commit-mismatch`), also when the version did not change. Run `npm run release:win` then.
+
+### The tag is on another commit
+
+GitHub ignores the commit of a release when the tag exists already, so the release would carry the source of the
+old tag. Preflight, draft, verify, and publish refuse `tag-commit-mismatch` and name both commits. No script
+deletes or moves a tag.
+
+- Before the publish: look at the tag on GitHub. If it is left over from a deleted release, delete it by hand and run
+  the step again. If it belongs to a real release, raise the version.
+- After the publish (`release:publish` reads the tag again and writes no `publish-result.json`): the release is
+  public but points at the wrong source. Installed copies update normally, because the signed files are right. To correct
+  it, delete the wrong tag by hand, make sure the release is a draft again (GitHub may do that itself), and run
+  `npm run release:publish` again. The download links do not work in between.
 
 ### Discard a draft
 
@@ -210,7 +227,7 @@ new VM.
    release VM image history, and encrypt it with a password you keep in a password manager
    (`minisign -G`, or `tauri signer generate`, which writes the same format). The keygen in
    `scripts/sign-update-manifest.js` writes test keys only; never use one for a release. Check the
-   encrypted-key path once with a key that minisign made (see 2a). Put the key in `.env` as
+   encrypted-key path once with the real key (see 2a). Put the key in `.env` as
    `TAURI_SIGNING_PRIVATE_KEY` (base64 of the key file, the form `tauri signer generate` prints) and
    its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 2. Put the public key in `src/Bwc.Update/Signing/TrustedKeys.cs`, in the `Embedded` list, and
@@ -343,8 +360,8 @@ Options:
 | `--notes-url <url>` | Notes page, https. Default `https://github.com/<owner>/<repo>/releases/tag/v<version>`. |
 | `--secret-key <dir\|file>` | Sign with this key file or folder instead of the ephemeral test key. The environment key is not read by the dry run. |
 | `--installer-<rid> <path>` | Use an explicit installer file for one RID. |
-| `--current-version <semver>` | Also check the generated version is newer. |
-| `--max-age-hours <n>` | Freshness limit used by the validation report. Default 24. |
+| `--current-version <semver>` | Refuse the bundle unless its version is newer than this one (`downgrade`, `same-version`). |
+| `--max-age-hours <n>` | Refuse a manifest whose publish time is older than this (`expired`). Default: no limit, so a run with a fixed `--pub-date` stays repeatable. |
 | `--out <dir>` | Output root. Default `artifacts/release/dry-run`. A folder that holds a signed release (`publish-result.json`, `draft-result.json`, `*.asc`, or an `assembly.json` whose key is not a test key) is refused, and nothing is deleted. |
 
 Output is `artifacts/release/dry-run/<version>/<channel>/` (one manifest per channel). The version
@@ -358,11 +375,11 @@ folder also holds `publish-<rid>.json`:
 | `BetterWindowsConfig-<version>-<rid>-setup.exe` | Real setup EXE, when a matching installer record exists. |
 | `BetterWindowsConfig-<version>-<rid>-setup.dry-run.json` | Stand-in when NSIS has not produced a setup EXE. |
 | `<installer>.minisig`, `<installer>.sig` | Installer signature, raw and base64. Its trusted comment is `version:<semver> arch:<win-x64 or win-arm64> product:bwc channel:<stable or beta>`. |
-| `assembly.json` | Key id, fingerprint, expiry, arches, whether the key was a test key, and the frozen public asset names, sizes, and SHA-256 digests. No secret material. |
+| `assembly.json` | Key id, fingerprint, expiry, arches, whether the key was a test key, the source commit, whether every installer is Authenticode-signed, and the frozen public asset names, sizes, and SHA-256 digests. No secret material. |
 | `ephemeral/minisign.pub` | Public key of an ephemeral test key (dry run only). The secret key is never written. |
 | `publish-<rid>.json` | Every file in `publish/<rid>` with its size and SHA-256, plus a tree hash. |
 | `<channel>-upload-inventory.json` (sibling to the channel folder) | Written once before draft create/edit. Lists every public asset and its detached `.asc` by name, size, and SHA-256, plus the assembly digest. Draft resume, draft verification, and promotion refuse if this snapshot or any local asset changed. |
-| `release-plan.json` | Version, channel, RIDs, build commands, and artifact sources. |
+| `release-plan.json` | Version, channel, RIDs, build commands, artifact sources, and for each publish folder whether it matches HEAD (`matchesHead`). |
 | `validation-report.json` | D4 validator result, key fingerprint, sizes, hashes, and errors. |
 
 The signed comments are exact. The manifest comment is
@@ -406,17 +423,18 @@ that directory. `--notes-url` replaces the notes page.
 
 **Key formats.** A key made by `sign-update-manifest.js keygen --test-key` is a test key: it is
 unencrypted by default, or encrypted with `--password-env`. The encrypted format follows the
-minisign layout (`Ed`, kdf `Sc` with scrypt, checksum `B2`, XSalsa20 keystream). The tool checks it
-against keys it creates. It has not been checked against a key that the minisign program created,
-so the first real release key must be tested with the user's own minisign before it signs anything.
+minisign layout: `Ed`, kdf `Sc`, checksum `B2`. Scrypt makes 104 bytes from the password, and they are XORed over
+the key id, the secret key, and the checksum. The self-test checks this against keys it creates. Check a real key with
+`npm run release:embed-key -- --from-env --check`: it must decrypt and report the embedded key id.
 The scrypt cost is the libsodium sensitive setting (about 1 GiB of memory, a few seconds per use).
 
 The key id and the public key bytes are the only things that decide whether a key is trusted. The
 comment line of a key file is never used for that decision.
 
 The harness never opens a socket and never publishes. A non-dry run invokes
-`scripts/dotnet-build.js` for a missing publish; that build uses the local SDK and NuGet
-cache. A dry run does not build.
+`scripts/dotnet-build.js` for a missing publish, and for one that is not a clean build of HEAD; that build uses the
+local SDK and NuGet cache. A dry run does not build. It describes the publish folder and says when it does not match
+HEAD.
 
 ## 3. Preflight and session (D6)
 
@@ -448,7 +466,8 @@ node scripts/release-session.js show
 
 The session is `artifacts/release/session.json`. It records the version, channel, commit,
 branch, package version, changelog heading, trusted key fingerprint, start time, and maximum
-age (default 24 hours). It is a local proof, not a signature. The session file is
+age (default 24 hours, or `--max-age-hours` of `create`). The later steps use the smaller of that age and their own
+`--max-age-hours`, so a step can shorten the limit but not extend it. It is a local proof, not a signature. The session file is
 git-ignored, so creating it does not dirty the worktree.
 
 Create the session with the same key you will use for `--apply`. Preflight now requires the
@@ -461,7 +480,8 @@ sections 1 and 2 only.
 (`session-commit-mismatch`). A draft never targets the literal name `HEAD`. The GitHub repository
 is `--repo`, then `GH_REPO`, then `GH_REPO_OWNER` and `GH_REPO_NAME`, then the default
 `BurntToasters/better-windows-config`. The origin remote is never read (`repo-invalid` for a
-malformed name). `--root <dir>` selects another checkout on the same commands.
+malformed name). A stable release goes only to the default repository, also with `--repo` (`stable-override`).
+`--root <dir>` selects another checkout on the same commands.
 
 ## 4. Draft (D7)
 
@@ -474,12 +494,12 @@ node scripts/release-draft.js --version 0.1.0-beta.1 --channel beta `
 ```
 
 A dry run accepts a test key only with `--allow-test-key`, and accepts a `.dry-run.json`
-stand-in only as a plan warning. `--apply` refuses both. The draft plan writes these body
-files under the artifact folder:
+stand-in only as a plan warning. `--apply` refuses both. A draft plan without a refusal writes these files (a refused
+run writes nothing):
 
-- `gh/create-draft.json`
-- `gh/edit-draft.json`
-- `release-notes.md`
+- `artifacts/release/<version>/gh-requests/<channel>/create-draft.json`
+- `artifacts/release/<version>/gh-requests/<channel>/edit-draft.json`
+- `release-notes.md` in the channel folder
 
 The release notes are the whole `CHANGELOG.md`, which is written as a BCLS `binary` release body
 (downloads table, signing callout, `## Changes in \`vX.Y.Z:\`` sections, and Release Info). The
@@ -498,8 +518,9 @@ node scripts/release-draft.js --version 0.1.0-beta.1 --channel beta `
 The draft path is idempotent. If one draft exists, it is patched with the current notes and
 body. If two drafts exist for the tag, it refuses `duplicate-drafts`. If a published
 release exists, it refuses `already-published`. Assets are uploaded only when the name is
-absent; a same-size asset is skipped, and a same-name asset with another size refuses
-`asset-conflict` unless `--replace-assets` is given. With `--replace-assets`, a same-name asset is
+absent; an asset with the same SHA-256 is skipped, and a same-name asset with other bytes refuses
+`asset-conflict` unless `--replace-assets` is given. A stable release refuses that option, so discard the draft
+instead (see "Discard a draft"). With `--replace-assets`, a same-name asset is
 deleted and uploaded again without downloading the old bytes. Each step of the release flow gets only
 the credentials it reads (`STEP_ENV` in `scripts/run-release.js`); a draft step gets none.
 
@@ -527,7 +548,7 @@ commit and prerelease flag, and downloads every required asset through
 `gh api -H "Accept: application/octet-stream" /repos/.../releases/assets/<id>`. It writes
 each stream to a temporary folder, compares its SHA-256 with the local artifact, and runs
 the D4 validator again on the downloaded bytes. The result is
-`artifacts/release/<version>/draft-verification.json`.
+`artifacts/release/<version>/<channel>/draft-verification.json`.
 
 A draft is required. A published release refuses `already-published`. A missing draft
 refuses `draft-missing`. A missing asset refuses `asset-missing`.
@@ -553,7 +574,8 @@ node scripts/release-publish.js --version 0.1.0-beta.1 --channel beta `
 
 `--apply` first runs `release-verify.js --apply` against the draft. Only if every
 downloaded asset matches the local signed artifact does it send the PATCH body
-`{"draft":false,"prerelease":true|false}`. If the release is already published, the target commit
+`{"draft":false,"prerelease":true|false}`. It then reads the tag that GitHub made and refuses when it is missing or not at
+HEAD (see "The tag is on another commit"). If the release is already published, the target commit
 and prerelease flag must match HEAD and the channel, and the assets must match the local files
 (`release-verify.js --allow-published`). Then it prints a no-op, writes `publish-result.json`
 with `noop: true`, and exits 0. It never creates a draft.
@@ -573,13 +595,13 @@ gh api --paginate --slurp /repos/<owner>/<repo>/releases?per_page=100
 Create a draft:
 
 ```
-gh api --method POST /repos/<owner>/<repo>/releases --input artifacts/release/<version>/gh/create-draft.json
+gh api --method POST /repos/<owner>/<repo>/releases --input artifacts/release/<version>/gh-requests/<channel>/create-draft.json
 ```
 
 Patch an existing draft:
 
 ```
-gh api --method PATCH /repos/<owner>/<repo>/releases/<draft-id> --input artifacts/release/<version>/gh/edit-draft.json
+gh api --method PATCH /repos/<owner>/<repo>/releases/<draft-id> --input artifacts/release/<version>/gh-requests/<channel>/edit-draft.json
 ```
 
 Delete a draft (only `--discard-draft` does this, and only for a draft, never a published release; the tag is not touched):
@@ -591,7 +613,14 @@ gh api --method DELETE /repos/<owner>/<repo>/releases/<draft-id>
 Upload an asset:
 
 ```
-gh api --method POST -H "Content-Type: application/octet-stream" --input <asset> /repos/<owner>/<repo>/releases/<draft-id>/assets?name=<url-encoded-name>
+gh api --method POST -H "Content-Type: application/octet-stream" --input <asset> "https://uploads.github.com/repos/<owner>/<repo>/releases/<draft-id>/assets?name=<url-encoded-name>"
+```
+
+Look up the tag (an annotated tag is followed to its commit):
+
+```
+gh api /repos/<owner>/<repo>/git/matching-refs/tags/v<version>
+gh api /repos/<owner>/<repo>/git/tags/<tag-object-sha>
 ```
 
 Download an asset:
@@ -603,7 +632,7 @@ gh api -H "Accept: application/octet-stream" /repos/<owner>/<repo>/releases/asse
 Publish:
 
 ```
-gh api --method PATCH /repos/<owner>/<repo>/releases/<draft-id> --input artifacts/release/<version>/gh/publish.json
+gh api --method PATCH /repos/<owner>/<repo>/releases/<draft-id> --input artifacts/release/<version>/gh-requests/<channel>/publish.json
 ```
 
 ## Exit codes
@@ -647,6 +676,11 @@ A dry run that finds a refusal still prints the plan and exits 1.
 | `test-key`, `dry-run-artifact` | A dry-run key or stand-in cannot be published. |
 | `already-published`, `draft-missing`, `duplicate-drafts` | Release state is not the expected draft. |
 | `draft-target-mismatch`, `prerelease-mismatch` | Draft metadata is not for this commit or channel. |
+| `tag-commit-mismatch`, `tag-missing` | The tag `v<version>` is on another commit, or a published release has no tag. See "The tag is on another commit". |
+| `setup-record-mismatch`, `source-commit-unknown` | The build record of a setup EXE names another commit, version, architecture, or hash, or a tree that was not clean; or HEAD cannot be read. Build the installer again. |
+| `setup-not-signed`, `assembly-not-signed` | An installer was built without Authenticode. A stable release always refuses it. A beta accepts it only while `SKIP_WIN_CODESIGN` is exactly `1` in the same run. |
+| `assembly-commit-mismatch` | The bundle was assembled for another commit. Run `npm run release:win`. |
+| `installer-url-mismatch` | The signed manifest names an installer that is not an asset of this release in this repository. Assemble again without `--download-base-url`. |
 | `asset-conflict`, `asset-size-mismatch`, `asset-hash-mismatch` | Remote asset differs from the local artifact. |
 | `gh-missing`, `gh-failed`, `repo-invalid` | `gh` is absent or failed, or the repository is not owner/name. |
 | `build-failed`, `verification-failed` | A requested publish failed, or the pre-publish verify refused. |
@@ -691,7 +725,7 @@ It checks the stable policy refusals, the exact step lists of `release:win` and 
 (the gate, the mirror as the last step, and no git step), `--from` resume and its refusals, the
 quality-gate proof, the trusted-key default, the package.json entry points, and `release:cleanup` in
 temporary git repositories (dirty, untracked, unpublished, unpushed, no-upstream, and fetch-failed trees
-are refused, and nothing is reset). The signing readiness checks (RP1 to RP24) run with injected fakes
+are refused, and nothing is reset). The signing readiness checks (RP1 to RP26) run with injected fakes
 in `scripts/release-selftest.js`, which also covers the publish rerun decision, the
 `--require-trusted-key` CLI, and the absence of any legacy feed: a stable run takes no feed option and writes one manifest
 only, and a stray extra asset on a draft is refused (LF1).
@@ -702,7 +736,9 @@ architecture mismatch, expired manifest, downgrade, dirty tree, version mismatch
 artifact, wrong branch, and a successful preflight and session in a clean temporary repo.
 It also covers `TAURI_SIGNING_PRIVATE_KEY` (base64 form, folder path, wrong, empty, and malformed
 values, and a check that a failing run prints neither the key nor the password), the embedded-key
-refusal for an environment key, and the default repository. No network and no `gh` call.
+refusal for an environment key, and the default repository. The draft, verify, and publish steps run against a stand-in
+for `gh` that keeps its state in a file, so the tag, commit, signature, and repository refusals are proven from start to
+end. No network and no real `gh` call.
 
 ## Windows code signing (Azure Artifact Signing)
 
@@ -728,7 +764,8 @@ npm run setup:win:artifact-signing
 ```
 
 It installs the Microsoft Artifact Signing Client Tools (SignTool and the Artifact Signing dlib) with
-winget, or from Microsoft's MSI when winget fails. The MSI must carry a valid Microsoft signature.
+winget, or from Microsoft's MSI when winget fails. The MSI must carry a valid Microsoft signature. It is kept in a
+temporary folder inside Program Files, so only an administrator can change it before it runs.
 The script refuses to run in a session that is not elevated, and it changes nothing when the tools are
 already installed. If Windows asks for a restart, restart before the first signed build. The build
 never runs this setup itself and never starts UAC.
@@ -748,7 +785,7 @@ needs no extra setup. A direct run of `scripts/build-installer.js` reads the env
 | `AZURE_ARTIFACT_SIGNING_PUBLISHER` | The publisher simple name the signature must carry (checked after each signature). |
 | `AZURE_ARTIFACT_SIGNING_PUBLISHER_DN` | The full certificate subject the signature must carry (checked after each signature). |
 | `AZURE_SUBSCRIPTION_ID` | Accepted in the `.env`. Signing does not use it. |
-| `SKIP_WIN_CODESIGN` | Only the exact value `1` skips signing and verification. Unset, `0`, or any other value enforces signing. Use `1` only for an unsigned test build, never for a release. |
+| `SKIP_WIN_CODESIGN` | Only the exact value `1` skips signing and verification. Unset, `0`, or any other value enforces signing. Use `1` only for an unsigned test build. A stable release refuses the variable and every installer it made. A beta can go out unsigned as a recovery, with the variable set in the same run. |
 | `AZURE_ARTIFACT_SIGNING_SIGNTOOL_PATH`, `AZURE_ARTIFACT_SIGNING_DLIB_PATH` | Optional. Use these paths instead of the installed client tools. A path that does not exist fails the build. |
 
 A variable that is missing or blank stops the build before publish and before NSIS. The message lists
@@ -778,4 +815,19 @@ Verify one file by hand: `powershell.exe -NoProfile -ExecutionPolicy Bypass -Fil
 
 ## What remains
 
-- The `0.4.1` stable run on the release VM (runbook above), with a real `gh` login.
+- The `0.4.2` stable run on the release VM (runbook above), with a real `gh` login.
+
+### Decided
+
+The owner decided these two points on 2026-12-25, for 0.4.2.
+
+- No lock files for the NuGet packages. The package versions are fixed in
+  `Directory.Packages.props`, but the packages those need are chosen at restore time, and nothing records their hashes.
+  - With lock files (`RestorePackagesWithLockFile`, and `--locked-mode` in the release build), a release proves its exact
+    packages, and a changed package on the server fails the build.
+  - The cost: one `packages.lock.json` for each project, a change in each of them for every package or SDK update, and
+    entries for both architectures and both flavors, so a restore for one of them can report a difference.
+  - The notices file of each installer lists the packages that ship, with their versions. If the hashes are wanted
+    later, make lock files a change of their own.
+- The installer E2E accepts only a plain `X.Y.Z` version and stops with an error on a prerelease version. Releases
+  are stable only. Change this before a first beta.

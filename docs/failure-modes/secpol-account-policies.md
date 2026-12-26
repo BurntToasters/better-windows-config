@@ -84,8 +84,9 @@ approved template store described later in this document.
 - An unknown validation bound is treated as unconstrained. Use an explicit unknown-constraint
   model value; do not permit an edit based on the absence of captured bounds.
 - A revision omits configured or effective inputs used to validate edits. Include the exact
-  template store revision and the raw SAM fields in the family revision; keep Password and
-  Lockout revisions separate.
+  template store revision and the raw SAM fields in the family revision, as two separate parts, so
+  that the page can see both kinds of change; keep Password and Lockout revisions separate. Only the
+  template part decides if an edit is stale (AC21).
 - An account-policy edit reaches `NetUserModalsSet` or bypasses the scoped template store. Route
   writes only through `SecurityTemplateStore`; never call `NetUserModalsSet` or edit files directly.
 - A read failure, output-parser change, localized `net accounts` label, missing field, or
@@ -203,9 +204,10 @@ save, UAC flow, `gpupdate`, or local policy refresh during this work.
   finite maximum age against minimum age; validate lockout duration against reset-counter time
   when threshold is positive. Do not use a missing local override as zero; use only an explicitly
   read effective baseline for validation, and refuse if that baseline is unavailable.
-- A stale UI draft replaces a concurrent local template update. Compare the combined provider
-  revision before validation and pass the exact template-store revision into `Apply`; the store's
-  under-lock stale check remains authoritative. Return the refreshed snapshot with a stale result.
+- A stale UI draft replaces a concurrent local template update. Compare the template part of the
+  provider revision before validation and pass the exact template-store revision into `Apply`; the
+  store's under-lock stale check remains authoritative. Return the refreshed snapshot with a stale
+  result.
 - A cancellation is reported as no change after the store has written. Honor cancellation before
   the first store write and at the store's documented safe boundary. If it arrives after the
   store accepted a write, return its actual applied/partial result; never claim rollback.
@@ -221,11 +223,13 @@ save, UAC flow, `gpupdate`, or local policy refresh during this work.
 
 ## Updated reader check design
 
-The read-only reader script will compare supported local-SAM effective values both with
-`net accounts` and with the captured [local security database export](../../artifacts/oracle/secpol/reference/20261203T074657Z-secedit/reference.json).
+The read-only reader script (`scripts/e2e/check-secpol-account-policy-reader.ps1`) compares supported local-SAM
+effective values with `net accounts` at all times, and with a captured
+[local security database export](../../artifacts/oracle/secpol/reference/20261203T074657Z-secedit/reference.json)
+only when `-ReferencePath` names one. The gate runs it through `scripts/secpol-checks.js`.
 Only fields directly supported by the native API are asserted; the other System Access values
 remain `Unknown` as effective observations. It fails if `net accounts` exits unsuccessfully,
-the localized output cannot be parsed, a reference field is missing, an entry has the wrong type,
+the localized output cannot be parsed, a field of the given export is missing, an entry has the wrong type,
 or either comparison differs. It never uses the local export as a configured override or
 compares it to `SecurityTemplateStore`. The artifact records both source values, typed outcomes,
 each comparison, and a unique path under `artifacts/e2e/secpol-account-policy-reader/`. This
@@ -299,6 +303,72 @@ and the Windows pages for [maximum password age](https://learn.microsoft.com/en-
   remove-override availability from the refreshed outcome: an absent Boolean has a visible,
   enabled, unselected choice and a visible disabled Remove checkbox. A no-write failure retains
   its draft and error while re-enabling only the controls appropriate to the unchanged outcome.
+- **AC21. A policy refresh refuses the next edit.** The revision held a hash of the effective values too.
+  Windows applies a saved policy some time after the save, so the effective value and the revision changed
+  while the user worked on the next row, and that edit was refused as "changed since it was read" and thrown
+  away. An edit is stale only when the local template changed, because the template is the write target. The
+  revision still changes with the effective values, so the page can see the change. A missing or empty local
+  part of the expected revision is stale. The cross-field rules still read the effective values again before a
+  save. The same rule holds for basic audit, user rights, advanced audit, Global Object Access and Software
+  Restriction (AppLocker has it as AL12a). Tests: `SecpolProvider_EffectiveChangeKeepsNextLocalEdit` and
+  `SecpolProvider_LocalChangeRefusesStaleEdit`, both for every family. There is one exception: a list, an
+  audit list, a permission list or a set of options that is not defined locally is edited from the value in force.
+  The rest of that value is saved with the edit, so a change of it refuses the save (F36 in
+  `secpol-user-rights-provider.md`, F23 in `secpol-advanced-audit-provider.md` and F104 in
+  `secpol-security-options.md`). A number, a choice or a yes or no is saved as the user sees it, and no part of
+  the old value is carried along. Password, lockout, audit, firewall profile, AppLocker and Software
+  Restriction settings are of that kind, so they are not compared.
+- **AC22. A refused value does not say which setting conflicts.** The provider returned only a general code. It
+  now also returns which rule refused the value and the id of the other setting, so the sheet can name both. The
+  code and the entry id stay as they were. Ways to get this wrong: the related id is the same as the refused
+  one, a rule without a second setting carries an id, or a plain range error carries a rule. Test:
+  `SecpolProvider_CrossFieldRefusalNamesBothSettings`.
+- **AC23. A length of time has no unit.** Password ages are whole days and lockout times are whole minutes, but
+  the constraint gave only a range, so the sheet asked for seconds. The constraint now names the unit. A row
+  without a known unit has none, and the sheet must not guess one. Test:
+  `SecpolProvider_DurationRowsNameTheirUnit`.
+- **AC24. A broken line in the template is shown as "Unknown" with status "Read".** A value that is not a number,
+  or a key that is there twice, gave no reason. The row now fails with the code `UnsupportedTemplateValue` and
+  keeps the error of the template store inside, the other rows stay readable, and an edit of the broken row is
+  refused as before. Test: `SecpolProvider_BrokenTemplateLineIsAFailedRow`.
+
+### What the sheet does with a draft
+
+- **AC25. "Remove override" is written back by OK.** WinUI raises `TextChanged` after the code that sets the text has
+  finished, so the "controls are being filled" flag was already false. The number of the refreshed page counted as an
+  edit of the user, the page stayed dirty after "Remove override" and Apply, and OK saved the effective value as a new
+  override. A text box now counts as edited only when its text differs from the text that the sheet put there
+  (`ClassicEditText`). This holds for the number and the length of time, and for the text boxes of Security Options.
+  Test: `SecpolProperties_RemovedOverrideStaysRemovedOnOk`.
+- **AC26. Ages and times must be typed in seconds.** 42 days was 3628800. The sheet asks for the unit that the constraint
+  names, days or minutes, and shows values, limits and refusals in it. A value that is not a whole number of the unit is
+  shown in seconds, never rounded. A row without a known unit keeps seconds. Tests: the days and minutes that the
+  account tests type, and `SecpolAccount_RefusedValueNamesTheOtherSetting` for the limits.
+- **AC27. A refused value says "ConstraintViolation".** The sheet turns the rule of the provider (AC22) into a sentence
+  that names both settings. When the rule could not be checked, it says that one of the two values is not known. Test:
+  `SecpolAccount_RefusedValueNamesTheOtherSetting`.
+- **AC28. A failed read of the effective value locks a row whose local policy was read.** The row status is then Denied or
+  Failed. The sheet now decides by the local policy alone in every family that has two sources. Windows only says what is
+  in force; it does not decide what may be edited. A row whose limits are not known stays read-only.
+
+### Texts for a save that did not complete
+
+One helper, `SecpolSaveText`, holds the sentence for each way a save can end. All sheets of Local Security Policy use it,
+so that a new status cannot show up as the name of an enum value.
+
+- **SV1. The status shows the name of a state, an operation or an exception type.** For example "ValidationRefused" or
+  "ApplyPrivilegeRightOverrides". Each status has a sentence. Only a real Windows error number is added in parentheses. A
+  code of our own provider goes to the log, because it means nothing to a user. Tests:
+  `SecpolUserRights_NoWriteAccessDeniedKeepsDraftAndApplyRetry`, `SecpolSecurityOptions_SaveAccessDeniedShowsTypedErrorAndNoWrite`
+  and the readback tests, which now check that the code of the fixture is not shown.
+- **SV2. A save that was rolled back is reported as written.** The template was saved, `gpt.ini` could not be, and the old
+  template came back. The result says "wrote", so the sheet looked for the new value, did not find it and locked the row.
+  The sheet now looks at `RolledBack` first: it says that the old values were restored, keeps the draft and leaves Apply
+  enabled. Test: `SecpolAccount_RolledBackSaveKeepsDraftAndSaysSo` and `SecpolSecurityOptions_RolledBackSaveKeepsDraft`.
+- **SV3. A refused save clears the draft.** Only a stale policy or a save that really wrote replaces what the user typed.
+  Test: the tests of SV2 and of AC27 save the kept draft after the cause is gone.
+- **SV4. A Windows error number gets lost with the text.** Access denied and a sharing violation keep their number. Test:
+  `SecpolAccount_SharingViolationKeepsDraftAndRetryable`.
 
 ### First-definition UI acceptance
 

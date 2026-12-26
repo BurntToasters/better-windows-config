@@ -45,16 +45,18 @@ The UI owns presentation, confirmation, and display strings.
 - **B3. Cancellation is assumed to undo an accepted control.** Windows may accept Start, Stop,
   Pause, or Continue before cancellation is observed. The engine stops polling and reports
   cancellation, but does not claim that the accepted control was recalled or roll it back.
-- **B4. Pending state does not converge.** A control may remain pending, time out, stop progressing,
-  or fail with a service exit code. Polling uses wait hints and checkpoints; the operation reports
-  its Win32 operation and preserves both service exit codes. Time budgets remain tied to oracle
-  BEH-001 until captured.
+- **B4. Pending state does not converge.** A control may remain pending until the operation limit, or
+  the service may end with an exit code. The operation reports its Win32 operation and preserves both
+  service exit codes. The wait hint only sets how often the state is read, see section H.
 - **B5. Control is sent to the wrong state or service.** The requested target state and service
-  identity are checked during polling. A status transition for a different service, an unrelated
-  state, or a stale computer does not satisfy the operation.
+  identity are checked during polling. A status of a different service or a stale computer does not
+  satisfy the operation. Any state other than the requested one keeps the operation waiting, except a
+  state from which the service cannot reach it: Stopped while waiting for Running or Paused, and
+  Paused after a Start.
 - **B6. Restart is treated as an indivisible native command.** Restart is Stop followed by Start
   with state verification between phases. Failure or cancellation after Stop may leave the service
-  stopped and is reported without pretending the sequence was atomic.
+  stopped and is reported without pretending the sequence was atomic. The engine has no restart of its
+  own: the caller sends both, because the dependents stop before and start after.
 
 ## C. Write policy and sandbox boundaries
 
@@ -173,10 +175,11 @@ Its execution status is tracked in the [Services parity audit](../parity/service
   its own operation and access-denied code and has no fake journal entry or state change.
 - **F7. A timed-out or cancelled operation is reported as success.** The runner distinguishes target
   convergence, timeout, and cancellation. A cancelled accepted control is not claimed to be undone;
-  restart reports a failed or cancelled Stop phase before attempting Start. Until BEH-001 is
-  captured, the operation cap is a provisional two minutes, the fallback wait hint is one second,
-  and the wait-hint/10 poll interval is clamped to 50 ms through one second. These values are not
-  classic-parity claims and must be replaced or confirmed by the live capture.
+  restart reports a failed or cancelled Stop phase before attempting Start. The operation limit is
+  125 seconds. Microsoft documents that value for a stop from the classic Services console ("Service
+  Control Handler Function"). The time that classic waits for a start, a pause or a resume is not
+  captured (BEH-001), so the same limit is used for them. The poll interval is a tenth of the wait
+  hint, at least 50 ms and at most one second. A service that gives no hint is read every 100 ms.
 - **F8. Shared contract tests encode a fake's fixture values.** Assertions about status,
   configuration, accepted controls, recovery actions, and dependency names come from the fixture contract. The same
   inherited suite can then validate the E2E fake and a safely staged real service without assuming
@@ -208,5 +211,86 @@ Its execution status is tracked in the [Services parity audit](../parity/service
   indirect dependent, as the native `EnumDependentServices` call does for all service states. A
   dependency chain that drops its last link yields an incomplete stop plan or Services page tree.
 - **G4. A dependent query repeats a service or loops.** A service reachable through two dependency
-  paths appears once. A dependency cycle terminates and never returns the queried service itself. The
-  list places each dependent before the services it depends on.
+  paths appears once. A dependency cycle terminates and never returns the queried service itself.
+- **G5. A caller takes the dependent list for a stop order.** The native back end sorts the list by
+  display name, as the enumeration does. Until 0.4.2 the fake listed each dependent before the
+  services it depends on, and a test asserted that. A caller that relied on it would have passed on
+  the fake and failed on Windows with error 1051. Both back ends now sort by display name, and the
+  test asserts that. A caller that stops dependents builds its own order from the dependencies.
+- **G6. Writing the same start mode again is reported as a partial update.** Windows ignores the
+  delayed flag of a service that does not start automatically, but keeps it. Several Windows services
+  are Manual with the flag set. A change that names the start mode the service already has must leave
+  the flag alone and must not expect it to be cleared. A real change to another mode clears it, as
+  before. The native writer and the fake use the same rule.
+
+## H. Services that are slow, silent or change by themselves
+
+Microsoft documents that `ControlService` and `QueryServiceStatusEx` return the status that the service
+reported last, that `StartServiceW` itself sets Start Pending with checkpoint 0 and a wait hint of two
+seconds, and that a service may leave both values at 0. Every .NET service does (`ServiceBase`).
+
+- **H1. A service without a wait hint is given up.** The service reports hint 0 and a checkpoint that
+  never moves, and needs longer than a second. The operation must wait for the state, not report error
+  1053 while the service stops or starts normally. This covers Stop, Start, Pause and Resume.
+- **H2. Restart leaves such a service stopped.** The Stop phase fails too early, so Start is never sent.
+- **H3. The hint or the checkpoint moves the limit.** A short hint must not end the wait before the
+  operation limit, and a checkpoint that keeps moving must not extend it. A service that hangs ends
+  with error 1053 at the limit, not earlier and not much later. Cancel works at any time before.
+- **H4. The accepted control is not visible yet.** The control handler returns before the service
+  reports its pending state, so the first reads still say Running (or Paused for Resume). That is not
+  error 1061. The operation goes on until the state changes or the limit is reached.
+- **H5. The service ends while it should start, pause or resume.** The wait ends at once with the exit
+  codes that the service reported. A service that is in Stop Pending on the way there is read until it
+  is Stopped, or its exit code would be lost.
+- **H6. "Started and then stopped" looks like an error of the user.** A service that has nothing to do
+  ends with exit code 0. Error 1062 ("The service has not been started") is not the cause. The caller
+  must be able to tell this case from a real failure, without reading the text of an exception.
+- **H7. A service-specific code is lost or invented.** Error 1066 says only that the service has a code
+  of its own. `ScmException` carries both codes. The service-specific code counts only when the Win32
+  code is 1066, as Microsoft documents. A stale number beside exit code 0 is not a failure.
+- **H8. A dependent is already stopping or stops by itself.** A stop plan can hold a service that is in
+  Stop Pending, or that stops between the plan and its turn. Sending Stop then gives error 1061 or
+  1062, although the goal is reached. The engine offers a wait for the end of any pending state
+  and a stop that accepts a service which is already on its way.
+- **H9. The wait for a stable state never ends or writes.** It has the same limit, reports error 1053,
+  observes cancellation, and sends no control. A service that disappears gives its own error 1060.
+- **H10. A stop that accepts a stopped service hides a real failure.** Only error 1061 and 1062 from the
+  control are not reported at once. The state is read again: Stopped is the goal, and a service that
+  still runs gets the control again until the limit. Every other error is reported.
+- **H11. A service refuses after it accepted.** It reports the pending state and then its old state again.
+  This must end with error 1061 at once and not after two minutes. The old state counts only after the
+  expected pending state was seen, or H4 comes back.
+
+## I. What the fake must be able to show
+
+The fake is the only back end of the GUI tests. A state it cannot produce is a state no test can see.
+Every option is off when a seed does not name it, and the default stays as it was.
+
+- **I1. The seed cannot say "no hint".** `waitHintMs: 0` was read as one second. It reports 0, and
+  `fixedCheckpoint` keeps the checkpoint at 0 during the whole transition.
+- **I2. A control is always visible at once.** `reportDelayMs` keeps the state from before a Stop, Pause
+  or Continue for that time. Start is not affected, because Windows sets Start Pending itself.
+- **I3. No service changes without a control.** `changesItself` names a state and a time. The time counts
+  from the first dependent query that lists the service, because a stop plan is built with that query. A
+  time from the start of the app would depend on how fast the app opens.
+- **I4. Accepted controls do not follow the state.** A stopped, starting or stopping service accepts
+  nothing. The table in the documentation of `ControlService` gives the errors: 1062 for Stopped, 1061
+  for Stop Pending, and 1061 for Pause and Continue in Start Pending.
+- **I5. A service-specific exit code arrives without error 1066.** Windows ignores such a code. The fake
+  reports 1066 with it, and `endsOnStart` ends a start with exit code 0.
+- **I6. Start leaves the prerequisites stopped.** Windows starts them first. A disabled or failing one
+  gives error 1068, a missing one 1075. A load order group (`+name`) is not a service.
+- **I7. An account is always accepted and kept as typed.** Windows stores an account of the computer
+  itself as `.\name`. `unknownAccounts` lists names that give error 1057.
+- **I8. A write is never applied in part.** `partialUpdateError` applies the first native call of a
+  configuration or recovery change and fails the second with that code and the native operation names.
+- **I9. The right to change a service cannot be missing.** `changeDenied` refuses configuration and
+  recovery writes and answers the question whether they are possible, while Start and Stop still work.
+- **I10. The logon right is never granted.** `grantLogonRight` lets the grant through to the fake for
+  that seeded service. The name and computer rules of the sandbox still apply, and the native E2E
+  manager still refuses every grant.
+- **I11. A computer always answers at once.** `enumerateMs` of a remote computer delays its service list
+  and does not react to cancellation, like the native call.
+- **I12. No service goes back to its old state.** `refuses` lists the controls that end that way.
+- **I13. A wrong option value is ignored.** Every option is checked like the others: a wrong kind, a
+  negative number or an unknown state makes the whole seed invalid.

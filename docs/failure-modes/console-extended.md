@@ -212,3 +212,14 @@ inside it, while the title and labels had CR LF, so a paste into a CRLF editor s
   it the focus with UI Automation, then Ctrl+C copies the whole pane. Before the fix the Description text went through
   `Normalize` and `AppendLine`, so its inner breaks were LF and the copy had bare LF (`noBareLf` and `markupLines` fail).
   The title and labels already had CR LF.
+
+## 15. The next item opens at the scroll position of the last one
+
+With a long help text scrolled down, selecting another item with a long text replaced the content but not the scroll
+offset, so the title and the first lines of the new item were out of view.
+
+- Handling: when the title or a section of the new model differs, the scroller goes to the top, without an animation. Two
+  items in different nodes can have the same title, so the title alone does not decide. A new model with the same texts (a
+  refresh, or a changed set of links) keeps the offset, so the text does not jump while the user reads it.
+- Test: `Console_Extended_NextItemStartsAtTheTop` (ConsoleExtendedTests) scrolls the long help to the end, selects the next
+  row with a long help, and reads a vertical scroll position of zero.

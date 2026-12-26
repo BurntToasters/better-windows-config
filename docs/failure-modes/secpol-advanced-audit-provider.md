@@ -27,9 +27,15 @@ and [LocalFree](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-w
   names in the GPO CSV; the provider exposes the captured classic captions separately and
   checks all three alias pairs. Unknown IDs and mismatched family prefixes are refused.
 - **F4. An absent GPO row, protocol zero, and explicit no-audit are conflated.** Report no row
-  as `NotConfigured`; preserve protocol value 0 as configured `unchanged`; keep protocol
-  value 4 and native `POLICY_AUDIT_EVENT_NONE` as explicit `none`. Do not translate between
-  the configured protocol's values and native flags by numeric coincidence.
+  as `NotConfigured`. Protocol value 0 is explicit "No Auditing" (`none`), and protocol value 4 is
+  `NotConfigured`, the same as no row. The classic editor shows a file with these two values that way,
+  and a policy refresh with value 0 turned a subcategory off (elevated run of 2026-12-25). The
+  protocol text has 0 as "unchanged" and 4 as "none", and an earlier version followed it. An edit to
+  `none` writes 0. `unchanged` is no longer a value that can be set or read. Native
+  `POLICY_AUDIT_EVENT_NONE` (4) and `POLICY_AUDIT_EVENT_UNCHANGED` (0) are flags of another
+  interface: both say that the subcategory does not audit, so the effective value is `none`. Do not
+  translate between the configured protocol's values and native flags by numeric coincidence. Test:
+  `SecpolProvider_NoAuditingIsValueZero`.
 - **F5. Native auditing flags include unknown bits or an unsupported combination.** Preserve
   the configured result and mark only effective state `Unknown` for that entry. Never mask
   the bits into a nearby enum value.
@@ -56,10 +62,12 @@ and [LocalFree](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-w
   native ACL as an available empty SDDL value; represent a present zero-ACE ACL as `S:`; report
   native failure as `Denied` or `Unknown` with no value. Configured override absence remains
   `NotConfigured`.
-- **F12. A stale editor writes after either source changes.** Include the GPO revision and the
-  effective native values or their error codes in the provider revision. Re-read before Apply;
-  then let the GPO store recheck its own file revision under its lock. Return `StaleRevision`
-  without a write on either mismatch.
+- **F12. A stale editor writes after the local policy changed.** Include the GPO revision and the
+  effective native values or their error codes in the provider revision, as two separate parts.
+  Re-read before Apply, and compare only the GPO part: a policy refresh changes the effective
+  values and nothing in the file that is written (AC21 in `secpol-account-policies.md`). Then let the
+  GPO store recheck its own file revision under its lock. Return `StaleRevision` without a write
+  when the GPO part differs, is missing or is empty.
 - **F13. A duplicate or malformed known GPO row is edited as if absent.** Surface the store's
   ambiguous/failed per-entry state and refuse edits to that entry. Do not append a second row
   or erase unrelated records.
@@ -97,3 +105,16 @@ and [LocalFree](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-w
   difference appears only when the store readback fails after a committed write. The E2E readback seam
   (`BWC_E2E_SECPOL_FIXTURE_FAIL_READBACK_AFTER_WRITE`) belongs to the generic fixture, which does not run this
   provider. Containment: the `snapshot: null` returns in `AdvancedAuditPolicyProvider.cs`.
+
+- **F22. A failed effective read blocks a save of the local policy.** Apply refused an edit when the row had any
+  error, also when only `AuditQuerySystemPolicy` or the global ACL query failed and the file was readable. The
+  file is the only source that a save needs. Apply now checks only the state of the file and of the configured
+  row. A broken, duplicate or unreadable row of the file is still refused, and the result still shows the
+  effective error of the reread. Test: `SecpolProvider_FailedEffectiveReadDoesNotBlockSave`.
+
+- **F23. The audit list in force changes while a list that is not defined locally is edited.** The editor of Global
+  Object Access starts from the audit list in force when the file has none, and Windows replaces the whole list with the
+  saved one. An entry that another tool added after the read would be lost. The change carries the list that the editor
+  started from, and Apply refuses it as stale when the list in force is another one now. A list that the file defines is
+  not compared, and the 60 subcategories are not either, because each one is a single choice. Tests:
+  `SecpolProvider_ChangedGlobalAuditListRefusesSave`, `SecpolGlobalObjectAccess_ChangedListInForceRefusesSave`.

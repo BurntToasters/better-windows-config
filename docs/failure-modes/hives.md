@@ -142,8 +142,8 @@ never deletes the hive file to force an unload.
 
 ## 8. RegistryWriter and RegistryStore
 
-`RegistryStore.LoadHive`, `UnloadHive`, `SaveKey`, `ReplaceKey`, and `RestoreKey` are thin
-wrappers over the writer. They do not add retries, do not delete files, and do not run
+`RegistryStore.LoadHive`, `UnloadHive`, `SaveKey`, and `RestoreKey` are thin wrappers over the writer. `ReplaceKey`
+is a member of the writer only (`RegistryStore.Writer`), because no command of the app uses it. They do not add retries, do not delete files, and do not run
 asynchronously. The UI calls the writer on the thread pool so the dispatcher is not blocked while
 the native API works, then refreshes on the UI thread.
 
@@ -167,10 +167,10 @@ The command is enabled at the HKLM and HKU roots. The flow is:
    selected (HKLM or HKU). Before this fix the label read "Key name under HKEY_LOCAL_MACHINE:", which was wrong for a
    load under HKU (section 14).
 4. Reject empty names, separators, NUL, `.`, `..`, names over 255 characters, and names that
-   already exist under HKLM.
-5. Run `LoadHive(HKLM\<name>, file)` under the write gate (`RunRegistryWriteAsync`), so the window
+   already exist under the selected root.
+5. Run `LoadHive(<root>\<name>, file)` under the write gate (`RunRegistryWriteAsync`), so the window
    cannot close while the native load runs.
-6. Refresh the tree, select `HKLM\<name>`, and leave focus in the tree.
+6. Refresh the tree, select `<root>\<name>`, and leave focus in the tree.
 7. On failure show the classic Load Hive text (`MsgLoadHiveFailed` or the matching Load Hive text,
    RT_STRING 183, 188, or 189) with the hive file path as the subject, not the key path. The Win32
    detail is logged. A file that is missing or is not a hive file therefore names the file the user
@@ -195,7 +195,7 @@ three seconds. Nothing is loaded.
 
 Unload is enabled only when the selected tree key is a direct child of HKLM or HKU and no value
 row is selected. A sandbox key under HKCU, a predefined root, a deeper key, or a value selection
-disables the command. Connect Network Registry and Disconnect Network Registry remain disabled.
+disables the command.
 
 The flow is:
 
@@ -210,19 +210,17 @@ Cancel changes nothing. The command never deletes the hive file.
 ## 11. Menu and focus state
 
 `UpdateCommandStates` runs after every tree selection, list selection, refresh, and dialog close.
-It sets Load Hive enabled, Unload Hive according to the selection rules, and keeps Connect and
-Disconnect disabled. The menu's other commands keep their existing states. Dialogs are owned by
+It sets Load Hive and Unload Hive according to the selection rules of sections 9 and 10. Connect and
+Disconnect Network Registry follow `remote-registry.md`. The menu's other commands keep their existing states. Dialogs are owned by
 the main window, disable the owner for their lifetime, and restore focus to the tree after they
 close.
 
 ## 12. E2E coverage
 
 The Hives E2E test launches the published E2E application with an isolated `BWC_DATA_ROOT` and the
-run sandbox root. It seeds a disposable sandbox key, selects it, and verifies that Load Hive is
-enabled while Unload Hive is disabled for that HKCU key. It invokes Load Hive, confirms that the
-owned file dialog appears, cancels it, waits for the main window to be enabled again, and verifies
-that no new key appeared under HKLM. The test never loads a real hive because a non-elevated run
-cannot hold the restore privilege.
+run sandbox root. It seeds a disposable sandbox key, selects it, and verifies that Load Hive and
+Unload Hive are disabled for that HKCU key and that no new key appeared under HKLM. The test never
+loads a real hive because a non-elevated run cannot hold the restore privilege.
 
 The test records an informational check naming the elevation requirement and seed key. It cleans
 the run subtree and data root in `finally`, terminates the application, and leaves no HKLM key,

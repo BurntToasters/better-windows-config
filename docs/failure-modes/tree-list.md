@@ -20,8 +20,9 @@ returns that height, and whose template has no outer container. The E2E test mea
 row bounding rectangle at 200 percent scale and requires 34 px within 1 px.
 
 Scrolling is virtualized: `ItemsRepeater` realizes a viewport-sized window. Column width changes
-must not re-template rows. `StackLayout` is created in XAML with `Spacing=0` so position is
-exactly `index * rowHeight`.
+must not re-template rows. `StackLayout` is created in XAML with `Spacing=0`. A row is not at
+`index * rowHeight`: layout rounding puts each row height on whole device pixels, so the place is
+`index * ArrangedRowHeight` (`tree.md`, "the place of a row at a display scale that is not a whole number").
 
 ### DPI and metric changes
 
@@ -30,8 +31,8 @@ machine. `DenseTree` reads `DenseMetrics.TreeRowHeight` and `DenseMetrics.TreeIn
 builds a row and re-applies them on `DenseMetrics.Changed`. Rows already realized are updated in
 place. The tree does not cache a pixel size.
 
-`DenseMetrics.ApplyFont` can round heights to whole DIPs. Type-ahead, PageUp, and PageDown compute
-the page size from the live viewport divided by the live row height, not from a startup constant.
+`DenseMetrics.ApplyFont` can round heights to whole DIPs. PageUp and PageDown compute the page size
+from the live viewport divided by the live arranged row height, not from a startup constant.
 
 ### Expand of 10,000 or more children
 
@@ -75,16 +76,17 @@ or address bar had focus.
 
 ### Type-ahead races
 
-Type-ahead uses a 500 ms buffer. A pointer or arrow-key selection change clears the buffer so a
-new prefix starts at the new position. The search starts after the current index for the first
-character and at the current index for later characters, wrapping once. A rename text box swallows
-characters before the tree sees them, so typing a name does not also jump the selection. The
-buffer length is bounded to keep a key held down from growing it without limit.
+The type-ahead buffer restarts after a pause of 1000 ms. Only the time clears it: a pointer or
+arrow-key selection change does not, and the next character within the second extends the prefix from
+the row that is selected then. The search starts after the current index for one character or a repeated
+one and at the current index for a longer prefix, wrapping once. A rename text box swallows characters
+before the tree sees them, so typing a name does not also jump the selection. The buffer length is
+bounded to keep a key held down from growing it without limit.
 
 ### Rename commit and cancel
 
 F2 shows a single `TextBox` with automation id `TreeRenameBox` over the selected row. Enter commits
-and raises `RenameRequested`; Escape cancels and restores focus to the tree. Losing focus commits the
+and raises `RenameRequested` when the name was changed; Escape cancels and restores focus to the tree. Losing focus commits the
 typed name, as classic regedit does, and does not move focus back to the tree, so the focus the user
 chose stays. The host never
 writes the registry itself: it receives the event and decides what to do. The text box is positioned in
@@ -116,11 +118,11 @@ The row height and indent are the only layout writes, and they are skipped when 
 
 ### Theme and high contrast
 
-Selection uses `ListViewItemBackgroundSelected` and `ListViewItemForegroundSelected` when those
-theme resources exist, with `AccentFillColorSecondaryBrush` and
-`TextOnAccentFillColorPrimaryBrush` as fallbacks. No selection color is hard coded. Row elements
-re-resolve the brushes when `ActualThemeChanged` fires. The transparent backgrounds keep hit
-testing working while letting the pane background show through.
+Selection uses the classic palette brushes of `BwcBrushes` through `DenseTheme` (`TreeSelection`,
+`TreeSelectionText`), which follow the system colors and the pane focus. No selection color is hard
+coded. `BwcTheme` updates the brushes in place, and row elements apply them again when
+`ActualThemeChanged` fires. The transparent backgrounds keep hit testing working while letting the pane
+background show through.
 
 ### Chevron glyph font on Windows 10
 
@@ -173,20 +175,19 @@ updates only realized rows plus the selected-index set.
 
 ### Sort stability
 
-`OrderBy` with an ordinal comparer is used for every column. It is stable, so rows with equal keys
-keep their previous relative order. `List.Sort` would be unstable and make two sorts of equal
-keys produce different visible orders. Descending sort reverses the comparer, not the result, so
-the secondary order is not accidentally reversed.
+The value list has one order: the default value first, then the names in the native collation
+(`list.md` sections 1 and 9). `OrderBy` is stable, so rows with equal names keep the order the caller
+gave. `List.Sort` would be unstable and could show equal names in another order after each load.
 
 ### Background sort and disposal
 
 Sorting more than 10,000 rows on the UI thread would block input for the duration measured by the
-spike (about 150 ms for 200,000 rows). `SortBy` copies the row references, sorts the copy on the
+spike (about 150 ms for 200,000 rows). `SetRows` shows the rows as given, sorts a copy on the
 thread pool, and applies the result on the UI thread. A monotonically increasing version number
 is captured before the sort. When the continuation runs, it applies only if the version still
 matches, so a second sort or a key change wins. `SetRows` and `Unloaded` increment the version;
 a continuation from a discarded list therefore does nothing and does not touch disposed
-elements. The sort buffer is reused to avoid large-object-heap churn.
+elements.
 
 ### Selection and multi-select
 
@@ -194,13 +195,14 @@ Selection is an index set plus an anchor index. A plain click replaces the selec
 toggles one row, and Shift-click extends from the anchor. The row peer exposes `SelectionItem`, so
 UIA `Select`, `AddToSelection`, and `RemoveFromSelection` have the same effect. `SelectionChanged`
 fires once per user operation, not once per row, and `SelectedRows` returns rows in visible order.
-After a sort the selection is cleared because indices no longer describe the same rows.
+When the background sort ends, the selection, the focus and the anchor follow their rows to the new
+places. `SetRows` clears them.
 
 ### Rename commit and cancel
 
 F2 shows `ListRenameBox` over the name cell of the focused row when that row is renameable. Enter
-raises `RenameRequested` with the old row and the new text; Escape cancels. The host does not
-mutate its data. Focus loss commits the typed name, as classic regedit does, and does not move focus
+raises `RenameRequested` with the old row and the new text when the name was changed; Escape cancels. The
+list does not change the row. Focus loss commits the typed name, as classic regedit does, and does not move focus
 back to the list. Enter and Escape move focus back to the list. The box is not created for a
 non-renameable row.
 
@@ -219,18 +221,15 @@ every realized row) and sets that width. Measuring all 200,000 rows would block 
 sample limit is a deliberate tradeoff, documented in the method. The auto-size path reuses one
 probe `TextBlock` instead of creating a text layout per row.
 
-### Header clicks and sort indicator
+### Header clicks
 
-A click on a sortable header sorts ascending the first time. A click on the already ascending
-column sorts descending; a click on the already descending column sorts ascending again. The
-indicator is a small arrow in the header cell and is updated in the same operation as the data.
-The divider grip is on top of the header hit target, so a resize drag or double-click does not
-also sort.
+A click on a header does nothing, and there is no sort arrow. The classic value list does not reorder
+either (`list.md` section 1).
 
 ### Theme and high contrast
 
-The header background, divider, selection, and text brushes are theme resources. Rows and header
-re-resolve selection brushes on `ActualThemeChanged`. Hard-coded black or blue would be unreadable
+The header background, divider, selection, and text brushes are the palette brushes of `BwcBrushes`.
+Rows and header apply them again on `ActualThemeChanged`. Hard-coded black or blue would be unreadable
 in dark mode and high contrast. The list does not set `RequestedTheme`, so it follows the app.
 
 ### Font face change on rows already shown

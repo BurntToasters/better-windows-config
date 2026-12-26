@@ -61,8 +61,8 @@ the outside key. Intended behavior: the chain walk refuses. Test: `LinkInMiddleO
 Example: `<root>\Leaf` is a link. Intended behavior: SetValue, DeleteValue, SetKeySecurity,
 CreateKey (which would open the link), DeleteKey (recursive or not), RenameKey, and SaveKey are
 refused when the target key is a link. Deleting or renaming a link node is refused too, because
-the guard does not assume that the native call stops at the link node. Tests:
-`LinkAtLeafIsRefusedForEveryKeyOperation`.
+the native calls act on the target of the link and not on the link (C5). Tests:
+`LinkAtLeafIsRefusedForEveryKeyOperation`. Section L has the behavior without the sandbox.
 
 ### A6. Link created by the code itself
 
@@ -160,11 +160,32 @@ the same hive. A refusal is the safe direction. Test: `PredefinedAliasesOfTheSan
 
 ### A16. Case, abbreviations, and trailing separators
 
-Names compare with `OrdinalIgnoreCase`, which matches the registry's own case-insensitive
-comparison for the ASCII names used here. `hkcu\software\bwc-e2e\run` is inside the sandbox. A
+Names compare with `RegistryNameComparer`, the comparison of the registry itself. `OrdinalIgnoreCase` of
+.NET folds more: the registry keeps `ς` (U+03C2) and `Σ` (U+03A3) as two names, and .NET calls them equal.
+
+| Way it could fail | Expected behavior | Test |
+| --- | --- | --- |
+| Two names are equal for BWC and different for the registry. A rename to the second name overwrites its value, and a tree walk picks the wrong key | One comparer with the upcase table of Windows decides for paths, values and tree nodes | `RenameValueRefusesATargetThatOnlyDotNetFolds`, `EqualityFollowsTheRegistryNameRules` |
+| Two names are different for BWC and equal for the registry | The same comparer; every letter that .NET can change is compared with what the registry does | `NamesFoldAsTheRegistryFoldsThem` |
+| Equal names have different hash codes, so a set or a dictionary misses an entry | The hash is made from the same upcase units | `NamesFoldAsTheRegistryFoldsThem` |
+
+`hkcu\software\bwc-e2e\run` is inside the sandbox. A
 trailing backslash, a doubled backslash, or a leading backslash is rejected by `RegistryPath.Parse`
 rather than trimmed, so two spellings of one path cannot compare differently. Tests:
 `ParseRejectsInvalidInput`, `EqualityIsCaseInsensitiveAcrossRootAndComponents`.
+
+Classic Registry Editor writes the word for "Computer" in the display language of Windows, for example
+`Equipo\HKEY_CURRENT_USER\Software`. It is in the last key, and it can be in a favorite and in copied text.
+
+| Way it could fail | Expected behavior | Test |
+| --- | --- | --- |
+| Such a path is refused, so favorites and the last key of classic are lost | The first part is dropped when the second part is a full root name (`HKEY_...`). The output always says `Computer` | `ParseAcceptsTheComputerWordOfAnotherLanguage` |
+| A path with a root in the first part loses that part: `HKCU\HKEY_USERS` names a key below HKCU | A root in the first part always wins | same test |
+| A remote path (`\\PC\HKEY_LOCAL_MACHINE`) is read as a local one | It starts with an empty part, and an empty part is refused | same test |
+| A short root name after an unknown word is accepted (`Vendor\HKCU`) | Refused. Classic writes full names only | same test |
+
+Open: that classic stores the localized word in a favorite is not proved here. It needs a Windows with another
+display language.
 
 ### A17. `.`, `..`, and embedded NUL in names
 
@@ -220,8 +241,9 @@ parent for `CreateKey` is still not found. Test: `MissingComponentReportsNotFoun
 
 ### B3. Shipping behavior
 
-`ShippingWritePolicy.RejectsSymbolicLinks` is false. Shipping writes follow links, use the native
-open path, and do not run the chain walk. Test: `ShippingShipsTheDenyAllPolicyAndKeepsLinkFollowingBehavior`
+`ShippingWritePolicy.RejectsSymbolicLinks` is false. Shipping writes to values and to the security of the
+named key follow links, use the native open path, and do not run the chain walk. A delete, a rename and the
+walks below the named key do not follow links (section L). Test: `ShippingShipsTheDenyAllPolicyAndKeepsLinkFollowingBehavior`
 (tests/Bwc.Registry.Shipping.Tests).
 
 ### B4. Probe failures
@@ -253,23 +275,25 @@ assumption is wrong. Items marked as measured were checked on this Windows build
 
 - C1. `RegOpenKeyEx(predefined root, "")` returns a real key handle that serves as the base of the
   walk. Covered by every guarded write test.
-- C2. Ordinary opens follow links (measured). `NtOpenKeyEx` with `REG_OPTION_OPEN_LINK` also
-  follows the link on this build, in both relative and absolute form (measured), so the guard does
-  not use it. The guard opens a child as a link node with `RegCreateKeyEx` and `REG_OPTION_OPEN_LINK`,
-  which returns the link node itself (measured). Covered by `ReadsFollowLinksIntoTheirTarget` and
-  every link refusal test.
+- C2. Ordinary opens follow links (measured). `RegOpenKeyEx` with `REG_OPTION_OPEN_LINK` returns the link
+  node itself, relative to a parent handle and with a longer path, and it never creates a key (measured).
+  The option applies to the last component only. For a remote key, the protocol passes the same option to
+  the server (MS-RRP, `BaseRegOpenKey`); this was not measured, because the remote registry service does not
+  answer on the build computer. The guard used `RegCreateKeyEx` with the option before, which can create a
+  key. Covered by `ReadsFollowLinksIntoTheirTarget` and every link refusal test.
 - C3. A link node holds a value named `SymbolicLinkValue` of type `REG_LINK`, and nothing else
   marks it as a link. The guard uses that value to tell a link from an ordinary key. Covered by
   `NormalKeyWithValueNamedLikeLinkIsNotALink`.
-- C4. `RegCreateKeyEx` with `REG_OPTION_OPEN_LINK` creates a normal key when no key exists. The
-  guard therefore confirms that the child is listed by its parent before it calls it, so a probe
-  never creates a key on the path it checks (see D2 for the residual race).
-- C5. `RegDeleteKeyEx` on a link name fails with access denied on this build (measured), so it
-  cannot remove a link. `NtDeleteKey` on a handle opened with `REG_OPTION_OPEN_LINK` removes only
-  the link node and leaves the target (measured). The test fixture uses the second form for cleanup,
-  and the writer never removes a link. Covered by `LinkNodeRemovalLeavesTheTargetAlone`.
-- C6. A key listed by enumeration of its parent is found by name, including a link node. The guard
-  uses that listing to confirm a name, so it does not depend on following the link.
+- C4. `RegCreateKeyEx` with `REG_OPTION_OPEN_LINK` creates a normal key when no key exists. Only
+  `CreateKey` uses it.
+- C5. `RegDeleteKeyEx`, `RegDeleteTree` and `RegRenameKey` follow a link (measured). `RegDeleteKeyEx`
+  on a link deletes the target when the target has no subkeys and fails with access denied when it has some.
+  `RegDeleteTree` over a branch that holds a link empties and deletes the target, then fails with error 2 and
+  leaves the link and the branch. `RegRenameKey` renames the target and leaves the link pointing at nothing.
+  `NtDeleteKey` on a handle opened with `REG_OPTION_OPEN_LINK` removes only the link node (measured). Covered
+  by `LinkNodeRemovalLeavesTheTargetAlone` and the tests of section L.
+- C6. `RegDeleteTree` needs read access and delete access on every key below the named one (measured). One
+  key without them fails the call with access denied after other keys are gone.
 
 ## D. Races (residual)
 
@@ -278,12 +302,8 @@ assumption is wrong. Items marked as measured were checked on this Windows build
   followed by those handles. A component renamed out of the sandbox after verification still
   receives writes through the held handle. Processes running as the same user can write `HKCU`
   directly anyway, so this is documented, not prevented.
-- D2. The guard checks a child by listing its parent and then opening it with `REG_OPTION_OPEN_LINK`.
-  A link or a deletion can appear between the two calls. If the child disappears in that window, the
-  open creates an empty normal key, and the probe leaves it in place. The key is inside the sandbox.
-  A later native call on that path then acts on the new empty key, so a delete reports success where
-  regedit would report not found. This is the one write the probe can make, and it happens only in
-  the race.
+- D2. Closed. The guard opened a child with a call that can create a key, so a child that disappeared
+  between two calls came back as an empty key. The open it uses now never creates one.
 - D3. Restore: closed. The hive file could change between the scan and the native restore when the
   scanner closed its handle. `RestoreKey` now keeps the file open with `FileShare.Read` from the scan
   until the native call returns, so a writer cannot open it for write, delete it, or rename it in that
@@ -301,9 +321,9 @@ assumption is wrong. Items marked as measured were checked on this Windows build
 
 ## E. Static guard (`scripts/check-registry-writer.js`)
 
-The checker scans every `.cs` file and every `NativeMethods.txt` under `src/` and `tests/`, skipping
-`bin/` and `obj/`. `tools/` is not scanned; `tools/Bwc.Oracle.Capture` writes with
-`NtSetValueKey` by design and is a separate review. The writer files `RegistryWriter*.cs` in
+The checker scans `src/`, `tests/`, `tools/` and `scripts/`, skipping `bin/` and `obj/`. The capture tool in
+`tools/Bwc.Oracle.Capture` writes with `NtSetValueKey` by design, so its files are exempt by name with a reason. An
+exemption that exempts nothing fails. The writer files `RegistryWriter*.cs` in
 `src/Bwc.Registry` are exempt. `NativeMethods.txt` in `src/Bwc.Registry` is exempt because it lists
 the writer's own native surface.
 
@@ -343,8 +363,9 @@ Exemptions are explicit and recorded in the checker with a reason:
   checker.
 
 Known gaps: reflection, names built at run time, native libraries, generated code outside `obj/`,
-and managed writes through a `RegistryKey` that arrives without a registry-type reference in the
-same file. `tools/` is not scanned.
+and most managed writes through a `RegistryKey` that arrives without a registry-type reference in the
+same file (`DeleteSubKeyTree` and `DeleteValue` are found there too). The known limits are in `quality-gate.md`,
+"Source guards".
 
 `--self-test` writes a temporary tree with violating files for each rule family (native names with
 `W`, `Ex`, `Nt`, and `SH` forms, a DllImport entry point literal, a NativeMethods entry, managed
@@ -386,11 +407,10 @@ so every step goes through the write policy and the link guard. It does not call
 - I2. Policy per key. Each key is checked with `EnsureWriteAllowed` for `SetKeySecurity`. A
   sandbox policy therefore refuses a propagation that would reach a key outside the sandbox root.
   Test: `SetKeySecurityPropagationStaysInsideTheSandbox`.
-- I3. Partial propagation. A failure on one key stops the walk and throws the Win32 error for that
-  key. Keys already changed keep the new descriptor, as classic `TreeSetNamedSecurityInfo` can leave
-  them. The writer does not roll back, because a rollback could undo a later user change. No automated
-  test: a key whose WRITE_DAC is denied cannot be set up in the sandbox, because the owner of a sandbox
-  key keeps WRITE_DAC. The rule is checked by review of `RegistryWriter.Security.cs`.
+- I3. Partial propagation. A failure on a key below the selected one is recorded, and the walk goes on
+  with the next key. `RegistrySecurityWalkException` lists the failures at the end. Keys already changed
+  keep the new descriptor. The writer does not roll back, because a rollback could undo a later user
+  change. Test: `PropagationContinuesPastAChildThatRefusesWriteDac`.
 - I4. Cancellation. The token is checked before each key. A cancelled propagation keeps the keys it
   already changed and throws `OperationCanceledException`. Progress is reported after each key with
   the key path and the running count. Tests: `SetKeySecurityPropagationCanBeCancelledAfterTheCurrentKey`
@@ -493,6 +513,35 @@ including `.` and `..`, and each receives the inherited entries. Test: `Propagat
 such keys. It now uses `AppendEnumeratedName`, so a search visits them. A name that still cannot be
 represented (a separator, NUL, or an overlong name) is skipped as before. Test: `FinderVisitsDotNamedKeys`.
 
+## L. Symbolic link keys outside the sandbox (declared difference)
+
+Every Windows computer has link keys: `HKLM\SYSTEM\CurrentControlSet` points to `ControlSet001`, and
+`HKCU\Software\Classes` points to the classes key of the user. The tree shows a link as an ordinary key with the
+contents of its target. The native delete and rename calls act on the target (C5), so a delete or a rename changed a
+key that the user did not select, at another place, and reported success. What classic Registry Editor does was not
+captured. Its import table names the same two calls. Better Windows Config does not do that on any policy, and this is
+a declared difference: a refusal, or a change of the selected key only, cannot damage a key that was not selected.
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| Delete of a link deletes the target | Only the link node is removed. The target and everything below it stay | `DeleteOfALinkRemovesOnlyTheLink` |
+| Delete of a link whose target is gone fails with "not found" | The link node is removed | `DeleteOfALinkRemovesOnlyTheLink` |
+| Delete of a branch with a link inside empties the target, then fails and leaves the branch | The links in the branch are removed as nodes, then the branch is deleted. The targets stay | `DeleteOfABranchRemovesItsLinksAndKeepsTheirTargets` |
+| A key in the branch cannot be read, so nobody can tell whether it is a link | The delete is refused with the native error before any key is removed. The native delete needs the same right, so it would fail as well, but after removing other keys | `DeleteOfABranchWithAnUnreadableKeyChangesNothing` |
+| A key in the branch has a name with a NUL, which no Win32 call can open. The scan reports "not found", and a delete or a copy that did more before does nothing at all | The scan passes over a name that it cannot open. Measured: the native delete stops at such a name with error 2 and does not follow it when it is a link. The scan of the sandbox does the same | `DeleteReportsANameWithANulAsBefore`, `PropagationRecordsAnInvalidNameAndGoesOn`, `RoutedCopyReportsAnInvalidNameAfterCopyingTheSiblings` |
+| A key in the branch refuses the delete right | The native call reports it. Keys it removed before stay removed, as before | not tested, unchanged |
+| Rename of a link renames the target and leaves a broken link | Refused with error 50. `RegistryOperationException.IsSymbolicLinkRefusal` is true, so the caller can say why. Nothing changes | `RenameOfALinkIsRefused` |
+| `[-key]` in a `.reg` file on a link | The same as a delete in the editor | `ImportDeleteLineOnALinkRemovesOnlyTheLink` |
+| A permission or owner walk follows a link out of the branch | Every key below the selected one is opened as a node. A link node gets the security itself, its target does not | `SecurityWalksDoNotFollowLinks` |
+| A link is in a deeper level than the walk reaches | The walk stops at 512 levels, the limit of the registry, with error 5 | not tested |
+| Delete of a large branch gets slow, because each key is opened once more | A delete of 4000 subkeys takes about 0.33 s, and 0.19 s without the check (measured) | `DeleteOfAWideBranchStaysFast` |
+| A link in a remote registry | Refused with error 50, for a delete, for a branch that holds one, and for a rename. The call that removes a link node works on local handles only | `RenameByCopyRefusesABranchWithALink`; the delete is not tested, there is no remote registry on the build computer |
+| A link appears after the check | The native delete follows it. The window is the time between the walk and the call | not tested |
+
+The selected key itself can be reached through a link (`HKCU\Software\Classes\.txt`). That is the normal use of a link,
+so the components above the selected key are followed. Value writes and the security of the selected key also act on the
+target, because the tree and the value list show the target.
+
 ## G. Retained failure modes
 
 ### G1. Value name length
@@ -520,7 +569,8 @@ disposed on every path, including failures.
 
 `RegDeleteTree` and `RegCopyTree` can fail after changing some keys. The writer reports the Win32
 error and does not clean up, because cleanup could delete user data. The guard refuses trees with
-links before either call, so the partial state cannot include a link from the source.
+links before either call, so the partial state cannot include a link from the source. A delete without the
+sandbox removes the links itself (section L).
 
 `RegCopyTree` copies the source security descriptor. The destination handle needs `WRITE_DAC`.
 

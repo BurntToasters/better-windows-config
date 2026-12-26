@@ -106,7 +106,7 @@ import when a path is given.
 
 ### Message delivery fails
 
-`SendMessage` returns false when the pipe cannot be reached within five seconds, when the first
+`SendMessage` returns false when the pipe cannot be reached within three seconds, when the first
 instance has exited between the mutex check and the connect, or when the message is over 64 KB. The
 second launch then continues as a normal window. It never exits silently, so a launch always
 produces either a window or an activation.
@@ -222,10 +222,9 @@ column is ignored. The width the list enforces with its 40 DIP minimum still app
 
 ### Splitter position
 
-The tree pane width is read from the tree host's actual width when settings are captured. The shell
-keeps its own private width and exposes no setter, so the saved value is not applied on the next
-launch until `ClassicWindowShell` exposes one. Until then a restart uses the 216 DIP default. A saved
-value below 120 or above 600 is clamped by the shell's own limits when a setter exists.
+The tree pane width is saved from `ClassicWindowShell.TreePaneWidth` when settings are captured, and it is set
+there again at the next start. A saved value below 120 or above 600 is clamped by the shell's own limits.
+Nothing saved means the 216 DIP default.
 
 ## View > Font
 
@@ -249,9 +248,8 @@ load. The size applies at startup before the shell is created, so the first layo
 
 ### Face name
 
-Only the size is applied. `DenseMetrics.FontFamily` is fixed at Segoe UI in `Bwc.UI`, and the dialog's
-face selection is not stored. This is a known limit reported to the parity plan, not a silent
-failure: the saved file keeps only the size.
+The face, the weight and the italic style are applied and saved with the size. The rules are in "View > Font: face,
+style, and size (fix 1)" below.
 
 ## View > Theme
 
@@ -434,8 +432,8 @@ first save creates `settings.json`.
 ## Shared startup and window services (ToolAppStartup, ToolWindowPlacement, DebouncedAction, ForegroundGrant)
 
 These rows cover the move of the startup wiring, the saved placement, the 500 ms settings save and the foreground
-grant out of `Bwc.Regedit.App` into `Bwc.UI.Shell` and `Bwc.Core`. The Registry Editor head is the only head here that
-uses `ToolWindowPlacement` for its window. A failure is detected only by the check named in its row. "Not detected"
+grant out of `Bwc.Regedit.App` into `Bwc.UI.Shell` and `Bwc.Core`. All five heads use `ToolWindowPlacement` through
+`ToolWindow` (see the 0.4.2 section below). A failure is detected only by the check named in its row. "Not detected"
 means no E2E check in the suite would fail for it today.
 
 | Way the move could break | What the user would see | Detector |
@@ -449,5 +447,52 @@ means no E2E check in the suite would fail for it today.
 | Debounce lost, so the file is written on each move or change | More writes than one per burst; no user-visible symptom | Not detected. The save path has no timing check |
 | Save skipped at close | Placement or font is not kept after a restart | `AppServicesTests.AppServices_PlacementSplitAndColumnsPersistAcrossRestart` and `FontPersistenceTests.Font_FaceStyleAndSizePersistAcrossRestart` |
 | Foreground grant lost, so a second launch does not raise the window | The running window stays behind the dialog or Explorer | `RegFileForwardTests.AppServices_SecondLaunchBringsFirstWindowToForeground` and `AppServicesTests.AppServices_SecondLaunchActivatesFirstWindowAndMultipleSwitchOpensAnother` |
-| Foreground grant lost in the Hub | The Hub does not come to the front on a second launch | Not detected. `HubTests` uses the foreground helper but does not assert a second launch takes the foreground |
+| Foreground grant lost in the Hub | The Hub does not come to the front on a second launch | `AppServices_SecondLaunchBringsTheHubToForeground` |
 | Log text changed (startup line, `Warn` text, grant text, crash report name) | Log readers and support notes no longer match | Partly detected. `AppServicesTests.AppServices_StartupCreatesLogFile` checks the log file and the word "starting". Other texts are not checked |
+
+## 0.4.2: one window helper for every application (ToolWindow, WindowActivation)
+
+Scope: `src/Bwc.UI/Shell/ToolWindow.cs` and `src/Bwc.UI/Shell/WindowActivation.cs`. The five application heads each had
+their own copy of the code that loads the settings, places the window, saves the settings, closes the window and brings it
+to the front. The copies differ, and each difference below was a fault in some of the heads only. The helper holds the code
+once. The rows were written before the code.
+
+| Way it can fail | What the user would see | Rule | Detector |
+| --- | --- | --- | --- |
+| A view change is kept in memory and written only at a normal close (Services, Local Security Policy) | Column widths, sort order and panes are lost when the process ends in another way | `ScheduleSave` writes the file 500 ms after the last change. Close writes at once | `AppServices_ViewChangeIsSavedBeforeTheWindowCloses_*` (one test for each console application) drags the tree divider and reads the settings file while the window is still open |
+| Windows signs out or restarts with the window open. `AppWindow.Closing` is not raised then | The last change and the window place are lost | The helper saves when the window gets `WM_ENDSESSION` with a true `wParam`. It never answers `WM_QUERYENDSESSION`, so it cannot stop a sign-out | `AppServices_SessionEndSavesTheWindowPlace_*` (one test for each application) moves the window, sends the message to that window only, and reads the file |
+| `WM_ENDSESSION` with a false `wParam` (another application stopped the sign-out) is taken as the end | A write that is not needed. No loss | A false `wParam` does nothing | The same tests send a false `wParam` first and compare the file |
+| The save throws something other than an IO error (a COM error from a window that is going away, a JSON error) | The close handler throws, and the crash box appears at close | Every exception of the save is caught and logged. A process that is out of memory still ends | Read in the code |
+| Loading the settings fails | The application does not start, or it starts and then replaces the damaged file with defaults | The error is logged and the defaults are used. `SettingsStore` refuses the save after a failed load | `Robustness` and settings checks of the store |
+| The window is closed minimized (Hub) | The place is not saved | `ToolWindowPlacement.Capture` gives the last normal rectangle | `AppServices_MinimizedCloseSavesTheWindowPlace_Hub` |
+| A saved size is smaller than the smallest size the head supports (Hub: 420 pixels wide) | The window opens too small to use | `ApplySaved` takes a smallest size and raises the saved size to it before the rectangle is fitted into the work area | `HubTests` window bounds checks |
+| Close from the File menu calls `Window.Close` | `AppWindow.Closing` does not run, and nothing is saved | `RequestClose` posts `WM_CLOSE`, as the close button does | `AppServices_PlacementSplitAndColumnsPersistAcrossRestart` |
+| A write is running when the window is asked to close (Registry Editor) | The window goes away under the write | `HoldClose` is asked first. A held close runs when the head calls `ReleaseHeldClose` | `Robustness_BusyGateDisablesWindowDuringRecursiveDelete` |
+| The crash box has no owner window (four heads) | The box can open behind the window | The helper names the window as the owner of the crash box | Read in the code |
+| The timer or a hook lives longer than the window | A save of a closed window, or a callback into freed memory | `Dispose` stops the timer, removes the window hook and the caption, and can be called twice | Every close of a test session; a fault ends the process with an error |
+
+### A second launch does not bring the window to the front
+
+Failure mode: the Hub answered a second launch with `Window.Activate` only. Activate raises the window inside its own
+process, but Windows does not give the foreground to a process that is not in front, so the Hub stayed behind other
+windows (measured in 0.4.2). The Registry Editor had the full order.
+
+Rule: `WindowActivation.BringToFront` restores a minimized window, activates it, and calls `SetForegroundWindow`. The second
+launch gives the right to do that with `ForegroundGrant` before it sends its message. A refused foreground request
+returns false and is logged, because Windows then flashes the taskbar button.
+
+Detector: `AppServices_SecondLaunchBringsFirstWindowToForeground` for the Registry Editor, and
+`AppServices_SecondLaunchBringsTheHubToForeground` for the Hub, behind another window and minimized.
+
+### A maximized window moves by the size of the taskbar at each start
+
+Failure mode: `GetWindowPlacement` gives the restore rectangle in workspace coordinates, which start at the corner of the
+work area. `AppWindow` uses screen coordinates. With the taskbar at the top or the left, the saved rectangle was too high or
+too far left by the size of the taskbar, and it moved again at each start that opened maximized.
+
+Rule: the offset of the work area from the monitor rectangle is added to the restore rectangle. The offset is zero when the
+taskbar is at the bottom or the right. A window with the tool window style has screen coordinates already, and no head has
+such a window.
+
+Detector: manual, because the test PC has its taskbar at the bottom. Set the taskbar to the top (Windows 10), close a tool
+maximized, start and close it twice, then restore the window. Its top edge must be where it was.

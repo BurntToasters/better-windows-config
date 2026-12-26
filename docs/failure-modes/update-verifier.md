@@ -99,6 +99,8 @@ Terms:
 | UR15 | Query with a space, control character, non-ASCII character, backslash, double quote, or `#` | Parser disagreement | Reject `UrlRejected` | `Query_Bad_Characters_Rejected` |
 | UR16 | Redirect `Location` whose query has a raw space (the URI parser would escape it silently) | Parser disagreement after normalization | Reject the redirect before following it | `Redirect_Raw_Space_In_Query_Rejected` |
 | UR17 | URL of exactly 4096 characters | Limit off by one | Accept | `Url_At_Limit_Accepted` |
+| UR18 | A relative redirect whose query holds a full URL (`/a/../b?u=https://host/x`) | WA: the path is searched behind the `://` of the query, so the `..` before it is not seen | Reject `UrlRejected`. The query and the fragment are cut off before the scheme is searched | `Redirect_Path_Is_Read_Before_The_Query` |
+| UR19 | A relative redirect whose query holds a full URL with `..` in it (`/rel?u=https://host/x/../y`) | WR: a good redirect is refused because of its query | Accept. The query gets only the character check (UR15) | `Redirect_Path_Is_Read_Before_The_Query` |
 
 ## D. Version policy
 
@@ -140,6 +142,8 @@ Terms:
 | IN18 | No connection (refused on loopback) | Unhandled exception | Reject `DownloadFailed` | `Connection_Refused_Reported` |
 | IN19 | Served body is an HTML error page with HTTP 200 | Saved as an installer | Hash mismatch, reject | `Html_Page_As_Installer_Rejected` |
 | IN20 | Cancellation while the file is being written | Unhandled `OperationCanceledException` from the write or flush | Reject `Canceled` (or `Timeout` when the limit fired), partial file deleted | `Doc`: the write and flush use the same deadline token as the reads, which `Cancellation_Removes_Partial_File` exercises; no deterministic write-path test |
+| IN21 | A write of the installer fails (disk full, a removed drive) | The error comes out of the final flush when the file is closed, so the caller gets an exception and the partial file stays (up to 330 MB for each try) | Reject `Io`, the staging folder is removed. The file has no write buffer, because each chunk is 80 KB already, so the error comes from the write itself and closing the file writes nothing | `Failed_Write_Reports_Io_And_Leaves_No_Files` |
+| IN22 | An unexpected exception during the download | The partial folder stays until a later cleanup | The folder is removed, and the exception goes on to the caller (one JSON line, exit 7) | `Unexpected_Exception_Leaves_No_Files` |
 
 ## F. Helper: installer path and receipt
 
@@ -253,8 +257,8 @@ staging folder. `--download` runs the same manifest checks, then reuses or downl
 | M6 | Staging folder is a reparse point (junction) | Deleting through a link | Skipped: not followed and not deleted | `Prune_Skips_Reparse_Point` |
 | M7 | Download progress | Silent wait | Progress reports rise and end at the manifest size | `Download_Reports_Progress` |
 | M8 | Cancellation or kill during the download | Partial folder kept | Helper deletes its own folder on cancellation (IN16). After a kill the Hub removes folders without `receipt.json` (M9) | `Cancellation_Removes_Partial_File` |
-| M9 | Helper killed (no cleanup possible) and a folder without `receipt.json` remains | Partial installer kept | Folders without `receipt.json` are removed by the Hub's cleanup, never folders with one | `Discard_Incomplete_Removes_Folders_Without_Receipt` |
-| M10 | Time limits | The Hub kills a helper that is still working | Hub limits match the helper: check 3 minutes (two 60 s manifest reads, margin); download 32 minutes (manifest pair plus the 30 minute installer limit). The helper's own limits are unchanged | `Doc` (hub.md) |
+| M9 | Helper killed (no cleanup possible) and a folder without `receipt.json` remains | Partial installer kept | The Hub names the folder of each download and removes only that folder after its helper ended. The folder of another helper stays | `Discard_Operation_Removes_Only_The_Named_Folder` |
+| M10 | Time limits | The Hub kills a helper that is still working | Hub limits match the helper: check 3 minutes (two 60 s manifest reads, margin); download 35 minutes (manifest pair plus the 30 minute installer limit, margin). The helper's own limits are unchanged | `Doc` (hub.md) |
 | M11 | `--download` with a reused folder whose receipt names another version | Wrong receipt reused | Not reused; the folder is pruned once it is older than 24 hours (S13) | `Download_Ignores_Receipt_Of_Other_Version` |
 | M12 | `--download` finds a staged receipt that this reader cannot use, for example a lone surrogate escape (`\ud800`) in a value or in a name | The receipt makes the download fail as `Unexpected`, so the user gets no update | The receipt is unusable: its folder is not reused, the installer is downloaded into a new folder, and the download succeeds (U3) | `Download_Receipt_Lone_Surrogate_Is_Unusable` |
 | M13 | Pruning the old staging folders fails (the staging root cannot be listed) after a verified download | The prune exception turns a good download into `Unexpected` | The failure is logged, and the download succeeds with its own folder. Pruning is housekeeping and never decides the result | `Download_Prune_Failure_Does_Not_Fail_Download` |

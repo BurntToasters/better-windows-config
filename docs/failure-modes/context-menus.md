@@ -2,8 +2,8 @@
 
 Scope: the right-click and keyboard context menus for the Registry Editor tree and details list.
 The control side lives in `src/Bwc.UI/Tree` and `src/Bwc.UI/List`; the menu content and command
-wiring live in `src/Bwc.Regedit`. The menus reproduce RT_MENU 104, 105, and 106 from the oracle.
-RT_MENU 108, the text edit menu, is out of scope and is not attached to any control.
+wiring live in `src/Bwc.Regedit`. The menus reproduce RT_MENU 104 to 107 from the oracle. RT_MENU 108, the menu of a text box,
+is `src/Bwc.UI/Menu/TextEditMenu.cs`.
 
 ## Right-click selection
 
@@ -61,8 +61,8 @@ If the flyout is dismissed without a command, focus stays on the control that ra
 
 ### Duplicate requests while a modal is open
 
-The registry host tracks `_dialogOpen` and `_fileDialogOpen`. A context request that arrives while
-either flag is set is logged and ignored. The same guard protects a second command from the same
+The registry host tracks its open dialog in `RegeditContext.DialogOpen`. A context request that arrives while
+it is set is logged and ignored. The same guard protects a second command from the same
 menu. The owner window is disabled while a modal dialog is open, so this path is mostly defensive,
 but it also protects scripted UIA requests and a request that arrives just as a dialog is opening.
 
@@ -77,17 +77,16 @@ failures use the standard registry error dialog and do not refresh the list.
 ### Exact oracle order
 
 The tree menu order is Expand, New, separator, Find, separator, Delete, Rename, separator, Export,
-Permissions, separator, Copy Key Name, Go to HKEY_LOCAL_MACHINE. The New submenu is Key, separator,
+Permissions, separator, Copy Key Name. The New submenu is Key, separator,
 String, Binary, DWORD, QWORD, Multi-String, Expandable String. The value menu order is Modify,
 Modify Binary Data, separator, Delete, Rename. The background menu contains only New and its
 submenu. Text comes from `Resources.resw` and is parsed with the same mnemonic and accelerator
 split used by the main menu.
 
-### Disabled Permissions
+### Permissions
 
-Permissions is present in the tree menu and always disabled in this batch. The oracle command id
-678 exists, but the security editor is an R11 deliverable. Showing a disabled item preserves the
-menu layout and makes the missing capability explicit instead of hiding it.
+Permissions (678) is enabled when the node is a key, local or remote, and opens the security editor for the node of the menu
+(`permissions.md`). It is not in the menu of Computer or of a connected computer.
 
 ### Delete, Rename, and Export state
 
@@ -156,7 +155,6 @@ sandbox helpers, and no test leaves a BwcRegedit process running.
 | Way it could fail | Expected behavior |
 | --- | --- |
 | A remote computer node opens the local key menu | It opens the classic RT_MENU 107 menu: Expand (or Collapse), Export, Disconnect |
-| A write command is enabled on a remote node | Every write command is disabled or refused for remote nodes. Remote registry is read-only |
-| Go to HKEY_LOCAL_MACHINE on a key already under HKLM | The item text is `Go to HKEY_CURRENT_USER` (string 311) and it navigates to HKCU |
-| Ctrl+T and the menu item disagree | Both use command 918 and the same target |
-| The remote Export item writes a local file for a remote node | Export is disabled for remote nodes; no remote export exists in this version |
+| A write command is on for the node of a connected computer, which is no key | The menu of that node has no write command. A remote key has the menu and the enable rules of a local key (`remote-registry.md`, section 16) |
+| Ctrl+T on a key already under HKLM stays there | It goes to HKCU, and from any other key to HKLM. The measured menus have no item for it |
+| The remote Export item exports the local registry | Export on a connected computer writes the `HKEY_LOCAL_MACHINE` and `HKEY_USERS` of that computer, and Export on a remote key writes that key (`remote-registry.md`, section 16) |

@@ -18,9 +18,12 @@ classic group and keeps local Machine GPO overrides separate from native effecti
 - **UI3. Configured and effective values look like one source.** Show local GPO override and
   effective audit-policy columns independently. Preserve access-denied, unknown and failed
   states on either side; never replace one source with the other.
-- **UI4. Protocol value 0, value 4 and a missing row collapse together.** Render configured
-  `unchanged` as an explicit override, `none` as explicit no auditing, and an absent override as
-  not configured. Keep native effective `none` separate from the configured override.
+- **UI4. Value 0, value 4 and a missing row are mixed up.** Classic reads 0 as "No Auditing" and 4 as "Not
+  Configured" (F3a and F3b in `secpol-advanced-audit-store.md`). So `none` is explicit no auditing, and a row with 4 or
+  no row is not configured. There is no value "Unchanged": an earlier version offered it, and saving it turned auditing
+  off. The list has the four real choices, and "Remove Local Group Policy override" is the way back to not configured.
+  Keep the effective `none` apart from the configured one. Tests:
+  `SecpolAdvancedAudit_NineGroupsKeepCapturedRowsAndDualSourceStates` and `SecpolAdvancedAudit_ChoicesAreTheFourOfWindows`.
 - **UI5. A narrow category change edits another subcategory.** Stage a single row change in the
   Properties sheet. Verify the row's stable GUID is used and every other fixture row retains its
   exact configured and effective value after save and process reopen.
@@ -76,6 +79,10 @@ classic group and keeps local Machine GPO overrides separate from native effecti
   preview to equal the seeded SDDL exactly. The User Rights picker follows the same empty-means-no-
   simulation rule.
 
+- **UI24. A denied read of the effective value locks the row.** Reading the audit policy that is in force needs
+  administrator rights, reading and saving the local policy may not. The sheet decides by the local policy, as AC28 in
+  `secpol-account-policies.md` says.
+
 ## Native dialog activation and cleanup failures
 
 - **UI19. ACLUI button lookup is confused with activation or transition.** Wait for the
@@ -111,8 +118,8 @@ classic group and keeps local Machine GPO overrides separate from native effecti
 - Open the ordinary app entry, expand Advanced Audit Policy Configuration, and navigate each
   of the nine groups. Compare every visible row against the dated audit-subcategories oracle:
   4/6/6/4/12/14/6/3/5 rows respectively, in captured order.
-- Exercise explicit `unchanged`, explicit `none`, absent override and a separately available or
-  denied effective value. Verify source headings, localized captions and the properties toolbar.
+- Exercise explicit `none`, absent override and a separately available or
+  denied effective value. Check that the choice list has no "Unchanged". Verify source headings, localized captions and the properties toolbar.
 - Change one subcategory, reopen the app, verify persistence and one-setting isolation, then
   clear only that override. Exercise cancellation, Undo, stale revision, access-denied and
   post-write readback-failure fixtures.

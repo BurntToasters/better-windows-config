@@ -90,10 +90,9 @@ local read.
 ## 7. Tree and display paths
 
 Remote nodes use a display path of the form `\\COMPUTER\HKEY_LOCAL_MACHINE\...`. The prefix is a
-display and identity aid; it is not a local `RegistryPath`. Local commands that parse a path with
-`RegistryPath.TryParse` therefore fail closed on remote nodes, which disables editing, deletion,
-rename, import, and permissions for remote selections. This is intentional: no hive, writer, or
-security call is routed to a remote computer in this implementation.
+display and identity aid; it is not a local `RegistryPath`. A command gets a remote key as a `KeyLocation`, which holds the
+connection and the path on that computer (section 16). A command that has only the display path cannot reach the local
+registry by mistake, because `RegistryPath.TryParse` refuses it.
 
 Children load lazily through a remote tree source. A failed enumeration leaves the node empty and
 logs the Win32 error; it does not remove the connection. Expanding a remote node never blocks the
@@ -109,7 +108,8 @@ The command is always enabled. The flow is:
 2. If the user cancels, return without changing the tree.
 3. Reject an empty or invalid name in the dialog, without closing it.
 4. Reject the local computer with `MSG-083`.
-5. Run `RemoteRegistryConnection.Connect` on the thread pool.
+5. Run `RemoteRegistryConnection.Connect` on the thread pool. A connect that is not finished after half a second gets a
+   window with the name of the computer and Cancel (section 17.4).
 6. On failure show the owned error dialog with `MSG-082` and the connection detail.
 7. On success add one tree node named `\\COMPUTER` under the virtual Computer node, select it, and
    expand it to show `HKEY_LOCAL_MACHINE` and `HKEY_USERS`.
@@ -126,8 +126,8 @@ The command is enabled only when at least one remote computer is connected. The 
 1. If no computer is connected, show the standard no-selection message and return.
 2. Show an owned list of connected computer names with OK and Cancel.
 3. If the user cancels, return without changing anything.
-4. Close the selected connection, remove its tree node, and select the virtual Computer node.
-5. If the removed computer was not selected, keep the current local selection.
+4. Take the computer out of the tree, then close its connection. Other keys stay open or closed as they were.
+5. A selection on that computer moves to the virtual Computer node. Any other selection stays.
 
 Closing the window disposes every remaining connection. A disconnect never writes to the registry
 and never touches a local key.
@@ -136,10 +136,8 @@ and never touches a local key.
 
 `UpdateCommandStates` enables Connect Network Registry at all times. Disconnect Network Registry is
 enabled only when the connection list is non-empty. File > Import is always enabled and asks for its computer
-(section 17.3). Edit, Delete, Rename, Permissions, Print, and Export stay disabled for remote selections because
-`TryGetSelectedKeyPath` does not parse
-a remote display path. Favorites may still be added for a remote path only if the path resolves;
-otherwise the normal "key not found" error is shown.
+(section 17.3). A remote key has the same commands as a local one (section 16). The node of a connected computer is no key,
+so the key commands are off for it, and F2 opens no rename box on it. A remote key cannot be a favorite (section 16).
 
 ## 11. E2E and manual coverage
 
@@ -167,8 +165,8 @@ goes to loopback under `HKU\<SID>\Software\BWC-E2E\<run>`, the same sandbox as t
 ## 12. Native calls and process lifetime
 
 `RegistryReader` and `RemoteRegistryConnection` call `RegConnectRegistryW`, `RegOpenKeyEx`, and the
-read-only query APIs. No mutating API is added outside `RegistryWriter`, and `RegistryWriter` has no
-remote routing. Root pins use `DangerousAddRef` and `DangerousRelease` on the connection's own
+read-only query APIs. No mutating API is added outside `RegistryWriter`. A remote write goes through the
+`RegistryStore` of its connection (section 15). Root pins use `DangerousAddRef` and `DangerousRelease` on the connection's own
 handles; no other handle is shared. `scripts/check-registry-writer.js` continues to enforce that boundary.
 
 The connection objects live in the Registry Editor view, not in a static cache. Closing the view
@@ -199,13 +197,9 @@ path is the same code as the local expand failure that the value-list probe cove
 
 ## 14. Values under a remote key (fix 5)
 
-- Modify, Modify Binary Data, Display Binary Data, Enter, and double-click do nothing for a value under a
-  remote key. They no longer report "no selection".
-- The menu enable state is set in `RegeditContext.UpdateCommandStates` (Modify, Modify Binary Data, and Display
-  Binary Data are disabled when `RegeditSelectionGuards.IsRemoteSelected`). The context menu disables them in
-  `ContextMenuController.CreateValueContextMenu`. Enter and double-click reach `ValueCommands`, which returns early.
-- **E2E status: driven on loopback.** The rules above are the R1-era state and section 16 (R2a) supersedes
-  them: Modify now writes a remote value. `Remote_KeyAndValueCommandsWriteOnlyUnderTheSandbox` modifies String
+- Modify, Modify Binary Data, Display Binary Data, Enter, and double-click act on a value under a remote key as they do on a
+  local one (section 16).
+- **E2E status: driven on loopback.** `Remote_KeyAndValueCommandsWriteOnlyUnderTheSandbox` modifies String
   and DWORD values under a remote key through the connection, and `Remote_LoopbackConnectShowsRemoteRootsAndMenus`
   checks the remote menu states. A connect to a second computer is still manual (section 11).
 
@@ -347,7 +341,7 @@ Ways a remote command can fail, and the expected result:
 | Address bar with a remote path to a computer that is not connected | "The selected branch does not exist" (DialogAddressBarKeyNotFound). Nothing is connected | `Remote_AddressBarNavigatesToRemotePath` |
 | Permissions on a remote key | The dialog targets the remote key (the same store and path). Apply writes through the connection | `Permissions_RemoteKeyApplyChangesTheDaclThroughTheConnection` (loopback: Everyone Read is removed, the user's entries are kept, the original DACL is restored) |
 | Add to Favorites on a remote key | Refused with the classic favorite error text. Favorites store only local paths, and no oracle measurement exists for a remote favorite | Not automated |
-| Disconnect dialog 107 with one computer selected | The computer leaves the tree and its connection is disposed. The local selection stays | `Remote_DisconnectDialogRemovesComputer` |
+| Disconnect dialog 107 with one computer selected | The computer leaves the tree and its connection is disposed. The local selection stays, and so do the open local keys. The tree was built again from its roots before, so the selection went to Computer and every open key was closed | `Remote_DisconnectDialogRemovesComputer` |
 | Disconnect dialog 107 with OK and no selection | Classic message, dialog stays open | `Remote_DisconnectDialogRemovesComputer` |
 | Connect to `127.0.0.1` in an E2E build | Accepted. The shipping rule for the local name is unchanged | `Remote_LoopbackConnectShowsRemoteRootsAndMenus` |
 
@@ -424,3 +418,14 @@ Without connections, no dialog 115 appears. The second-launch and command-line .
 String 134 is not used. Its full text is "The specified file is not intended for use with this version of
 Windows." It describes the file, not the root. A key under a root the remote store does not have is a rejected
 write, which string 132 reports.
+
+### 17.4 A connect that takes long
+
+`RegConnectRegistry` waits up to a minute for a computer that does not answer, and Windows has no way to stop it.
+
+| Way it could fail | Expected result | Test |
+| --- | --- | --- |
+| The window is blocked for a minute with no sign of work | After half a second a window shows `Connecting to <computer>...` with Cancel. A fast connect or a fast error shows no such window | `Remote_SlowConnectCanBeCancelled` |
+| Cancel waits for the end of the call | Cancel returns at once and the main window can be used. The call is left behind on its worker thread | `Remote_SlowConnectCanBeCancelled` |
+| The connection arrives after the cancel and appears in the tree, or stays open | It is closed, with a log line, and never shown. An error after the cancel is logged and not shown | `Remote_SlowConnectCanBeCancelled` |
+| The computer answers while the user presses Cancel | The state of the window decides: a cancelled window never adds a computer | Reviewed in code |

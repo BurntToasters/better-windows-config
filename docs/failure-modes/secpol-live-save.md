@@ -85,10 +85,14 @@ this file keeps describing the two families above.
 14. **Ambiguous audit flag mapping.** `AuditQuerySystemPolicy` returns a value outside 0 to 4, or the read value 0 is taken
     to mean something other than "no auditing". Detection: the raw value is stored in the artifact and must map to one
     of the documented settings. Containment: an unmapped value is an effective-value failure (case 4); no edit is made.
+    The file has its own numbers: "no auditing" is saved as 0, as classic saves it, also when Windows answers 4. The case
+    expected 4 in the file before 0.4.2, which classic reads as not configured.
 15. **Apply not enabled for an effect-neutral draft.** The sheet does not enable Apply for a draft that equals the
     effective value, so no write is attempted. Detection: the Apply enabled state is checked after the draft is set.
     Containment: the case fails before any write with the observed enabled state; the artifact records `observedWrite:
-    false`. This is a product finding, not a reason to write another way.
+    false`. This is a product finding, not a reason to write another way. Since 0.4.2 a sheet that was only opened has no
+    change (AC25 in `secpol-account-policies.md`), and its box already shows the effective value. So the case stages
+    another allowed value first, waits for Apply, and stages the effective value again. Only the last one is applied.
 
 ## Shared support
 

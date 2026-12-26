@@ -6,11 +6,16 @@ Scope: piece E4 of release 0.2.0, `src/Bwc.Policy/Model`. `PolicyStateReader` tu
 definition. The writer only calls `PolDocument` APIs and never does file I/O. The contract is
 `docs/contracts/policy-engine.md`, section "Ordered model".
 
-Every rule below is tagged:
+Where a rule comes from:
 
 - *probe-confirmed*: seen in classic on 2026-11-18 (policies with a value name and DWORD values only).
-- *verify against oracle*: a guess. It lives in `src/Bwc.Policy/Model/PolicyRules.cs` as one named member, so a
-  capture golden corrects it in one place. The member name is given as `[Rule: Name]`.
+- A case name such as `B/Pol_Value_EnabledOnly`: a capture of `docs/parity/oracle/gpedit/goldens` settles it, and the golden
+  replays fail when the rule changes.
+- *engine*: read from the dialog engine of classic (section 18).
+- *no capture*: a decision of this product that no capture shows, with its reason.
+
+Until 0.4.1 each rule was a constant in `PolicyRules.cs` with a branch for the other answer. The captures settled them, so the
+code holds the one answer now. `PolicyRules` keeps only what more than one place needs.
 
 Rules for the whole piece:
 
@@ -27,17 +32,16 @@ Rules for the whole piece:
 
 | Shape | Enabled writes | Disabled writes | Reads |
 |---|---|---|---|
-| value name, no enabledValue and no disabledValue | value = DWORD 1 (*probe-confirmed*) | remove the value record, append `**del.<name>` (`[Rule: PlainValueNameDisabledWritesZero]`, false; captures `A/Machine_Disabled`, `A/User_Disabled`, settled; the earlier guess of DWORD 0 was wrong) | record equal to 1: Enabled; `**del.` only: Disabled (captures `A/Machine_Disabled`, `A/User_Disabled`); a DWORD 0 still reads as Disabled (`[Rule: PlainValueNameZeroReadsAsDisabled]`, *verify against oracle*, group D) |
+| value name, no enabledValue and no disabledValue | value = DWORD 1 (*probe-confirmed*) | remove the value record, append `**del.<name>` (`A/Machine_Disabled`, `A/User_Disabled`; the earlier guess of DWORD 0 was wrong) | the data as a number: not zero is Enabled, zero is Disabled (`D/Mismatch_FlagValue2`, `D/Mismatch_FlagZero`; also with elements or lists, section 18 items 1 to 4); `**del.` only: Disabled (`A/Machine_Disabled`, `A/User_Disabled`) |
 | enabledValue and disabledValue | enabledValue | disabledValue (*probe-confirmed* for DWORD) | equal to either |
 | enabledValue only | enabledValue | remove the value record, append `**del.<name>` (*probe-confirmed*) | equal to enabledValue: Enabled; a lone `**del.` reads as Not Configured (D7, `B/Pol_Value_EnabledOnly` step 1) |
 | disabledValue only | DWORD 1 (default) | disabledValue | equal to disabledValue: Disabled; the DWORD 1 written by Enabled reads as Not Configured (D7, `B/Pol_Value_DisabledOnly` step 1) |
 | decimal values | DWORD (QWORD above 32 bits) | same | type and data must equal |
 | string values | REG_SZ | REG_SZ | type and data must equal |
-| delete literal as enabled or disabled value | remove the record, append `**del.<name>` (*verify against oracle*, `[Rule: DeleteLiteralWritesDeleteInstruction]`) | same | `**del.` with no record matches |
+| delete literal as enabled or disabled value | remove the record, append `**del.<name>` (*no capture*: the oracle fixture has no such policy; it is the only record that says "delete this value") | same | `**del.` with no record matches |
 | no value name | nothing for the policy value | nothing | see section 2 |
 
-Defaults 1 and 0 are `[Rule: DefaultEnabledValue]` and `[Rule: DefaultDisabledValue]` (*verify against oracle*; the
-enabled default is *probe-confirmed*).
+The default 1 is `PolicyRules.DefaultEnabledValue`. There is no default disabled value: without one Disabled deletes.
 
 Not Configured removes the value record and writes no instruction (*probe-confirmed*). Over Disabled it also removes the
 `**del.<name>` instructions, but not over Not Configured: Not Configured over a lone `**del.` writes nothing and leaves it
@@ -47,23 +51,26 @@ Configured (`B/Pol_LongDecimal_RequiredSoftText` steps 3 and 4). Disabled over D
 
 ### 1.1 Value in the file that does not match
 
-- A plain flag (a value name, no enabled or disabled value or list) reads its data as a number of at most 4 bytes, any
-  type: nonzero is Enabled, zero is Disabled (`D/Mismatch_FlagValue2`, `D/Mismatch_FlagZero`, `D/WrongType_FlagAsString`,
-  `D/WrongType_FlagAsBinary`, `D/WrongType_FlagShortSize`). Data of more than 4 bytes is not a flag (`D/WrongType_FlagAsQword`).
-- A policy that declares values or lists compares the record to its literals; no match is Not Configured
-  (`[Rule: UnmatchedValueState]`, `D/Mismatch_*`). A string literal compares ignoring case (`D/Case_*`).
-  Enabling over a record that matches nothing replaces it and moves it to the end of its key.
-- A duplicate name reads as its last data at its first place (`D/Dup_*`, gpo-pol.md section 1.5). A lone `**del.` reads
-  Disabled only when the policy declares no enabled or disabled value or list (`D/Del_DisabledValuePolicy`). A disabled list
-  reads Disabled only together with the `**del.` of the policy value.
+- A policy that declares no enabled and no disabled value reads its data as a number of at most 4 bytes, any type: nonzero is
+  Enabled, zero is Disabled (`D/Mismatch_FlagValue2`, `D/Mismatch_FlagZero`, `D/WrongType_FlagAsString`,
+  `D/WrongType_FlagAsBinary`, `D/WrongType_FlagShortSize`). Data of more than 4 bytes is not a flag
+  (`D/WrongType_FlagAsQword`). Until 0.4.1 this held only for a policy with no elements and no lists (section 18 item 1).
+- A policy that declares a value compares the record to its literals; no match is Not Configured (`D/Mismatch_*`). A string
+  literal compares ignoring case (`D/Mismatch_StringCase`). Enabling over a record that matches nothing replaces it and moves
+  it to the end of its key.
+- A duplicate name reads as its last data at its first place (`D/Dup_*`, gpo-pol.md section 1.5). A lone `**del.` of
+  the policy value reads Disabled only when the policy declares no enabled and no disabled value (`D/Del_DisabledValuePolicy`).
+  With a declared enabled value and a disabled list, the full list reads Disabled together with that `**del.`
+  (`B/Pol_Value_BothLists` step 2); the list alone reads Not Configured (`D/BothLists_Disabled`).
 - A key under an ancestor spelled in another letter case merges with it under the first spelling (`D/Case_KeyDiffers`,
   `D/Case_KeyTwoSpellings`; only one level is captured, gap GAP-06).
 
 ### 1.2 Delete instructions
 
-- A lone `**del.<name>` reads as Disabled when the policy declares no enabledValue and no enabledList (`B/Pol_Class_Machine`,
-  `B/Pol_Value_DisabledOnly`), and as Not Configured otherwise (D7, `B/Pol_Value_EnabledOnly`,
-  `B/Pol_Value_EnabledListOnly`). The rule is `PolicyRules.LoneDeleteReadsAsDisabled`. An unchecked boolean box that wrote
+- A lone `**del.<name>` of the policy value reads as Disabled when the policy declares no value (`B/Pol_Class_Machine`), and as
+  Not Configured otherwise (D7, `B/Pol_Value_EnabledOnly`, `D/Del_DisabledValuePolicy`). With no value name, the `**del.` of
+  an element reads as Disabled whatever lists the policy declares, and the `**del.` of an enabled list item says nothing
+  (`B/Pol_Value_EnabledListOnly`; section 18 item 6). An unchecked boolean box that wrote
   `**del.<name>` reads as Disabled (`B/Pol_Bool_NoFalseValue` step 3); a policy whose only boxes are unchecked reads as
   Disabled (`B/Pol_Bool_TrueFalseValues` step 3).
 - A decimal element with `soft="true"` is stored under `**soft.<name>` with the typed data of the number (DWORD, QWORD or
@@ -78,33 +85,35 @@ Configured (`B/Pol_LongDecimal_RequiredSoftText` steps 3 and 4). Disabled over D
 
 | Shape | Enabled writes | Disabled writes | State is read as |
 |---|---|---|---|
-| enabledList only | every item at its key (item key, else list default key, else policy key) | removes every item and writes `**del.<item>` in the item's key (product today), or writes nothing (the earlier reading); *verify against oracle*, matrix B Pol_Value_EnabledListOnly Disabled; no value record can say Disabled | Enabled when every item record matches; else Not Configured |
+| enabledList only | every item at its key (item key, else list default key, else policy key) | removes every item and writes `**del.<item>` in the item's key (`B/Pol_Value_EnabledListOnly` step 2) | Enabled when every item record matches; else Not Configured, also after Disabled (`B/Pol_Value_EnabledListOnly` step 3) |
 | disabledList only | nothing | every item | Disabled when every item matches; else Not Configured |
-| both lists | enabledList items; disabledList items are removed | disabledList items; the enabledList items stay (`B/Pol_Value_BothLists` step 2) | the list that matches in full |
-| elements only | each element's value | each element's value removed and `**del.<valueName>` written (*verify against oracle*, `[Rule: DisabledClearsElementsWithDelete]`) | Enabled when any element has a value (*verify against oracle*, `[Rule: IsEnabledByElementEvidence]`); Disabled when a `**del.` for an element name exists and nothing is Enabled |
+| both lists | enabledList items; disabledList items are removed (*no capture*) | disabledList items; `**del.<item>` for each enabledList item that the disabled list does not write | the enabled list in full: Enabled; the disabled list in full: Disabled |
+| elements only | each element's value | each element's value removed and `**del.<valueName>` written (`B/Pol_Amp_LabelSingle` step 4, `B/Pol_Enum_DecimalItems` step 6); a check box writes its false side (section 18 item 8) | Enabled when any element has a value that is not an unchecked box (`D/Partial_OnlyTextOfTwo`, `D/Partial_OnlyNumberOfTwo`); else Disabled when a box is unchecked or a `**del.` for an element name exists |
+| lists and elements | the enabledList items, then the elements | the disabledList items, then the elements | the enabled list, the disabled list, then the elements (section 18 items 5 and 6) |
 | nothing at all | nothing | nothing | Not Configured |
 
-- With a value name, the elements are written after the value and the state comes from the value only. Without one, the
-  state comes from the elements. Both are *verify against oracle*.
-- An item with no value in the template is skipped (*verify against oracle*, `[Rule: ValuelessListItemIsSkipped]`).
+- With a value name, the elements are written after the value and the state comes from the value only
+  (`D/Partial_GateWithoutElements`, `D/Partial_ElementsWithoutGate`). Without one, the state comes from the lists and the
+  elements.
+- An item with no value in the template is skipped (*no capture*: the ADMX schema asks for a value).
 - Items that name another key (item key, default key, element key) are read and written in that key. Disabling a policy
   with a two-key list removes values from both keys.
-- A policy with no value name whose Enabled edit writes no record (a disabledList-only policy, or its only element is an
-  unchecked boolean with no false side) reads back as Not Configured, because nothing in the file says Enabled. Apply
-  reports `Changed` false for it. Classic may write something the model does not know (*verify against oracle*).
-- Enabled removes the values of the disabledList that it does not write, without a delete instruction (*verify against
-  oracle*, `[Rule: EnabledClearsDisabledListWithDelete]`, false).
-- Disabled writes `**del.` for the enabledList items only when the policy has no value name. Not Configured removes the
-  disabledList and, with no value name, the enabledList; with a value name it keeps the enabledList
-  (`B/Pol_Value_BothLists` steps 2 to 4, `B/Pol_Value_EnabledListOnly`). The enabledList rule is fitted to those two cases
-  alone and stays uncertain.
+- A policy with no value name whose Enabled edit writes no record (a disabledList-only policy) reads back as Not Configured,
+  because nothing in the file says Enabled. Apply
+  reports `Changed` false for it (`B/Pol_Value_DisabledListOnly` step 1: classic writes nothing and shows Not Configured).
+- Enabled removes the values of the disabledList that it does not write, without a delete instruction (*no capture*: none
+  enables a policy that holds its disabled items; left in the file, they would keep the disabled setting in force).
+- The enabledList items stay in the file, after Disabled and after Not Configured, only when the policy has both a value name and
+  a disabledList (`B/Pol_Value_BothLists` steps 2 and 3). In every other shape Disabled writes `**del.` for them and Not
+  Configured removes them (`B/Pol_Value_EnabledListOnly`, section 18 item 11). The disabledList items always leave with Not
+  Configured.
 
 ## 3. Element kinds
 
 For every element: an absent value (not in the edit) is "empty". A required element that is empty is a `Required`
 problem. An optional empty text writes an empty REG_SZ and an optional empty multi text writes one NUL (`B/Pol_Amp_LabelDouble`
 step 1, `B/Pol_MultiText_Basic` step 1); an optional empty element of another kind removes its value and writes no
-instruction (*verify against oracle*, `[Rule: EmptyOptionalElementWritesDeleteInstruction]`, false). An enum with no item
+instruction (*no capture*: the boxes of classic always have a value to save, `E/Decimal_Empty`). An enum with no item
 and a list with no row are refused as `Required` whether the element is required or not (D8, `B/Pol_Enum_DecimalItems`,
 `B/Pol_List_Plain` step 7, `C/SharedList_EmptyList`). On read, no record means no value in the snapshot (a
 partial set of element values is normal). An element only reads and writes when the policy is Enabled. Disabled and Not
@@ -115,15 +124,16 @@ Configured ignore the edit's element values.
 | Shape | Check on | Check off | Reads |
 |---|---|---|---|
 | trueValue and falseValue | trueValue | falseValue | true or false by equality; no match: absent |
-| trueValue, no falseValue | trueValue | remove the value and write `**del.<name>` in its place (`[Rule: FalseBooleanWithoutFalseValueWritesDeleteInstruction]`, true; `B/Pol_Bool_NoFalseValue` step 3, `B/Pol_Amp_LabelSingle` step 3) | equal: true; no record: false |
+| trueValue, no falseValue | trueValue | remove the value and write `**del.<name>` in its place (`B/Pol_Bool_NoFalseValue` step 3, `B/Pol_Amp_LabelSingle` step 3) | equal: true; no record: false |
 | trueList and falseList | DWORD 1 at the value name, then every true item | `**del.<name>` in place of the value, then every false item; the true items stay (`B/Pol_Bool_TrueFalseLists` steps 2 and 3) | all true items match: true; all false items match: false |
-| trueList only | true items | true items removed | match: true; else false |
+| trueList only | true items | `**del.<item>` for each true item (*engine*) | match: true; else false |
 | no values at all and a value name | DWORD 1 | `**del.<name>` in place of the value, no DWORD 0 (`B/Pol_Amp_LabelSingle` step 3) | equal to 1: true; no record: false |
 | no value name | nothing | nothing | absent |
 | string values | REG_SZ | REG_SZ | exact |
 
 Items of a list can sit in different keys. The unchecked delete instruction takes the place of the value, so the record
-keeps its position (`C/Booleans_ReverseOrder` step 2 keeps Zeta before Alpha). Lists of the other side stay.
+keeps its position (`C/Booleans_ReverseOrder` step 2 keeps Zeta before Alpha). The true list stays when the box is unchecked and
+has a false list. Disabled writes the unchecked side of every box (section 18 item 8).
 
 A boolean with a value name whose `trueValue` or `falseValue` is a `longDecimal` writes REG_QWORD (8 bytes) and reads its
 record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBackFromTheEightByteRecord`). Without a
@@ -132,10 +142,10 @@ record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBac
 ### 3.2 decimal (DWORD) and longDecimal (QWORD)
 
 - Writes DWORD, or QWORD for longDecimal. With `storeAsText` both write REG_SZ holding the invariant decimal digits
-  (*probe-confirmed* shape from the contract, *verify against oracle* for the digit format).
+  (`B/Pol_Decimal_StoreAsText`).
 - Range: `minValue` default 0, `maxValue` default 4294967295 for decimal and 18446744073709551615 for longDecimal. Below the
   minimum is `BelowMinimum`, above the maximum is `AboveMaximum`; both carry the limit. `soft` does not change the
-  range check (*verify against oracle*, `[Rule: SoftIgnoredByValidation]`).
+  range check (`E/Decimal_Soft_OutOfRange`: classic holds a soft number inside its limits too).
 - Reads: data of at most 4 bytes (decimal) or 8 bytes (longDecimal), whatever the type (`D/WrongType_LongAsDword`,
   `D/WrongType_DecimalAsString`); with `storeAsText` the data is read as text and digits that do not parse give 0
   (`D/WrongType_StoreAsTextAsDword`). Longer data: absent.
@@ -146,16 +156,21 @@ record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBac
 - REG_SZ; REG_EXPAND_SZ when `expandable`. The string is stored with one terminator.
 - Empty text is empty (see above). A NUL character is `InvalidCharacter`.
 - No length rule in the validator: classic saves a set text longer than `maxLength` (`E/Text_TooLong_SetText`) and the box
-  cuts typed text at `maxLength`, 1023 when none is declared (`E/Text_TooLong_Typed`, `[Rule: DefaultTextMaxLength]`).
+  cuts typed text at `maxLength`, 1023 when none is declared (`E/Text_TooLong_Typed`).
 - Reads: REG_SZ and REG_EXPAND_SZ both give the text, up to the first NUL, whatever `expandable` says
   (`D/WrongType_ExpandableAsPlain`).
 
 ### 3.4 multiText (REG_MULTI_SZ)
 
-- Data is each line followed by NUL, then one more NUL. Empty lines are dropped (*verify against oracle*,
-  `[Rule: NormalizeMultiTextLines]`). No lines left is empty.
-- `maxStrings` counts non-empty lines (`TooManyLines`). `maxLength` counts all characters of the lines plus one
-  separator between lines (`TooLong`, *verify against oracle*, `[Rule: MultiTextLength]`).
+- Data is each line followed by NUL, then one more NUL. Empty lines are dropped: an empty line in the
+  data would end the value for a program that reads it. Classic refuses the text with a message instead (*engine*), a
+  declared difference. No lines left is empty.
+- `maxStrings` counts non-empty lines (`TooManyLines`). `maxLength` is the limit of one line (`TooLong`), as the ADMX schema
+  documents it. Until 0.4.1 it was compared with the whole text, so two entries of 30 characters under a limit of 50 were
+  refused as "characters per line", and a policy such as "Use enhanced Boot Configuration Data validation profile" could not
+  hold more than one or two entries. Classic saves two lines of 15 under a limit of 20 with no message (capture of 0.4.2) and
+  refuses one line of 25 (`E/MultiText_Limits` step 2). A line of exactly the limit is accepted. The tests
+  `MultiText_TooManyLines_AndTooLong` and `Sec03_4_MultiText_Limits` held the old rule and were changed.
 - Reads: lines split on NUL, the final terminator dropped, for REG_MULTI_SZ only; any other type reads as an empty box
   (`D/WrongType_MultiAsString`).
 
@@ -164,7 +179,7 @@ record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBac
 - The edit holds an item index. An index outside the items is `InvalidChoice`.
 - Writes the item's value at the element's value name (decimal as DWORD, string as REG_SZ), then the item's value list.
   Values of the other items' value lists stay: choosing another item keeps the earlier lists
-  (`[Rule: EnumClearsOtherItemLists]`, false; `B/Pol_Enum_ItemValueList` steps 3 and 4).
+  (`B/Pol_Enum_ItemValueList` steps 3 and 4).
 - Reads the first item whose value equals the record and whose value list is complete. When the value matches an item and
   no item has its list complete, the first item shows (`D/EnumValueList_ItemC`, `D/EnumValueList_ItemAPartial`). No
   record, or no match (a foreign value): absent (`D/Mismatch_EnumUnknownItem`, `D/EnumValueList_ValuesWithoutChoice`).
@@ -173,7 +188,7 @@ record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBac
 ### 3.6 list
 
 - The list owns its whole key. Entries are string values (REG_SZ; REG_EXPAND_SZ when `expandable`).
-- Names (settled, OQ-06, `[Rule: ListEntryName]`; `B/Pol_List_*`):
+- Names (OQ-06, `PolicyRules.ListEntryName`; `B/Pol_List_*`):
   - `explicitValue`: the entry's name and value as given; a missing name is `EntryNameMissing`.
   - `valuePrefix` present, even empty: `Prefix1`, `Prefix2` and so on, one-based, in entry order. An empty prefix gives
     `1`, `2` (`B/Pol_List_EmptyPrefix` step 2).
@@ -181,27 +196,28 @@ record as a number of up to 8 bytes (L3, test `Boolean_LongDecimalValues_ReadBac
 - Empty entry data is `EntryEmpty`. Two entries with the same name (case-insensitive) are `DuplicateEntry`. A name that
   starts with `**` or holds NUL is `InvalidCharacter`.
 - Non-additive (default): the key holds `**delvals.` and then exactly the new entries, in order, after the write
-  (`[Rule: ListReplaceWritesDelvals]`, true, settled by `B/Pol_List_Plain` and `C/SharedList_OneThenTwo`; section 7). When the existing values already equal
+  (`B/Pol_List_Plain`, `C/SharedList_OneThenTwo`; section 7). When the existing values already equal
   the new entries (name, type, data, order) they are not rewritten.
 - Additive: the key keeps the values the policy does not own and gets the entries; section 7
-  (`[Rule: AdditiveListKeepsOtherValues]`, true; no capture has a foreign value there, gap GAP-03).
+  (*no capture* has a foreign value there, gap GAP-03).
 - An empty list is refused as `Required` and writes nothing, required or not (D8: `B/Pol_List_Plain` step 7,
   `C/SharedList_EmptyList`). The Show Contents box refuses an empty list, so the list a dialog shows keeps its stored rows.
 - Reads: every non-instruction record of the key, in model order, as (name, data). A plain list takes only records whose
   name equals the data (`D/List_PlainValues`, `D/List_PlainOtherNames`, `D/List_AdditiveValues`); prefix, explicit and
   policy-value-name lists take any name. A list-only policy is Enabled when the key has an entry.
-- Disabled removes every value of the list key and writes `**delvals.` (`[Rule: DisabledListWritesDelvals]`, section 7).
+- Disabled removes every value of the list key and writes `**delvals.` (`B/Pol_List_Plain` step 5, `B/Pol_List_Additive` step 5; section 7).
   A `**delvals.` record in the list key reads as Disabled when no entry is there
-  (`[Rule: ListDelvalsOnlyIsDisabled]`, `D/List_WithDelvals`).
+  (`B/Pol_List_Plain` step 5, `D/List_WithDelvals`).
 - Two policies that share a list key read the same entries. Not Configured on one removes every value of the key and
-  its `**delvals.` (`[Rule: NotConfiguredClearsWholeListKey]`, `C/SharedList_DisableAndShrink` step 6).
+  its `**delvals.` (`C/SharedList_DisableAndShrink` step 6).
 
-## 4. Order of records (*verify against oracle*, `[Rule: WriteOrder]`)
+## 4. Order of records
 
 Inside one apply: stale removals first, then the policy value, the enabledList or disabledList, then the elements in
 template order (an enum writes its value before its value list, a boolean its true or false side), then delete
-instructions. A value set to different data moves to the end of its key (*probe-confirmed*); a value with identical data
-stays.
+instructions. The policy value and the list items: a value set to different data moves to the end of its key (*probe-confirmed*) and a
+value with identical data stays. An element keeps its place (`C/Elements_ReverseOrder`, `C/Booleans_ReverseOrder`). Two writes
+to one name are one record with the last data (section 18 item 12).
 
 ## 5. Other documents and foreign data
 
@@ -233,18 +249,17 @@ stays.
 ADMX meaning (Microsoft ADMX schema): `additive="false"` (the default) replaces the values of the list key; Group Policy
 expresses that as a `**delvals.` record in the key, in front of the entries. `additive="true"` adds to the values that
 exist and leaves the values the policy does not own alone. The record is REG_SZ, size 4, data `20 00 00 00`
-(`PolDocument.AddDeleteValuesInstruction`, failure modes in `docs/failure-modes/gpo-pol.md` 2.5a). Every rule below is
-*verify against oracle* (capture group B lists, group C OQ-04, group D for reading `**delvals.` and `**soft.`) and is one
-member of `PolicyRules`.
+(`PolDocument.AddDeleteValuesInstruction`, failure modes in `docs/failure-modes/gpo-pol.md` 2.5a). The rules come
+from the lists of capture group B, the shared lists of group C and group D for reading; what no capture shows is marked.
 
 ### 7.1 Writing
 
 | Edit | Non-additive list | Additive list |
 |---|---|---|
-| Enabled with entries | clear the values of the key, `**delvals.` at the front, then the entries in order. When the values already equal the entries only `**delvals.` is ensured (`[Rule: ListReplaceWritesDelvals]`) | set the entries; values that are not entries stay; remove the entries in `ListValue.Removed` that still hold the data; remove a `**delvals.` of the key (`[Rule: AdditiveListKeepsOtherValues]`, `[Rule: AdditiveListRemovesDelvals]`) |
-| Enabled with no entries | refused as `Required`; nothing is written (section 3.6, D8; `[Rule: EnabledEmptyListWritesDelvals]` stays false and its branch is not reached) | the same: refused as `Required`, nothing is written, `Removed` entries included (section 3.6, D8) |
-| Disabled | remove every value of the key, write `**delvals.` (`[Rule: DisabledListWritesDelvals]`, true) | the same: the policy cannot tell its own values from foreign ones, so it clears the key like the non-additive list |
-| Not Configured | remove every value and the `**delvals.` of the key (`[Rule: NotConfiguredClearsWholeListKey]`) | the same |
+| Enabled with entries | clear the values of the key, `**delvals.` at the front, then the entries in order. When the values already equal the entries only `**delvals.` is ensured | set the entries; values that are not entries stay; remove the entries in `ListValue.Removed` that still hold the data; remove a `**delvals.` of the key (*no capture* of either: gaps GAP-03 and GAP-04) |
+| Enabled with no entries | refused as `Required`; nothing is written (section 3.6, D8) | the same: refused as `Required`, nothing is written, `Removed` entries included (section 3.6, D8) |
+| Disabled | remove every value of the key, write `**delvals.` | the same: the policy cannot tell its own values from foreign ones, so it clears the key like the non-additive list |
+| Not Configured | remove every value and the `**delvals.` of the key | the same |
 
 Failure modes and the chosen behavior:
 
@@ -261,7 +276,7 @@ Failure modes and the chosen behavior:
 5. **Case.** `**DELVALS.` in a loaded file is the policy's `**delvals.`: the reader finds it, and a write keeps its
    spelling when it is first and canonical, otherwise replaces it.
 6. **A key whose only record is `**delvals.`.** A list-only policy reads Disabled with no element values
-   (`[Rule: ListDelvalsOnlyIsDisabled]`); a policy with a value name takes its state from its own value only.
+   (`B/Pol_List_Plain` step 5); a policy with a value name takes its state from its own value only.
 7. **Not Configured removes the `**delvals.`.** After Not Configured, a list key that held only the policy's records is
    gone and the document can be empty. Instructions that are not `**delvals.` stay.
 8. **Two policies share a list key (one additive, one not).** Each read sees the same entries and the same `**delvals.`.
@@ -407,3 +422,80 @@ ways the reader can fail each:
 | Order | `D/Order_*` | The unrelated save reorders keys or values that classic left in place. | The byte compare of the replay. |
 | Foreign | `D/Foreign_*` | See policy-save.md, F. | Kept. |
 | User and both | `D/User_*`, `D/Both_*` | The user flag is read from the machine file, a class Both flag from the other side. | policy-save.md, M2. |
+
+### 18. The policy value and the elements at one value name (0.4.2)
+
+Classic was asked again for release 0.4.2. Two real policies were saved in its dialog, the file was kept, and the list
+and the reopened dialog were read: "Specify the time of day to run a scheduled scan" (Enabled, 120) and "Windows Defender
+Firewall: Allow logging" (Disabled). The rules behind them were then read from the dialog engine of classic
+(`Microsoft.GroupPolicy.AdmTmplEditor.dll`, its state and save methods). Rows marked *capture* have a file and a dialog,
+rows marked *engine* only the engine. Tests: `PolicyClassicStateRuleTests`.
+
+How the reader can fail:
+
+1. **An element stores its value at the value name of the policy.** More than 70 Windows policies do that (the scan time above has
+   one value name for the policy and for its number). A reader that compares the value with 1 shows Not Configured for 120, for
+   the third item of a drop-down list and for the lines of a multi-line box. Expected: the policy declares no value, so
+   its value is read as a number of at most four bytes, whatever the elements and lists of the policy are: not zero is
+   Enabled, zero is Disabled (*capture* for 120 and the third item, `D/Mismatch_Flag*` for a policy with no elements).
+2. **A saved zero.** The same policy with the number 0 or an item whose value is 0 reads Disabled, although it was saved as
+   Enabled. Classic does the same (*engine*, and `D/Mismatch_FlagZero`). Reading Enabled would be a guess about a file that
+   holds the bytes of a Disabled policy.
+3. **Declared values.** A policy that declares an enabled or a disabled value keeps the comparison with those values, also
+   when an element uses the same value name (three policies of `DataCollection.admx`): 1 is Enabled, 0 is Disabled and 2 is
+   Not Configured. The number rule must not reach them.
+4. **Data longer than four bytes at that name** is no number, so classic reads the policy as Not Configured (*engine*,
+   `D/WrongType_FlagEightBytes`). One Windows policy saves such data itself: the lines of "Virtual Component Process Allow
+   List" (App-V) use the value name of their policy. Classic then hides lines that are in force. This product reads the policy
+   as Enabled when the element at that name holds a value, and shows its lines. This is a wanted difference. Data that no
+   element of the policy reads stays Not Configured.
+5. **The disabled list is asked after the elements.** A Disabled policy whose elements leave a value (an unchecked box with
+   a declared false value) reads Enabled. Expected for a policy with no value name, in this order: the enabled list in full is
+   Enabled, the disabled list in full is Disabled, then the elements (*capture* for the firewall policy, *engine*).
+6. **A lone delete instruction next to a list.** A policy with elements and an enabled or disabled list, whose elements hold
+   only `**del.` records, reads Not Configured, so a policy that was just disabled looks untouched. Expected: with no value name, any
+   element that holds a value other than an unchecked box is Enabled; else any unchecked box or any `**del.` of an element is
+   Disabled, whatever lists the policy declares (*capture* for the firewall policy). Only the value name of an element
+   counts: the `**del.` of an enabled list item says nothing (`B/Pol_Value_EnabledListOnly`).
+7. **An enum item whose value is the delete element.** Its save leaves `**del.<name>`, and Disabled leaves the same record. A
+   reader that takes the item over the instruction as a value shows Enabled for a policy that was disabled ("Configure which
+   channel of Microsoft Edge to use for opening redirected sites"). Expected: the instruction alone is Disabled (*capture*).
+   When another element says Enabled, the box still shows that item, so a second save does not ask for a choice again.
+
+How the writer can fail:
+
+8. **Disabled and a check box with a declared false value.** 110 Windows policies have one. Classic clears the box and saves
+   it, so the file holds the false value, not `**del.<name>` (*capture*: DWORD 0 for both boxes of the firewall policy). A
+   false list is written the same way; a box that has only a true list writes `**del.` for its items (*engine*).
+   A box with no false value still writes `**del.` (`B/Pol_Amp_LabelSingle` step 4).
+9. **A list item and an element name one value.** The disabled list of the firewall policy asks for the string `0` where the
+   boxes save DWORD 0. The elements are saved after the lists, so the element has the last word: DWORD 0 stays
+   (*capture*), and the drop-down of "Set time limit for disconnected sessions" leaves `**del.MaxDisconnectionTime` in place of
+   the string `0` of the list (*engine*).
+10. **A declared disabled value and an element name one value.** The three `DataCollection.admx` policies again. The engine
+    of classic would delete the disabled value it has just written and then show Not Configured. This product keeps the
+    declared value: the file then holds what the template asks for and the state stays readable. This is a wanted
+    difference. It is about that one value name and not about the element. An element there can have more values: the value
+    list of an item, the lists of a check box. A writer that leaves the whole element out keeps them in force under a policy
+    that shows Disabled (the value list of the first item stayed). Expected: the rest of the element is treated as in every
+    other policy. The values of the first item get `**del.` (`B/Pol_Enum_ItemValueList` step 5), the false list of a check box
+    is written, and a true list with no false list gets `**del.` (item 8). The declared value also stays when a list of an
+    element with another value name names it. No template of Windows has such a list: a scan of its 3568 policies finds the
+    three above, and none of them has a list (2026-12-25).
+11. **The enabled list of a policy with a value name and no disabled list** ("Text size" of Internet Explorer). Disabled left
+    the items as they were, and so did Not Configured, so the values stayed in force. Expected: Disabled writes `**del.` for each
+    item, Not Configured removes them (*engine*). A policy that declares a disabled list keeps its enabled items
+    (`B/Pol_Value_BothLists`).
+12. **One name written twice in one save.** The value of the policy (DWORD 1) and then the number of its element. A writer that
+    sets both one after the other moves an unchanged value to the end of its key, so OK without a change writes the file.
+    Expected: one write with the last data, and a repeated save changes nothing. The same holds for a value and a delete
+    instruction at one name: the last one is the only one that is planned. The instruction of an Enabled policy (an item
+    whose value is the delete element) keeps its place, as an unchecked box does, or the same OK would move it each time.
+
+What reads back in another state than it was saved, after these rules: a policy whose only elements are unchecked boxes
+(`B/Pol_Bool_TrueFalseValues`), a zero as in item 2 or a declared disabled value as in item 3, a policy whose every choice is
+a delete item as in item 7, and a policy with an enabled value or list and no disabled one after Disabled
+(`B/Pol_Value_EnabledOnly`, `B/Pol_Value_EnabledListOnly`; its `**del.` records also stay after Not Configured). Classic does
+the same in each. One policy keeps its state and loses a choice: the item "Custom" of the BITS transfer policy for
+costed networks has the value 255 and a value list that deletes that same value, so the file holds only `**del.<name>` and
+the box opens with no choice of its own (*engine*).

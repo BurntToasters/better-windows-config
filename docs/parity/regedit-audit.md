@@ -29,11 +29,11 @@ When a piece closes a gap, it changes the row here and in the inventory to `pass
 | CTX | 41 | 0 | 0 |
 | DLG | 44 | 7 | 0 |
 | ACC | 28 | 0 | 0 |
-| MSG | 221 | 54 | 1 |
+| MSG | 219 | 56 | 1 |
 | VIEW | 19 | 2 | 0 |
 | BEH | 43 | 6 | 0 |
 | EXP | 32 | 0 | 0 |
-| All (535) | 465 | 69 | 1 |
+| All (535) | 463 | 71 | 1 |
 
 ## Gaps by piece
 
@@ -51,8 +51,8 @@ When a piece closes a gap, it changes the row here and in the inventory to `pass
 | MENU-002 | pass | Shell_MenuTableMatchesCommandStates; ImportExport_UsesOwnedDialogsAndRefreshesTheSandbox; Hives_LoadDialogIsOwnedAndCancelLeavesNoMountedKey; AppServices_HiveRulesEnableLoadAndUnloadByRoot |  |
 | MENU-003 | pass | Shell_MenuTableMatchesCommandStates; ImportExport_UsesOwnedDialogsAndRefreshesTheSandbox; Hives_LoadDialogIsOwnedAndCancelLeavesNoMountedKey; AppServices_HiveRulesEnableLoadAndUnloadByRoot |  |
 | MENU-004 | pass | Shell_MenuTableMatchesCommandStates; ImportExport_UsesOwnedDialogsAndRefreshesTheSandbox; Hives_LoadDialogIsOwnedAndCancelLeavesNoMountedKey; AppServices_HiveRulesEnableLoadAndUnloadByRoot |  |
-| MENU-005 | pass | Owned Load Hive file dialog opens only with SeRestorePrivilege. Load is enabled only at HKLM and HKU (AppServices_HiveRulesEnableLoadAndUnloadByRoot); Hives_LoadHiveRefusesWithoutPrivilegeBeforeAskingForFile shows the refusal. Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu opens it at HKEY_USERS. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks |  |
-| MENU-006 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu invokes Unload Hive on the mount and confirms it (hives.md section 14). Enable rule: AppServices_HiveRulesEnableLoadAndUnloadByRoot. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks |  |
+| MENU-005 | pass | Owned Load Hive file dialog opens only with SeRestorePrivilege. Load is enabled only at HKLM and HKU (AppServices_HiveRulesEnableLoadAndUnloadByRoot); Hives_LoadHiveRefusesWithoutPrivilegeBeforeAskingForFile shows the refusal. Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu opens it at HKEY_USERS. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks, and again in 20261226T024559Z-b8783015 (0.4.2) |  |
+| MENU-006 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu invokes Unload Hive on the mount and confirms it (hives.md section 14). Enable rule: AppServices_HiveRulesEnableLoadAndUnloadByRoot. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks, and again in 20261226T024559Z-b8783015 (0.4.2) |  |
 | MENU-007 | pass | Shell_MenuTableMatchesCommandStates; Remote_ConnectDialogIsOwnedAndCancelLeavesNoConnection (dialog content is DLG-031, R2) |  |
 | MENU-008 | pass | Remote_DisconnectDialogRemovesComputer (loopback connection to 127.0.0.1); Shell_MenuTableMatchesCommandStates |  |
 | MENU-009 | pass | Print_OwnedDialogCancelsAndCommandStateFollowsSelection (Print enabled at Computer, a hive and a key) |  |
@@ -141,8 +141,8 @@ When a piece closes a gap, it changes the row here and in the inventory to `pass
 | DLG-004 | pass | ClassicDialogs_EditStringAndDwordFollowTheTemplate; ClassicValueEditors_MultiStringWarningAndBinaryFollowTheTemplates |  |
 | DLG-005 | pass | ClassicValueEditors_MultiStringWarningAndBinaryFollowTheTemplates (caption Edit Binary Value); HexContextMenu_HasTheRt108ItemsAndStates |  |
 | DLG-006 | pass | HexEditing_EditsCancelsAndCopies; HexEditingFixes_TypeBackspaceAndPasteUseRealKeys |  |
-| DLG-007 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu checks caption, label, tab order and the 252 x 53 DLU geometry against RT_DIALOG 104. The label was 'Key name under HKEY_LOCAL_MACHINE:' and is now the classic '&Key Name:'. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks |  |
-| DLG-008 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu types the key name into control 1001, reads it back, and OK loads the hive under HKEY_USERS. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks |  |
+| DLG-007 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu checks caption, label, tab order and the 252 x 53 DLU geometry against RT_DIALOG 104. The label was 'Key name under HKEY_LOCAL_MACHINE:' and is now the classic '&Key Name:'. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks, and again in 20261226T024559Z-b8783015 (0.4.2) |  |
+| DLG-008 | pass | Hives_ElevatedLoadAndUnloadRoundTripThroughTheMenu types the key name into control 1001, reads it back, and OK loads the hive under HKEY_USERS. Passed in the elevated run 20261117T020958Z-af792f85, 158 of 158 checks, and again in 20261226T024559Z-b8783015 (0.4.2) |  |
 | DLG-009 | pass | Print_ProgressCancelStopsJobAndLeavesNoOutput (progress text, Cancel, main window disabled while it runs; records not run without Microsoft Print to PDF); built from template 105 (ClassicDialogTemplates.cs) |  |
 | DLG-010 | pass | Find_FollowsTheClassicTwoDialogSequence; find-sequence.json |  |
 | DLG-011 | pass | Find_FollowsTheClassicTwoDialogSequence; find-sequence.json |  |
@@ -347,7 +347,7 @@ When a piece closes a gap, it changes the row here and in the inventory to `pass
 | MSG-121 | declared-difference | Out-of-memory message: the managed runtime ends the process with a crash report instead |  |
 | MSG-122 | declared-difference | File type name for a .reg registration; BWC does not register a .reg file type (OQ-41) |  |
 | MSG-123 | declared-difference | BWC does not register a .reg Merge verb; Windows keeps its own (OQ-41) |  |
-| MSG-124 | pass | String parity check: text equal (ContextGoToHkcu) |  |
+| MSG-124 | declared-difference | Not shown. The measured classic key menus have no item for it (`docs/failure-modes/keyboard.md`), and Ctrl+T does the same |  |
 | MSG-125 | declared-difference | Menu help text; classic has no status bar in this build (VIEW-018), so it is never shown (OQ-09) |  |
 | MSG-126 | declared-difference | Menu help text; classic has no status bar in this build (VIEW-018), so it is never shown (OQ-09) |  |
 | MSG-127 | declared-difference | Menu help text; classic has no status bar in this build (VIEW-018), so it is never shown (OQ-09) |  |
@@ -458,16 +458,16 @@ When a piece closes a gap, it changes the row here and in the inventory to `pass
 | MSG-232 | pass | String parity check: text equal (Bwc.Registry/RegistryValueType.cs) |  |
 | MSG-233 | pass | String parity check: text equal (Bwc.Registry/RegistryValueType.cs) |  |
 | MSG-234 | pass | String parity check: text equal (Bwc.Regedit/Registry/RegistryValueSource.cs) |  |
-| MSG-235 | pass | String parity check: text equal (PrintKeyName) |  |
-| MSG-236 | pass | String parity check: text equal (PrintClassName) |  |
-| MSG-237 | pass | String parity check: text equal (PrintLastWriteTime) |  |
-| MSG-238 | pass | String parity check: text equal (PrintValueHeading) |  |
-| MSG-239 | pass | String parity check: text equal (PrintValueName) |  |
-| MSG-240 | pass | String parity check: text equal (PrintValueType) |  |
-| MSG-241 | pass | String parity check: text equal (PrintValueDataSize) |  |
-| MSG-242 | pass | String parity check: text equal (PrintValueData) |  |
-| MSG-243 | pass | String parity check: text equal (PrintNoName) |  |
-| MSG-244 | pass | String parity check: text equal (PrintNoClass) |  |
+| MSG-235 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-236 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-237 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-238 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-239 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-240 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-241 | declared-difference | Not shown. The classic text export has no `Data Size:` line (golden `bwc-oracle-text.txt`), so BWC has no such text |  |
+| MSG-242 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-243 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
+| MSG-244 | pass | String parity check: text equal (literal in `src/Bwc.Registry/RegistryExportText.cs`); RegistryTextGoldenTests |  |
 | MSG-245 | pass | Classic text golden has "Full Resource Descriptor" (SeedExportMatchesTheClassicTextGoldenByteForByte); print uses the export text (Parity_PrintReport_UsesClassicLabels) |  |
 | MSG-246 | pass | Classic text golden has "Partial Descriptor" (SeedExportMatchesTheClassicTextGoldenByteForByte); print uses the export text (Parity_PrintReport_UsesClassicLabels) |  |
 | MSG-247 | pass | Classic text golden has "Interface Type:" (SeedExportMatchesTheClassicTextGoldenByteForByte); print uses the export text (Parity_PrintReport_UsesClassicLabels) |  |

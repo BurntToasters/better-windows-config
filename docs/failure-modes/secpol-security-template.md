@@ -82,14 +82,20 @@ and [security extension GUID assignments](https://learn.microsoft.com/en-us/open
   honestly.
 - **F22. Backup or refresh failure is mistaken for save success.** Preflight all targets,
   preserve original bytes or absence in the backup, report backup failure before mutation,
-  and return a partial result if refresh fails after file writes.
-- **F23. Readback only trusts the in-memory edited model.** Reopen the fixed template and
-  `gpt.ini` independently through the store after save; compare edited values, unrelated
-  bytes and machine registration. A readback failure is partial failure.
+  and return a partial result if refresh fails after file writes. The refresh runs after the
+  write lock is released, also after a rollback.
+- **F23. Readback only trusts the in-memory edited model, or a good save is blamed for the
+  save of another editor.** Reopen the fixed template and `gpt.ini` independently after the
+  write; compare edited values, unrelated bytes and machine registration. A readback failure is
+  partial failure. The reread runs while the write lock is still held and before the refresh, so
+  a BWC save that follows cannot change the bytes that are compared.
 - **F24. Rollback reports success without restoring original absence and bytes.** Sandbox
   E2E snapshots both target files' presence and complete bytes, forces a mid-sequence
   failure, performs recovery, then independently compares both files byte-for-byte,
-  including absent files, and verifies the refresh record.
+  including absent files, and verifies the refresh record. A verified rollback stays
+  `RolledBack` when the policy refresh after it fails: `Refreshed` is false, the error holds
+  both failures, and the next save runs the refresh again. The engine tests in
+  `GpoFilePairStoreTests` run F22 to F24 for this store and for the advanced audit store.
 - **F25. E2E touches the workstation's real Group Policy folder.** The check builds an
   isolated root under a temporary run directory and injects `SandboxGpoStorePolicy`; it
   never constructs `SystemGpoStorePolicy`, calls `secedit`, invokes MMC, refreshes machine

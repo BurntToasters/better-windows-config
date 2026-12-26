@@ -281,19 +281,15 @@ left `HKCU\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit\FindFlags` 
 outside the seed tree) but did not update `FindFlags`. Its loader reads the DWORD at startup and
 its saver writes the same startup value back; the dialog only updates the in-memory mask.
 
-BWC must add the write itself. `RegistryFindFlagsCodec` uses the confirmed mask so a value BWC
-writes is readable by classic's loader and by any future build that restores the write. Higher
+BWC does not write the DWORD either (`find-ui.md`, section 12). `RegistryFindFlagsCodec` uses the confirmed mask. Higher
 bits, including the high-word match-case flag used by some reimplementations, are ignored because
 classic Find has no match-case control (oracle `matchCase` note). The default used when the value
 is missing or is not a DWORD is `Keys | Values | Data | SearchInSubtree` (`0x001E`); the subtree
-default remains OQ-10. The caller reads and writes the DWORD through `RegistryReader` and
-`RegistryWriter`; the codec itself performs no registry I/O, so it cannot bypass the write
-policy. `RegistryFindFlagsCodec.CreateQuery` and `FromQuery` convert between the DWORD and
-`RegistryFindQuery`, which is the state F3 needs.
+default remains OQ-10. The codec itself performs no registry I/O. `RegistryFindFlagsCodec.CreateQuery` and `FromQuery`
+convert between the DWORD and `RegistryFindQuery`.
 
-The legacy `RegeditFindFlags` enum in `Bwc.Regedit` uses the wrong layout (`Keys=0x1`). RF6 must
-replace its use with this codec when it writes the classic applet key. Until then, the enum is a
-private BWC settings encoding and no classic DWORD is produced from it.
+The `RegeditFindFlags` enum in `Bwc.Regedit` has another layout (`Keys=0x1`). It is the encoding of BWC's own settings file,
+and no classic DWORD is made from it.
 
 ## 16. Oracle replay and artifact
 

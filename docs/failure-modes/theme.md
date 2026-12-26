@@ -201,8 +201,8 @@ window brush, and their text uses the window text brush.
 `BwcCaption` (`src/Bwc.UI/Theme/BwcCaption.cs`) sets the title bar of each top-level window to the
 palette. The dark palette sets `DWMWA_USE_IMMERSIVE_DARK_MODE` to 1. The light palette and high
 contrast set it to 0, so high contrast keeps the system caption. Every window that owns an HWND
-attaches the helper: the Registry Editor, Local Group Policy Editor, and Hub main windows, and every
-modal dialog and message box through `ModalDialogWindow.ShowAsync`. The native import progress window
+attaches the helper: the Registry Editor, Local Group Policy Editor, Services, Local Security Policy,
+and Hub main windows, and every modal dialog and message box through `ModalDialogWindow.ShowAsync`. The native progress window
 calls `BwcCaption.Apply` from its own `ApplyTheme`. The attribute is set before the window is first
 shown, and again on each `BwcTheme.Changed` while the window is open. The handler repaints the frame
 with `SetWindowPos(SWP_FRAMECHANGED)`, and it is removed when the window closes.
@@ -214,7 +214,7 @@ with `SetWindowPos(SWP_FRAMECHANGED)`, and it is removed when the window closes.
 | High contrast forced dark | The caption is the system caption, so the attribute is 0 | E2E `Theme_E2EOnly_HighContrast_LeavesSystemCaption`, the same windows, with the launch-time `BWC_E2E_HIGH_CONTRAST` override |
 | Flash of a light caption before the first paint of a dialog | `BwcCaption.Attach` runs in `ModalDialogWindow.ShowAsync` before the window is sized and activated, so the first frame is already dark | E2E reads the attribute once the dialog window is found, which is after it is shown, so a flash between create and first paint is not sampled. The guard is the call order in `ShowAsync`: a change that moves `Attach` after `Activate()` needs review |
 | Live change not repainted | A `BwcTheme.Changed` raise re-applies the attribute and sends `SetWindowPos` with `SWP_FRAMECHANGED`, so the non-client area repaints | Not covered by E2E. The only palette hook is the launch-time environment variable, so no test changes the palette while a window is open. Checked by reading the handler |
-| Handler leak after close | The subscription is disposed in the window's `Closed` handler, and in `AbandonShow` when a dialog is never shown | Not covered by E2E. Checked by reading the `Dispose` calls in `ModalDialogWindow`, `Bwc.Hub` `MainWindow`, `Bwc.Regedit.App` `MainWindow`, and `Bwc.Gpedit.App` `MainWindow` |
+| Handler leak after close | The subscription is disposed in the window's `Closed` handler, and in `AbandonShow` when a dialog is never shown | Not covered by E2E. Checked by reading the `Dispose` calls in `ModalDialogWindow` and in the `MainWindow` of each of the five applications |
 | A failing HRESULT on an older Windows throws or blocks the window | `DwmSetWindowAttribute` returns a failing HRESULT, which is ignored, and the helper never throws | Checked by reading the code: the HRESULT is discarded and the call is inside a try block. An old build shows the system caption and the app still runs |
 
 Native `MessageBoxW` windows (`CrashHandler`, `RegeditPolicy`, and `RegistryPermissionsDialog`) are

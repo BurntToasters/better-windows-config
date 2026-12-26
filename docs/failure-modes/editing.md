@@ -1,7 +1,7 @@
 # Registry editing failure modes
 
-Scope: the modal dialog layer in `src/Bwc.UI/Dialogs`, the New, Delete, and Rename command
-wiring in `src/Bwc.Regedit/RegeditRootView.xaml.cs` and `src/Bwc.Regedit/Commands/RegeditMenu.cs`,
+Scope: the modal dialog layer in `src/Bwc.UI/Dialogs`, the New, Delete, and Rename commands
+in `src/Bwc.Regedit/Controllers` and `src/Bwc.Regedit/Commands/RegeditMenu.cs`,
 the typed value editors, and the Editing E2E suite. The registry writer, codec, and store remain
 the only types that mutate the registry. This document lists what can go wrong and the action the
 implementation takes.
@@ -38,18 +38,22 @@ the title bar counts as cancel. Validation failures keep the window open and sho
 
 ### Duplicate names
 
-The New Key prompt rejects a name that already exists in the selected parent. The New Value prompt
-rejects a name that already exists in the selected key. Rename key and rename value reject a target
-name that collides with a different case-insensitive name. A case-only rename is allowed because
-it denotes the same registry object. Duplicate validation queries the reader before the write, so
-the operation is not attempted and the dialog stays open.
+New Key and New Value choose a free name themselves (see "New Key: a free name"). Rename key and rename value
+reject a target name that another key or value has. A rename that changes only the case is allowed, because it
+denotes the same registry object. The duplicate check reads the registry before the write, so the operation is not
+attempted.
+
+Failure: the rename asked .NET whether two names differ only in case. .NET folds some letters that the registry keeps
+apart, such as U+03C2 and U+03A3. The two values can exist side by side, and a rename of one to the name of the other
+skipped the check and overwrote it. Every compare of key and value names in the app uses `RegistryNameComparer`, which
+has the rules of the registry. Check: `Editing_RenameRefusesANameThatOnlyDotNetFolds`.
 
 ### Empty and invalid input
 
 Key names are validated with the same rules as `RegistryPath.Append`: non-empty, at most 255
 characters, no separator, no NUL, and not `.` or `..`. Value names are allowed to be empty because
 an empty name is the default value, but a name longer than 16383 characters or containing NUL is
-rejected. Invalid input shows an inline error and does not close the dialog.
+rejected. Invalid input shows a message box, and the name stays as it was.
 
 ### DWORD and QWORD overflow
 
@@ -63,25 +67,26 @@ the codec.
 
 A raw registry string can contain an embedded NUL. The classic Data column stops at the first NUL.
 The text editor therefore cannot represent the bytes after that NUL. Editing such a value would
-silently discard the hidden tail, so Modify writes nothing when the text in the editor is unchanged
+silently discard the hidden tail, so Modify writes nothing when nothing was edited
 (see the next section). New text is encoded as UTF-16LE
 with exactly one terminator, including for the empty string. Embedded NUL characters pasted into
 the editor are written as part of the UTF-16 data; the display layer still shows text only up to
 the first NUL.
 
-### Modify with no change on a string with an embedded NUL
+### OK without an edit
 
-Failure mode: Modify opens a String or Expandable String whose data holds an embedded NUL. The editor shows the text
-up to the NUL. OK with no edit then wrote that shorter text back, so the bytes after the NUL were lost although the
-user changed nothing. Guard: `EditStringValueAsync` in `src/Bwc.Regedit/Controllers/ValueCommands.cs` compares the
-accepted text with the text the editor opened with, and returns without a write when they are equal. The same path
-serves REG_SZ and REG_EXPAND_SZ. The multi-string editor needs no change: its strings cannot hold a NUL, and an
-unchanged value encodes back to its original bytes.
+OK in a value editor writes only when the user changed something. The editor can show less than the stored data holds,
+and the write would then drop the rest. All of them are in `src/Bwc.Regedit/Controllers/ValueCommands.cs`.
 
-Check: `Editing_ModifyWithoutChangeKeepsEmbeddedNulBytes` in `tests/Bwc.E2E/Editing/ValueNulTests.cs`. It seeds
-`Keep` NUL `Hidden` as REG_SZ and `Path` NUL `Tail` as REG_EXPAND_SZ under the run sandbox, opens Modify on each,
-presses OK, and compares the raw bytes with the seeded bytes. The raw bytes are read with `RegGetValue`, because the
-managed string read stops at the NUL.
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| A String or Expandable String holds a NUL. The editor shows the text before it, and OK writes that | Nothing is written | `Editing_ModifyWithoutChangeKeepsEmbeddedNulBytes` |
+| A String holds a line break, and the box returns the first line or other line ends | Nothing is written. The editor says whether the user changed the text (`classic-dialog.md` 5.6) | `StringLineBreak_ModifyWithoutEditKeepsTheBytes` |
+| A Multi-String has a line break inside one of its strings. The editor shows two lines, and OK writes two strings | Nothing is written. An edit still turns it into two strings, because the editor has one line for each string | `Editing_OkWithoutAnEditWritesNothing` |
+| Another program changes the value while the editor is open, and OK puts the old data back | Nothing is written, so the new data stays. This holds for all editors, also DWORD, QWORD and binary | same |
+| OK on the `(Default)` row that has no value does nothing | It creates the empty default value, as classic does. There is no stored data to lose | `Dialogs` tests of the default value |
+
+The raw bytes are read with `RegGetValue`, because the managed string read stops at the NUL.
 
 ### Binary odd length and non-hex input
 
@@ -93,8 +98,8 @@ shows the byte count.
 ### Multi-string empty strings
 
 The multi-string editor treats each line as one string. Interior empty lines and a trailing newline
-create empty entries. The dialog shows a warning that empty strings will be saved but does not
-block the save, matching the classic behavior. An entirely empty editor maps to an empty list and
+create empty entries. The dialog shows the classic warning and removes the empty strings
+(`classic-dialog.md` 9.1). An entirely empty editor maps to an empty list and
 encodes the double NUL terminator through the codec.
 
 ### Odd trailing byte in a multi-string
@@ -124,17 +129,23 @@ reader returns a file-not-found error, the operation is reported through the err
 tree refresh removes the stale node. The selection falls back to Computer when the path no longer
 resolves. A missing value during rename is reported the same way.
 
+### Rename of Computer and of a root key
+
+Failure: `Computer`, the root keys such as `HKEY_CURRENT_USER`, and a connected computer are not keys that can get another
+name. Edit > Rename is off for them, but F2 or a second click opened the rename box, and a new name ended in "Select a key
+or value first.". Guard: these tree nodes have `CanRename = false`, so no input opens the box. Check:
+`Editing_ComputerAndRootKeysGetNoRenameBox`.
+
 ### Rename of the default value
 
 The list displays the default value name as `(Default)`. The raw name is the empty string, and
 renaming it is not allowed because the rename sequence copies then deletes by name. The F2 path
 does not start for that row and the Edit command reports the reason if it is invoked anyway.
-Names are mapped back through `RegistryValueSource.RawNamesByName`, never by parsing display text.
+Each row carries its raw name (`DetailsRow.RawName`), so a name is never read back from the display text.
 
 ### Recursive delete confirmation
 
-Deleting a key asks for confirmation. When the key has at least one subkey the message includes
-the classic warning "Deleting this key will delete all of its subkeys." The confirmed operation
+Deleting a key asks for confirmation with the one classic text, which names the subkeys. The confirmed operation
 calls `RegistryStore.DeleteKey(path, recursive: true)`. Cancelling leaves the key and all of its
 children untouched.
 
@@ -157,6 +168,29 @@ is not inherited, deletes the key, dismisses the error box, and checks that the 
 under it while the registry shows none either. The ACL is restored in a finally block before the run
 subtree is removed.
 
+### A key that is a symbolic link
+
+The tree shows a link as an ordinary key. The native rename and delete act on the key it points to, which the user did not
+select. The engine refuses the rename and removes only the link on a delete (`registry-writer.md` section L).
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| The refusal is shown as "Error while renaming key", and the user tries again | The message says that the key, or a key below it, is a symbolic link | reviewed: the write policy of the test build refuses links before this check. Engine: `RenameOfALinkIsRefused` |
+| The delete of a link on a remote computer is refused without a reason | The message says so, and that it is about the remote computer | reviewed, for the same reason |
+
+### New Key: a free name
+
+New Key creates `New Key #1`, or the first number that is free.
+
+| Way it could fail | Intended behavior | Test |
+| --- | --- | --- |
+| A key with that name denies the read, and New Key fails each time | The name counts as taken, and the next number is used | `Editing_NewKeyPassesOverANameItCannotRead` |
+| The search fails outside the error handling of the command, and a general message is shown | Search and create are one operation, and a failure shows "Error Creating Key" | reviewed |
+| Another program creates the name between the search and the create, and BWC renames that key | The create must make a new key. Otherwise the next number is used | engine: `TryCreateKeyReportsATakenName` |
+| The selected key was deleted meanwhile | "Error while opening the key", with the name of the selected key | reviewed |
+| Access is denied, and the message names the key that does not exist yet | It names the selected key | reviewed |
+| All 9999 names are taken | "Unable to generate a unique name", for a key and for a value | not tested |
+
 ### Refresh and stale selection
 
 Mutations rebuild the tree source instead of patching cached children. The target path is resolved
@@ -176,7 +210,7 @@ inside that turn, so the refusal on another node is not detected today.
 
 ### Dialog reentrancy
 
-`RegeditRootView` tracks whether one modal is active. A second command while a modal is open logs
+`RegeditContext` tracks whether one modal is active. A second command while a modal is open logs
 and returns without creating another window. The base class also guards `ShowAsync` so a dialog
 instance cannot be shown twice. Because the owner is disabled, a menu or list click cannot start
 a second command through the normal path, but a keyboard command that was already queued is still

@@ -154,8 +154,49 @@ existing no-write, denial, and stale-revision behavior, and no path retries a wr
 - Resolve the containing top-level HWND before opening the child; the marker control’s own
   `NativeWindowHandle` can be zero. Avoid UIA calls while the native modal is open.
 - Verify cancellation leaves the staged principal list or detached descriptor preview
-  unchanged and keeps the template bytes identical. A platform-reported native-unavailable
-  result remains an explicit supported outcome.
+  unchanged and keeps the template bytes identical. An editor of Windows that does not open fails the
+  test. It was accepted before 0.4.2, so the test proved nothing on such a computer.
+
+### The Windows permission editor and the auditing editor
+
+Both editors show a stored string in the editor of Windows (`EditSecurity` in `aclui.dll`) and give back a string.
+Nothing is written before Apply on the sheet. The constants below are from `aclui.h` and `winnt.h`. One file holds
+them, so the two editors cannot disagree.
+
+- **F130. OK in the permission editor always fails.** The editor of Windows submits only the part it edited: the
+  information flags say "DACL", and the descriptor has no owner, no group and no SACL. BWC compared those three with
+  the original string, found them "changed" and refused every submission, so no permission could be changed. The
+  submitted DACL is now merged with the owner, group, SACL and unrelated control flags of the original. A submission that
+  asks to change anything other than the DACL is still refused. Detection: `secpol.acl-editor.dacl-accepted` and
+  `secpol.acl-editor.dacl-stored`.
+- **F131. The permission editor offers to change the owner, and shows every right as "Special permissions".** The
+  object flag 0x1 is SI_EDIT_OWNER and not "edit permissions" (that is 0x0), so the Advanced page had a Change link for
+  an owner that BWC then refused to store. The flag 0x1 on a right has no meaning in ACLUI. Without SI_ACCESS_GENERAL the
+  first page does not list the right, so it showed only "Special permissions", which cannot be changed there. Detection:
+  `secpol.acl-editor.dacl-rights-listed` and `secpol.acl-editor.dacl-no-owner-change`.
+- **F132. The names in the permission editor are internal.** A right was "Observed access mask 0x00000007". The
+  internal id of the policy was given as the page title; Windows ignored it only because the flag for a title was
+  missing. A right now has the name that classic uses for that policy, and an unknown mask is "Access rights
+  0x00000007". No page title is given, so the page is "Security" as everywhere in Windows. Detection:
+  `secpol.acl-editor.dacl-rights-listed`.
+- **F133. A flag that ACLUI adds is stored as if the user had set it.** ACLUI always submits the DACL with "auto inherit
+  requested" (`AR` in SDDL). That is a request to the function that stores a descriptor on an object with a parent. A
+  policy string has no parent, and the classic strings have no such flag. It is stored only if the original string had
+  it. Detection: the exact text in `secpol.acl-editor.dacl-accepted`.
+- **F134. "Disable inheritance" in the auditing editor is refused.** PROTECTED_SACL_SECURITY_INFORMATION is 0x40000000. BWC
+  accepted 0x20000000 in its place, which is UNPROTECTED_DACL, so a submission with the right flag would be refused. Windows
+  10.0.26200 sends no such flag here and marks the descriptor itself (`S:P`), so the wrong value was not visible. Detection:
+  `secpol.acl-editor.sacl-protected` holds the behavior. The value itself is checked only by reading `winnt.h`.
+
+Known limits, on purpose:
+
+- The rights list has only the masks that the string already uses (F30). A mask with several rights is one line, and a
+  part of it cannot be taken away. When a smaller mask of the string is a part of it, ACLUI clears both lines together.
+- The owner and the group are shown and cannot be changed.
+
+The test drives the real editors over the owned sandbox fixture:
+`SecpolDetachedAclEditors_StoreWhatTheWindowsEditorSubmits`. It has no picker fixture, closes every dialog that
+it opened, and compares the template bytes before Apply.
 
 ## Focused multiline LegalNoticeText acceptance
 
@@ -199,7 +240,7 @@ UI/provider corrections:
   template hash to change for the external update and keep both Registry.pol and
   gpt.ini hashes unchanged after stale Apply.
 - **F41. The principal picker does not preselect groups, so a typed group name
-  reports "Name Not Found".** `SecurityOptionsPrincipalPicker.Scopes()` must set
+  reports "Name Not Found".** `SecpolAccountPicker.Scopes()` must set
   `DSOP_SCOPE_FLAG_DEFAULT_FILTER_USERS` (0x40) and `_GROUPS` (0x80) on every scope,
   next to the starting scope flag, the same gap as User Rights F29. Without a
   default filter the picker preselects only users, and a valid group such as
@@ -237,8 +278,9 @@ UI/provider corrections:
   was the type name, so the status ended with `(error GpoStoreException)`. `StoreError` and `NativeCode` now map a
   `GpoStoreException` with a nonzero Win32 error to that typed code, so the status carries the store message with
   `Win32 5` and ends with `(5)`. Detection: `secpol.security-options.save-access-denied-shows-typed-error` (the sandbox
-  template directory denies file creation; the status must hold `Win32 5` and `(5)`, must not hold
-  `GpoStoreException`) and `secpol.security-options.save-access-denied-no-write` (template bytes and hash
+  template directory denies file creation; the status must say that access was denied and end with `(error 5)`, and must
+  not hold `GpoStoreException`. The sheet showed the message of the store before, which is an internal text, see SV1 in
+  `secpol-account-policies.md`) and `secpol.security-options.save-access-denied-no-write` (template bytes and hash
   unchanged after the refused save). Containment: `StoreError`, `NativeCode` and `StatusForError` in
   `SecurityOptionsPolicyProvider.cs`.
 
@@ -254,3 +296,56 @@ and after each cancel, apply, stale refusal, and rollback case. A separate
 read-only reference check compares registered metadata and direct native observations;
 VM-specific account/source assertions are opt-in and remain separate from the
 portable fixture. No check writes to the OS.
+
+### Ranges, defaults and results of the provider
+
+- **F100. A number outside the documented range is saved.** Every number accepted 0 to 4294967295. Six settings have a
+  documented range on their Microsoft page: cached logons 0 to 50, machine account password age 1 to 999 days, machine
+  inactivity limit 0 to 599940 seconds, machine account lockout threshold 0 to 999, password expiry prompt 0 to 999 days
+  and server idle time 0 to 99999 minutes. The catalog holds the range, the row's constraint gives it to the sheet, and a
+  save outside it is refused without a write. Reading keeps the wide range, so an odd value that is already in the
+  template or the registry stays visible and can be removed. Every other number keeps the wide range. Test:
+  `SecpolProvider_SecurityOptionRangesAreDocumentedOnes`.
+- **F101. A row with a security descriptor cannot be defined for the first time.** With no value in Windows there was
+  nothing to open in the editor. The provider now gives the documented default descriptor of a row. Only "Restrict
+  clients allowed to make remote calls to SAM" has one on its Microsoft page. The two allow lists for domain
+  controllers have no documented default, so the provider gives none and does not make one up; the sheet can offer an
+  empty descriptor for them only as a choice of the user. A default is never written without an edit and never shown as
+  the effective value. Test: `SecpolProvider_SecurityOptionDefaultDescriptorIsDocumented`.
+- **F102. A failed release of native memory replaces the value that was read.** `NetApiBufferFree` raised an exception
+  from a `finally` block. The value is already copied by then, so a failed release now goes to the row as an error next
+  to the value, and an earlier exception is not hidden. The reader of the built-in accounts raised nothing, but it
+  dropped the value; it does the same now. Test: none, the call cannot be made to fail from outside.
+- **F103. A failed reread after a save that wrote nothing is reported as a partial save.** When the template already held
+  the value and only the reread failed, the result now keeps the status of the save and carries the reread error. A
+  failed reread after a real write is still a partial failure. Test: none, the reread cannot be made to fail alone.
+- **F104. A list, a permission list or a set of options in force changes before it is defined locally.** The editor
+  starts from the value in force, for example the shares that anonymous users can open, and saves all of it. An item
+  that another program added after the read would be lost. The change carries the value that the editor started from,
+  and Apply refuses it as stale when the value in force is another one now. The same holds for a message of several
+  lines. A number, a choice, a yes or no and a text of one line are not compared, because the user sees and saves the
+  whole value. A row that is defined locally is not compared (AC21 in `secpol-account-policies.md`). Tests:
+  `SecpolProvider_ChangedListInForceRefusesSave`, `SecpolSecurityOptions_ChangedOptionsInForceRefuseSave`.
+
+### The sheet: first definition, ranges and texts
+
+- **F140. "Define" on a yes or no setting without a known value does nothing.** The value box was empty, which looks
+  like "Disabled", and Apply stayed off. To save "Disabled" the user had to tick the value and clear it again. A row
+  without a known value now has a list with "True" and "False" and no choice made. Ticking "Define" asks for the
+  choice. Every edit of a value ticks "Define", and clearing the box takes the edit back. An editor that shows a list, a
+  text or options shows empty ones, and that is a value of its own: ticking "Define" is enough to save it, as security
+  baselines ask for the shares of anonymous users. Tests:
+  `SecpolSecurityOptions_UnknownEffectiveValueIsNotPreselected` and `SecpolSecurityOptions_DefineWithoutKnownValue`.
+- **F141. "Edit Security" is off when Windows has no value.** The editor now opens with the documented default of the row
+  (F101). Opening it is not an edit: Cancel or OK without a change leaves the row not defined and Apply off, and the
+  default is not shown as a value of this computer. Only ticking "Define" puts the default in the box, where the user
+  sees it before the save. The two allow lists for domain controllers have no documented default
+  and no known right to offer, so the button stays off and the sheet says why. Test:
+  `SecpolSecurityOptions_DefineWithoutKnownValue`.
+- **F142. A number outside the range is refused without the range.** The sheet now checks the documented range (F100)
+  before the save and names it. A number that is already outside stays visible and can be removed. Test:
+  `SecpolSecurityOptions_NumberOutsideRangeNamesTheRange`.
+- **F143. Text that the sheet fills in counts as an edit of the user.** See AC25 in `secpol-account-policies.md`. The
+  text boxes here use the same class, which also keeps the stored line ends of a message that was not edited.
+- **F144. The sheet shows words that only the developers know.** "Editor type: DaclSecurityDescriptor" is gone, and a
+  failed save shows a sentence instead of the message of the store (SV1).

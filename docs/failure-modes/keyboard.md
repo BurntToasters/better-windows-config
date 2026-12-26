@@ -159,6 +159,28 @@ Undo, a separator, Cut, Copy, Paste, Delete, a separator, Select All. Undo needs
 and Delete need a selection. Paste needs clipboard text and an editable box. Select All needs text that is not
 all selected already.
 
+### The edit menu ends the edit it belongs to
+
+Failure mode (until 0.4.2): the menu takes the keyboard focus while it is open. A box that ends its edit when it
+loses the focus (the rename box of the tree and of the value list, and a cell of the editable grid) then applied
+the text at the right-click, before the user could choose Paste. The rename box was gone, and the command ran on a
+hidden box.
+
+Rule: opening the edit menu does not count as leaving the box. `TextEditMenu.Attach` takes the handler that ends the
+edit and calls it only when the focus has really left:
+
+- While the menu is open, a lost focus is remembered and not reported.
+- When the menu closes, XAML gives the focus back to the box and the edit goes on. If the focus is somewhere else then
+  (a click on another control closed the menu, or the window changed), the handler runs, so an edit cannot stay open
+  without the focus.
+- A box that loses the focus with no menu open reports it at once, as before.
+- A handler that ends the edit while the menu is open (Escape in the box is not possible then, but the owner can remove
+  the row) hides the box. The later report finds no edit and does nothing, because each owner checks its own state.
+
+Detector: `Menus_EditMenuKeepsTheRenameOpen` (tests/Bwc.E2E/Menus) right-clicks the rename box of a key, runs Paste, and
+checks that the box is still open with the pasted text and that Enter renames the key. It then opens the menu again and
+clicks another row, which must apply the rename.
+
 ### Declared differences
 
 Not offered: Right to left Reading order, Show Unicode control characters, Insert Unicode control character

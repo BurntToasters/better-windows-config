@@ -5,13 +5,18 @@
   "compared": [
     "src/Bwc.Regedit/Strings/en-US/Resources.resw",
     "src/Bwc.UI/Strings/en-US/Resources.resw",
-    "src/**/*.cs (excluding bin and obj)"
+    "src/Bwc.Core/**/*.cs (excluding bin and obj)",
+    "src/Bwc.Regedit/**/*.cs (excluding bin and obj)",
+    "src/Bwc.Regedit.App/**/*.cs (excluding bin and obj)",
+    "src/Bwc.Registry/**/*.cs (excluding bin and obj)",
+    "src/Bwc.UI/**/*.cs (excluding bin and obj)"
   ],
   "counts": {
-    "equal": 187,
-    "differs": 3,
+    "equal": 188,
+    "unused": 0,
+    "differs": 0,
     "template": 4,
-    "absent": 84
+    "absent": 86
   },
   "strings": [
     {
@@ -404,7 +409,7 @@
     },
     {
       "id": 180,
-      "status": "differs"
+      "status": "equal"
     },
     {
       "id": 181,
@@ -480,7 +485,7 @@
     },
     {
       "id": 302,
-      "status": "differs"
+      "status": "equal"
     },
     {
       "id": 303,
@@ -492,7 +497,7 @@
     },
     {
       "id": 305,
-      "status": "differs"
+      "status": "equal"
     },
     {
       "id": 306,
@@ -508,7 +513,7 @@
     },
     {
       "id": 311,
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": 512,
@@ -980,7 +985,7 @@
     },
     {
       "id": 8107,
-      "status": "equal"
+      "status": "absent"
     },
     {
       "id": 8108,

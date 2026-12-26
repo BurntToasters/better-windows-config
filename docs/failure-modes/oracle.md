@@ -13,7 +13,8 @@ A capture must never change a value the user owns. The only writable roots are
 applet state described in section 2.
 
 - `RegistryGuard` is the only class that writes the registry. Every write asserts its full path
-  is under one of the two roots and throws otherwise.
+  is under one of the two roots and throws otherwise. The self test of section 2 has a third root of its own,
+  `HKCU\Software\BWC-E2E\<run id>\applet`, a throwaway key that no capture uses.
 - `.reg` files passed to `regedit /s` are validated before they run. Every header line must name
   `HKEY_CURRENT_USER\Software\BWC-Oracle` (optionally prefixed by `-` for deletion). Headers with
   `..` segments, HKLM, HKU, HKCR or any other root are refused and the file is never imported.
@@ -32,9 +33,27 @@ Find, Favorites or a view option changes those values.
   a `finally` block, deletes values and subkeys that did not exist, and removes the applet key if
   it did not exist before.
 - After restore the tool captures the snapshot again and compares it. A mismatch fails the run.
-- A process killed mid-run (power loss, Ctrl+C, or a stopped tool process) skips the restore. The
-  next run takes its snapshot from the changed state, so the change is carried forward. The run log
-  prints the applet state before and after each command (`applet state before` and `applet state restored`).
+- The snapshot was once kept in memory only. A tool that was stopped in the middle took it along, and the
+  next run took its snapshot from the changed state, so the change stayed for good. The table below says what
+  happens now. The run log prints the applet state before and after each command (`applet state before` and
+  `applet state restored`).
+
+| What can go wrong | What the tool does |
+| --- | --- |
+| The tool is killed, or the power goes, in the middle of a capture | The snapshot is a file before anything changes: `artifacts/oracle/regedit-applet-backup.json`. It is deleted only after a restore that was verified. `npm run oracle -- --only cleanup` restores from it. |
+| The next capture starts while such a file is there. It would take its snapshot from the changed state and overwrite the good one | The capture refuses with exit code 2, changes nothing, and names the file and the cleanup command. `scripts/oracle.js` then stops. It runs the cleanup by itself only when a capture of the same run left the file. |
+| Ctrl+C, Ctrl+Break, a closed console, a logoff | A console handler ends the regedit processes that the tool started, deletes the BWC-Oracle tree, restores from the file and then ends the tool. `scripts/oracle.js` needs no handler of its own: the event reaches the tool directly. |
+| The capture goes on in its own thread while the handler restores, and starts regedit again or writes `LastKey` again | The start of regedit and every registry write that creates or changes a key pass one gate. After an interrupt the gate refuses them. |
+| regedit writes its settings when it closes, after the restore | The handler ends regedit first. When that fails it does not restore, keeps the file and names the cleanup command. `cleanup` cannot end a regedit that an earlier run left open, so it refuses to restore while any regedit.exe runs, keeps the file and says so. |
+| The file is written in part, or holds something else than the snapshot | It is written under another name and then renamed. It is read back and compared with the snapshot before the capture starts. |
+| The file is damaged, or was made for another key | The restore refuses before the first change and keeps the file. |
+| The names or the data do not survive the file: a name with half a surrogate pair, a REG_SZ without its end, a type that has no name | Names are stored as UTF-16 bytes and data as bytes, with the type as a number. The self test sends such values through the file. |
+| The file reaches the repository, or its text is redacted and restores wrong data | It lies under `artifacts/`, which git ignores, and it is the one JSON file of the tool that is not redacted. |
+| Settings that the user changed between the stop and the cleanup are lost | Accepted. The cleanup prints when the file was written. |
+
+- `Bwc.Oracle.Capture selftest` runs this code on the throwaway key: a normal run, a body that throws, a simulated crash
+  and its restore, an interrupt, a key that did not exist, odd values, and a damaged file. It starts no regedit and does
+  not read the real applet key. Its record is `artifacts/oracle/regedit-selftest.json`.
 - Writers outside the lock are not covered. During development another worker's E2E favorites
   test and a classic regedit run changed the same key while this tool held no lock. The snapshot
   restores only what it captured at the start of its own locked session. A subkey that another
@@ -305,12 +324,14 @@ the only one that connects to another registry, and it writes nothing to it.
 ## 19. String parity check (scripts/check-regedit-strings.js)
 
 `scripts/check-regedit-strings.js` compares each RT_STRING of the regedit.exe dump with BWC's strings. It runs in
-`npm run validate`. It must skip cleanly on CI, where the dump is absent.
+`npm run validate` and in the gate. A run compares with the tracked `string-parity.json` and changes no file. `--write`
+updates it. `quality-gate.md`, "Classic string check", has the failure cases of that step. It must skip cleanly on CI,
+where the dump is absent.
 
 - **Dump absent.** The script prints a skip note and exits 0. It never writes `string-parity.json` in that case.
 - **Dump of another schema.** A missing `modules[0].stringTables` or a missing `id` or `text` fails with exit 1.
-- **Partial output.** The output is written to a temporary file and renamed into place, so a reader never sees a
-  partial file.
+- **Partial output.** With `--write` the output is written to a temporary file and renamed into place, so a reader never
+  sees a partial file.
 - **Oracle text in tracked output.** The output holds ids and statuses only, sorted by id. No text, no timestamp,
   no machine name.
 - **Template misread as equal.** Text with `%%u` or `%1!...!` tokens is reported as `template` and not compared.
@@ -328,7 +349,7 @@ the only one that connects to another registry, and it writes nothing to it.
   A label match says nothing about the help line, which is not compared. Failure: the fold hides a real difference (a message
   that equals another one's label), or a classic format string (`%s`) reads as absent although BWC shows the composed text. A
   citing comment that ends "with <module>:<id>" lets the `%s` stand for the text of that id. The regedit comparison does not
-  fold, so its tracked file does not change (check: hash `docs/parity/oracle/string-parity.json` before and after).
+  fold.
 - **Texts outside the string tables not compared (gpedit only, MSG-091 to MSG-093).** The managed resources of the setting
   dialog (`gpedit-forms.json`, untracked) are read as ids `forms:<file>:<entry>` for the string entries that are texts (not the
   `>>` designer metadata, not booleans) of the main assembly, and compared with the same rules. The console frame's
@@ -425,8 +446,12 @@ The numeric string-parity reports are generated by `scripts/check-regedit-string
 can find literals that exist only in `#if BWC_E2E` code, and source from another product can make a text appear to match
 by coincidence.
 
-- Regedit and gpedit retain their established product source sets. Services scans only `Bwc.Services`,
-  `Bwc.Services.App`, and the shared console/dialog source used by Services.
+- Regedit scans its own projects, `Bwc.Core` and `Bwc.UI`. It scanned all of `src/` before, and "My Computer", a security zone
+  in Local Security Policy, then counted for a regedit text that BWC does not show. Gpedit scans its projects and the
+  shared console. Services scans only `Bwc.Services`,
+  `Bwc.Services.App`, and the shared console/dialog source used by Services. `secpol` scans `Bwc.Secpol`,
+  `Bwc.Secpol.App`, `Bwc.SecurityPolicy` and the shared console.
+- A resource that no shipped code names gives `unused`, not `equal`.
 - Source scans evaluate C# conditional expressions against the shipping Release/x64 symbol set (`TRACE;RELEASE`,
   without `BWC_E2E` or `DEBUG`) and track nested directives, `#elif`, and `#else`. An unsupported or unknown condition
   excludes all its arms from string evidence, so parity is not inferred from a build branch the scanner cannot decide.
@@ -446,8 +471,10 @@ resource-only rule applies to `--tool gpedit` and `--tool services`.
 
 - For Registry Editor, the resource and capture projects are each built only if selected. Group Policy's probe builds
   both projects. `--skip-build` suppresses all builds.
-- Registry cleanup runs only after a Regedit capture process was actually started. If that capture exits nonzero or is
-  interrupted, cleanup still runs; a resource-only run, a build failure, and a failed resource dump never run cleanup.
+- Registry cleanup runs only after a Regedit capture process was actually started. If that capture exits nonzero,
+  cleanup still runs; a resource-only run, a build failure, and a failed resource dump never run cleanup.
+- A capture that refuses to start (exit code 2, section 2) changed nothing. The steps after it are skipped, and cleanup
+  runs only when an earlier capture of the same run did start.
 - The CLI fixture executes a copied `scripts/oracle.js` through its normal entry point while a child-process stub records
   commands and returns configured statuses. It proves the resources-only build/run plan and the mixed Regedit capture's
   nonzero-exit cleanup without invoking a real capture executable, registry operation, or GUI. Its artifact is

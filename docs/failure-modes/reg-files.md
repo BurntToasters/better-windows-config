@@ -25,17 +25,23 @@ golden is therefore also an assertion about the machine code page. Running those
 machine with a different ACP is expected to fail until the test fixture is pinned or the golden
 is regenerated for that code page.
 
-UTF-16 little-endian with an odd byte count is rejected as malformed. A UTF-16 big-endian BOM is
-not accepted; regedit does not produce one.
+UTF-16 little-endian with an odd byte count is read without its last byte, as classic does. The code
+units are copied, not decoded, so an unpaired surrogate in the text stays the same character. A
+UTF-16 big-endian BOM is not accepted; regedit does not accept it either.
 
 ## 2. ANSI data conversion in REGEDIT4
 
 The document model stores value data in registry form. String-like types (1, 2, and 7) are
 UTF-16LE bytes; every other type is raw bytes. The v5 writer dumps string bytes unchanged. The
-REGEDIT4 writer converts the UTF-16LE text of types 1, 2, and 7 to ANSI before formatting it.
+REGEDIT4 writer converts the UTF-16LE text of types 2 and 7 to ANSI before formatting it.
 
-The REGEDIT4 reader performs the inverse conversion for `hex(1)`, `hex(2)`, and `hex(7)` and for
-quoted `REG_SZ` strings. The conversion is not lossless when the text is not representable in
+The REGEDIT4 reader performs the inverse conversion for `hex(2)` and `hex(7)`. It stores the bytes of
+`hex(1)` as they are, because classic does (measured, `regedit4: ansi hex` in
+`tests/Bwc.Registry.Tests/classic/reg-import.json`). So the writer also writes `hex(1)` as raw bytes.
+Until 0.4.2 both sides used ANSI for it, and classic read such a line as damaged text. Quoted text
+follows the encoding of the file: a REGEDIT4 header in a UTF-16 file keeps every character.
+
+The conversion is not lossless when the text is not representable in
 the code page: those characters become `?`. An empty multi-string also changes size, from two
 zero bytes in registry form to one zero byte in REGEDIT4, and grows back on import.
 
@@ -55,10 +61,11 @@ byte-for-byte golden comparison even though the registry effect is identical.
 
 ## 4. Header
 
-The first line must be exactly `Windows Registry Editor Version 5.00` or exactly `REGEDIT4`.
-Leading spaces, a different version number, or any other text is rejected with
-`RegFileParseException` at line 1. The header decides the format; the BOM decides the text
-encoding. An empty file has no header and is rejected.
+The first line must start with `Windows Registry Editor Version 5.00`, or be `REGEDIT4` with only
+blanks after it. Both are compared with case. Spaces and tabs before the header are ignored. A different version
+number or any other text is rejected with `RegFileParseException` at line 1. What follows the v5
+header on the same line is read as a line of its own (`reg-import.md` section 1). The header decides
+the format; the BOM decides the text encoding. An empty file has no header and is rejected.
 
 ## 5. String escaping
 
@@ -82,8 +89,7 @@ Data that cannot be written in quoted form is written as `hex(1):` instead, with
 - A `REG_SZ` with an unpaired UTF-16 surrogate, up to the first NUL. Quoted text cannot hold it: the
   UTF-16 and ANSI encoders would replace it with U+FFFD or `?`, so the export would lose the bytes.
   The writer checks the raw code units before it chooses the quoted form, so the value is written as
-  `hex(1):` and round-trips byte for byte in the v5 format. REGEDIT4 converts `hex(1)` to ANSI, so
-  the unpaired surrogate becomes `?` there, as any character outside the code page does. Check:
+  `hex(1):` and round-trips byte for byte in both formats (section 2). Check:
   `UnpairedSurrogateIsWrittenAsHexOne` and `StreamWriterMatchesDocumentWriterForUnpairedSurrogate`
   in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
 - A value name containing a NUL, a line feed, or a carriage return has no quoted form and no `hex`
@@ -94,12 +100,11 @@ Key paths are not escaped. They are written between `[` and `]` exactly as the d
 them, except that one leading `Computer\` prefix in any casing is removed so the output uses the
 registry-style form.
 
-A key name containing `]` cannot round-trip. The reader takes the last `]` on the header line as the
-closer, as classic does, and then refuses a path segment that still contains `]`. The oracle case
-`header-extra-close-bracket` pins that refusal, and `[...\C12]]` is byte-for-byte what a key named
-`C12]` exports to. The two cannot be told apart, so the oracle wins: the exporter writes such a key
-as classic does, and BWC and classic both refuse to import it. This is a known limit, recorded in
-`export.md` section 7, and it is not fixed in the reader.
+A key name containing `]` is written as it is, and it comes back. The last `]` on the line ends the
+path, so `[...\a]b]` is the key `a]b` and `[...\C12]]` is the key `C12]`. Classic reads both the same way
+(`key: a]b` and `key: a]` in `classic/reg-import.json`). Until 0.4.2 the reader refused the whole file for
+such a name, and this section named the oracle case `header-extra-close-bracket` as the proof. The capture tool
+had refused to run that case, so it never proved anything. Key names `.` and `..` come back too.
 
 ## 6. Embedded NUL and lossy strings
 
@@ -128,7 +133,7 @@ built in code cannot emit U+FFFD for it. Check: `ExportRefusesUnpairedSurrogateV
 `tests/Bwc.Registry.Tests/RegFileSurrogateExportTests.cs`, and `WriterRefusesUnpairedSurrogateInNameOrPath`
 in `tests/Bwc.Registry.Tests/RegFileWriterTests.cs`.
 
-REGEDIT4 converts hex(1), hex(2), and hex(7) data to the code page, and a character outside it
+REGEDIT4 converts hex(2) and hex(7) data to the code page, and a character outside it
 becomes `?`. On the reference machine, code page 1252, a check mark in `hex(2):` data is written as
 `3f`. Classic regedit's output for the same character is not captured, so this is a known limit
 pending a classic capture, not a verified rule. The writer keeps the `?`; there is no behavior
@@ -156,9 +161,15 @@ golden.
 
 ## 8. Continuations
 
-A backslash inside `hex:` data must be the last non-space character on a line. The reader joins
-the next line to the same value and allows leading spaces on the continuation. A backslash at
-end of file, or a backslash followed by more data on the same line, is malformed.
+A hex line goes on when it ends with a comma and a backslash, or when the backslash stands before the
+first byte (`hex(2):\`). Blanks and a `;` note may follow the backslash. Blank lines, lines of blanks,
+and comment lines before the next bytes are skipped. The rules are measured
+(`reg-import.md`, ACCEPT-11 to ACCEPT-14 and SKIP-16 to SKIP-17):
+
+- `xx\` with no comma before the backslash drops the value, and the next line is read normally.
+- A line after a continuation that is not hex data drops the value and is lost with it.
+- A file that ends after a continuation keeps the bytes read so far. The strict entry points refuse it,
+  because a file of our own that ends there is cut off.
 
 A backslash inside a quoted string is an escape, not a continuation. Quoted strings cannot span
 lines.
@@ -176,8 +187,11 @@ always written as `hex(b):` and its bytes are dumped in the stored little-endian
 writer does not swap them. Type 2 is written as `hex(2):` in both formats, matching the goldens,
 not as a quoted string. Type 0 is `hex(0):`, and an unknown type is `hex(N):`.
 
-The reader rejects a `dword:` token without exactly eight hex digits. It rejects `hex()` with no
-type digits and `hex(N)` without the closing parenthesis or colon.
+The reader takes one to eight hex digits after `dword:`, with blanks before them, and one or two hex
+digits for a byte of `hex:` data. The strict entry points want two digits for a byte, as the writer
+always writes them. The reader rejects `hex()` with no type digits, a type of more than eight digits, and
+`hex(N)` without the closing parenthesis or colon. The words `dword` and `hex` are compared with case:
+classic ignores `DWORD:` and `HEX:`.
 
 ## 10. Delete lines
 
@@ -198,29 +212,32 @@ and `Column` and a message that names the problem. `ParseLenient` and `ParseFile
 entry points the importer uses, and they match classic regedit. A malformed line is skipped and
 listed in `RegFileDocument.Problems`, and the rest of the file is parsed. Only a file-level problem
 throws from the lenient entry points, with `RegFileParseException.Refusal` set to
-`NotRegistryFile` or `InvalidKeyPath`. The cases covered by tests are:
+`NotRegistryFile` or `BinaryHive`. The cases covered by tests are:
 
 - missing or wrong header (file-level: the whole file is refused)
-- an unknown root, or a `.`, `..`, or `]` in a key path (file-level: `InvalidKeyPath`)
+- a key path that does not start with the full name of a root, or with a name over 256 characters or a
+  NUL (line-level: the section is not started)
 - a key line without `]` (line-level: the section is not started)
 - a value line before any key section
 - a value name that is not quoted and is not `@`
 - a missing `=`
 - a missing closing quote or an unknown escape
-- a bad hex digit or an odd number of hex digits
-- a comma at end of line without a continuation
-- a continuation at end of file
+- a bad hex digit, or a byte with more than two digits
+- a backslash with no comma before it
 - a `dword:` with the wrong number of digits
 
 A quoted value name or quoted string data with no closing quote on its line is the one malformed
 value that can hide the lines after it. A lenient entry point reports one problem at the line where
 the string starts and writes no value for it. It then skips forward to the first quote that closes
 the string, honoring the escapes in section 5, and skips the rest of that line, because its meaning
-is unknown. With no closing quote in the rest of the file, it skips to the end of the file. A line
+is unknown. When the skipped text holds a key line and the closing quote is the first character of its
+line, the reader cannot know which section the next values belong to, so it also closes the section
+(`reg-import.md` section 7). With no closing quote in the rest of the file, it skips to the end of the file. A line
 inside the open string, such as `[-HKEY_CURRENT_USER\...]` or `@=dword:00000001`, is therefore never
 read as a key section or a value. A string with an unknown escape and no closing quote on its line
 is handled the same way. The strict entry points still throw at the end of the line, as before.
-Check: `UnterminatedStringSkipsToItsClosingQuote`, `UnterminatedNameSkipsToItsClosingQuote`, and
+Classic does not do this: it skips the one line and runs the next ones. The difference is on purpose.
+Check: `UnterminatedStringSkipsToItsClosingQuote`, `OpenStringThatSwallowsAKeyLineClosesTheSection`, `UnterminatedNameSkipsToItsClosingQuote`, and
 `UnterminatedStringWithoutClosingQuoteSkipsToEndOfFile` in
 `tests/Bwc.Registry.Tests/RegFileLenientReaderTests.cs`, and `UnterminatedStringThrowsWhenStrict` in
 `tests/Bwc.Registry.Tests/RegFileReaderTests.cs`.
@@ -277,11 +294,8 @@ tied to the system ANSI code page, as described in section 1.
 ## 17. Behavior not covered by a golden
 
 The goldens contain no comments, no delete lines, no escaped newline, no malformed input, and no
-duplicate key section. The parser accepts whole-line `;` comments, which is documented regedit
-behavior, and rejects trailing comments after a value line. Delete lines and the `dword:` length
-check follow the documented format. Escaped `\n` and `\r` are accepted on read and emitted from
-data that contains those characters, but no golden exercises them. These choices are marked here
-so a future oracle capture can confirm or change them deliberately.
+duplicate key section. What the reader does with those is measured against `reg.exe import`, see
+`reg-import.md`. The writer never writes `\n` or `\r` escapes, and the reader refuses them, as classic does.
 
 ## 18. Tests
 

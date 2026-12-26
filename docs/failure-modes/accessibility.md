@@ -46,6 +46,14 @@ Rules that apply to every check:
   are not children of `Computer` after it expands, so a client cannot reach them.
 - 1.4.3 A hive or key is reachable only through a row that is not realized (no way to scroll to it).
 
+### 1.5 Structure and events (0.4.2)
+- 1.5.1 A tree row gives a null SelectionContainer, so a client cannot go from the row to the tree, and the tree has no
+  Selection pattern that names the selected row.
+- 1.5.2 A tree row gives no Level, so a screen reader cannot say how deep a key is.
+- 1.5.3 PositionInSet and SizeOfSet are missing, or they count the rows on screen and not the children of the parent.
+- 1.5.4 ElementSelected is raised when a row element is recycled, so a scroll announces a selection that did not change.
+- 1.5.5 ElementSelected is lost when the selected row is not on screen yet (End, PageDown).
+
 ## 2. Value list (details list)
 
 ### 2.1 Table and Grid patterns
@@ -66,6 +74,33 @@ Rules that apply to every check:
   without scrolling it in first.
 - 2.2.7 The Data cell of a row has an empty Value, so a client reads no data for it.
 
+### 2.3 Selection events (0.4.2; the value list and the console list)
+The keyboard focus stays on the list control, and only an index moves. A client learns about the new row from the events of the
+row, so a list without them is silent while the user presses Down.
+- 2.3.1 No SelectionItem event is raised when the selection moves.
+- 2.3.2 The event comes from the row that was selected before, or from a row element that was recycled to another row.
+- 2.3.3 The event is raised when a row scrolls into view, although the selection did not change.
+- 2.3.4 The target of End or PageDown has no element yet, so its event is lost.
+- 2.3.5 A multiple selection raises ElementSelected, which tells the client that the other rows are no longer selected. A row
+  that joins raises ElementAddedToSelection, a row that leaves raises ElementRemovedFromSelection. When one row is left, that
+  row raises ElementSelected and the row that left raises no event: the guidelines ask for ElementSelected for every change
+  that ends with a single selected row.
+- 2.3.6 Ctrl+A on 10,000 rows raises one event for each row and stalls the client. More than 20 changes raise one
+  Selection Invalidated event on the list, which is the limit the UI Automation guidelines give.
+- 2.3.7 One key raises the event twice, because the rows are refreshed twice (once for the selection, once for the focus).
+- 2.3.8 With no UI Automation client the peers are created anyway and every move costs more. Nothing is created without a
+  listener.
+- 2.3.9 A row names the list as its SelectionContainer but the list has no Selection pattern.
+- 2.3.10 GetSelection leaves out a selected row that is scrolled away. It gets a stand-in with the name and the automation id of
+  the row and the SelectionItem and ScrollItem patterns. The stand-in holds the row, not its number, so a sort cannot make it
+  another row.
+- 2.3.11 GetSelection after Ctrl+A in a very large key makes a peer for each row on the UI thread. It gives the first 1,000.
+- Not covered: Ctrl with an arrow moves only the focus rectangle, and no selection event exists for that. A focus event on the
+  row would tell a client that the keyboard focus left the list control, which is not true.
+Checks: `List_SelectionEventsFollowTheKeyboard`, `Console_List_SelectionEventsFollowTheKeyboard`,
+`Tree_SelectionEventsFollowTheSelection` (they register for the events as a client does), `List_ExposesTableGridHeadersRowsAndCells`
+(container and GetSelection).
+
 ## 3. Hex editor and Edit Binary Value
 
 ### 3.1 Grid and Text
@@ -76,10 +111,13 @@ Rules that apply to every check:
   (for example `00` at row 0, column 1) cannot be read.
 - 3.1.5 The Edit Binary Value dialog hex control has an empty name instead of `Hex editor`.
 - 3.1.6 Row peers of a hex row are unreachable after a scroll (the row is recycled and the peer is stale).
+- 3.1.7 The Value of the hex editor says that it is writable, while SetValue does nothing. Check: `a11y.hex.value-readonly`.
 
 ### 3.2 Hex row selection
 - 3.2.1 SelectionItem on a hex row does not match IsRowSelected.
 - 3.2.2 Text pattern ranges on a row return the wrong text (the row text is not the value of GetText).
+- 3.2.3 The caret of the hex editor moves, or a byte changes, and no event is raised (`hex-editor.md`). Checks:
+  `a11y.hex.announce-*` and `a11y.hex.row-event`.
 
 ## 4. Dialog controls (names and tab order)
 
@@ -182,7 +220,7 @@ Failures found by the first runs and fixed (the list of ids is the check name):
 - 2.2.5 and 2.2.7 (list cells): `GridPattern.GetItem` returned the row for every column. Fixed with cell peers
   (`DetailsCellAutomationPeer`), so the name cell and data cell are separate DataItems with their text. Checks
   `a11y.list.name-cell`, `a11y.list.cells-distinct`, `a11y.list.data-cell`.
-- 3.1.3, 3.1.4 (hex): no Value pattern and no byte cells. Fixed with `HexCellAutomationPeer` and a Value pattern on the
+- 3.1.3, 3.1.4 (hex): no Value pattern and no byte cells. Fixed with `ListCellAutomationPeer` and a Value pattern on the
   editor. Checks `a11y.hex.value`, `a11y.hex.byte-cell`, `a11y.hex.offset-cell`, `a11y.hex.ascii-cell`.
 - 4.1.1 and 4.1.2 (dialog names): edits, the favorites list, and the column lists had no Name. Fixed in the templates
   (the label each one carries). Checks `a11y.*.names`.

@@ -413,7 +413,7 @@ Text elements of the viewer, so UI Automation reads them as names.
 The labels `Channel:`, `Port:`, `Reserved1:`, `Reserved2:`, `Data:`, `Minimum Channel:`, and `Maximum Channel:` are
 RT_STRING 8168 to 8172, 8191, and 8192 of the dump. The export must print each one at its classic text (padding
 included), and it must not print the retired `Data Size:` label (string 8107, which contradicts the golden). Check:
-`ResourceTextExport_DmaAndDeviceSpecificLabelsAndLayout` (see `docs/failure-modes/export.md` section 2.1).
+`ExportDialogs_ResourceLabelsWriteClassicTextLabels` (see `docs/failure-modes/export.md` section 2.1).
 
 ### 9.10 Layout is extrapolated
 

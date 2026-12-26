@@ -1,7 +1,7 @@
 # Export format failure modes
 
-This document covers `RegistryExportService`, `RegFileExporter`, `RegFileWriter`,
-`RegistryTextExporter`, and `RegistryHiveExporter`. The three files in
+This document covers `RegistryExportService`, `RegFileExporter`, `RegFileWriter`, and
+`RegistryTextExporter`. The three files in
 `docs/parity/oracle/exports` remain the byte-level specification for `.reg` output. Classic
 regedit has a captured *Text Files* golden, so section 2 pins the classic text layout that BWC writes.
 The package E5 contract is in
@@ -16,8 +16,7 @@ The package E5 contract is in
   `HKEY_USERS`, and `HKEY_CURRENT_CONFIG`, in that order.
 - `RegistryTextExporter.Export` streams the text format for one subtree.
   `RegistryTextExporter.ExportWholeRegistry` streams the same format for every classic root.
-- `RegistryHiveExporter.Save` saves one subtree to a hive file through
-  `RegistryWriter.SaveKey`, so the write policy, `SeBackupPrivilege`, `SeRestorePrivilege`, and
+- A hive export saves one subtree with `RegistryStore.SaveKey`, so the write policy, `SeBackupPrivilege`, `SeRestorePrivilege`, and
   the `REG_OPTION_*` checks behave exactly as they do for the existing hive tests.
 - `RegistryExportService` is the UI-facing facade. A `RegistryExportScope` of `Selection`
   exports the selected key. `WholeRegistry` exports every classic root and is what a `Computer`
@@ -33,8 +32,8 @@ export of `HKCU\Software\BWC-Oracle`, written from the seed `bwc-oracle-text-see
 with a BOM and CRLF line ends, and every `Last Write Time:` value is masked as `<TIME>`. The golden test
 (`tests/Bwc.Registry.Tests/RegistryTextGoldenTests.cs`) imports the seed under a sandbox run key, exports
 it with `RegistryTextExporter`, masks and rewrites the path, and compares the bytes. The golden wins over
+any other statement in this document.
 The golden test needs one policy exception: the sandbox refuses REG_LINK values, and the seed has one (open point 9).
-Any other statement in this document is secondary to the golden.
 
 Shape (`<NO CLASS>` and `<NO NAME>` are the empty-name forms):
 
@@ -290,10 +289,7 @@ The `.reg` writer follows the goldens and the contract even when that is lossy:
 - `REG_SZ` data after the first NUL is dropped by the writer. A zero-length string and a
   two-byte empty string both export as `""` and import as a two-byte empty string.
 - REGEDIT4 conversion uses the system ANSI code page. Characters outside that code page become
-  `?`, and string-like bytes are converted to ANSI before hex formatting.
-- A key name containing `]` cannot round-trip. The writer emits it literally, as classic does. The
-  import reads the last `]` on the header line and refuses the `]` that remains in the path, so
-  BWC cannot re-import such a key. The oracle pins that refusal (`reg-files.md` section 4).
+  `?`, and the bytes of `hex(2)` and `hex(7)` are converted to ANSI before hex formatting.
 - A key name containing a NUL, line feed, or carriage return cannot be written. The exporter
   refuses it with `ExportKeyName` and Win32 error 123, before any line of that key is written.
 - A `REG_SZ` whose text contains a line feed or carriage return is written as `hex(1):` with its
@@ -304,11 +300,10 @@ The `.reg` writer follows the goldens and the contract even when that is lossy:
 
 ## 8. Hive export
 
-`RegistryHiveExporter.Save` and `RegistryExportService.ExportHiveFile` accept a writer, a key
-path, a destination path, a cancellation token, and optional progress. They reject a predefined
-root before any native call, refuse an existing destination with `ERROR_FILE_EXISTS` (183), and
-refuse a missing parent directory with `ERROR_PATH_NOT_FOUND` (3). Those checks are in
-`RegistryWriter.SaveKey` and are not duplicated.
+The app exports a hive file with `RegistryStore.SaveKey`. It rejects a predefined
+root before any native call, refuses an existing destination with `ERROR_FILE_EXISTS` (183), and
+refuses a missing parent directory with `ERROR_PATH_NOT_FOUND` (3). The native save cannot be
+interrupted.
 
 The save needs a token that holds both `SeBackupPrivilege` and `SeRestorePrivilege`; without them
 the call fails with `ERROR_PRIVILEGE_NOT_HELD` (1314) before the native save. A sandbox policy
@@ -339,8 +334,7 @@ existing not-run rule (`RemoteRegistryService.RefusedConnect`).
 - whole-registry output covers all five classic roots;
 - cancellation stops before native work and progress reports every exported key and value;
 - hive save and restore round trip inside the sandbox in an elevated test, with a non-elevated
-  check that cancellation is observed before `RegSaveKey` and that a missing privilege leaves no
-  file.
+  check that a missing privilege leaves no file.
 
 The artifact test writes `artifacts/export-formats/result.json` with the case names, text output,
 whole-registry root list, and SHA-256 of each golden comparison. Re-running the test rewrites the
@@ -385,14 +379,35 @@ exporters share `RegistryExportLimits.MaxSubtreeDepth`, also 512).
 
 ## Dot-named keys, text export skips, and progress volume (regression set)
 
+### A key with a name of 256 characters stops the .reg export of its parent
+
+Microsoft documents 255 characters, but Windows also creates and opens a key with 256. The path type refused the
+name, so the tree did not show the key and the `.reg` export of its parent ended with an exception and no file.
+
+| Way it could fail | Expected behavior | Test |
+| --- | --- | --- |
+| The path refuses a name of 256 characters that the registry listed | The key is read and exported like any other. A typed name keeps the limit of 255 | `KeyWithTheLongestNameIsExported` |
+| Another name that no path can hold ends the export | The key counts as skipped and its siblings are exported, as in the text export | `ExportSkipsANameThatNoPathCanHold` |
+
+### Skipped keys are not visible to the caller
+
+A key that cannot be read is skipped with its subtree (section 6). The count was only in the progress reports, so a
+caller without a progress object wrote an incomplete file and could not tell. `WriteRegFile`, `WriteRegFileRoots`
+and `ExportTextFile` return a `RegistryExportSummary` with the keys and values written and the keys skipped.
+
+| Way it could fail | Expected behavior | Test |
+| --- | --- | --- |
+| The result says nothing was skipped although a subkey or a root refused the read | `KeysSkipped` counts each skipped subtree once, in all formats and scopes | `ExportReturnsTheNumberOfSkippedKeys` |
+| The result counts keys of an export that failed | A failed export throws and returns nothing | the tests for an unreadable start key |
+
 ### A key named "." or ".." stops the whole export
 
 A registry key name may be `.` or `..`. The walk builds child paths with `RegistryPath.Append`, which
 rejects those names, so the export throws `ArgumentException` and the .reg or text file is never
 finished. Walks now build child paths from enumerated names with `AppendEnumeratedName`, which
 accepts `.` and `..` and still refuses separators, NUL, and empty or overlong names. User-typed
-paths keep using `Append`, which still refuses them. Note that the .reg reader refuses such a key
-on import (`reg-files.md`), so only export is fixed here. Test: `RegFileExportWritesKeysNamedDotAndDotDot`
+paths keep using `Append`, which still refuses them. The .reg reader accepts such a key since 0.4.2, and it
+accepts a name with `]` (`reg-files.md` section 5), so an export of either comes back. Test: `RegFileExportWritesKeysNamedDotAndDotDot`
 and `TextExportWritesKeysNamedDotAndDotDot`.
 
 ### The text export skips fewer error codes than the .reg export

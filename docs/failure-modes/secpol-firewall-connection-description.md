@@ -50,6 +50,26 @@ authentication changes, filter updates, or ActiveStore writes are in scope.
   unreadable readback using only synthetic result values. Never send a fabricated
   CIM identity or payload to the Windows provider.
 
+## The properties dialog
+
+- **F13. A refused save throws away the text of the user.** The dialog loaded the latest rule over the draft, so the user
+  had to type the description again. The latest rule is now shown in the details, the typed text stays in its box and
+  stays unsaved, and the status says so. When the typed text is the same as the latest one, nothing is left to save.
+  When the rule or its description can no longer be edited, the dialog shows the latest state and is read-only. A text
+  that is typed while a save runs stays in the box and stays unsaved as well. Test:
+  `SecpolConnectionSecurity_RefusedDescriptionKeepsTheDraft`. The older case
+  `SecpolConnectionSecurity_DescriptionStaleDeniedAndPartialOutcomesStayVisible` still holds: nothing is written.
+- **F14. A line break makes an unchanged description look edited.** The box returns CR where the rule holds CR LF. After
+  one key press the dialog never became clean again, also not after Undo, and Apply wrote the other line end. The dialog
+  now uses the shared text helper. Undo and typing the old text make it clean, and an edit keeps the line ends that were
+  not touched. Test: `SecpolConnectionSecurity_DescriptionKeepsItsLineBreaks`.
+- **F15. A saved change is reported as uncertain.** When only the policy refresh fails after a verified save, the provider
+  returns a partial failure. The dialog must treat it as saved and say that Windows uses the change at its next policy
+  refresh. An uncertain save stays uncertain.
+- **F16. Internal names and fixed English words.** A failed save showed the name of a status or an operation, and field
+  names and values were words in the code. Each failure now has a sentence with the Windows error number when there is
+  one. The words come from the string resources, and a field that could not be read completely says so.
+
 ## Evidence and acceptance
 
 `artifacts/oracle/secpol/reference/connection-security-description-contract-20261203T174520Z.json`

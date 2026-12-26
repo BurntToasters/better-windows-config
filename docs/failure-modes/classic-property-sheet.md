@@ -29,6 +29,8 @@ leave their JSON reports and run evidence under `artifacts/e2e/`.
 | OK, Cancel or Apply bypasses the property sheet's frame hooks or returns the wrong result | Frame commands use their Win32 ids, invoke the corresponding hooks once, and close only when the hook allows it |
 | Sheet keyboard handling changes existing standalone behavior | Standalone dialogs keep their current Enter, Escape, Tab, mnemonic and focus behavior, including Find dialogs |
 
+| The last tab loses its right border, because each tab is rounded up to a whole pixel and the sum is wider than the strip (seen at a text size of 150 percent) | The tab edges are whole pixels that add up to the width of the strip. E2E: `ClassicPropertySheet_TabsFillTheStrip` at text sizes 100, 150 and 200 percent |
+
 ## 3. Apply holds and dirty state (X2, X8)
 
 | Way it could fail | Expected behavior |
@@ -36,3 +38,17 @@ leave their JSON reports and run evidence under `artifacts/e2e/`.
 | A control the apply disables or enables is put back to its state from before the apply, which undoes the apply | While the pages are held, `SetControlEnabled` records the apply's request and applies it on release. A state that changed while the controls were held (a control enabled since the hold) is kept. E2E: `sheet-apply-disables` keeps the radio disabled by the apply and restores the other radio |
 | `SetPageDirty` enables Apply while a page apply runs, so the user can start a second apply | `SetPageDirty` leaves Apply alone while `_isApplying` is set. The apply refreshes Apply from the dirty pages when it ends |
 | A page apply that throws is only logged, so the user sees no failure and the page stays dirty with no message | The sheet selects the failing page, shows an `ErrorDialog` with the exception message, and stays open. Its pages are enabled again before the message is shown. E2E: `classic-dialog.sheet.apply-throw-shows-error` (the `DialogErrorText` message carries the exception text) and `classic-dialog.sheet.apply-throw-selects-page` (the second tab is selected when the message appears) |
+
+## 4. Focus while a page applies
+
+The sheet disables its pages, the tabs, and its buttons while it applies. The control that has the focus is disabled
+too, so WinUI moves the focus away, and after a refused or failed apply the keyboard was on nothing or on another
+control.
+
+| Way it could fail | Expected behavior |
+| --- | --- |
+| Apply or OK ends with the sheet open, and the control the user was in has lost the focus | The control has the focus again. E2E: `ClassicPropertySheet_FocusComesBackAfterApply` with a page that takes one second (`sheet-slow` and `sheet-slow-refuses`) |
+| The focus was on Apply, which is disabled after the apply | The focus is on OK |
+| The apply disabled or hid the control that had the focus | The focus is on OK |
+| The focus is put back after `OnApplyCompleted` and overrides the focus that the sheet set there | The focus is put back before `OnApplyCompleted` runs |
+| A failed apply selects another page | The first control of that page has the focus, as after each change of the page |

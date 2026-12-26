@@ -332,7 +332,7 @@ Skipped (format fragments with no user text): 8100 (" : " joiner) and 8111 (a 19
 | MSG-121 | Insufficient memory. Try closing down some applications, and try again.\r\n If you still see this message, try restarting Windows. | RT_STRING 306 | R7, B6 | declared-difference |
 | MSG-122 | Registration Entries | RT_STRING 309 | R13, R7 | declared-difference |
 | MSG-123 | Mer&ge | RT_STRING 310 | R13, R7 | declared-difference |
-| MSG-124 | Go &to HKEY_CURRENT_USER | RT_STRING 311 | R12 | pass |
+| MSG-124 | Go &to HKEY_CURRENT_USER | RT_STRING 311 | R12 | declared-difference |
 | MSG-125 | Contains commands for working with the whole registry. | RT_STRING 512 | U3 | declared-difference |
 | MSG-126 | Contains commands for editing values or keys. | RT_STRING 513 | U3 | declared-difference |
 | MSG-127 | Contains commands for customizing the registry window. | RT_STRING 514 | U3 | declared-difference |
@@ -449,7 +449,7 @@ Skipped (format fragments with no user text): 8100 (" : " joiner) and 8111 (a 19
 | MSG-238 | Value  | RT_STRING 8104 | B11 | pass |
 | MSG-239 |   Name:             | RT_STRING 8105 | B11 | pass |
 | MSG-240 |   Type:             | RT_STRING 8106 | B11 | pass |
-| MSG-241 |   Data Size:        | RT_STRING 8107 | B11 | pass |
+| MSG-241 |   Data Size:        | RT_STRING 8107 | B11 | declared-difference |
 | MSG-242 |   Data:             | RT_STRING 8108 | B11 | pass |
 | MSG-243 | <NO NAME> | RT_STRING 8109 | B11 | pass |
 | MSG-244 | <NO CLASS> | RT_STRING 8110 | B11 | pass |

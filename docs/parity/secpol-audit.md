@@ -37,6 +37,16 @@ Software Restriction Policies is read-only in that run because the shipping edit
 | SCP-021 | Full x64 gates 1 and 2 passed 606 of 638 tests, with 32 skipped, on `8a6b7a3`. The earlier Password Policy accessibility run stands. | Do the manual keyboard, theme and high-contrast comparison on the other pages, and a real Windows Text size change. |
 | SCP-022 | The inventory lists this row as open. In elevated run 6, every restore left the machine equal to the pre-run snapshot. | Repeat classic outcomes for each reachable multi-step operation. |
 
+## Known differences in 0.4.2
+
+These parts of the classic console are missing in the BWC window:
+
+- **Designated File Types** of Software Restriction Policies has no editor. The engine reads and keeps the list.
+- **File > Options** and **View > Customize** stay disabled. They belong to console files and to the extended view, which this
+  window does not have.
+- The firewall wizard has no **Predefined** rule type.
+- Security Options has no **Explain** page.
+
 ## Reproduce the recorded checks
 
 Run the classic comparison from an Administrator PowerShell with Local Security Policy open, in two separate commands:

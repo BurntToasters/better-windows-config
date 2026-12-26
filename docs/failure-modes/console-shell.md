@@ -158,15 +158,18 @@ which classic reaches by Tab.
 ## 13. Back, Forward and context-menu keys
 
 Alt+Left and Alt+Right must run Back and Forward only while those commands are enabled; a disabled command must not be
-raised and must not eat the key. Shift+F10 and the context-menu key must raise exactly one event: the tree already turns
-those keys into its own context request, so a second raise from the shell would show two menus.
+raised. The key of a disabled command must do nothing at all. Until 0.4.2 the shell left that key for the focused pane, and
+the tree took it as a plain Left or Right: with Back disabled at the start, Alt+Left collapsed the selected node or
+selected its parent. Shift+F10 and the context-menu key must raise exactly one event: the tree already turns those keys
+into its own context request, so a second raise from the shell would show two menus.
 
-- Handling: the shell reads the enable state it was given for the button and raises the command only when enabled. For the
-  context keys the shell handles the key before the tree sees it and raises one event with the pane that holds the focus
-  (tree, result or other) and the selected tree node; mouse context requests from the tree are forwarded as the same event
-  with a position.
+- Handling: the shell reads the enable state it was given for the button and raises the command only when enabled. It
+  marks both keys as handled in either case, because no pane has a use of its own for them. For the context keys the shell
+  handles the key before the tree sees it and raises one event with the pane that holds the focus (tree, result or other)
+  and the selected tree node; mouse context requests from the tree are forwarded as the same event with a position.
 - Detector: `Console_Shell_ToolbarStates` and `Console_Shell_ContextMenuKey` (keys through the host, which records each
-  command and event in the status bar text).
+  command and event in the status bar text), and `Console_Shell_DisabledBackKeyDoesNothing` (Alt+Left at the start, with
+  the tree focused and Back disabled: the selected node, its expand state and the focused pane stay as they were).
 
 ## 14. Extension toolbar buttons and command ids
 
@@ -187,3 +190,31 @@ while the menu keyboard hook exists leaves the hook holding the removed items, s
   reads the menu), and `SetMenu` re-creates the menu keyboard on the new items.
 - Detector: `Console_Shell_MenuKeyboard` reads the menu names and opens one with Alt, so a missing label or a stale hook
   fails it.
+
+## 16. A menu command by arrow keys leaves the focus on the menu bar
+
+Alt, V, Down, Enter runs a view mode, and the focus must go back to the pane that had it. The shared menu keyboard owns
+the rule and its failure modes (`menus.md`, "Menu mode stays on after a menu command"); this host is the second user of it,
+with items that replace the rows of the focused pane.
+
+- Detector: `Console_Shell_MenuCommandByArrowsReturnsFocus` runs a view mode with the arrow keys and Enter from the result
+  pane, and checks the mode, the focused pane, and that a letter typed next opens no menu.
+
+## 17. The toolbar tells a screen reader about its test data
+
+The help text of the toolbar and of each button named the source of the icon ("Icon=mmc.exe#202"), so a screen reader read
+it to the user of the shipped application. The tests read the same text to know which icons are shown.
+
+- Handling: both texts are set in the e2e flavor only, as the readouts of the other controls are.
+- Detector: `Console_Shell_Layout` and `Console_Shell_ToolbarIconFallback` read the text in the e2e flavor. That the ship
+  flavor has none is read in the code (`#if BWC_E2E`); no E2E test opens a ship toolbar without administrator rights.
+
+## 18. The state change of a toolbar toggle is not announced
+
+The Filter button of the Local Group Policy Editor stays pressed while the filter is on. It is a toggle button for UI
+Automation, but its state changed without an event, so a screen reader that listens for the change kept the old state.
+
+- Handling: setting `IsToggled` raises the property-changed event of the toggle state with the old and the new value, when
+  an automation client listens. Setting the same value again raises nothing.
+- Detector: `Console_Shell_ToggleStateIsAnnounced` registers for the event, presses the button twice, and expects two
+  events, on and then off.

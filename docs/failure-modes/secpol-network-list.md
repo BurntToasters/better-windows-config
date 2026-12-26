@@ -88,3 +88,19 @@ This inventory is written before the provider and page implementation.
 - A UI can render a registry type as both its symbolic name and numeric native ID (for example, `REG_SZ (1)`). Compare the exact typed display for both string and DWORD records, and verify the DWORD's numeric payload instead of accepting only its value classification.
 - Registry key comparisons must use the Registry.pol case-insensitive identity rule while preserving the path actually rendered by the UI in the evidence. Keep the full child path assertion, exclude the `SignaturesExtra` sibling, and retain the ancestor-directive caveat.
 - A refresh test that waits for a brief `Reading local policy` label can miss the transition and fail even when refresh succeeds; accepting an already terminal status is also not evidence of a fresh read. Change only the test-owned sandbox source, click the real refresh toolbar action, and require an exact changed row/status outcome. Snapshot the sandbox after the test-owned change and verify observation leaves that new source and its complete file manifest unchanged.
+
+## Page texts (0.4.2)
+
+- The page said "classic row count is unknown", showed a snapshot hash, and listed raw names such as
+  `NA_NameSetByPolicy=False`. These words mean nothing to a user. The rules above stay, and only their wording is plain:
+  the networks of this computer and the saved policy values are two lists with their own count, a source that is missing,
+  empty, damaged or refused has its own sentence, and nothing says that no policy applies.
+- **A caveat gets lost with the wording.** The status still names the source file, and says that instructions for a parent
+  registry key are not shown.
+- **A flag that was not read looks like "no".** The description names the parts of a network that a policy set and the parts that
+  users cannot change. A part whose flag could not be read is named as unknown. With no such part the text says "nothing".
+- **An empty description looks like an error.** A network without a description has no text for it. A description that could not be
+  read adds one sentence with the error code.
+- **A test can no longer see a new read, because the snapshot hash is gone.** The refresh cases compare the changed row and the
+  changed error code. The two launches still compare the complete status text.
+- Tests: `SecpolNetworkListTests`. Their old wording was the fault, so the expected texts changed with the page.

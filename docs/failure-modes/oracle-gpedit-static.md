@@ -136,8 +136,8 @@ The same tool and the same scripts also produce the regedit oracle, which other 
   regedit JSON.
 - Check: hash `regedit-resources.json`, `regedit-resources.md` and `string-parity.json` before the change and after
   rebuilding and re-running. They must be identical, and `git status` must show no change to tracked regedit files.
-- `scripts/check-regedit-strings.js` with no arguments still writes the regedit `string-parity.json` from the same
-  inputs with the same output text.
+- `scripts/check-regedit-strings.js --write` still writes the regedit `string-parity.json` from the same inputs with
+  the same output text. Without `--write` it only compares.
 
 ## 11. `gpedit.msc` is read wrongly
 
