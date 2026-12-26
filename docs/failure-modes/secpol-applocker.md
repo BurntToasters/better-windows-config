@@ -86,7 +86,9 @@ Write failures and the isolated acceptance path before adding the AppLocker prov
   parent sets is not enough. The folder comes from `[Environment]::SystemDirectory` and not from `SystemRoot`,
   because a user variable can change `SystemRoot`. The path checks before the module import use .NET calls and no
   command. Test: `AppLockerModuleSearchTests` puts a marker module first in the search path and reads the local and
-  the effective policy through the shipping process code. The setter gets the same first statement from the same
+  the effective policy through the shipping process code. A computer without a saved local policy refuses the local
+  read to a standard user (seen on the CI computer, `0x80070005`). The test accepts that refusal from the script and
+  still checks that the marker module was not loaded. The setter gets the same first statement from the same
   place in the code. It is not run by a test, because it writes the real local policy.
 
 ## E2E acceptance written before product code

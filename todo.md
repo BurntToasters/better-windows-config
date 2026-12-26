@@ -74,8 +74,6 @@ Details are in [the 0.4.2 audit](docs/audits/0.4.2.md). The ids are those of its
 - Classic Services: the text of the Log On As column for a per-user service without an account (SVC-17).
 - Classic Local Group Policy Editor: the filter for commented settings with a comment of only spaces (GPE-07).
 - An uninstall with a file in use: the message that a restart is needed (HUB-17).
-- Help > web site in the Local Group Policy Editor and in Services, started as administrator: the browser opens
-  without administrator rights (GPE-15).
 - The Windows "Text size" setting changed to 150 percent while Edit Binary Value is open: the columns still fit (UIC-17).
 - The Windows "Text size" setting at 110 or 130 percent with a long binary value: a drag at the end of the value selects
   the bytes under the pointer, and PageDown moves by one page.

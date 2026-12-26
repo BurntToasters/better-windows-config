@@ -14,6 +14,9 @@ public sealed class AppLockerModuleSearchTests
     private const string ExecutionPolicyVariable = "PSExecutionPolicyPreference";
     private const string MarkerVariable = "BWC_TEST_MODULE_MARKER";
 
+    // The script of the child process ends with this code when a command in it failed.
+    private const string ScriptRefused = "PowerShellExitCode:31";
+
     // Windows PowerShell finds Join-Path and Test-Path in this module, so a planted copy is loaded on the first use.
     private const string PlantedModule = "Microsoft.PowerShell.Management";
 
@@ -48,12 +51,24 @@ public sealed class AppLockerModuleSearchTests
             Environment.SetEnvironmentVariable(ExecutionPolicyVariable, "Bypass");
             Environment.SetEnvironmentVariable(MarkerVariable, marker);
 
-            var xml = effective
-                ? AppLockerNativePolicyProcess.ReadEffective(CancellationToken.None)
-                : AppLockerNativePolicyProcess.ReadLocal(CancellationToken.None);
+            string? xml = null;
+            try
+            {
+                xml = effective
+                    ? AppLockerNativePolicyProcess.ReadEffective(CancellationToken.None)
+                    : AppLockerNativePolicyProcess.ReadLocal(CancellationToken.None);
+            }
+            catch (AppLockerPolicyStoreException refused) when (!effective && refused.AccessDenied && refused.Code == ScriptRefused)
+            {
+                // A computer without a saved local policy refuses this read to a standard user. The refusal comes from the
+                // script, after its search path is set, so the check of the marker below still says what was loaded.
+            }
 
-            StringAssert.Contains(xml, "<AppLockerPolicy", "the inbox module still answers");
             Assert.IsFalse(File.Exists(marker), "the child process loaded the planted module");
+            if (xml is not null)
+            {
+                StringAssert.Contains(xml, "<AppLockerPolicy", "the inbox module still answers");
+            }
         }
         finally
         {
