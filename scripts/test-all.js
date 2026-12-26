@@ -17,7 +17,7 @@ import {
   formatFlavorReport,
   publishFolderName,
 } from "./flavor-metadata.js";
-import { resolveExecutable, runRestrictedSync } from "./lib/run-restricted.js";
+import { resolveExecutable, runRestrictedSync, windowsPowerShell } from "./lib/run-restricted.js";
 import { sameCleanSourceState } from "./lib/release-policy.js";
 import { POLICY_FILES, REGISTRY_POL } from "./lib/local-policy-files.js";
 import { probeRestricted, probeTempFolder, SKIP_CONDITIONS, skipConditions } from "./lib/skip-conditions.js";
@@ -1347,6 +1347,32 @@ function runSkipConditionCases(check) {
     );
     const brokenProbe = skipConditions({ probe: fails("EPERM"), policyFolder: root }).of("no-short-names");
     check("no short name is claimed when the folder could not be made", brokenProbe.holds === false, text(brokenProbe));
+
+    const junction = (windowsError, changes = {}) =>
+      skipConditions({ probe: () => probeTempFolder(root, { ...fs, ...changes }, windowsError), policyFolder: root }).of("no-junction-traversal");
+    const unknown = fails("UNKNOWN");
+    const refuseLink = { readdirSync: (folder) => (path.basename(folder) === "junction" ? unknown() : fs.readdirSync(folder)) };
+    const untrusted = junction(() => 448, refuseLink);
+    check("a junction that Windows refuses with 448 makes its condition true", untrusted.holds === true && untrusted.detail.includes("448"), text(untrusted));
+    let asked = 0;
+    // This computer may refuse the junction itself, so the case does not depend on it.
+    const followLink = { readdirSync: (folder) => (path.basename(folder) === "junction" ? [] : fs.readdirSync(folder)) };
+    const followed = junction(() => { asked += 1; return 448; }, followLink);
+    check("a junction that can be followed makes no condition true, and Windows is not asked again", followed.holds === false && asked === 0, text({ followed, asked }));
+    const otherErrors = [
+      junction(() => 5, refuseLink),
+      junction(() => null, refuseLink),
+      junction(fails("ENOENT"), refuseLink),
+      junction(() => 448, { readdirSync: unknown }),
+      junction(() => 448, { symlinkSync: fails("EPERM") }),
+    ];
+    check(
+      "another error, an unreadable number, an unreadable target or a junction that cannot be made is not the policy",
+      otherErrors.every((result) => result.holds === false && result.detail.length > 0),
+      text(otherErrors),
+    );
+    const left = fs.readdirSync(root).filter((name) => name.startsWith("bwc-skip-probe-"));
+    check("no attempt leaves a folder behind", left.length === 0, text(left));
     const shortNames = [true, false].map((exists) => tempFolder({ existsSync: () => exists }).of("no-short-names").holds);
     check("no-short-names follows the 8.3 name of a new folder", text(shortNames) === text([false, true]), text(shortNames));
 
@@ -1393,6 +1419,18 @@ function runSkipConditionCases(check) {
       typeof restricted.linkError !== "undefined" && restricted.shortNames === here.shortNames,
       text({ here, restricted }),
     );
+
+    // The real policy: a PowerShell process turns it on for itself, and the attempt below it inherits it.
+    const guarded = probeWithRedirectionTrust();
+    if (guarded === null) {
+      console.log("note: this Windows has no redirection trust policy, so its case did not run");
+    } else {
+      check(
+        "a process that inherits the redirection trust policy finds error 448",
+        guarded.junctionError?.windowsError === 448,
+        text(guarded),
+      );
+    }
   }
 
   const testsRoot = path.join(ROOT, "tests");
@@ -1421,6 +1459,33 @@ function runSkipConditionCases(check) {
     }
   }
   check("every entry of every skip list names a test that exists", entryCount > 0 && missing.length === 0, missing.join(", "));
+}
+
+/** The attempt of skip-conditions.js below a process with the redirection trust policy, or null when Windows has none. */
+function probeWithRedirectionTrust() {
+  const script = [
+    "$native = Add-Type -PassThru -Name Native -Namespace BwcGate -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool SetProcessMitigationPolicy(int policy, ref uint value, IntPtr length);'",
+    "$enforce = [uint32]1",
+    "if (-not $native::SetProcessMitigationPolicy(16, [ref]$enforce, [IntPtr]4)) { exit 77 }",
+    "& $env:BWC_GATE_NODE $env:BWC_GATE_PROBE",
+    "exit $LASTEXITCODE",
+  ].join("\n");
+  const run = spawnSync(
+    windowsPowerShell(),
+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: PROBE_TIMEOUT_MS,
+      env: { ...process.env, BWC_GATE_NODE: process.execPath, BWC_GATE_PROBE: path.join(ROOT, "scripts", "lib", "skip-conditions.js") },
+    },
+  );
+  if (run.status === 77) return null;
+  try {
+    return JSON.parse(run.stdout);
+  } catch {
+    return { status: run.status, stdout: run.stdout, stderr: run.stderr, error: run.error?.message ?? null };
+  }
 }
 
 /** The git setting that hides untracked files must not make a tree with a new source file look clean. */

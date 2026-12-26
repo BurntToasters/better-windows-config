@@ -106,6 +106,12 @@ allow the three snapshot tests to skip. Each step reports its coverage in
 desktop gate requires the real snapshots. No administrator launch or SCM permission
 change is needed for these checks.
 
+A shell can also inherit the redirection trust policy of Windows, for example in an SSH session.
+Windows then refuses to follow a junction that a standard user made (error 448), and three tests of
+`test-core` skip. The gate accepts these skips only after it has made a junction itself and got the
+same error. The full desktop gate runs the three tests, so do not take the E2E proof from a computer
+where `result.json` shows the condition `no-junction-traversal` as true.
+
 Read the refusal reason, fix its cause, then resume from the failed step. Do not restart signing
 after a draft exists: re-signed bytes do not match the draft, and a stable draft is never replaced.
 

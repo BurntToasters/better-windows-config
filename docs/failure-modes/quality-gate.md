@@ -365,8 +365,8 @@ case for each row that needs no build.
 
 ### Skips that depend on the computer
 
-Some tests need a thing that not every computer has: the right to make a symbolic link, 8.3 file names, or a local policy
-that was saved once. An entry of a skip list can name the condition: `<class>.<method> when <condition>`. The conditions are
+Some tests need a thing that not every computer has: the right to make a symbolic link, 8.3 file names, a junction that
+Windows follows, or a local policy that was saved once. An entry of a skip list can name the condition: `<class>.<method> when <condition>`. The conditions are
 in `scripts/lib/skip-conditions.js`, and `node scripts/test-all.js --self-test` has a case for each row. The file that knows
 the folder of the local policy (`scripts/lib/local-policy-files.js`) only looks, and the one that makes temporary files does
 not know it. The `policy-writer` guard fails when one file does both.
@@ -375,6 +375,7 @@ not know it. The `policy-writer` guard fails when one file does both.
 |-----------|-----------|-------|
 | `no-symbolic-links` | An account may not make a symbolic link in the temporary folder (Developer Mode is off) | One or two tests in the Core, Gpo, Policy and Update projects |
 | `no-short-names` | A new folder with a long name in the temporary folder gets no 8.3 name | `ApplierHardeningTests` |
+| `no-junction-traversal` | Windows refuses to follow a new junction in the temporary folder with error 448 (`ERROR_UNTRUSTED_MOUNT_POINT`) | `ElevatedDataTests` |
 | `no-registry-pol` | `System32\GroupPolicy` has no `Registry.pol` for the computer or for the user | `PolRoundTripTests` |
 | `no-policy-files` | It has no `gpt.ini` and no `comment.cmtx` | `GpoStoreRealFolderTests` |
 | `no-policy-folder` | It does not exist | `GpoStoreRealFolderTests` |
@@ -390,6 +391,11 @@ not know it. The `policy-writer` guard fails when one file does both.
 | SK-7 | A condition is misspelled in a list, or `when` stands without one | The entry never counts, and nobody sees it on the developer's computer | The list is refused, and the step fails with the file and the line. |
 | SK-8 | A test in a list was renamed or removed | An entry with a condition is not used on most computers, so the note of TR-7 never appears | The self-test looks for the class and the method of each entry in the source of its project. |
 | SK-9 | The E2E lists get an entry with a condition | `test-e2e.js` knows no condition, and could take the whole line for a name | The list is refused, as in SK-7. |
+| SK-10 | A program that started the shell has the redirection trust policy of Windows on, and every process below it inherits the policy. Windows then refuses to follow a junction that a standard user made. This stopped the first 0.4.2 run on the release VM | Three tests of `test-core` are skipped, and the release gate fails although nothing is wrong. In 0.4.1 the same skips passed without a word | The three tests are listed with `when no-junction-traversal`. The gate makes a junction and follows it with the token of the step. |
+| SK-11 | Following the junction fails for another reason | Node.js reports 448 as `UNKNOWN`, the code it has for every Windows error it does not know, so another error could pass for the policy | A failed attempt is repeated through Windows PowerShell, which gives the number. Only 448 makes the condition true. A number that cannot be read makes it false. |
+| SK-12 | The junction cannot be made, or its target cannot be read either | The error is not about following a junction | The target is read first, without the junction. Each of these errors makes the condition false, and the gate prints the reason. |
+| SK-13 | The attempt cleans up through the junction | The files behind the junction are deleted | The junction itself is removed first, then the folder. |
+| SK-14 | The skips are accepted on the release VM, and no other computer runs the three tests | Nothing proves any longer that a held data folder is not redirected | The full gate of a stable release runs on a developer's computer, and its `result.json` shows each skip and each condition. Do not take the proof from a computer where this condition is true. |
 
 ## Git hooks and the co-author rule (release 0.4.2)
 

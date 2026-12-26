@@ -6,3 +6,8 @@
 # Make a symbolic link to a file. Windows allows that only to an administrator, or to everybody in Developer Mode.
 ElevatedDataTests.LogFilePreCreatedAsSymlinkIsNotAppendedTo when no-symbolic-links
 ElevatedDataTests.SettingsFileAsSymlinkIsNeverReadWrittenOrMoved when no-symbolic-links
+
+# Follow a junction before it is pointed elsewhere. Windows refuses that below a program that has the redirection trust policy.
+ElevatedDataTests.RetargetedAncestorJunction_DoesNotRedirectFileCreatesOrAppend when no-junction-traversal
+ElevatedDataTests.RetargetedAncestorJunction_EnumerationUsesTheOriginalHeldFolder when no-junction-traversal
+ElevatedDataTests.RetargetedAncestorJunction_ChildCreationStaysInTheOriginalHeldFolder when no-junction-traversal
