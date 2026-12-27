@@ -15,11 +15,11 @@ namespace Bwc.E2E.Harness;
 public sealed class CategoryGuardTests
 {
     private const string E2EOnly = "E2EOnly";
-    private static readonly Regex SeamOpenCall = new(@"\b(?:ListRun|ShellRun|GpeditRun|ServicesRun|SecpolRun)\.Open\(", RegexOptions.CultureInvariant);
+    private static readonly Regex SeamOpenCall = new(@"\b(?:ListRun|ShellRun|GpeditRun|ServicesRun|SecpolRun|TaskschdRun)\.Open\(", RegexOptions.CultureInvariant);
     private const string GuardCall = "E2EGuards.RequireE2EOnlyFlavor(";
-    private static readonly string[] GroupFolders = ["Gpedit", "Services", "Secpol", "Console"];
-    private static readonly string[] GroupCategories = ["Gpedit", "Services", "Secpol", "Console"];
-    private static readonly string[] GroupNamespaces = ["Bwc.E2E.Gpedit", "Bwc.E2E.Services", "Bwc.E2E.Secpol", "Bwc.E2E.ConsoleFrame", "Bwc.E2E.Console"];
+    private static readonly string[] GroupFolders = ["Gpedit", "Services", "Secpol", "Taskschd", "Console"];
+    private static readonly string[] GroupCategories = ["Gpedit", "Services", "Secpol", "Taskschd", "Console"];
+    private static readonly string[] GroupNamespaces = ["Bwc.E2E.Gpedit", "Bwc.E2E.Services", "Bwc.E2E.Secpol", "Bwc.E2E.Taskschd", "Bwc.E2E.ConsoleFrame", "Bwc.E2E.Console"];
 
     // Tests that were run in the ship flavor and pass there. A test that needs a seam is E2EOnly and not listed here.
     private static readonly string[] ShipAllowlist =

@@ -14,5 +14,6 @@ public static class ToolCatalog
         new("gpedit", "Local Group Policy Editor", "BwcGpedit.exe", "Browse and edit local group policy.", "bwc-gpo.ico"),
         new("services", "Services", "BwcServices.exe", "Manage Windows services.", "bwc-services.ico"),
         new("secpol", "Local Security Policy", "BwcSecpol.exe", "View and edit local security policy.", "bwc-secpol.ico"),
+        new("taskschd", "Task Scheduler", "BwcTaskschd.exe", "Create and manage scheduled tasks.", "bwc-taskschd.ico"),
     ];
 }

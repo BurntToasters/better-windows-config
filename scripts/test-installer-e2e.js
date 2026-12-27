@@ -7,8 +7,9 @@
  * files are never changed. Then runs the Installer tests (tests/Bwc.E2E/Installer) with the paths in the environment.
  * Those tests install A silently, press Download and Install in the Hub, and check the update.
  *
- * Three earlier layouts are also installed and updated directly to A: the two-tool 0.1.x layout (R1), a two-tool 0.2.x
- * layout before Services, and a three-tool 0.3.0 layout before Secpol. Each exercises rollback before a successful retry.
+ * Four earlier layouts are also installed and updated directly to A: the two-tool 0.1.x layout (R1), a two-tool 0.2.x
+ * layout before Services, a three-tool 0.3.0 layout before Secpol, and a four-tool 0.4.2 layout before Task Scheduler. Each
+ * exercises rollback before a successful retry.
  * Their payloads and NSIS source copies live under artifacts/ and are never visible to the release build. The separate
  * ordinary A-to-B update and rollback cases continue to use synthetic next-patch B.
  *
@@ -69,13 +70,18 @@ const OLD_LAYOUT_VERSION = "0.1.99";
 // The pre-Services 0.2.x layout has Hub + Regedit + Gpedit, with no Services app or SCM engine.
 const TWO_TOOL_LAYOUT_VERSION = "0.2.99";
 const THREE_TOOL_LAYOUT_VERSION = "0.3.0";
-const OLDER_TOOL_FILES = "BwcSecpol|Bwc\\.Secpol|Bwc\\.SecurityPolicy";
+const FOUR_TOOL_LAYOUT_VERSION = "0.4.2";
+const TASKSCHD_FILES = "BwcTaskschd|Bwc\\.Taskschd|Bwc\\.TaskScheduler";
+const OLDER_TOOL_FILES = `BwcSecpol|Bwc\\.Secpol|Bwc\\.SecurityPolicy|${TASKSCHD_FILES}`;
+const TASKSCHD_OUTPUTS = ["BwcTaskschd.exe", "BwcTaskschd.dll", "Bwc.Taskschd.dll", "Bwc.TaskScheduler.dll"];
 const OLD_LAYOUT_DROPPED_FILE = new RegExp(`(?:^|[\\\\/])(?:BwcGpedit\\.|BwcServices\\.|Bwc\\.Services\\.|Bwc\\.Scm\\.|${OLDER_TOOL_FILES}\\.)`, "i");
 const TWO_TOOL_LAYOUT_DROPPED_FILE = new RegExp(`(?:^|[\\\\/])(?:BwcServices\\.|Bwc\\.Services\\.|Bwc\\.Scm\\.|${OLDER_TOOL_FILES}\\.)`, "i");
 const THREE_TOOL_LAYOUT_DROPPED_FILE = new RegExp(`(?:^|[\\\\/])(?:${OLDER_TOOL_FILES}\\.)`, "i");
+const FOUR_TOOL_LAYOUT_DROPPED_FILE = new RegExp(`(?:^|[\\\\/])(?:(?:${TASKSCHD_FILES})\\.|bwc-taskschd\\.)`, "i");
 const OLD_LAYOUT_KEPT_EXES = ["BetterWindowsConfig.exe", "BwcRegedit.exe", "BwcUpdate.exe"];
 const TWO_TOOL_LAYOUT_KEPT_EXES = ["BetterWindowsConfig.exe", "BwcRegedit.exe", "BwcGpedit.exe", "BwcUpdate.exe"];
 const THREE_TOOL_LAYOUT_KEPT_EXES = [...TWO_TOOL_LAYOUT_KEPT_EXES, "BwcServices.exe"];
+const FOUR_TOOL_LAYOUT_KEPT_EXES = [...THREE_TOOL_LAYOUT_KEPT_EXES, "BwcSecpol.exe"];
 // Checks the result must hold and pass, so a run where a required case was skipped or filtered out cannot pass (121, 125 to 140).
 const REQUIRED_PROOF_CHECKS = [
   "old.a.noGpeditExe",
@@ -96,6 +102,8 @@ const REQUIRED_PROOF_CHECKS = [
   "old.after.services.version",
   "old.after.secpol.version",
   "old.after.secpol.starts",
+  "old.after.taskschd.version",
+  "old.after.taskschd.starts",
   "old.after.userData",
   "old.uninstall.payload",
   "old.uninstall.registration",
@@ -123,22 +131,28 @@ const REQUIRED_PROOF_CHECKS = [
   "old02.after.gpedit.version",
   "old02.after.services.version",
   "old02.after.secpol.version",
+  "old02.after.taskschd.version",
   "old02.after.manifest",
   "old02.after.userData",
   "old02.after.hub.serviceStatus",
   "old02.after.services.starts",
   "old02.after.hub.secpolStatus",
   "old02.after.secpol.starts",
+  "old02.after.hub.taskschdStatus",
+  "old02.after.taskschd.starts",
   "old02.uninstall.payload",
   "old02.uninstall.registration",
   "old02.uninstall.shortcuts",
   "old02.uninstall.userData",
   "old03.before.secpolAbsent",
   "old03.before.secpolShortcutAbsent",
+  "old03.before.taskschdAbsent",
+  "old03.before.taskschdShortcutAbsent",
   "old03.before.shortcuts",
   "old03.before.manifest",
   "old03.before.hubVersion",
   "old03.before.hub.secpolStatus",
+  "old03.before.hub.taskschdStatus",
   "old03.rollback.payloadRestored",
   "old03.rollback.shortcutsRestored",
   "old03.rollback.userData",
@@ -152,16 +166,51 @@ const REQUIRED_PROOF_CHECKS = [
   "old03.after.gpedit.version",
   "old03.after.services.version",
   "old03.after.secpol.version",
+  "old03.after.taskschd.version",
   "old03.after.manifest",
   "old03.after.userData",
   "old03.after.hub.serviceStatus",
   "old03.after.hub.secpolStatus",
   "old03.after.services.starts",
   "old03.after.secpol.starts",
+  "old03.after.hub.taskschdStatus",
+  "old03.after.taskschd.starts",
   "old03.uninstall.payload",
   "old03.uninstall.registration",
   "old03.uninstall.shortcuts",
   "old03.uninstall.userData",
+  "old04.before.taskschdAbsent",
+  "old04.before.taskschdShortcutAbsent",
+  "old04.before.shortcuts",
+  "old04.before.manifest",
+  "old04.before.hubVersion",
+  "old04.before.hub.taskschdStatus",
+  "old04.rollback.payloadRestored",
+  "old04.rollback.shortcutsRestored",
+  "old04.rollback.userData",
+  "old04.after.setup",
+  "old04.after.shortcuts",
+  "old04.after.targets",
+  "old04.after.icons",
+  "old04.after.aumid",
+  "old04.after.hub.version",
+  "old04.after.regedit.version",
+  "old04.after.gpedit.version",
+  "old04.after.services.version",
+  "old04.after.secpol.version",
+  "old04.after.taskschd.version",
+  "old04.after.manifest",
+  "old04.after.userData",
+  "old04.after.hub.serviceStatus",
+  "old04.after.hub.secpolStatus",
+  "old04.after.services.starts",
+  "old04.after.secpol.starts",
+  "old04.after.hub.taskschdStatus",
+  "old04.after.taskschd.starts",
+  "old04.uninstall.payload",
+  "old04.uninstall.registration",
+  "old04.uninstall.shortcuts",
+  "old04.uninstall.userData",
   "upfail.filesRestored",
   "upfail.heldFileInPlace",
   "upfail.rolledBack",
@@ -488,19 +537,24 @@ function layoutNsisSource(text, installerDir, omittedTools) {
   return kept.join("\n");
 }
 
-/** The old 0.1.x layout omits all tools introduced after it: Gpedit, Services, and Secpol. */
+/** The old 0.1.x layout omits all tools introduced after it. */
 export function oldLayoutNsisSource(text, installerDir) {
-  return layoutNsisSource(text, installerDir, ["gpedit", "services", "secpol"]);
+  return layoutNsisSource(text, installerDir, ["gpedit", "services", "secpol", "taskschd"]);
 }
 
-/** The pre-Services 0.2.x layout keeps Gpedit and omits Services and Secpol. */
+/** The pre-Services 0.2.x layout keeps Gpedit and omits the tools after it. */
 export function twoToolLayoutNsisSource(text, installerDir) {
-  return layoutNsisSource(text, installerDir, ["services", "secpol"]);
+  return layoutNsisSource(text, installerDir, ["services", "secpol", "taskschd"]);
 }
 
-/** The legacy 0.3.0 layout keeps the three existing tools and omits only Secpol. */
+/** The legacy 0.3.0 layout keeps the three existing tools and omits Secpol and Task Scheduler. */
 export function threeToolLayoutNsisSource(text, installerDir) {
-  return layoutNsisSource(text, installerDir, ["secpol"]);
+  return layoutNsisSource(text, installerDir, ["secpol", "taskschd"]);
+}
+
+/** The 0.4.2 layout keeps the four existing tools and omits only Task Scheduler. */
+export function fourToolLayoutNsisSource(text, installerDir) {
+  return layoutNsisSource(text, installerDir, ["taskschd"]);
 }
 
 /**
@@ -511,7 +565,7 @@ export function oldLayoutFiles(files) {
   if (kept.length === files.length) {
     throw new Error("the 0.1.x layout drops no tool files: the publish folder has no Gpedit or Services output");
   }
-  for (const name of ["BwcGpedit.exe", "BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll", "BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]) {
+  for (const name of ["BwcGpedit.exe", "BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll", "BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll", ...TASKSCHD_OUTPUTS]) {
     if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
       throw new Error(`the 0.1.x layout still lists ${name}`);
     }
@@ -530,7 +584,7 @@ export function twoToolLayoutFiles(files) {
   if (kept.length === files.length) {
     throw new Error("the 0.2.x layout drops no file: the publish folder has no Services or SCM output");
   }
-  for (const name of ["BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll", "BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]) {
+  for (const name of ["BwcServices.exe", "Bwc.Services.dll", "Bwc.Scm.dll", "BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll", ...TASKSCHD_OUTPUTS]) {
     if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
       throw new Error(`the 0.2.x layout still lists ${name}`);
     }
@@ -549,7 +603,7 @@ export function threeToolLayoutFiles(files) {
   if (kept.length === files.length) {
     throw new Error("the 0.3.0 layout drops no file: the publish folder has no Secpol output");
   }
-  for (const name of ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]) {
+  for (const name of ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll", ...TASKSCHD_OUTPUTS]) {
     if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
       throw new Error(`the 0.3.0 layout still lists ${name}`);
     }
@@ -565,13 +619,41 @@ export function threeToolLayoutFiles(files) {
   return kept;
 }
 
+/** The 0.4.2 layout keeps the Hub and four tools; Task Scheduler is new in the next payload. */
+export function fourToolLayoutFiles(files) {
+  const kept = files.filter((file) => !FOUR_TOOL_LAYOUT_DROPPED_FILE.test(file.rel));
+  if (kept.length === files.length) {
+    throw new Error("the 0.4.2 layout drops no file: the publish folder has no Task Scheduler output");
+  }
+  for (const name of TASKSCHD_OUTPUTS) {
+    if (kept.some((file) => file.rel.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`the 0.4.2 layout still lists ${name}`);
+    }
+  }
+  for (const name of [...FOUR_TOOL_LAYOUT_KEPT_EXES, "bwc.ico"]) {
+    if (!kept.some((file) => file.rel === name)) {
+      throw new Error(`the 0.4.2 layout lost ${name}`);
+    }
+  }
+  return kept;
+}
+
+/** The historical layouts by the name that their work folder, setup file and NSIS copy get. */
+const LAYOUTS = {
+  old: { label: "0.1.x", files: oldLayoutFiles, source: oldLayoutNsisSource },
+  "two-tool": { label: "0.2.x", files: twoToolLayoutFiles, source: twoToolLayoutNsisSource },
+  "three-tool": { label: "0.3.0", files: threeToolLayoutFiles, source: threeToolLayoutNsisSource },
+  "four-tool": { label: "0.4.2", files: fourToolLayoutFiles, source: fourToolLayoutNsisSource },
+};
+
 /**
  * Builds an E2E setup with the same NSIS source and defines as build-installer.js, from a payload folder, unsigned. The
  * historical layout fixtures compile a patched copy of bwc.nsi and publish a filtered payload; current A/B take neither path.
  */
-function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false, twoToolLayout = false, threeToolLayout = false } = {}) {
-  const label = oldLayout ? "the 0.1.x layout" : twoToolLayout ? "the 0.2.x layout" : threeToolLayout ? "the 0.3.0 layout" : "B";
-  const suffix = oldLayout ? "-old-layout" : twoToolLayout ? "-two-tool-layout" : threeToolLayout ? "-three-tool-layout" : "";
+function buildInstallerB(rid, version, publishDir, makensis, layoutId = null) {
+  const layout = layoutId === null ? null : LAYOUTS[layoutId];
+  const label = layout === null ? "B" : `the ${layout.label} layout`;
+  const suffix = layout === null ? "" : `-${layoutId}-layout`;
   const base = `BetterWindowsConfig-${version}-${rid}-e2e${suffix}`;
   const setup = path.join(INSTALLER_DIR, `${base}-setup.exe`);
   const work = path.join(INSTALLER_DIR, "work", base);
@@ -581,7 +663,7 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
   const noticesPath = path.join(work, "THIRD-PARTY-NOTICES.txt");
   generateNugetNotices({ rid, flavor: "e2e", publishDir, outPath: noticesPath });
   const allFiles = listPublishFiles(publishDir);
-  const files = oldLayout ? oldLayoutFiles(allFiles) : twoToolLayout ? twoToolLayoutFiles(allFiles) : threeToolLayout ? threeToolLayoutFiles(allFiles) : allFiles;
+  const files = layout === null ? allFiles : layout.files(allFiles);
   validatePayload(files);
   const payloadText = buildPayloadNsh(files, { rid, flavor: "e2e" });
   const payloadPath = path.join(work, "payload.nsh");
@@ -605,16 +687,9 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
   ];
 
   let scriptPath = NSIS_SCRIPT;
-  if (oldLayout || twoToolLayout || threeToolLayout) {
-    const scriptName = oldLayout ? "bwc-old-layout.nsi" : twoToolLayout ? "bwc-two-tool-layout.nsi" : "bwc-three-tool-layout.nsi";
-    scriptPath = path.join(work, scriptName);
-    const source = readFileSync(NSIS_SCRIPT, "utf8");
-    const patched = oldLayout
-      ? oldLayoutNsisSource(source, path.dirname(NSIS_SCRIPT))
-      : twoToolLayout
-        ? twoToolLayoutNsisSource(source, path.dirname(NSIS_SCRIPT))
-        : threeToolLayoutNsisSource(source, path.dirname(NSIS_SCRIPT));
-    writeFileSync(scriptPath, patched, "utf8");
+  if (layout !== null) {
+    scriptPath = path.join(work, `bwc-${layoutId}-layout.nsi`);
+    writeFileSync(scriptPath, layout.source(readFileSync(NSIS_SCRIPT, "utf8"), path.dirname(NSIS_SCRIPT)), "utf8");
   }
 
   const problems = auditNsisSource({
@@ -638,7 +713,7 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
     const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`.split(/\r?\n/).slice(-40).join("\n");
     throw new Error(`makensis failed for installer ${label}: ${result.error?.message ?? `exit ${result.status}`}\n${output}`);
   }
-  // B and both historical layouts are E2E setups like A, so they must never ask for elevation.
+  // B and the historical layouts are E2E setups like A, so they must never ask for elevation.
   const manifest = checkSetupManifestLevel(readFileSync(setup), "e2e");
   if (!manifest.ok) {
     rmSync(setup, { force: true });
@@ -648,7 +723,7 @@ function buildInstallerB(rid, version, publishDir, makensis, { oldLayout = false
 }
 
 /** Runs the Installer tests. Each child writes only to the result path owned by this invocation. */
-function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, setupOldTwoTool, setupOldThreeTool, versionA, versionB, versionOld, versionOldTwoTool, versionOldThreeTool, runId, resultPath }) {
+function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, setupOldTwoTool, setupOldThreeTool, setupOldFourTool, versionA, versionB, versionOld, versionOldTwoTool, versionOldThreeTool, versionOldFourTool, runId, resultPath }) {
   const dotnet = dotnetCommand();
   const args = [
     "test",
@@ -679,6 +754,8 @@ function runInstallerTests({ rid, publishA, publishB, setupA, setupB, setupOld, 
     BWC_INSTALLER_VERSION_OLD_TWO_TOOL: versionOldTwoTool,
     BWC_INSTALLER_OLD_THREE_TOOL: setupOldThreeTool,
     BWC_INSTALLER_VERSION_OLD_THREE_TOOL: versionOldThreeTool,
+    BWC_INSTALLER_OLD_FOUR_TOOL: setupOldFourTool,
+    BWC_INSTALLER_VERSION_OLD_FOUR_TOOL: versionOldFourTool,
     BWC_INSTALLER_RESULT: resultPath,
     BWC_INSTALLER_RESULT_RUN_ID: runId,
   };
@@ -808,6 +885,7 @@ function main(argv = process.argv.slice(2)) {
   const versionOld = OLD_LAYOUT_VERSION;
   const versionOldTwoTool = TWO_TOOL_LAYOUT_VERSION;
   const versionOldThreeTool = THREE_TOOL_LAYOUT_VERSION;
+  const versionOldFourTool = FOUR_TOOL_LAYOUT_VERSION;
   if (compareVersions(versionOld, versionA) >= 0) {
     console.error(`installer-e2e: the old layout version ${versionOld} must be below package.json ${versionA}.`);
     return EXIT_USAGE;
@@ -824,17 +902,23 @@ function main(argv = process.argv.slice(2)) {
   const publishNext = path.join(REPO_ROOT, "publish", `${rid}-e2e-next`);
   const publishOld = path.join(REPO_ROOT, "publish", `${rid}-e2e-old`);
   const publishOldTwoTool = path.join(REPO_ROOT, "publish", `${rid}-e2e-old-two-tool`);
+  if (compareVersions(versionOldFourTool, versionOldThreeTool) <= 0 || compareVersions(versionOldFourTool, versionA) >= 0) {
+    console.error(`installer-e2e: the 0.4.2 four-tool layout version ${versionOldFourTool} must be above ${versionOldThreeTool} and below ${versionA}.`);
+    return 2;
+  }
   const publishOldThreeTool = path.join(REPO_ROOT, "publish", `${rid}-e2e-old-three-tool`);
+  const publishOldFourTool = path.join(REPO_ROOT, "publish", `${rid}-e2e-old-four-tool`);
   const runId = `${stamp(new Date())}-${randomBytes(4).toString("hex")}`;
   const resultPath = installerResultPath(E2E_DIR, rid, runId);
   rmSync(resultPath, { force: true });
-  console.log(`installer-e2e: rid=${rid} A=${versionA} B=${versionB} old01=${versionOld} old02=${versionOldTwoTool} old03=${versionOldThreeTool} runId=${runId}`);
+  console.log(`installer-e2e: rid=${rid} A=${versionA} B=${versionB} old01=${versionOld} old02=${versionOldTwoTool} old03=${versionOldThreeTool} old04=${versionOldFourTool} runId=${runId}`);
 
   let setupA;
   let setupB;
   let setupOld;
   let setupOldTwoTool;
   let setupOldThreeTool;
+  let setupOldFourTool;
   try {
     buildInstallerA(rid);
     setupA = path.join(INSTALLER_DIR, `BetterWindowsConfig-${versionA}-${rid}-e2e-setup.exe`);
@@ -845,11 +929,13 @@ function main(argv = process.argv.slice(2)) {
     setupB = buildInstallerB(rid, versionB, publishNext, makensis);
     if (!options.prepare) {
       publishB(rid, versionOld, publishOld);
-      setupOld = buildInstallerB(rid, versionOld, publishOld, makensis, { oldLayout: true });
+      setupOld = buildInstallerB(rid, versionOld, publishOld, makensis, "old");
       publishB(rid, versionOldTwoTool, publishOldTwoTool);
-      setupOldTwoTool = buildInstallerB(rid, versionOldTwoTool, publishOldTwoTool, makensis, { twoToolLayout: true });
+      setupOldTwoTool = buildInstallerB(rid, versionOldTwoTool, publishOldTwoTool, makensis, "two-tool");
       publishB(rid, versionOldThreeTool, publishOldThreeTool);
-      setupOldThreeTool = buildInstallerB(rid, versionOldThreeTool, publishOldThreeTool, makensis, { threeToolLayout: true });
+      setupOldThreeTool = buildInstallerB(rid, versionOldThreeTool, publishOldThreeTool, makensis, "three-tool");
+      publishB(rid, versionOldFourTool, publishOldFourTool);
+      setupOldFourTool = buildInstallerB(rid, versionOldFourTool, publishOldFourTool, makensis, "four-tool");
     }
   } catch (error) {
     console.error(`installer-e2e: FAIL while building: ${error.message}`);
@@ -876,11 +962,13 @@ function main(argv = process.argv.slice(2)) {
     setupOld,
     setupOldTwoTool,
     setupOldThreeTool,
+    setupOldFourTool,
     versionA,
     versionB,
     versionOld,
     versionOldTwoTool,
     versionOldThreeTool,
+    versionOldFourTool,
     runId,
     resultPath,
   });
@@ -889,7 +977,7 @@ function main(argv = process.argv.slice(2)) {
     rid,
     flavor: "e2e",
     runId,
-    versions: { from: versionA, to: versionB, oldLayout: versionOld, oldTwoToolLayout: versionOldTwoTool, oldThreeToolLayout: versionOldThreeTool },
+    versions: { from: versionA, to: versionB, oldLayout: versionOld, oldTwoToolLayout: versionOldTwoTool, oldThreeToolLayout: versionOldThreeTool, oldFourToolLayout: versionOldFourTool },
   };
   const problems = installerResultProblems(verdict, expected, child.status, REQUIRED_PROOF_CHECKS);
   if (child.error) problems.unshift(`dotnet test could not start: ${child.error.message}`);
@@ -899,7 +987,7 @@ function main(argv = process.argv.slice(2)) {
   const failed = checks.filter((check) => check === null || typeof check !== "object" || check.pass !== true);
   const pass = problems.length === 0;
   console.log("");
-  console.log(`installer-e2e: ${pass ? "PASS" : "FAIL"} ${rid} ordinary ${versionA} -> ${versionB}; historical ${versionOld}, ${versionOldTwoTool}, and ${versionOldThreeTool} -> ${versionA}`);
+  console.log(`installer-e2e: ${pass ? "PASS" : "FAIL"} ${rid} ordinary ${versionA} -> ${versionB}; historical ${versionOld}, ${versionOldTwoTool}, ${versionOldThreeTool}, and ${versionOldFourTool} -> ${versionA}`);
   for (const problem of problems) {
     console.log(`  INVALID result: ${problem}`);
   }

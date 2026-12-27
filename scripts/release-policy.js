@@ -40,7 +40,7 @@ export const SIGNING_REQUIRED_VARIABLES = Object.freeze([
 // The apps that sit in a publish folder root, by file name without the extension: the Hub, the tools of Bwc.Core
 // ToolCatalog (Registry Editor, Local Group Policy Editor, Services, Local Security Policy), and the
 // NativeAOT updater helper. The one table behind signing and build-installer.js required-file checks.
-export const BWC_ROOT_APPS = Object.freeze(["BetterWindowsConfig", "BwcRegedit", "BwcGpedit", "BwcServices", "BwcSecpol", "BwcUpdate"]);
+export const BWC_ROOT_APPS = Object.freeze(["BetterWindowsConfig", "BwcRegedit", "BwcGpedit", "BwcServices", "BwcSecpol", "BwcTaskschd", "BwcUpdate"]);
 
 // BWC's own binaries in a publish folder root: every app of BWC_ROOT_APPS (exe and dll) and every Bwc.*.dll.
 // Runtime, Microsoft, and third-party files never match.

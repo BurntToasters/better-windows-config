@@ -469,8 +469,8 @@ also said nothing about the libraries, and the sandbox code is in the libraries.
 | Failure | Guard |
 | --- | --- |
 | A new app is added and nobody adds it to the guard | The guard reads the names from the publish folder: every `Bwc*.dll` and `BetterWindowsConfig*.dll`, the apps and the libraries, must declare `E2E`. |
-| An app is missing from the folder, so there is nothing to read and the guard passes | `E2EConfig.AppExeNames` names the five apps. Each needs its exe and its assembly in the folder. `EnsureExecutablesExist` uses the same list. |
-| A sixth app is published and the list of five stays as it is | `HarnessTests` compares the list with the apps in the publish folder (an exe with a managed assembly of the same name beside it). |
+| An app is missing from the folder, so there is nothing to read and the guard passes | `E2EConfig.AppExeNames` names every app. Each needs its exe and its assembly in the folder. `EnsureExecutablesExist` uses the same list. |
+| Another app is published and the list stays as it is | `HarnessTests` compares the list with the apps in the publish folder (an exe with a managed assembly of the same name beside it). |
 | A shipping library is mixed into an e2e folder. The app says `E2E`, and the library works on the real machine | The libraries are part of the first rule. |
 | A ship run points at a folder that holds one e2e app. The e2e guard refuses the mix, and the ship guard read that refusal as "not e2e" | The ship guard asks another question: `FlavorMetadata.FirstE2EFile` names the first file that declares `E2E`, and one is enough to refuse (section 55). |
 | The proof of the guard needs a mixed publish folder that nobody has | `HarnessTests` writes small assemblies with the attribute into a temporary folder and changes one app at a time. |

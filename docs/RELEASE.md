@@ -3,7 +3,7 @@
 This document covers the release tooling: the minisign signer, the manifest validator, the
 offline dry run, the release session and preflight, the GitHub draft, verify, and publish
 commands, and the Windows release VM flow (`npm run release:win`) that builds, signs, and uploads
-the stable release. Releases go out on the stable channel, with no beta. The release ships five apps (the Hub, the Registry Editor, the Local Group Policy Editor, Services, and Local Security Policy) in one setup EXE per architecture, plus the BwcUpdate helper.
+the stable release. Releases go out on the stable channel, with no beta. The release ships six apps (the Hub, the Registry Editor, the Local Group Policy Editor, Services, Local Security Policy, and Task Scheduler) in one setup EXE per architecture, plus the BwcUpdate helper.
 
 The update format is fixed by [contracts/update-manifest.md](contracts/update-manifest.md).
 The release failure cases are in [failure-modes/release.md](failure-modes/release.md).

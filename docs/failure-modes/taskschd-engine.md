@@ -95,6 +95,19 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   model reports the conflict with the name of the setting and does not raise the level by itself.
 - **B19. Lowering the level loses parts.** Windows refuses it (UPDATE-lower-version). The engine passes
   the refusal on and removes nothing.
+- **B20. A text is a reference to a resource.** Most tasks of Windows store author, description and source
+  as `$(@file,-number)` (API-022). Shown as it is, nobody can read it. The engine gives the stored text and
+  the resolved text. A reference that cannot be resolved is shown as it is, like classic does.
+- **B21. Opening and saving such a task replaces the reference.** The reference stays in the document until
+  the user types another text. The resolved text is never written by itself.
+- **B22. A reference names a file on the network or a device.** Resolving it would send the sign-in data of
+  the user to another computer. Only a full path on a drive of this computer is resolved, and the file is
+  opened for its resources only.
+- **B23. A custom event query is shown as the basic form.** The basic form has one log, one source and one
+  event number. A query that holds anything else would lose it on the next save. Only a query that the
+  basic form gives back exactly is read as one. Every other query is custom.
+- **B24. A log or source name breaks the basic query.** Names can hold an apostrophe or an ampersand. The
+  text is escaped for XML, and a source with both kinds of quotes is refused.
 
 ## C. Saving
 

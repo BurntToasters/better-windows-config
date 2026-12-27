@@ -191,7 +191,7 @@ The E2E flavor must not raise UAC when an agent or developer starts an exe direc
 linker copies the manifest from the managed build output into `BwcUpdate.exe`, and the manifest check
 below reads it back from the exe.
 `src/Bwc.Hub` needs no override because its ship manifest is already asInvoker. Every product project under `src/`
-uses separate intermediate and output roots per flavor, including the Hub, all four app hosts, shared libraries,
+uses separate intermediate and output roots per flavor, including the Hub, every app host, shared libraries,
 and the updater. This keeps compiled dependencies, apphosts, merged manifests, and PRI output in the selected
 flavor's tree. The flavor check above enforces the published levels.
 

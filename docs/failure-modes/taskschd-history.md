@@ -14,23 +14,30 @@ History comes from the event log `Microsoft-Windows-TaskScheduler/Operational`. 
   on, and the state that is shown is read again and not assumed.
 - **A4. The state of another computer is mixed with the local one.** The reader is bound to the same
   computer as the manager. Turning history on or off is refused for another computer.
+- **A5. Turning history on or off changes more than that.** Only the switch of this one log is written,
+  only by the writer, and it is read back.
 
 ## B. Events
 
 - **B1. Events of another task are shown.** The query matches the full task path exactly. A path that
   only starts the same does not match.
-- **B2. A task name breaks the query.** Names can hold quotes and other special characters. The query
-  language has no escape for both kinds of quotes in one value. Such a name is matched in code and not in
-  the query.
+- **B2. A task name breaks the query.** Names can hold an apostrophe, a bracket or an ampersand. Windows
+  refuses a quotation mark in a name (probe NAME-quote), so the path stands between quotation marks. A
+  value with a quotation mark is refused and never becomes part of a query.
 - **B3. A very large log blocks the page.** Events are read newest first and a page at a time. A read can
   be cancelled. The page never reads the whole log to count it.
-- **B4. New events arrive between two pages.** The next page starts at the bookmark of the last event and
-  not at a number, so no event is shown twice or left out.
+- **B4. New events arrive between two pages.** All pages come from one open result set, newest first, so no
+  event is shown twice or left out.
 - **B5. The message of an event is missing.** The event is shown with its number and its values.
 - **B6. Times are shown in UTC.** The log stores UTC. The view shows local time.
 - **B7. An event has fields that are not known.** Fields are read by name. A missing field is empty and
   not an error.
 - **B8. Handles leak.** Each event and result set is a handle. All are closed, also after an error.
+- **B9. The log is cleared or overwritten during the read.** Windows reports a stale result. The code
+  reaches the view, which reads again. Events that were read are not mixed with new ones.
+- **B10. A long text is cut.** The size is asked first.
+- **B11. The text of an event is hostile.** Event data can come from any program. The XML is parsed
+  without a document type and without a resolver, and control characters in it do not stop the read.
 
 ## C. Task Status on the start page
 
@@ -44,3 +51,5 @@ History comes from the event log `Microsoft-Windows-TaskScheduler/Operational`. 
 - **C5. The log is off.** The page shows no totals at all.
 - **C6. The oldest event is newer than the start of the period.** The log is limited in size. The page
   says from which time on it has data.
+- **C7. A failed start is not counted or counted twice.** It has an event without an instance id and is a
+  run of its own. For one instance, failed counts before stopped, and stopped before succeeded.

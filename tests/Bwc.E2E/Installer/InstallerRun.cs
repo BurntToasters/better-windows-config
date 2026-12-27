@@ -20,6 +20,7 @@ internal sealed class InstallerRun : IDisposable
     public const string GpeditExeName = "BwcGpedit.exe";
     public const string ServicesExeName = "BwcServices.exe";
     public const string SecpolExeName = "BwcSecpol.exe";
+    public const string TaskschdExeName = "BwcTaskschd.exe";
     public const string UpdaterExeName = "BwcUpdate.exe";
     public const string UninstallerName = "Uninstall.exe";
 
@@ -40,19 +41,25 @@ internal sealed class InstallerRun : IDisposable
         new("Local Group Policy Editor (BWC).lnk", "BetterWindowsConfig.Gpedit", GpeditExeName),
         new("Services (BWC).lnk", "BetterWindowsConfig.Services", ServicesExeName),
         new("Local Security Policy (BWC).lnk", "BetterWindowsConfig.Secpol", SecpolExeName),
+        new("Task Scheduler (BWC).lnk", "BetterWindowsConfig.Taskschd", TaskschdExeName),
     ];
 
-    /// <summary>The shortcuts of the 0.1.x layout: the Hub and Registry Editor, before Gpedit, Services, and Secpol.</summary>
+    /// <summary>The shortcuts of the 0.1.x layout: the Hub and Registry Editor.</summary>
     public static readonly IReadOnlyList<ProductShortcut> OldLayoutShortcuts =
-        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != GpeditExeName && shortcut.ExeName != ServicesExeName && shortcut.ExeName != SecpolExeName)];
+        ShortcutsWithout(GpeditExeName, ServicesExeName, SecpolExeName, TaskschdExeName);
 
-    /// <summary>The shortcuts of the two-tool 0.2.x layout: the Hub and both tools, before Services and Secpol.</summary>
+    /// <summary>The shortcuts of the two-tool 0.2.x layout: the Hub, Registry Editor and Gpedit.</summary>
     public static readonly IReadOnlyList<ProductShortcut> TwoToolLayoutShortcuts =
-        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != ServicesExeName && shortcut.ExeName != SecpolExeName)];
+        ShortcutsWithout(ServicesExeName, SecpolExeName, TaskschdExeName);
 
     /// <summary>The three-tool 0.3.0 layout: the Hub and three tools, before Secpol.</summary>
-    public static readonly IReadOnlyList<ProductShortcut> ThreeToolLayoutShortcuts =
-        [.. ProductShortcuts.Where(shortcut => shortcut.ExeName != SecpolExeName)];
+    public static readonly IReadOnlyList<ProductShortcut> ThreeToolLayoutShortcuts = ShortcutsWithout(SecpolExeName, TaskschdExeName);
+
+    /// <summary>The four-tool 0.4.2 layout: the Hub and four tools, before Task Scheduler.</summary>
+    public static readonly IReadOnlyList<ProductShortcut> FourToolLayoutShortcuts = ShortcutsWithout(TaskschdExeName);
+
+    private static IReadOnlyList<ProductShortcut> ShortcutsWithout(params string[] exeNames) =>
+        [.. ProductShortcuts.Where(shortcut => !exeNames.Contains(shortcut.ExeName))];
 
     private const string RegistryParent = @"Software\BWC-E2E";
     private const string UninstallSubkey = @"Uninstall\BetterWindowsConfig";
@@ -127,6 +134,8 @@ internal sealed class InstallerRun : IDisposable
     public string ServicesExe => Path.Combine(InstallDir, ServicesExeName);
 
     public string SecpolExe => Path.Combine(InstallDir, SecpolExeName);
+
+    public string TaskschdExe => Path.Combine(InstallDir, TaskschdExeName);
 
     /// <summary>The installed exe of the Hub and of every tool.</summary>
     public IEnumerable<string> ToolExes => ProductShortcuts.Select(shortcut => Path.Combine(InstallDir, shortcut.ExeName));

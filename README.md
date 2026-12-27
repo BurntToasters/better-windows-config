@@ -29,8 +29,8 @@ Config keeps the classic layout and behavior and rebuilds the tools on .NET 10 a
 proper light, dark, and high contrast themes.
 
 The **Registry Editor** and **Local Group Policy Editor** follow `regedit.exe` and `gpedit.msc`.
-Version 0.3.0 added **Services**, with `services.msc` as its reference, and version 0.4.0 added **Local Security Policy**,
-with `secpol.msc` as its reference.
+Version 0.3.0 added **Services**, with `services.msc` as its reference, version 0.4.0 added **Local Security Policy**,
+with `secpol.msc` as its reference, and version 0.5.0 adds **Task Scheduler**, with `taskschd.msc` as its reference.
 
 > [!WARNING]
 > Better Windows Config is early and unstable. Keep a backup (`File` > `Export`) before you change
@@ -200,6 +200,7 @@ new `## Changes in` section). Replace the placeholder notes before you release.
 | `src/Bwc.Gpedit.App` | The Local Group Policy Editor app. Its engines are `src/Bwc.Policy` and `src/Bwc.Gpo`. |
 | `src/Bwc.Services.App` | The Services app. Its views are in `src/Bwc.Services`, and its service engine is `src/Bwc.Scm`. |
 | `src/Bwc.Secpol.App` | The Local Security Policy app. Its views are in `src/Bwc.Secpol`, and its engine is `src/Bwc.SecurityPolicy`. |
+| `src/Bwc.Taskschd.App` | The Task Scheduler app. Its views are in `src/Bwc.Taskschd`, and its engine is `src/Bwc.TaskScheduler`. |
 | `src/Bwc.Hub` | The Hub launcher. |
 | `src/Bwc.Update` | The self-updater. |
 | `installer/` | The NSIS installer script. |

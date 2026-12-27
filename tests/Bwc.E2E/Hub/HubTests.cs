@@ -40,6 +40,8 @@ public sealed partial class HubTests
     private const string ServicesProcessName = "BwcServices";
     private const string SecpolTitle = "Local Security Policy";
     private const string SecpolProcessName = "BwcSecpol";
+    private const string TaskschdTitle = "Task Scheduler";
+    private const string TaskschdProcessName = "BwcTaskschd";
     private const string UpdateProcessName = "BwcUpdate";
     private const string HelperExeName = "BwcUpdate.exe";
     private const string HubProcessName = "BetterWindowsConfig";
@@ -57,6 +59,7 @@ public sealed partial class HubTests
     private const string GpeditLaunchScope = "hub-gpedit-launch";
     private const string ServicesLaunchScope = "hub-services-launch";
     private const string SecpolLaunchScope = "hub-secpol-launch";
+    private const string TaskschdLaunchScope = "hub-taskschd-launch";
     private const string RefuseScope = "hub-refuse";
     private const string MigrateScope = "hub-migrate";
     private const string KeepOffScope = "hub-keepoff";
@@ -264,13 +267,37 @@ public sealed partial class HubTests
         AssertNoFailures("Hub Security Policy launch checks");
     }
 
+    /// <summary>The Hub starts Task Scheduler from its row using the E2E asInvoker manifest.</summary>
+    [TestMethod]
+    [TestCategory("Hub")]
+    public void Hub_LaunchesTaskschdFromItsRow()
+    {
+        _checkStart = E2EResults.CheckCount;
+        var config = GuiGate.Config;
+        EnsureExecutables(config);
+
+        using var hub = new AppSession(config, config.HubExePath, environment: Environment(config, TaskschdLaunchScope, null));
+        E2EResults.CurrentSession = hub;
+
+        AutomationElement? row = WaitFor(hub, "ToolRow_taskschd");
+        E2EResults.Record("hub.taskschd.toolRow", row is not null, row is null ? "ToolRow_taskschd was not found." : "ToolRow_taskschd was found.");
+        if (row is not null)
+        {
+            VerifyToolLaunchWithEnter(hub, row, TaskschdTool(config));
+        }
+
+        hub.Close();
+        E2EResults.Record("hub.taskschd.hubClosed", !IsRunning(hub.ProcessId), $"Hub pid {hub.ProcessId} was closed by the test.");
+        AssertNoFailures("Hub Task Scheduler launch checks");
+    }
+
     /// <summary>
-    /// Hub renders ToolCatalog.Tools in order; all four tools appear, with Local Security Policy fourth.
+    /// Hub renders ToolCatalog.Tools in order; all five tools appear, with Task Scheduler last.
     /// Each row has a name, description, and installed status (docs/failure-modes/gpedit-scaffold.md, Hub and catalog).
     /// </summary>
     [TestMethod]
     [TestCategory("Hub")]
-    public void Hub_ListsFourToolsInCatalogOrder()
+    public void Hub_ListsAllToolsInCatalogOrder()
     {
         _checkStart = E2EResults.CheckCount;
         var config = GuiGate.Config;
@@ -283,9 +310,9 @@ public sealed partial class HubTests
         E2EResults.Record("hub.rows.list", toolList is not null, toolList is null ? "ToolList was not found." : "ToolList was found.");
 
         // Full row ids: a bare "regedit" literal reads as a launch of the classic tool to the registry-writer scan.
-        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol" }.Select(row => row["ToolRow_".Length..]).ToArray();
-        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services", "Local Security Policy" };
-        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View and edit local security policy." };
+        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol", "ToolRow_taskschd" }.Select(row => row["ToolRow_".Length..]).ToArray();
+        string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services", "Local Security Policy", "Task Scheduler" };
+        string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View and edit local security policy.", "Create and manage scheduled tasks." };
         List<AutomationElement> rows = new();
         if (toolList is not null)
         {
@@ -1794,6 +1821,8 @@ public sealed partial class HubTests
 
     private static LaunchTool SecpolTool(E2EConfig config) => new("hub.secpol", SecpolProcessName, Path.Combine(config.PublishDir, "BwcSecpol.exe"), SecpolTitle);
 
+    private static LaunchTool TaskschdTool(E2EConfig config) => new("hub.taskschd", TaskschdProcessName, config.TaskschdExePath, TaskschdTitle);
+
     /// <summary>True when the process runs the publish folder's Registry Editor and started after this run began.</summary>
     private static bool IsRunOwnedRegedit(Process process, E2EConfig config) =>
         StartedSince(process, config.StartedUtc) && InstallEvidence.HasImage(process, config.RegeditExePath);
@@ -2775,11 +2804,14 @@ public sealed partial class HubTests
         {
             config.EnsureExecutablesExist();
             config.EnsureServicesExecutableExists();
-            string secpolExe = Path.Combine(config.PublishDir, "BwcSecpol.exe");
-            if (!File.Exists(secpolExe))
+            foreach (string exe in new[] { config.SecpolExePath, config.TaskschdExePath })
             {
-                throw new FileNotFoundException($"Publish folder '{config.PublishDir}' is missing BwcSecpol.exe. Build it with: {config.PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.", secpolExe);
+                if (!File.Exists(exe))
+                {
+                    throw new FileNotFoundException($"Publish folder '{config.PublishDir}' is missing {Path.GetFileName(exe)}. Build it with: {config.PublishCommand}. Or set BWC_PUBLISH_DIR to an existing publish folder.", exe);
+                }
             }
+
             E2EResults.Note("hub.publish.executables", config.PublishDir);
         }
         catch (FileNotFoundException ex)

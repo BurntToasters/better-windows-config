@@ -18,7 +18,9 @@ internal sealed record InstallerInputs(
     string? OldTwoToolInstaller = null,
     string? OldTwoToolVersion = null,
     string? OldThreeToolInstaller = null,
-    string? OldThreeToolVersion = null)
+    string? OldThreeToolVersion = null,
+    string? OldFourToolInstaller = null,
+    string? OldFourToolVersion = null)
 {
     public const string GateVariable = "BWC_INSTALLER_TEST";
     public const string InstallerAVariable = "BWC_INSTALLER_A";
@@ -41,6 +43,10 @@ internal sealed record InstallerInputs(
     public const string OldThreeToolInstallerVariable = "BWC_INSTALLER_OLD_THREE_TOOL";
     public const string OldThreeToolVersionVariable = "BWC_INSTALLER_VERSION_OLD_THREE_TOOL";
 
+    /// <summary>The four-tool 0.4.2 layout (no Task Scheduler app or shortcut), built by the driver.</summary>
+    public const string OldFourToolInstallerVariable = "BWC_INSTALLER_OLD_FOUR_TOOL";
+    public const string OldFourToolVersionVariable = "BWC_INSTALLER_VERSION_OLD_FOUR_TOOL";
+
     /// <summary>The inputs, or null when the driver did not start this run.</summary>
     public static InstallerInputs? TryRead()
     {
@@ -55,6 +61,8 @@ internal sealed record InstallerInputs(
         string? oldTwoToolVersion = Environment.GetEnvironmentVariable(OldTwoToolVersionVariable);
         string? oldThreeToolInstaller = Environment.GetEnvironmentVariable(OldThreeToolInstallerVariable);
         string? oldThreeToolVersion = Environment.GetEnvironmentVariable(OldThreeToolVersionVariable);
+        string? oldFourToolInstaller = Environment.GetEnvironmentVariable(OldFourToolInstallerVariable);
+        string? oldFourToolVersion = Environment.GetEnvironmentVariable(OldFourToolVersionVariable);
         if (string.IsNullOrWhiteSpace(oldInstaller) != string.IsNullOrWhiteSpace(oldVersion))
         {
             throw new InvalidOperationException($"{OldInstallerVariable} and {OldVersionVariable} must be set together. Run scripts/test-installer-e2e.js.");
@@ -70,6 +78,11 @@ internal sealed record InstallerInputs(
             throw new InvalidOperationException($"{OldThreeToolInstallerVariable} and {OldThreeToolVersionVariable} must be set together. Run scripts/test-installer-e2e.js.");
         }
 
+        if (string.IsNullOrWhiteSpace(oldFourToolInstaller) != string.IsNullOrWhiteSpace(oldFourToolVersion))
+        {
+            throw new InvalidOperationException($"{OldFourToolInstallerVariable} and {OldFourToolVersionVariable} must be set together. Run scripts/test-installer-e2e.js.");
+        }
+
         return new InstallerInputs(
             Required(InstallerAVariable),
             Required(InstallerBVariable),
@@ -83,7 +96,9 @@ internal sealed record InstallerInputs(
             string.IsNullOrWhiteSpace(oldTwoToolInstaller) ? null : oldTwoToolInstaller,
             string.IsNullOrWhiteSpace(oldTwoToolVersion) ? null : oldTwoToolVersion,
             string.IsNullOrWhiteSpace(oldThreeToolInstaller) ? null : oldThreeToolInstaller,
-            string.IsNullOrWhiteSpace(oldThreeToolVersion) ? null : oldThreeToolVersion);
+            string.IsNullOrWhiteSpace(oldThreeToolVersion) ? null : oldThreeToolVersion,
+            string.IsNullOrWhiteSpace(oldFourToolInstaller) ? null : oldFourToolInstaller,
+            string.IsNullOrWhiteSpace(oldFourToolVersion) ? null : oldFourToolVersion);
     }
 
     private static string Required(string name)

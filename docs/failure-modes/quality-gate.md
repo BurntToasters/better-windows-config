@@ -475,7 +475,7 @@ Written before the code, per AGENTS.md. `scripts/check-regedit-strings.js` compa
 | STR-6 | A resource has the classic text, but no code of the shipped app names its key | The text counts as shown, and no user can see it | State `unused`, not `equal`. The run prints the keys. |
 | STR-7 | The code builds a key from parts (`"Tool" + id + "Description"`) | A used key is reported as unused | A key counts as named when code has its first part as a literal that is joined to something, or as a constant whose name ends in `Prefix`. |
 | STR-8 | A key is named only in a comment, or only in code of the test flavor | An unused text counts as used | Comments and test flavor code are left out. |
-| STR-9 | One of the five apps has no comparison | Its texts can change and nothing fails | `--tool secpol` compares the Local Security Policy texts. |
+| STR-9 | One of the apps has no comparison | Its texts can change and nothing fails | `--tool secpol` compares the Local Security Policy texts. |
 
 ## App icons and oracle tools (release 0.4.2)
 

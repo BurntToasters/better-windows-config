@@ -142,6 +142,7 @@ resource key and never copied.
 | API-019 | Permissions, last run time and last result survive a save of the XML text. The text holds no permissions of the task | probe UPDATE-text-security, UPDATE-text-last-run |
 | API-020 | A definition can be checked without a save. The errors are the same | probe UPDATE-validate-good, UPDATE-validate-bad |
 | API-021 | A save runs an enabled task that has the trigger "At task creation or modification" | probe UPDATE-registration-fires |
+| API-022 | Author, description and source can be references to a resource, `$(@file,-number)`. The XML text holds the reference, and the definition object gives the resolved text. A reference that cannot be resolved comes back as it is | read of all tasks of this PC (2026-12-26): 120 of 185 tasks |
 
 ## 8. Open questions for the live capture
 

@@ -23,6 +23,7 @@
     "run:gpedit": "node scripts/run-app.js gpedit",
     "run:services": "node scripts/run-app.js services",
     "run:secpol": "node scripts/run-app.js secpol",
+    "run:taskschd": "node scripts/run-app.js taskschd",
     "icons:normalize": "node scripts/normalize-icons.js",
     "sync-version": "node scripts/sync-version.js",
     "test:e2e": "node scripts/test-e2e.js",
