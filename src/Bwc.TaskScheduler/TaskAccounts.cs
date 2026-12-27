@@ -1,4 +1,5 @@
 using System.Security.Principal;
+using Bwc.TaskScheduler.Native;
 
 namespace Bwc.TaskScheduler;
 
@@ -24,6 +25,19 @@ public static class TaskAccounts
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// True when a task with this account runs for the members of a group. SYSTEM and the other two service accounts are
+    /// well-known groups for Windows, but a task runs as one of them.
+    /// </summary>
+    public static bool IsGroup(SecurityIdentifier account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+        byte[] bytes = new byte[account.BinaryLength];
+        account.GetBinaryForm(bytes, 0);
+        return !TaskPrincipal.IsServiceAccount(account.Value)
+            && AccountInterop.KindOf(bytes) is AccountInterop.Group or AccountInterop.Alias or AccountInterop.WellKnownGroup;
     }
 
     public static bool IsSame(string first, string second) =>

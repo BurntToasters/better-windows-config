@@ -92,6 +92,11 @@ connection to another computer. The property sheet and the wizard are in
 - **E4. The name reaches a wrong place.** The name is checked as in Services. This computer by any name
   means the local connection (engine A5).
 - **E5. The history of the remote computer cannot be read.** Tasks and history fail separately.
+- **E6. The connection takes long.** A window with Cancel shows meanwhile. After Cancel or after the end of the
+  main window, a late answer is dropped.
+- **E7. Rows of the old computer stay.** Both computers can have the same folder and task names. A change of
+  the computer clears the tree, the list, the preview and the start page before anything new shows.
+- **E8. An account of the other computer has no name here.** The security identifier is shown as it is.
 
 ## F. Window
 

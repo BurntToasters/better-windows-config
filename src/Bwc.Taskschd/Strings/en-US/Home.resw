@@ -14,7 +14,7 @@
   <data name="PeriodMonth" xml:space="preserve"><value>Last 30 days</value></data>
   <data name="RunsSummary" xml:space="preserve"><value>Summary: {0} total - {1} running, {2} succeeded, {3} stopped, {4} failed</value></data>
   <data name="RunsSince" xml:space="preserve"><value>The history starts at {0}.</value></data>
-  <data name="RunsOff" xml:space="preserve"><value>Task history is disabled on this computer. There is no status of earlier runs.</value></data>
+  <data name="RunsOff" xml:space="preserve"><value>Task history is disabled. There is no status of earlier runs.</value></data>
   <data name="RunsFailed" xml:space="preserve"><value>The history could not be read: {0}</value></data>
   <data name="ColumnTask" xml:space="preserve"><value>Task Name</value></data>
   <data name="ColumnResult" xml:space="preserve"><value>Run Result</value></data>

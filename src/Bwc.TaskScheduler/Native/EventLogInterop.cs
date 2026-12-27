@@ -45,7 +45,16 @@ internal static partial class EventLogInterop
 
     [LibraryImport("wevtapi.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    internal static partial EventLogHandle EvtQuery(EventLogHandle session, string path, string query, int flags);
+    internal static partial EventLogHandle EvtQuery(EventLogHandle session, string? path, string query, int flags);
+
+    [LibraryImport("wevtapi.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial EventLogHandle EvtOpenChannelEnum(EventLogHandle session, int flags);
+
+    [LibraryImport("wevtapi.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EvtNextChannelPath(EventLogHandle channels, int bufferLength, [Out] char[] buffer, out int bufferUsed);
 
     [LibraryImport("wevtapi.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -74,6 +83,11 @@ internal static partial class EventLogInterop
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool EvtGetChannelConfigProperty(EventLogHandle config, int property, int flags, int bufferSize, out EventVariant value, out int bufferUsed);
+
+    [LibraryImport("wevtapi.dll", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool EvtGetChannelConfigProperty(EventLogHandle config, int property, int flags, int bufferSize, nint buffer, out int bufferUsed);
 
     [LibraryImport("wevtapi.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

@@ -111,6 +111,11 @@ public sealed record ClassicControlDefinition(
     /// <summary>True for a native edit without the WS_BORDER frame.</summary>
     public bool Borderless { get; init; }
 
+    /// <summary>
+    /// The space above the text of a single-line edit. A native edit starts at the top; a WinForms text box centers its text.
+    /// </summary>
+    public double TextTop { get; init; }
+
     /// <summary>True for a multi-line edit (ES_MULTILINE). Enter inserts a line break.</summary>
     public bool Multiline { get; init; }
 

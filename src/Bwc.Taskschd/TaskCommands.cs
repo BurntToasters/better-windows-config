@@ -10,6 +10,7 @@ internal enum TaskCommand
     Enable,
     Disable,
     Export,
+    Properties,
     Delete,
 }
 
@@ -23,6 +24,8 @@ internal static class TaskCommands
     internal static TaskRecord[] Targets(TaskCommand command, IReadOnlyList<TaskRecord> selected, bool isReadOnly) => command switch
     {
         TaskCommand.Export => selected is [{ ErrorCode: 0 } single] ? [single] : [],
+        // On another computer the properties open without OK.
+        TaskCommand.Properties => selected is [{ ErrorCode: 0 } single] ? [single] : [],
         _ when isReadOnly => [],
         TaskCommand.Delete => [.. selected],
         TaskCommand.Run => [.. selected.Where(task => task is { ErrorCode: 0, IsEnabled: true })],

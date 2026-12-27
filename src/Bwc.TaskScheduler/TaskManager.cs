@@ -10,6 +10,7 @@ public sealed class TaskManager : ITaskManager
     private const int HistoryPage = 500;
     private const int InvalidName = unchecked((int)0x8007007B); // ERROR_INVALID_NAME
     private static readonly object TicketAuthority = new();
+    private readonly string? _target;
     private readonly ITaskBackend _backend;
     private readonly TaskWriter _writer;
     private readonly ITaskWritePolicy _writePolicy;
@@ -21,9 +22,15 @@ public sealed class TaskManager : ITaskManager
     /// made by the first call. The E2E build refuses every change without an own policy.
     /// </summary>
     public TaskManager(string? computerName = null, ITaskWritePolicy? writePolicy = null)
+        : this(ComputerNames.Normalize(computerName), writePolicy, shownName: null)
     {
-        ComputerName = ComputerNames.Normalize(computerName);
-        var backend = new NativeTaskBackend(ComputerName);
+    }
+
+    private TaskManager(string? target, ITaskWritePolicy? writePolicy, string? shownName)
+    {
+        _target = target;
+        ComputerName = shownName ?? target;
+        var backend = new NativeTaskBackend(target);
         _backend = backend;
         _writer = new TaskWriter(backend, ComputerName);
 #if BWC_E2E
@@ -32,6 +39,13 @@ public sealed class TaskManager : ITaskManager
         _writePolicy = writePolicy ?? new ShippingTaskWritePolicy();
 #endif
     }
+
+#if BWC_E2E
+    /// <summary>
+    /// This computer, shown as another one. A test of the read-only window then needs no second computer.
+    /// </summary>
+    public static TaskManager CreateStandIn(string name) => new(null, new DenyAllTaskWritePolicy(), name);
+#endif
 
     public string? ComputerName { get; }
 
@@ -63,12 +77,12 @@ public sealed class TaskManager : ITaskManager
         return _backend.GetRunningTasks(cancellationToken);
     }
 
-    public bool IsHistoryEnabled() => EventLogReader.ReadEnabled(ComputerName, EventLogReader.HistoryLog);
+    public bool IsHistoryEnabled() => EventLogReader.ReadEnabled(_target, EventLogReader.HistoryLog);
 
     public ITaskHistory OpenHistory(string path)
     {
         TaskPaths.Demand(path);
-        return new EventLogReader(ComputerName, EventLogReader.HistoryLog, EventLogReader.QueryForField("TaskName", path));
+        return new EventLogReader(_target, EventLogReader.HistoryLog, EventLogReader.QueryForField("TaskName", path));
     }
 
     public TaskRunHistory GetRunHistory(TimeSpan period, CancellationToken cancellationToken = default)
@@ -76,7 +90,7 @@ public sealed class TaskManager : ITaskManager
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(period, TimeSpan.Zero);
         string ids = string.Join(" or ", TaskRunHistoryRecord.EventIds.Select(id => $"EventID={id}"));
         string age = ((long)period.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
-        using var log = new EventLogReader(ComputerName, EventLogReader.HistoryLog, $"*[System[({ids}) and TimeCreated[timediff(@SystemTime) <= {age}]]]", withTexts: false);
+        using var log = new EventLogReader(_target, EventLogReader.HistoryLog, $"*[System[({ids}) and TimeCreated[timediff(@SystemTime) <= {age}]]]", withTexts: false);
         var events = new List<TaskEventRecord>();
         while (log.ReadNext(HistoryPage, cancellationToken) is { Count: > 0 } page)
         {
@@ -85,7 +99,7 @@ public sealed class TaskManager : ITaskManager
 
         // Read after the log, so that a run that ended meanwhile is not shown as running.
         HashSet<Guid> running = [.. GetRunningTasks(cancellationToken).Select(task => task.InstanceId)];
-        DateTime? oldest = EventLogReader.ReadOldestTime(ComputerName, EventLogReader.HistoryLog);
+        DateTime? oldest = EventLogReader.ReadOldestTime(_target, EventLogReader.HistoryLog);
         return new TaskRunHistory([.. TaskRunHistoryRecord.FromEvents(events, running)], oldest);
     }
 

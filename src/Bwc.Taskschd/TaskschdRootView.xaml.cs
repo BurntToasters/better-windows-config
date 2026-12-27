@@ -170,6 +170,7 @@ public sealed partial class TaskschdRootView : UserControl
     {
         BwcTheme.Changed -= OnThemeChanged;
         _closed = true;
+        _connectCancellation?.Cancel();
         _treeLoad.Cancel();
         _listLoad.Cancel();
         _runningPoll.Stop();
@@ -209,7 +210,7 @@ public sealed partial class TaskschdRootView : UserControl
 
     private void StartRefresh()
     {
-        SetWindowTitle(TaskschdStrings.Get("Title"));
+        SetWindowTitle(_manager.IsRemote ? RootName : TaskschdStrings.Get("Title"));
         RefreshTreeAsync().Forget("Task Scheduler folders");
         RefreshHistoryStateAsync().Forget("Task Scheduler history state");
         _preview.RefreshHistory();

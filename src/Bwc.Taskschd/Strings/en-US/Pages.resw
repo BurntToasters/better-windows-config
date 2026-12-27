@@ -63,6 +63,6 @@
   <data name="HistoryLoading" xml:space="preserve"><value>Reading data, please wait...</value></data>
   <data name="HistoryCount" xml:space="preserve"><value>Number of events: {0}</value></data>
   <data name="HistoryNewest" xml:space="preserve"><value>Newest events: {0}. Older events are not shown.</value></data>
-  <data name="HistoryOff" xml:space="preserve"><value>Task history is disabled on this computer. New events are not recorded.</value></data>
+  <data name="HistoryOff" xml:space="preserve"><value>Task history is disabled. New events are not recorded.</value></data>
   <data name="HistoryFailed" xml:space="preserve"><value>The history could not be read: {0}</value></data>
 </root>

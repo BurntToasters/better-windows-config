@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="CreateTitle" xml:space="preserve"><value>Create Task</value></data>
+  <data name="PropertiesTitle" xml:space="preserve"><value>{0} Properties</value></data>
+  <data name="PropertiesTitleRemote" xml:space="preserve"><value>{0} Properties ({1}, read-only)</value></data>
+  <data name="Close" xml:space="preserve"><value>Close</value></data>
+  <data name="Ok" xml:space="preserve"><value>OK</value></data>
+  <data name="Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="PageGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="PageTriggers" xml:space="preserve"><value>Triggers</value></data>
+  <data name="PageActions" xml:space="preserve"><value>Actions</value></data>
+  <data name="PageConditions" xml:space="preserve"><value>Conditions</value></data>
+  <data name="PageSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="PageHistory" xml:space="preserve"><value>History</value></data>
+  <data name="PageHistoryDisabled" xml:space="preserve"><value>History (disabled)</value></data>
+  <data name="Name" xml:space="preserve"><value>Na&amp;me:</value></data>
+  <data name="TaskName" xml:space="preserve"><value>Name</value></data>
+  <data name="Location" xml:space="preserve"><value>Location:</value></data>
+  <data name="Author" xml:space="preserve"><value>Author:</value></data>
+  <data name="Description" xml:space="preserve"><value>&amp;Description:</value></data>
+  <data name="DescriptionName" xml:space="preserve"><value>Description</value></data>
+  <data name="Security" xml:space="preserve"><value>Security options</value></data>
+  <data name="AccountLabel" xml:space="preserve"><value>When running the task, use the following user account:</value></data>
+  <data name="AccountName" xml:space="preserve"><value>User account</value></data>
+  <data name="ChangeAccount" xml:space="preserve"><value>Change &amp;User or Group...</value></data>
+  <data name="LoggedOn" xml:space="preserve"><value>&amp;Run only when user is logged on</value></data>
+  <data name="AnyLogon" xml:space="preserve"><value>Run &amp;whether user is logged on or not</value></data>
+  <data name="NoPassword" xml:space="preserve"><value>Do not store &amp;password. The task will only have access to local computer resources.</value></data>
+  <data name="Highest" xml:space="preserve"><value>Run w&amp;ith highest privileges</value></data>
+  <data name="Hidden" xml:space="preserve"><value>Hidd&amp;en</value></data>
+  <data name="Version" xml:space="preserve"><value>&amp;Configure for:</value></data>
+  <data name="VersionName" xml:space="preserve"><value>Configure for</value></data>
+  <data name="TriggersText" xml:space="preserve"><value>The task starts when one of these triggers fires. A trigger that is disabled stays in the list and does nothing.</value></data>
+  <data name="ActionsText" xml:space="preserve"><value>The task does these actions one after the other when it starts. It needs at least one.</value></data>
+  <data name="New" xml:space="preserve"><value>&amp;New...</value></data>
+  <data name="Edit" xml:space="preserve"><value>&amp;Edit...</value></data>
+  <data name="Delete" xml:space="preserve"><value>&amp;Delete</value></data>
+  <data name="MoveUp" xml:space="preserve"><value>Move up</value></data>
+  <data name="MoveDown" xml:space="preserve"><value>Move down</value></data>
+  <data name="ConditionsText" xml:space="preserve"><value>A trigger starts the task only if all of these conditions are met.</value></data>
+  <data name="GroupIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="IdleFor" xml:space="preserve"><value>Start the task only if the &amp;computer is idle for:</value></data>
+  <data name="IdleForName" xml:space="preserve"><value>Idle time</value></data>
+  <data name="IdleWait" xml:space="preserve"><value>W&amp;ait for idle for:</value></data>
+  <data name="IdleWaitName" xml:space="preserve"><value>Wait for idle for</value></data>
+  <data name="IdleStop" xml:space="preserve"><value>Stop if the comput&amp;er ceases to be idle</value></data>
+  <data name="IdleRestart" xml:space="preserve"><value>Restart if the idle state res&amp;umes</value></data>
+  <data name="GroupPower" xml:space="preserve"><value>Power</value></data>
+  <data name="MainsPower" xml:space="preserve"><value>Start the task only if the computer is on AC &amp;power</value></data>
+  <data name="StopOnBattery" xml:space="preserve"><value>Stop if the computer switches to &amp;battery power</value></data>
+  <data name="Wake" xml:space="preserve"><value>&amp;Wake the computer to run this task</value></data>
+  <data name="GroupNetwork" xml:space="preserve"><value>Network</value></data>
+  <data name="Network" xml:space="preserve"><value>Start onl&amp;y if the following network connection is available:</value></data>
+  <data name="NetworkName" xml:space="preserve"><value>Network connection</value></data>
+  <data name="AnyNetwork" xml:space="preserve"><value>Any connection</value></data>
+  <data name="SettingsText" xml:space="preserve"><value>More settings for the start, the end and the repetition of the task.</value></data>
+  <data name="DemandStart" xml:space="preserve"><value>A&amp;llow task to be run on demand</value></data>
+  <data name="StartWhenAvailable" xml:space="preserve"><value>Run task as soon as possible after a &amp;scheduled start is missed</value></data>
+  <data name="Restart" xml:space="preserve"><value>If the &amp;task fails, restart every:</value></data>
+  <data name="RestartName" xml:space="preserve"><value>Restart every</value></data>
+  <data name="RestartCount" xml:space="preserve"><value>Attempt to &amp;restart up to:</value></data>
+  <data name="RestartCountName" xml:space="preserve"><value>Number of attempts</value></data>
+  <data name="RestartTimes" xml:space="preserve"><value>times</value></data>
+  <data name="TimeLimit" xml:space="preserve"><value>Stop the tas&amp;k if it runs longer than:</value></data>
+  <data name="TimeLimitName" xml:space="preserve"><value>Longest run time</value></data>
+  <data name="HardTerminate" xml:space="preserve"><value>If the running task does not end when requested, &amp;force it to stop</value></data>
+  <data name="DeleteExpired" xml:space="preserve"><value>If the task is not scheduled to run again, &amp;delete it after:</value></data>
+  <data name="DeleteExpiredName" xml:space="preserve"><value>Delete after</value></data>
+  <data name="Policy" xml:space="preserve"><value>If the task is already ru&amp;nning, then the following rule applies:</value></data>
+  <data name="PolicyName" xml:space="preserve"><value>Rule for a running task</value></data>
+  <data name="Immediately" xml:space="preserve"><value>Immediately</value></data>
+  <data name="DoNotWait" xml:space="preserve"><value>Do not wait</value></data>
+  <data name="Indefinitely" xml:space="preserve"><value>Indefinitely</value></data>
+  <data name="HistoryEvent" xml:space="preserve"><value>Event details:</value></data>
+  <data name="ColumnTrigger" xml:space="preserve"><value>Trigger</value></data>
+  <data name="ColumnAction" xml:space="preserve"><value>Action</value></data>
+  <data name="ColumnDetails" xml:space="preserve"><value>Details</value></data>
+  <data name="ColumnStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="ProblemName" xml:space="preserve"><value>Enter a name for the task.</value></data>
+  <data name="ProblemNameInvalid" xml:space="preserve"><value>A name cannot have these characters: {0}</value></data>
+  <data name="ProblemNoAction" xml:space="preserve"><value>The task has no action. Add at least one on the Actions tab.</value></data>
+  <data name="ProblemDuration" xml:space="preserve"><value>This is not a duration: "{0}". Enter a number with a unit, for example 10 minutes or 1 hour 30 minutes.</value></data>
+  <data name="ProblemDurationShort" xml:space="preserve"><value>Enter a duration of at least {0}.</value></data>
+  <data name="ProblemDurationLong" xml:space="preserve"><value>Enter a duration of at most {0}.</value></data>
+  <data name="ProblemRestartCount" xml:space="preserve"><value>Enter a number of attempts from 1 to 999.</value></data>
+  <data name="ProblemDeleteExpired" xml:space="preserve"><value>A task can be deleted after it expires only when it expires. Set "Expire" in at least one trigger, or clear the delete setting.</value></data>
+  <data name="ProblemTooManyTriggers" xml:space="preserve"><value>A task can have at most 48 triggers.</value></data>
+  <data name="ProblemTooManyActions" xml:space="preserve"><value>A task can have at most 32 actions.</value></data>
+  <data name="ProblemDeprecated" xml:space="preserve"><value>This task has an action that sends an e-mail or shows a message. Windows does not save tasks with these actions any more. Delete the action before you save, or close this window without saving.</value></data>
+  <data name="ProblemEditTrigger" xml:space="preserve"><value>This trigger was made by Windows and cannot be edited. It is kept as it is. You can delete it.</value></data>
+  <data name="ProblemEditAction" xml:space="preserve"><value>This action cannot be edited here. It is kept as it is. You can delete it or move it.</value></data>
+  <data name="FailedCreate" xml:space="preserve"><value>The task could not be created.</value></data>
+  <data name="FailedSave" xml:space="preserve"><value>The task could not be saved.</value></data>
+  <data name="Conflict" xml:space="preserve"><value>Another program changed the task "{0}" while this window was open. Nothing was saved.
+
+Do you want to load the current version? Your changes in this window will be lost. With No the window stays open with your changes.</value></data>
+  <data name="Gone" xml:space="preserve"><value>The task "{0}" does not exist any more. Nothing was saved.</value></data>
+  <data name="Differences" xml:space="preserve"><value>Windows saved the task, but it changed some values:
+
+{0}</value></data>
+  <data name="AccountPickerFailed" xml:space="preserve"><value>Windows could not show the dialog for users and groups.</value></data>
+  <data name="AccountPickerOne" xml:space="preserve"><value>Choose only one account.</value></data>
+  <data name="AccountUnknown" xml:space="preserve"><value>The account "{0}" was not found.</value></data>
+  <data name="PasswordTitle" xml:space="preserve"><value>Task Scheduler</value></data>
+  <data name="PasswordText" xml:space="preserve"><value>Enter the password of the user account that runs this task.</value></data>
+  <data name="PasswordUser" xml:space="preserve"><value>User name:</value></data>
+  <data name="PasswordLabel" xml:space="preserve"><value>&amp;Password:</value></data>
+  <data name="PasswordName" xml:space="preserve"><value>Password</value></data>
+  <data name="PasswordWrong" xml:space="preserve"><value>The user name or the password is not correct.</value></data>
+  <data name="NewTrigger" xml:space="preserve"><value>New Trigger</value></data>
+  <data name="EditTrigger" xml:space="preserve"><value>Edit Trigger</value></data>
+  <data name="Begin" xml:space="preserve"><value>Be&amp;gin the task:</value></data>
+  <data name="BeginName" xml:space="preserve"><value>Begin the task</value></data>
+  <data name="GroupSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="GroupAdvanced" xml:space="preserve"><value>Advanced settings</value></data>
+  <data name="KindSchedule" xml:space="preserve"><value>On a schedule</value></data>
+  <data name="KindLogon" xml:space="preserve"><value>At log on</value></data>
+  <data name="KindBoot" xml:space="preserve"><value>At startup</value></data>
+  <data name="KindIdle" xml:space="preserve"><value>On idle</value></data>
+  <data name="KindEvent" xml:space="preserve"><value>On an event</value></data>
+  <data name="KindRegistration" xml:space="preserve"><value>At task creation/modification</value></data>
+  <data name="KindConnect" xml:space="preserve"><value>On connection to user session</value></data>
+  <data name="KindDisconnect" xml:space="preserve"><value>On disconnect from user session</value></data>
+  <data name="KindLock" xml:space="preserve"><value>On workstation lock</value></data>
+  <data name="KindUnlock" xml:space="preserve"><value>On workstation unlock</value></data>
+  <data name="OneTime" xml:space="preserve"><value>O&amp;ne time</value></data>
+  <data name="Daily" xml:space="preserve"><value>&amp;Daily</value></data>
+  <data name="Weekly" xml:space="preserve"><value>&amp;Weekly</value></data>
+  <data name="Monthly" xml:space="preserve"><value>&amp;Monthly</value></data>
+  <data name="Start" xml:space="preserve"><value>&amp;Start:</value></data>
+  <data name="StartDate" xml:space="preserve"><value>Start date</value></data>
+  <data name="StartTime" xml:space="preserve"><value>Start time</value></data>
+  <data name="ChooseDate" xml:space="preserve"><value>Choose a date</value></data>
+  <data name="Synchronize" xml:space="preserve"><value>Synchroni&amp;ze across time zones</value></data>
+  <data name="RecurEvery" xml:space="preserve"><value>Re&amp;cur every:</value></data>
+  <data name="RecurDays" xml:space="preserve"><value>Number of days</value></data>
+  <data name="RecurWeeks" xml:space="preserve"><value>Number of weeks</value></data>
+  <data name="Days" xml:space="preserve"><value>days</value></data>
+  <data name="WeeksOn" xml:space="preserve"><value>weeks on:</value></data>
+  <data name="Months" xml:space="preserve"><value>Mont&amp;hs:</value></data>
+  <data name="MonthsName" xml:space="preserve"><value>Months</value></data>
+  <data name="DaysOfMonth" xml:space="preserve"><value>Da&amp;ys:</value></data>
+  <data name="DaysOfMonthName" xml:space="preserve"><value>Days</value></data>
+  <data name="OnWeekdays" xml:space="preserve"><value>&amp;On:</value></data>
+  <data name="WeeksName" xml:space="preserve"><value>Weeks of the month</value></data>
+  <data name="WeekdaysName" xml:space="preserve"><value>Days of the week</value></data>
+  <data name="SelectAllMonths" xml:space="preserve"><value>&lt;Select all months&gt;</value></data>
+  <data name="SelectAllDays" xml:space="preserve"><value>&lt;Select all days&gt;</value></data>
+  <data name="ChooseItems" xml:space="preserve"><value>(choose)</value></data>
+  <data name="AnyUser" xml:space="preserve"><value>An&amp;y user</value></data>
+  <data name="SpecificUser" xml:space="preserve"><value>Spe&amp;cific user:</value></data>
+  <data name="ChangeUser" xml:space="preserve"><value>Change &amp;User...</value></data>
+  <data name="RemoteConnection" xml:space="preserve"><value>C&amp;onnection from remote computer</value></data>
+  <data name="LocalConnection" xml:space="preserve"><value>Connection from loca&amp;l computer</value></data>
+  <data name="RemoteDisconnect" xml:space="preserve"><value>Disc&amp;onnect from remote computer</value></data>
+  <data name="LocalDisconnect" xml:space="preserve"><value>Disconnect from loca&amp;l computer</value></data>
+  <data name="Basic" xml:space="preserve"><value>Basi&amp;c</value></data>
+  <data name="Custom" xml:space="preserve"><value>C&amp;ustom</value></data>
+  <data name="Log" xml:space="preserve"><value>L&amp;og:</value></data>
+  <data name="LogName" xml:space="preserve"><value>Log</value></data>
+  <data name="Source" xml:space="preserve"><value>Sou&amp;rce:</value></data>
+  <data name="SourceName" xml:space="preserve"><value>Source</value></data>
+  <data name="EventId" xml:space="preserve"><value>Even&amp;t ID:</value></data>
+  <data name="EventIdName" xml:space="preserve"><value>Event ID</value></data>
+  <data name="Query" xml:space="preserve"><value>&amp;Query as XML:</value></data>
+  <data name="QueryName" xml:space="preserve"><value>Query as XML</value></data>
+  <data name="IdleText" xml:space="preserve"><value>The idle time is set on the Conditions tab of the task.</value></data>
+  <data name="NothingText" xml:space="preserve"><value>This trigger has no settings of its own.</value></data>
+  <data name="RandomDelay" xml:space="preserve"><value>Delay tas&amp;k for up to (random delay):</value></data>
+  <data name="RandomDelayName" xml:space="preserve"><value>Random delay</value></data>
+  <data name="Delay" xml:space="preserve"><value>Delay task for:</value></data>
+  <data name="DelayName" xml:space="preserve"><value>Delay</value></data>
+  <data name="Repeat" xml:space="preserve"><value>Re&amp;peat task every:</value></data>
+  <data name="RepeatName" xml:space="preserve"><value>Repeat every</value></data>
+  <data name="For" xml:space="preserve"><value>&amp;for a duration of:</value></data>
+  <data name="ForName" xml:space="preserve"><value>Duration of the repetition</value></data>
+  <data name="StopAtEnd" xml:space="preserve"><value>Stop all running tasks at end of repetition durat&amp;ion</value></data>
+  <data name="Limit" xml:space="preserve"><value>Stop task if it runs longer than:</value></data>
+  <data name="LimitName" xml:space="preserve"><value>Longest run time</value></data>
+  <data name="Activate" xml:space="preserve"><value>&amp;Activate:</value></data>
+  <data name="ActivateDate" xml:space="preserve"><value>Activation date</value></data>
+  <data name="ActivateTime" xml:space="preserve"><value>Activation time</value></data>
+  <data name="Expire" xml:space="preserve"><value>E&amp;xpire:</value></data>
+  <data name="ExpireDate" xml:space="preserve"><value>Expiration date</value></data>
+  <data name="ExpireTime" xml:space="preserve"><value>Expiration time</value></data>
+  <data name="SynchronizeActivate" xml:space="preserve"><value>Synchronize across time zones</value></data>
+  <data name="SynchronizeExpire" xml:space="preserve"><value>Synchroniz&amp;e across time zones</value></data>
+  <data name="Enabled" xml:space="preserve"><value>Ena&amp;bled</value></data>
+  <data name="TriggerProblemDate" xml:space="preserve"><value>Enter a valid date and time for "{0}".</value></data>
+  <data name="TriggerProblemEnd" xml:space="preserve"><value>The trigger expires before it starts. Set a later time for "Expire".</value></data>
+  <data name="TriggerProblemDays" xml:space="preserve"><value>Enter a number of days from 1 to 365.</value></data>
+  <data name="TriggerProblemWeeks" xml:space="preserve"><value>Enter a number of weeks from 1 to 52.</value></data>
+  <data name="TriggerProblemWeekday" xml:space="preserve"><value>Choose at least one day of the week.</value></data>
+  <data name="TriggerProblemMonth" xml:space="preserve"><value>Choose at least one month.</value></data>
+  <data name="TriggerProblemMonthDay" xml:space="preserve"><value>Choose at least one day of the month.</value></data>
+  <data name="TriggerProblemMonthDays" xml:space="preserve"><value>None of the chosen months has one of the chosen days.</value></data>
+  <data name="TriggerProblemWeek" xml:space="preserve"><value>Choose at least one week of the month.</value></data>
+  <data name="TriggerProblemUser" xml:space="preserve"><value>Choose a user.</value></data>
+  <data name="TriggerProblemRepeat" xml:space="preserve"><value>The repetition must last at least as long as its interval.</value></data>
+  <data name="TriggerProblemLog" xml:space="preserve"><value>Choose a log or enter its name.</value></data>
+  <data name="TriggerProblemEventId" xml:space="preserve"><value>An event ID is a number from 0 to 65535.</value></data>
+  <data name="TriggerProblemSource" xml:space="preserve"><value>The name of the source cannot have both kinds of quotation marks.</value></data>
+  <data name="TriggerProblemQuery" xml:space="preserve"><value>Windows does not accept the query. {0}</value></data>
+  <data name="TriggerReplaceQuery" xml:space="preserve"><value>The basic settings cannot show the current query. If you go on, the query will be replaced.
+
+Do you want to continue?</value></data>
+  <data name="NewAction" xml:space="preserve"><value>New Action</value></data>
+  <data name="EditAction" xml:space="preserve"><value>Edit Action</value></data>
+  <data name="ActionText" xml:space="preserve"><value>Choose what the task does.</value></data>
+  <data name="Action" xml:space="preserve"><value>Act&amp;ion:</value></data>
+  <data name="ActionName" xml:space="preserve"><value>Action</value></data>
+  <data name="Program" xml:space="preserve"><value>&amp;Program/script:</value></data>
+  <data name="ProgramName" xml:space="preserve"><value>Program/script</value></data>
+  <data name="Browse" xml:space="preserve"><value>B&amp;rowse...</value></data>
+  <data name="Arguments" xml:space="preserve"><value>&amp;Add arguments (optional):</value></data>
+  <data name="ArgumentsName" xml:space="preserve"><value>Arguments</value></data>
+  <data name="StartIn" xml:space="preserve"><value>S&amp;tart in (optional):</value></data>
+  <data name="StartInName" xml:space="preserve"><value>Start in</value></data>
+  <data name="BrowseTitle" xml:space="preserve"><value>Open</value></data>
+  <data name="BrowsePrograms" xml:space="preserve"><value>Programs (*.exe;*.com;*.bat;*.cmd;*.ps1;*.vbs;*.js)</value></data>
+  <data name="BrowseAll" xml:space="preserve"><value>All files (*.*)</value></data>
+  <data name="ActionProblemProgram" xml:space="preserve"><value>Enter a program or script.</value></data>
+  <data name="ActionProblemStartIn" xml:space="preserve"><value>The folder in "Start in" must not be in quotation marks. Windows would not find it.</value></data>
+  <data name="WizardTitle" xml:space="preserve"><value>Create Basic Task Wizard</value></data>
+  <data name="WizardBack" xml:space="preserve"><value>&lt; &amp;Back</value></data>
+  <data name="WizardNext" xml:space="preserve"><value>Next &gt;</value></data>
+  <data name="WizardFinish" xml:space="preserve"><value>&amp;Finish</value></data>
+  <data name="WizardGeneral" xml:space="preserve"><value>Create a Basic Task</value></data>
+  <data name="WizardTrigger" xml:space="preserve"><value>Trigger</value></data>
+  <data name="WizardAction" xml:space="preserve"><value>Action</value></data>
+  <data name="WizardFinal" xml:space="preserve"><value>Finish</value></data>
+  <data name="WizardTriggerTitle" xml:space="preserve"><value>Task Trigger</value></data>
+  <data name="WizardEventTitle" xml:space="preserve"><value>When a Specific Event Is Logged</value></data>
+  <data name="WizardFinalTitle" xml:space="preserve"><value>Summary</value></data>
+  <data name="WizardGeneralText" xml:space="preserve"><value>This wizard makes a task with one trigger and one action. For everything else, use Create Task in the Action menu.</value></data>
+  <data name="WizardName" xml:space="preserve"><value>N&amp;ame:</value></data>
+  <data name="WizardWhen" xml:space="preserve"><value>When do you want the task to start?</value></data>
+  <data name="WizardDaily" xml:space="preserve"><value>&amp;Daily</value></data>
+  <data name="WizardWeekly" xml:space="preserve"><value>&amp;Weekly</value></data>
+  <data name="WizardMonthly" xml:space="preserve"><value>&amp;Monthly</value></data>
+  <data name="WizardOneTime" xml:space="preserve"><value>&amp;One time</value></data>
+  <data name="WizardStartup" xml:space="preserve"><value>W&amp;hen the computer starts</value></data>
+  <data name="WizardLogon" xml:space="preserve"><value>When I &amp;log on</value></data>
+  <data name="WizardEvent" xml:space="preserve"><value>When a specific &amp;event is logged</value></data>
+  <data name="WizardWhat" xml:space="preserve"><value>What action do you want the task to perform?</value></data>
+  <data name="WizardProgram" xml:space="preserve"><value>S&amp;tart a program</value></data>
+  <data name="WizardSummaryName" xml:space="preserve"><value>Name:</value></data>
+  <data name="WizardSummaryDescription" xml:space="preserve"><value>Description:</value></data>
+  <data name="WizardSummaryTrigger" xml:space="preserve"><value>Trigger:</value></data>
+  <data name="WizardSummaryAction" xml:space="preserve"><value>Action:</value></data>
+  <data name="WizardOpenProperties" xml:space="preserve"><value>O&amp;pen the Properties dialog for this task when I click Finish</value></data>
+  <data name="WizardFinalText" xml:space="preserve"><value>Finish creates the task.</value></data>
+  <data name="ImportTitle" xml:space="preserve"><value>Open</value></data>
+  <data name="FailedImport" xml:space="preserve"><value>The file could not be imported.</value></data>
+  <data name="FailedOpen" xml:space="preserve"><value>The task could not be opened.</value></data>
+</root>

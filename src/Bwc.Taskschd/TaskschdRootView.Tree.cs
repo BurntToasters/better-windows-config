@@ -86,7 +86,7 @@ public sealed partial class TaskschdRootView
             _openBranch = null;
         }
 
-        var root = new TreeNode(TaskschdStrings.Get("RootLocal")) { CanRename = false, Icon = TaskRow.Icon, IsExpanded = true };
+        var root = new TreeNode(RootName) { CanRename = false, Icon = TaskRow.Icon, IsExpanded = true };
         TreeNode library = CreateNode(folders, open);
         library.Name = TaskschdStrings.Get("Library");
         _ = root.AddChild(library);

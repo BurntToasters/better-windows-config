@@ -1,28 +1,44 @@
-using Bwc.Core;
-using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using WinRT.Interop;
 
-namespace Bwc.Services;
+namespace Bwc.UI.Dialogs;
 
-/// <summary>Chooses local SCM or a named computer, with the system computer picker as a typed-name aid.</summary>
-internal sealed class ServicesConnectDialog : ClassicDialog
+/// <summary>The texts of a <see cref="ComputerChooserDialog"/>. The labels can have access keys.</summary>
+public sealed record ComputerChooserTexts(
+    string Title,
+    string Prompt,
+    string Local,
+    string Another,
+    string Computer,
+    string Browse,
+    string Accept,
+    string Cancel,
+    string NameRequired,
+    string NameInvalid);
+
+/// <summary>Chooses this computer or a named one, with the system computer picker as an aid for the name.</summary>
+public sealed class ComputerChooserDialog : ClassicDialog
 {
     private const int BrowseCommand = 3;
+    private readonly string _prefix;
+    private readonly ComputerChooserTexts _texts;
     private readonly RadioButton _local;
     private readonly RadioButton _another;
     private readonly TextBox _computerName;
     private readonly TextBlock _validationError;
 
-    internal ServicesConnectDialog()
-        : base(CreateTemplate())
+    /// <summary>The prefix starts the automation id of every control, for example "ServicesConnect".</summary>
+    public ComputerChooserDialog(string prefix, ComputerChooserTexts texts)
+        : base(CreateTemplate(prefix, texts))
     {
-        _local = RequireControl<RadioButton>("ServicesConnectLocal");
-        _another = RequireControl<RadioButton>("ServicesConnectAnother");
-        _computerName = RequireControl<TextBox>("ServicesConnectComputer");
-        _validationError = RequireControl<TextBlock>("ServicesConnectValidationError");
+        _prefix = prefix;
+        _texts = texts;
+        _local = RequireControl<RadioButton>(prefix + "Local");
+        _another = RequireControl<RadioButton>(prefix + "Another");
+        _computerName = RequireControl<TextBox>(prefix + "Computer");
+        _validationError = RequireControl<TextBlock>(prefix + "ValidationError");
 
 #if BWC_E2E
         if (SeededTarget is { } target)
@@ -44,20 +60,20 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         Environment.GetEnvironmentVariable("BWC_E2E_CONNECT_TARGET") is { } name && !string.IsNullOrWhiteSpace(name) ? name.Trim() : null;
 #endif
 
-    /// <summary>Null selects Local; otherwise this is the explicit target accepted by the user.</summary>
-    internal string? ComputerName { get; private set; }
+    /// <summary>Null means this computer. Otherwise it is the name that the user accepted.</summary>
+    public string? ComputerName { get; private set; }
 
     protected override void OnDialogLoaded()
     {
         _validationError.Visibility = Visibility.Collapsed;
         if (_another.IsChecked == true)
         {
-            _ = _computerName.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            _ = _computerName.Focus(FocusState.Programmatic);
             _computerName.SelectAll();
         }
         else
         {
-            _ = _local.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            _ = _local.Focus(FocusState.Programmatic);
         }
     }
 
@@ -88,7 +104,7 @@ internal sealed class ServicesConnectDialog : ClassicDialog
             _validationError.Text = error;
             AutomationProperties.SetName(_validationError, error);
             _validationError.Visibility = Visibility.Visible;
-            _ = _computerName.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            _ = _computerName.Focus(FocusState.Programmatic);
             _computerName.SelectAll();
             return false;
         }
@@ -107,7 +123,7 @@ internal sealed class ServicesConnectDialog : ClassicDialog
     {
         bool enabled = _another.IsChecked == true;
         _computerName.IsEnabled = enabled;
-        RequireControl<Button>("ServicesConnectBrowse").IsEnabled = enabled;
+        RequireControl<Button>(_prefix + "Browse").IsEnabled = enabled;
     }
 
     private void BrowseForComputer()
@@ -134,16 +150,16 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         // Cancelled leaves the typed value intact. Unavailable leaves it editable as a manual fallback.
     }
 
-    private static string? ValidateComputerName(string name)
+    private string? ValidateComputerName(string name)
     {
         if (name.Length == 0)
         {
-            return ServicesConnectStrings.Get("ServicesConnectNameRequired");
+            return _texts.NameRequired;
         }
 
         if (name.Length > 255 || name.Any(char.IsControl))
         {
-            return ServicesConnectStrings.Get("ServicesConnectNameInvalid");
+            return _texts.NameInvalid;
         }
 
         string host = name.StartsWith(@"\\", StringComparison.Ordinal) ? name[2..] : name;
@@ -153,34 +169,34 @@ internal sealed class ServicesConnectDialog : ClassicDialog
             || !host.All(character => char.IsAsciiLetterOrDigit(character)
                 || character is '.' or '-' or '_' or ':' or '[' or ']'))
         {
-            return ServicesConnectStrings.Get("ServicesConnectNameInvalid");
+            return _texts.NameInvalid;
         }
 
         return null;
     }
 
-    private static ClassicDialogDefinition CreateTemplate() => new(
-        ServicesConnectStrings.Get("ServicesConnectDialogTitle"),
-        "Services Connect dialog",
+    private static ClassicDialogDefinition CreateTemplate(string prefix, ComputerChooserTexts texts) => new(
+        texts.Title,
+        prefix + " dialog",
         300,
         116,
         [
-            new ClassicControlDefinition(ClassicControlKind.Label, 0, "ServicesConnectPrompt", ServicesConnectStrings.Get("ServicesConnectPrompt"), 8, 8, 284, 10),
-            new ClassicControlDefinition(ClassicControlKind.RadioButton, 101, "ServicesConnectLocal", ServicesConnectStrings.Get("ServicesConnectLocal"), 12, 28, 110, 12)
+            new ClassicControlDefinition(ClassicControlKind.Label, 0, prefix + "Prompt", texts.Prompt, 8, 8, 284, 10),
+            new ClassicControlDefinition(ClassicControlKind.RadioButton, 101, prefix + "Local", texts.Local, 12, 28, 110, 12)
             {
                 TabStop = true,
                 Checked = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.RadioButton, 102, "ServicesConnectAnother", ServicesConnectStrings.Get("ServicesConnectAnother"), 12, 45, 160, 12)
+            new ClassicControlDefinition(ClassicControlKind.RadioButton, 102, prefix + "Another", texts.Another, 12, 45, 160, 12)
             {
                 TabStop = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Label, 0, "ServicesConnectComputerLabel", ServicesConnectStrings.Get("ServicesConnectComputerLabel"), 22, 64, 86, 10),
+            new ClassicControlDefinition(ClassicControlKind.Label, 0, prefix + "ComputerLabel", texts.Computer, 22, 64, 86, 10),
             new ClassicControlDefinition(
                 ClassicControlKind.Edit,
                 103,
-                "ServicesConnectComputer",
-                ServicesConnectStrings.Get("ServicesConnectComputerLabel"),
+                prefix + "Computer",
+                texts.Computer,
                 110,
                 61,
                 132,
@@ -188,18 +204,18 @@ internal sealed class ServicesConnectDialog : ClassicDialog
             {
                 TabStop = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Button, BrowseCommand, "ServicesConnectBrowse", ServicesConnectStrings.Get("ServicesConnectBrowse"), 248, 61, 46, 16)
+            new ClassicControlDefinition(ClassicControlKind.Button, BrowseCommand, prefix + "Browse", texts.Browse, 248, 61, 46, 16)
             {
                 TabStop = true,
                 Disabled = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Label, 0, "ServicesConnectValidationError", " ", 12, 82, 282, 10),
-            new ClassicControlDefinition(ClassicControlKind.Button, 1, "DialogPrimary", ServicesConnectStrings.Get("ServicesConnectAccept"), 188, 96, 50, 14)
+            new ClassicControlDefinition(ClassicControlKind.Label, 0, prefix + "ValidationError", " ", 12, 82, 282, 10),
+            new ClassicControlDefinition(ClassicControlKind.Button, 1, "DialogPrimary", texts.Accept, 188, 96, 50, 14)
             {
                 TabStop = true,
                 IsDefault = true,
             },
-            new ClassicControlDefinition(ClassicControlKind.Button, 2, "DialogSecondary", ServicesConnectStrings.Get("ServicesConnectCancel"), 244, 96, 50, 14)
+            new ClassicControlDefinition(ClassicControlKind.Button, 2, "DialogSecondary", texts.Cancel, 244, 96, 50, 14)
             {
                 TabStop = true,
             },
@@ -208,12 +224,4 @@ internal sealed class ServicesConnectDialog : ClassicDialog
         FontFace = ClassicDialogMetrics.TemplateFontFace,
         FontPointSize = 8,
     };
-}
-
-internal static class ServicesConnectStrings
-{
-    private const string ResourceMap = ServicesStrings.ResourceMap;
-
-    internal static string Get(string key) =>
-        Bwc.UI.ResourceStrings.GetOrKey(ResourceMap, key, "Services connect", Log.Warn);
 }

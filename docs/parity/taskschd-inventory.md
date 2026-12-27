@@ -58,10 +58,10 @@ resource key and never copied.
 | --- | --- | --- | --- |
 | DLG-001 | Sheet with six pages, 630 by 448 pixels at 100 %, OK and Cancel, no Apply. Create Task has five pages: no History | forms (`EditTaskDialog`); page count of Create Task needs live | open |
 | DLG-002 | General: name (editable only for a new task), location, author, description, account, Change User or Group, logged on or not, do not store password, highest privileges, hidden, Configure for | forms (`ControlTaskGeneralInfo`) | open |
-| DLG-003 | Triggers: list with Trigger, Details, Status; New, Edit, Delete | forms (`ControlTriggerList`) | open |
-| DLG-004 | Actions: list with Action, Details; New, Edit, Delete, move up, move down | forms (`ControlActionList`) | open |
-| DLG-005 | Conditions: idle, power, network | forms (`ControlTaskConditions`) | open |
-| DLG-006 | Settings: on demand, start when available, restart after failure, time limit, force stop, delete when expired, rule for a running instance | forms (`ControlTaskSettings`) | open |
+| DLG-003 | Triggers: list with Trigger, Details, Status; New, Edit, Delete | forms (`ControlTriggerList`) | pass |
+| DLG-004 | Actions: list with Action, Details; New, Edit, Delete, move up, move down | forms (`ControlActionList`) | pass |
+| DLG-005 | Conditions: idle, power, network | forms (`ControlTaskConditions`) | pass |
+| DLG-006 | Settings: on demand, start when available, restart after failure, time limit, force stop, delete when expired, rule for a running instance | forms (`ControlTaskSettings`) | pass |
 | DLG-007 | Settings: Permissions button | forms (`buttonPermission`); visibility needs live | open |
 | DLG-008 | History: events of the task, details of the selected event; the page title shows "disabled" while the log is off. BWC shows the newest 1000 events and says so | forms (`HistoryTabDisableText`); the classic query selects by the field TaskName | open |
 | DLG-009 | "Configure for" lists the compatibility levels. Levels 2 to 6 can be saved, 0, 1 and 7 can not | forms (`ComboEntryVersion*`); probe COMPATIBILITY-* | open |
@@ -71,29 +71,29 @@ resource key and never copied.
 
 | ID | Behavior | Evidence | Status |
 | --- | --- | --- | --- |
-| TRG-001 | One time, with start time and "Synchronize across time zones" | forms; probe TRIGGER-time, TRIGGER-time-utc | open |
-| TRG-002 | Daily, every n days | forms; probe TRIGGER-daily | open |
-| TRG-003 | Weekly, every n weeks on chosen days; at least one day | forms; probe TRIGGER-weekly, TRIGGER-weekly-no-day | open |
-| TRG-004 | Monthly by day numbers and "Last" | forms; probe TRIGGER-monthly, TRIGGER-monthly-february-30 | open |
-| TRG-005 | Monthly by week and weekday | forms; probe TRIGGER-monthly-dow | open |
-| TRG-006 | At log on, any user or one user | forms; probe TRIGGER-logon-me; any user needs administrator rights (TRIGGER-logon-any) | open |
+| TRG-001 | One time, with start time and "Synchronize across time zones" | forms; probe TRIGGER-time, TRIGGER-time-utc | pass |
+| TRG-002 | Daily, every n days | forms; probe TRIGGER-daily | pass |
+| TRG-003 | Weekly, every n weeks on chosen days; at least one day | forms; probe TRIGGER-weekly, TRIGGER-weekly-no-day | pass |
+| TRG-004 | Monthly by day numbers and "Last" | forms; probe TRIGGER-monthly, TRIGGER-monthly-february-30 | pass |
+| TRG-005 | Monthly by week and weekday | forms; probe TRIGGER-monthly-dow | pass |
+| TRG-006 | At log on, any user or one user | forms; probe TRIGGER-logon-me; any user needs administrator rights (TRIGGER-logon-any) | pass |
 | TRG-007 | At startup; needs administrator rights | probe TRIGGER-boot | open |
-| TRG-008 | On idle; no settings of its own | forms; probe TRIGGER-idle | open |
-| TRG-009 | On an event, basic: log, source, event ID | forms (`ControlOnEventSimpleTrigger`); probe TRIGGER-event | open |
+| TRG-008 | On idle; no settings of its own | forms; probe TRIGGER-idle | pass |
+| TRG-009 | On an event, basic: log, source, event ID | forms (`ControlOnEventSimpleTrigger`); probe TRIGGER-event | pass |
 | TRG-010 | On an event, custom: an XML query. Classic opens a large filter dialog. Better Windows Config shows the query text | forms (`ControlOnEventCustomTrigger`) | declared-difference |
-| TRG-011 | At task creation or modification | probe TRIGGER-registration | open |
-| TRG-012 | Connection to and disconnect from a user session, local or remote, any user or one user | forms (`ControlUserTrigger`); probe TRIGGER-session-* | open |
-| TRG-013 | Workstation lock and unlock, any user or one user | probe TRIGGER-session-SessionLock-me, TRIGGER-session-SessionUnlock-me | open |
+| TRG-011 | At task creation or modification | probe TRIGGER-registration | pass |
+| TRG-012 | Connection to and disconnect from a user session, local or remote, any user or one user | forms (`ControlUserTrigger`); probe TRIGGER-session-* | pass |
+| TRG-013 | Workstation lock and unlock, any user or one user | probe TRIGGER-session-SessionLock-me, TRIGGER-session-SessionUnlock-me | pass |
 | TRG-014 | Custom trigger: internal to Windows, shown, kept, not editable | forms (`MessageNoModifyInternalTriggers`); probe TRIGGER-custom-1.4 | open |
-| TRG-015 | Advanced settings: delay or random delay, repetition with duration and stop, time limit, activate, expire, enabled | forms (`ControlAdvancedTriggerSettings`); probe ADVANCED-* | open |
+| TRG-015 | Advanced settings: delay or random delay, repetition with duration and stop, time limit, activate, expire, enabled | forms (`ControlAdvancedTriggerSettings`); probe ADVANCED-* | pass |
 | TRG-016 | Limit of 48 triggers | probe TRIGGER-count-48, TRIGGER-count-49 | open |
 
 ## 5. Actions
 
 | ID | Behavior | Evidence | Status |
 | --- | --- | --- | --- |
-| ACT-001 | Start a program: program, arguments, start folder, Browse | forms (`ControlExecutableAction`); probe ACTION-exec | open |
-| ACT-002 | Custom handler (COM): shown, kept, not editable | probe ACTION-com-handler | open |
+| ACT-001 | Start a program: program, arguments, start folder, Browse | forms (`ControlExecutableAction`); probe ACTION-exec | pass |
+| ACT-002 | Custom handler (COM): shown, kept, not editable | probe ACTION-com-handler | pass |
 | ACT-003 | E-mail and message actions: existing ones are shown and kept. Windows refuses to save a task that holds one, so the user is told before the save | probe ACTION-send-email, ACTION-show-message (0x80041330) | open |
 | ACT-004 | Create a new e-mail or message action | forms (`ComboEntrySendMessageAction`) | out |
 | ACT-005 | Limit of 32 actions, at least one | probe ACTION-count-32, ACTION-count-33, ACTION-none | open |
@@ -112,8 +112,8 @@ resource key and never copied.
 | CMD-008 | Delete Folder, after a question; a folder with content is refused | forms (`MessageFolderNotEmpty`); probe FOLDER-4 | pass |
 | CMD-009 | All Running Tasks: Task Name, Started, Run Duration, Current Action, Task Folder; Refresh, End Task, Close | forms (`TaskInstancesDialog`); probe RUNNING-list | pass |
 | CMD-010 | History on or off for all tasks; needs administrator rights | plan: only administrators can change the log | open |
-| WIZ-001 | Create Basic Task: name and description, trigger, trigger details, action, action details, finish with "Open the Properties dialog" | forms (`CreateTaskWizard`, `Wizard*`) | open |
-| CONN-001 | Connect to Another Computer: this computer or a name, Browse | forms (`ControlComputerChooser`) | open |
+| WIZ-001 | Create Basic Task: name and description, trigger, trigger details, action, action details, finish with "Open the Properties dialog" | forms (`CreateTaskWizard`, `Wizard*`) | pass |
+| CONN-001 | Connect to Another Computer: this computer or a name, Browse | forms (`ControlComputerChooser`) | pass |
 | CONN-002 | Connect as another user | forms (`checkBoxAnotherUser`) | out |
 | CONN-003 | Another computer is read-only | decision of 2026-12-26 | declared-difference |
 

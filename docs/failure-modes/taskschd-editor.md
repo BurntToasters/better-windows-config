@@ -35,7 +35,7 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
   that needs it, and names the account. Cancel returns to the sheet.
 - **B6. A wrong password.** The sheet stays open and the prompt can be repeated.
 - **B7. The password is kept for the next save.** It is dropped after each save.
-- **B8. "Configure for" conflicts with a setting.** The message names the setting and the lowest level.
+- **B8. "Configure for" conflicts with a setting.** The message names the setting that Windows refused.
 
 ## C. Triggers
 

@@ -82,6 +82,16 @@ internal sealed class TaskHomeView : UserControl
         ReadActiveAsync(manager).Forget("Task Scheduler active tasks");
     }
 
+    /// <summary>Removes everything that was read, before another computer shows.</summary>
+    internal void Clear()
+    {
+        Stop();
+        _runs.SetRows([]);
+        _active.SetRows([]);
+        _activeTasks = [];
+        SetText("HomeRefreshed", " ");
+    }
+
     internal void Stop()
     {
         _runsLoad.Cancel();

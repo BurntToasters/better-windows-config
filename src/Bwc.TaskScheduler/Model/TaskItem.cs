@@ -14,6 +14,13 @@ public abstract class TaskItem
 
     internal XElement Element { get; }
 
+    /// <summary>True when both are the same place in a document. A document makes a new view for each read.</summary>
+    public bool IsSame(TaskItem other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return ReferenceEquals(Element, other.Element);
+    }
+
     /// <summary>The element without the namespace, for a display of its content.</summary>
     public override string ToString() =>
         Element.ToString(SaveOptions.DisableFormatting).Replace($" xmlns=\"{XmlPart.Namespace}\"", string.Empty, StringComparison.Ordinal);

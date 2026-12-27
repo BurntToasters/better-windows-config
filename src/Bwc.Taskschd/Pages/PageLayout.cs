@@ -20,7 +20,7 @@ internal static class PageLayout
 
     /// <summary>A text box that can only be read. The name is what a screen reader says for it.</summary>
     internal static ClassicControlDefinition Reading(string id, string name, int x, int y, int width, int height = 23) =>
-        Control(ClassicControlKind.Edit, 0, id, name, x, y, width, height) with { ReadOnly = true, TabStop = true, Multiline = height > 25 };
+        Control(ClassicControlKind.Edit, 0, id, name, x, y, width, height) with { ReadOnly = true, TabStop = true, Multiline = height > 25, TextTop = height > 25 ? 0 : 3 };
 
     /// <summary>A box that shows a state and cannot be changed.</summary>
     internal static ClassicControlDefinition State(string id, string text, int x, int y, int width) =>
@@ -47,7 +47,7 @@ internal static class PageLayout
     internal static ClassicControlDefinition Control(ClassicControlKind kind, int command, string id, string text, int x, int y, int width, int height) =>
         new(kind, command, id, text, X(x), Y(y), X(x + width) - X(x), Y(y + height) - Y(y));
 
-    private static int X(int pixels) => (int)Math.Round(pixels * HorizontalUnits);
+    internal static int X(int pixels) => (int)Math.Round(pixels * HorizontalUnits);
 
-    private static int Y(int pixels) => (int)Math.Round(pixels * VerticalUnits);
+    internal static int Y(int pixels) => (int)Math.Round(pixels * VerticalUnits);
 }

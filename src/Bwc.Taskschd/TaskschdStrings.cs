@@ -23,6 +23,8 @@ public static class TaskschdStrings
 
     public static string Home(string key) => Read("Home", key);
 
+    public static string Editor(string key) => Read("Editor", key);
+
     private static string Read(string file, string key) =>
         Cache.GetOrAdd((file, key), static item => Bwc.UI.ResourceStrings.GetOrKey(Prefix + item.File, item.Key, "Task Scheduler " + item.File, Bwc.Core.Log.Warn));
 }

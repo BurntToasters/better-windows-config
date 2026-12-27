@@ -30,7 +30,7 @@ internal sealed class TaskschdRun : IDisposable
     internal string SettingsPath => Path.Combine(_dataRoot, "taskschd", "settings.json");
 
     /// <summary>Opens the window. It can change tasks only in the folder of the given run, and nothing without one.</summary>
-    internal static TaskschdRun Open(string scope, string? runId = null)
+    internal static TaskschdRun Open(string scope, string? runId = null, params (string Name, string Value)[] variables)
     {
         ControlTestSupport.PrepareDpi();
         E2EConfig config = GuiGate.Config;
@@ -39,6 +39,11 @@ internal sealed class TaskschdRun : IDisposable
         {
             ["BWC_E2E_TASKSCHD_RUN_ID"] = runId ?? string.Empty,
         };
+        foreach ((string name, string value) in variables)
+        {
+            environment[name] = value;
+        }
+
         var session = new AppSession(config, config.TaskschdExePath, environment: environment);
         try
         {
@@ -126,6 +131,13 @@ internal sealed class TaskschdRun : IDisposable
     internal bool SelectRow(string name, string listId = ListId)
     {
         AutomationElement? row = Rows(listId).FirstOrDefault(row => row.Name == name);
+        ControlTestSupport.Select(row);
+        return ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(row), TimeSpan.FromSeconds(3));
+    }
+
+    internal bool SelectRow(int index, string listId)
+    {
+        AutomationElement? row = Rows(listId).ElementAtOrDefault(index);
         ControlTestSupport.Select(row);
         return ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(row), TimeSpan.FromSeconds(3));
     }

@@ -33,6 +33,7 @@ public sealed partial class TaskschdRootView
         (TaskCommand.Enable, EnableCommand),
         (TaskCommand.Disable, DisableCommand),
         (TaskCommand.Export, ExportCommand),
+        (TaskCommand.Properties, PropertiesCommand),
         (TaskCommand.Delete, DeleteCommand),
     ];
 
@@ -52,6 +53,7 @@ public sealed partial class TaskschdRootView
         _list.SelectionChanged += (_, _) => SyncCommands();
         _list.GotFocus += (_, _) => SetActivePane(ConsolePane.Result);
         _list.ContextMenuRequested += OnListContextMenuRequested;
+        _list.ItemActivated += (_, _) => StartTaskCommand(TaskCommand.Properties);
         Shell.TreeContent.GotFocus += (_, _) => SetActivePane(ConsolePane.Tree);
         Shell.TreeContent.DeleteRequested += (_, _) => StartDeleteFolder();
         Shell.ContextMenuRequested += OnContextMenuRequested;
@@ -83,6 +85,8 @@ public sealed partial class TaskschdRootView
 
     private List<ClassicCommandItem> CreateFolderItems() =>
     [
+        ClassicMenuBuilder.Command(TaskschdStrings.Commands("Connect"), ConnectCommand, !_isChanging, invoke: StartConnect),
+        .. CreateNewTaskItems(),
         ClassicMenuBuilder.Command(TaskschdStrings.Commands("RunningTasks"), RunningTasksCommand, true, invoke: ShowRunningTasks),
         ClassicMenuBuilder.Command(TaskschdStrings.Commands("EnableHistory"), EnableHistoryCommand, CanChange, invoke: () => StartSetHistory(true)),
         ClassicMenuBuilder.Command(TaskschdStrings.Commands("DisableHistory"), DisableHistoryCommand, CanChange, invoke: () => StartSetHistory(false)),
@@ -105,7 +109,9 @@ public sealed partial class TaskschdRootView
         }
 
         ClassicMenuBuilder.SetCommandVisible(Shell.MenuBar, RunningTasksCommand, !isTaskMenu);
-        foreach (int id in new[] { EnableHistoryCommand, DisableHistoryCommand, NewFolderCommand, DeleteFolderCommand })
+        ClassicMenuBuilder.SetCommandEnabled(Shell.MenuBar, ConnectCommand, !_isChanging);
+        ClassicMenuBuilder.SetCommandVisible(Shell.MenuBar, ConnectCommand, !isTaskMenu && IsShown(ConnectCommand));
+        foreach (int id in new[] { CreateBasicTaskCommand, CreateTaskCommand, ImportTaskCommand, EnableHistoryCommand, DisableHistoryCommand, NewFolderCommand, DeleteFolderCommand })
         {
             ClassicMenuBuilder.SetCommandEnabled(Shell.MenuBar, id, id == DeleteFolderCommand ? CanDeleteFolder : CanChange);
             ClassicMenuBuilder.SetCommandVisible(Shell.MenuBar, id, !isTaskMenu && IsShown(id));
@@ -119,6 +125,7 @@ public sealed partial class TaskschdRootView
     {
         EnableCommand => SelectedTasks().Any(task => !task.IsEnabled),
         DisableCommand => SelectedTasks().Any(task => task.IsEnabled),
+        ConnectCommand => _selectedFolder is null,
         EnableHistoryCommand => !_isHistoryEnabled,
         DisableHistoryCommand => _isHistoryEnabled,
         NewFolderCommand => _selectedFolder is not null,
@@ -192,7 +199,12 @@ public sealed partial class TaskschdRootView
         TaskRecord[] targets = Targets(command);
         if (targets.Length > 0)
         {
-            StartChange(owner => command == TaskCommand.Export ? ExportTaskAsync(owner, targets[0]) : RunTaskCommandAsync(owner, command, targets));
+            StartChange(owner => command switch
+            {
+                TaskCommand.Export => ExportTaskAsync(owner, targets[0]),
+                TaskCommand.Properties => EditTaskAsync(owner, targets[0].Path),
+                _ => RunTaskCommandAsync(owner, command, targets),
+            });
         }
     }
 

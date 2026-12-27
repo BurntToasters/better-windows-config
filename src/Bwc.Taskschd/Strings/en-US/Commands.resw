@@ -18,6 +18,13 @@
   <data name="Disable" xml:space="preserve"><value>D&amp;isable</value></data>
   <data name="Export" xml:space="preserve"><value>&amp;Export...</value></data>
   <data name="Delete" xml:space="preserve"><value>&amp;Delete</value></data>
+  <data name="Properties" xml:space="preserve"><value>&amp;Properties</value></data>
+  <data name="Connect" xml:space="preserve"><value>&amp;Connect to Another Computer...</value></data>
+  <data name="CreateBasicTask" xml:space="preserve"><value>Create &amp;Basic Task...</value></data>
+  <data name="CreateTask" xml:space="preserve"><value>C&amp;reate Task...</value></data>
+  <data name="ImportTask" xml:space="preserve"><value>I&amp;mport Task...</value></data>
+  <data name="DoneCreate" xml:space="preserve"><value>The task "{0}" was created.</value></data>
+  <data name="DoneSave" xml:space="preserve"><value>The task "{0}" was saved.</value></data>
   <data name="NewFolder" xml:space="preserve"><value>&amp;New Folder...</value></data>
   <data name="DeleteFolder" xml:space="preserve"><value>De&amp;lete Folder</value></data>
   <data name="EnableHistory" xml:space="preserve"><value>&amp;Enable All Tasks History</value></data>

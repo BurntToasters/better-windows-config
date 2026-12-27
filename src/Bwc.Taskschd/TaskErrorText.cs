@@ -15,7 +15,11 @@ internal static class TaskErrorText
     private const int ServiceNotRunning = unchecked((int)0x80041315); // SCHED_E_SERVICE_NOT_RUNNING
 
     internal const int DirectoryNotEmpty = unchecked((int)0x80070091);
+    private const int LogonFailure = unchecked((int)0x8007052E);
     private const int AccessDenied = unchecked((int)0x80070005);
+
+    /// <summary>True when Windows did not take the name or the password of the account.</summary>
+    internal static bool IsWrongPassword(TaskSchedulerException error) => error.ErrorCode == LogonFailure;
 
     /// <summary>True when Windows refused a change and this window has normal rights (failure mode C5).</summary>
     internal static bool NeedsAdministrator(Exception error) =>
