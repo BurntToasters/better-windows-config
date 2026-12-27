@@ -209,6 +209,11 @@ public sealed partial class ConsoleList : UserControl
     /// </summary>
     public bool MultiSelect { get; set; } = true;
 
+    /// <summary>False for a list whose rows never have an icon. The first column then starts below its header text.</summary>
+    public bool HasIcons { get; set; } = true;
+
+    internal double FirstColumnInset => HasIcons ? ConsoleListMetrics.LabelLeft : ConsoleListMetrics.CellPad;
+
     /// <summary>The sum of the visible column widths in DIPs.</summary>
     public double ColumnsTotalWidth => _visible.Sum(column => column.Width);
 

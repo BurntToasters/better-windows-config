@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -33,6 +34,8 @@ public sealed class TaskschdFrameTests
                 $"The tree shows '{TaskschdRun.LocalRootName}' and '{TaskschdRun.LibraryName}'.");
 
             string[] expected = ["Name", "Status", "Triggers", "Next Run Time", "Last Run Time", "Last Run Result", "Author", "Created"];
+            _ = run.SelectTreeItem(TaskschdRun.LibraryName)
+                && ControlTestSupport.WaitUntil(() => run.HeaderNames().All(name => name.Length > 0), ControlTestSupport.UiTimeout);
             IReadOnlyList<string> headers = run.HeaderNames();
             E2EResults.Record(
                 "taskschd.frame.columns",

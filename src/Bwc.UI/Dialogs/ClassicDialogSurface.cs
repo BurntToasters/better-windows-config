@@ -135,7 +135,7 @@ internal sealed class ClassicDialogSurface : Canvas
         }
 
         ClassicHostedControl hosted = ClassicControlFactory.Create(
-            definition, mnemonic, _styles, _font, _radioGroup, _onCommand);
+            definition, mnemonic, _styles, _font, _radioGroup + definition.RadioGroup, _onCommand);
         hosted.Index = _controls.Count;
         _controls.Add(hosted);
         _byAutomationId[definition.AutomationId] = hosted;
@@ -167,20 +167,19 @@ internal sealed class ClassicDialogSurface : Canvas
     /// <summary>The tab stops in template order: the controls that take part in the tab order.</summary>
     internal List<ClassicHostedControl> TabStops()
     {
-        ClassicHostedControl? radioStop = RadioTabStop();
         return _controls
-            .Where(hosted => IsAutoRadio(hosted) ? ReferenceEquals(hosted, radioStop) : hosted.Definition.TabStop && TakesPart(hosted))
+            .Where(hosted => IsAutoRadio(hosted) ? ReferenceEquals(hosted, RadioTabStop(hosted)) : hosted.Definition.TabStop && TakesPart(hosted))
             .ToList();
     }
 
     /// <summary>
-    /// The one tab stop of the radio group. Windows gives an automatic radio button WS_TABSTOP when it is selected and takes
-    /// it away when it is not, so the flags of the template are only the state at the start. With nothing selected the
-    /// first button is the stop.
+    /// The one tab stop of the group of a radio button. Windows gives an automatic radio button WS_TABSTOP when it is
+    /// selected and takes it away when it is not, so the flags of the template are only the state at the start. With
+    /// nothing selected the first button is the stop.
     /// </summary>
-    private ClassicHostedControl? RadioTabStop()
+    private ClassicHostedControl? RadioTabStop(ClassicHostedControl member)
     {
-        List<ClassicHostedControl> group = RadioGroup();
+        List<ClassicHostedControl> group = RadioGroup(member);
         return group.FirstOrDefault(hosted => hosted.Element is RadioButton { IsChecked: true }) ?? group.FirstOrDefault();
     }
 
@@ -190,13 +189,13 @@ internal sealed class ClassicDialogSurface : Canvas
     /// </summary>
     internal ClassicHostedControl? NextRadio(ClassicHostedControl current, bool backward)
     {
-        List<ClassicHostedControl> group = RadioGroup();
+        List<ClassicHostedControl> group = RadioGroup(current);
         int index = group.IndexOf(current);
         return index < 0 ? null : group[(index + (backward ? -1 : 1) + group.Count) % group.Count];
     }
 
-    private List<ClassicHostedControl> RadioGroup() =>
-        _controls.Where(hosted => IsAutoRadio(hosted) && TakesPart(hosted)).ToList();
+    private List<ClassicHostedControl> RadioGroup(ClassicHostedControl member) =>
+        _controls.Where(hosted => hosted.Definition.RadioGroup == member.Definition.RadioGroup && IsAutoRadio(hosted) && TakesPart(hosted)).ToList();
 
     /// <summary>
     /// True for a radio button whose tab stop follows the selection. A template that declares each of its radio buttons as a
@@ -216,9 +215,18 @@ internal sealed class ClassicDialogSurface : Canvas
         hosted.Element is not Control { IsEnabled: false };
 
     /// <summary>Places controls at their template rectangles.</summary>
-    internal void LayoutTemplate(ClassicDialogMetrics metrics)
+    /// <param name="metrics">The pixels of a dialog unit.</param>
+    /// <param name="extraWidth">The width in DIP that controls with GrowsInWidth get.</param>
+    /// <param name="extraHeight">The height in DIP that controls with GrowsInHeight get.</param>
+    internal void LayoutTemplate(ClassicDialogMetrics metrics, double extraWidth = 0, double extraHeight = 0)
     {
         double scale = metrics.Scale;
+        extraWidth = Math.Floor(extraWidth * scale) / scale;
+        extraHeight = Math.Floor(extraHeight * scale) / scale;
+        int growthBottom = _controls.Where(hosted => hosted.Definition is { GrowsInHeight: true, Kind: not ClassicControlKind.GroupBox })
+            .Select(hosted => hosted.Definition.Y + hosted.Definition.Cy)
+            .DefaultIfEmpty(int.MaxValue)
+            .Min();
         foreach (ClassicHostedControl hosted in _controls)
         {
             ClassicControlDefinition definition = hosted.Definition;
@@ -228,9 +236,9 @@ internal sealed class ClassicDialogSurface : Canvas
             int bottom = metrics.ToPixelsY(definition.Y + definition.Cy);
 
             Canvas.SetLeft(hosted.Element, left / scale);
-            Canvas.SetTop(hosted.Element, top / scale);
-            double width = (right - left) / scale;
-            double height = (bottom - top) / scale;
+            Canvas.SetTop(hosted.Element, (top / scale) + (definition.Y >= growthBottom ? extraHeight : 0));
+            double width = ((right - left) / scale) + (definition.GrowsInWidth ? extraWidth : 0);
+            double height = ((bottom - top) / scale) + (definition.GrowsInHeight ? extraHeight : 0);
             if (hosted.Element is ClassicFrame frame)
             {
                 frame.Arrange(width, height, metrics.BaseY / scale, metrics.ToDipX(6), 1.0 / scale);

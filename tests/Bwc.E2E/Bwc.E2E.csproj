@@ -32,6 +32,11 @@
     <Compile Include="..\Bwc.Policy.Tests\Golden\GoldenCase.cs" Link="Gpedit\Replay\GoldenCase.cs" />
   </ItemGroup>
 
+  <!-- The test folder in the real Task Scheduler, shared with the engine tests. It uses the interface of Windows only. -->
+  <ItemGroup>
+    <Compile Include="..\Bwc.TaskScheduler.Tests\RealTasks.cs" Link="Taskschd\RealTasks.cs" />
+  </ItemGroup>
+
   <!--
     The stand-in installer for the Hub install test. Only the build order matters: the reference copies no
     assembly. Its build publishes FakeInstaller.exe for each architecture into artifacts/e2e/fake-installer.

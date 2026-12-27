@@ -120,7 +120,7 @@ internal static class ClassicControlFactory
 
         FrameworkElement element;
         TextBlock? textView = null;
-        string name = mnemonic?.Plain ?? definition.Text;
+        string name = definition.AccessibleName ?? mnemonic?.Plain ?? definition.Text;
 
         switch (definition.Kind)
         {
@@ -287,6 +287,11 @@ internal static class ClassicControlFactory
                 element = new ClassicIconControl(definition.IconKind, styles, font);
                 break;
 
+            case ClassicControlKind.DetailList:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = new ClassicDetailList(definition.AutomationId, definition.Text, definition.MultiSelect);
+                break;
+
             case ClassicControlKind.ComboBox:
                 element = new ComboBox
                 {
@@ -301,8 +306,13 @@ internal static class ClassicControlFactory
                 throw new ArgumentOutOfRangeException(nameof(definition), definition.Kind, "Unknown control kind.");
         }
 
-        AutomationProperties.SetAutomationId(element, definition.AutomationId);
-        AutomationProperties.SetName(element, name);
+        // The list in the frame has the id and the name. With them the frame would be an element of its own.
+        if (element is not ClassicDetailList)
+        {
+            AutomationProperties.SetAutomationId(element, definition.AutomationId);
+            AutomationProperties.SetName(element, name);
+        }
+
         if (element is Control control)
         {
             control.IsEnabled = !definition.Disabled;

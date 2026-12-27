@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Task Scheduler Summary</value></data>
+  <data name="OverviewTitle" xml:space="preserve"><value>Overview of Task Scheduler</value></data>
+  <data name="RunsTitle" xml:space="preserve"><value>Task Status</value></data>
+  <data name="RunsPeriod" xml:space="preserve"><value>Status of tasks that have started in the following time period:</value></data>
+  <data name="PeriodHour" xml:space="preserve"><value>Last hour</value></data>
+  <data name="PeriodDay" xml:space="preserve"><value>Last 24 hours</value></data>
+  <data name="PeriodWeek" xml:space="preserve"><value>Last 7 days</value></data>
+  <data name="PeriodMonth" xml:space="preserve"><value>Last 30 days</value></data>
+  <data name="RunsSummary" xml:space="preserve"><value>Summary: {0} total - {1} running, {2} succeeded, {3} stopped, {4} failed</value></data>
+  <data name="RunsSince" xml:space="preserve"><value>The history starts at {0}.</value></data>
+  <data name="RunsOff" xml:space="preserve"><value>Task history is disabled on this computer. There is no status of earlier runs.</value></data>
+  <data name="RunsFailed" xml:space="preserve"><value>The history could not be read: {0}</value></data>
+  <data name="ColumnTask" xml:space="preserve"><value>Task Name</value></data>
+  <data name="ColumnResult" xml:space="preserve"><value>Run Result</value></data>
+  <data name="ColumnStart" xml:space="preserve"><value>Run Start</value></data>
+  <data name="ColumnEnd" xml:space="preserve"><value>Run End</value></data>
+  <data name="ColumnTriggeredBy" xml:space="preserve"><value>Triggered By</value></data>
+  <data name="ActiveTitle" xml:space="preserve"><value>Active Tasks</value></data>
+  <data name="ActiveText" xml:space="preserve"><value>Active tasks are tasks that are currently enabled and have not expired.</value></data>
+  <data name="ActiveSummary" xml:space="preserve"><value>Summary: {0} total</value></data>
+  <data name="ActiveFailed" xml:space="preserve"><value>The tasks could not be read: {0}</value></data>
+  <data name="ColumnNextRun" xml:space="preserve"><value>Next Run Time</value></data>
+  <data name="ColumnTriggers" xml:space="preserve"><value>Triggers</value></data>
+  <data name="ColumnLocation" xml:space="preserve"><value>Location</value></data>
+  <data name="Loading" xml:space="preserve"><value>Reading data, please wait...</value></data>
+  <data name="Refreshed" xml:space="preserve"><value>Last refreshed at {0}</value></data>
+  <data name="Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Overview" xml:space="preserve"><value>Task Scheduler starts programs at the times and on the events that you choose. The commands to create a task are in the Action menu.
+
+Tasks are kept in folders below Task Scheduler Library. Select a folder to see its tasks, and select a task to see its details and to run or change it.</value></data>
+</root>

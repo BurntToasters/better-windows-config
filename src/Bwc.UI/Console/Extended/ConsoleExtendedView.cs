@@ -128,8 +128,22 @@ public sealed class ConsoleExtendedView : UserControl
         }
     }
 
+    /// <summary>
+    /// False for a snap-in without the Extended and Standard tabs: the content has the whole view, and the keys for the tabs
+    /// do nothing. Default true.
+    /// </summary>
+    public bool AreTabsShown
+    {
+        get => _tabs.Visibility == Visibility.Visible;
+        set
+        {
+            _tabs.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            ApplyPaneVisibility();
+        }
+    }
+
     /// <summary>True while the description pane shows (Extended is selected and the Description bar switch is on).</summary>
-    public bool IsDescriptionVisible => _tabs.SelectedTab == ConsoleViewTab.Extended && _descriptionBarShown;
+    public bool IsDescriptionVisible => AreTabsShown && _tabs.SelectedTab == ConsoleViewTab.Extended && _descriptionBarShown;
 
     /// <summary>
     /// The hook for <c>ConsoleShell.ResultPaneTabHandler</c>: moves the focus to the next keyboard stop of the view for Tab
@@ -203,7 +217,7 @@ public sealed class ConsoleExtendedView : UserControl
     /// <summary>Ctrl+Tab and Ctrl+Shift+Tab switch the tab. Classic has no key for the tabs (declared choice).</summary>
     private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Handled || e.Key != VirtualKey.Tab || !IsDown(VirtualKey.Control) || IsDown(VirtualKey.Menu))
+        if (e.Handled || !AreTabsShown || e.Key != VirtualKey.Tab || !IsDown(VirtualKey.Control) || IsDown(VirtualKey.Menu))
         {
             return;
         }

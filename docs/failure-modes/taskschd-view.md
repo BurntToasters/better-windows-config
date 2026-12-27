@@ -66,6 +66,11 @@ connection to another computer. The property sheet and the wizard are in
 - **C12. A deleted task is still open in a property sheet.** OK gives the message for a deleted task and
   keeps the window open, so that nothing that was typed is lost.
 - **C13. Turning history on fails in silence.** The state is read again after the call.
+- **C14. The Action menu shows commands for something else than the user looks at.** It shows the commands
+  of the selected tasks when the list was used last, and the commands of the folder when the tree was used
+  last. A separator never stands alone.
+- **C15. A command for several tasks touches some that it does not fit.** End leaves out tasks that do not
+  run, Enable leaves out enabled ones, and so on. The status line counts only the tasks that were meant.
 
 ## D. Start page and running tasks
 

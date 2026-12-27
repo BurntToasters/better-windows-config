@@ -61,9 +61,10 @@ public sealed class GuiGate
         DisplayWake.Begin();
 
         // After the gate, so another run cannot change the machine state these read or sweep while this run holds it.
-        // Read-only baselines of the real GPO folder and SCM configuration.
+        // Read-only baselines of the real GPO folder, the SCM configuration and the scheduled tasks.
         GpoGuard.Begin();
         ScmGuard.Begin();
+        TaskGuard.Begin();
 
         _sandbox = new SandboxRegistry(_config);
         try
@@ -155,6 +156,7 @@ public sealed class GuiGate
             // After the last test and before the artifact is written (never throws).
             GpoGuard.Finish();
             ScmGuard.Finish();
+            TaskGuard.Finish();
         }
 
         try

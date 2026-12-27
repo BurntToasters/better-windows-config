@@ -152,13 +152,20 @@ internal sealed class ClassicTabItem : UserControl
         Tapped += OnTapped;
     }
 
-    internal string Title { get; }
+    internal string Title { get; private set; }
 
     internal ClassicTabStrip Owner => _owner;
 
     internal bool IsSelected => _owner.SelectedIndex == _index;
 
     internal void Select() => _owner.Select(_index);
+
+    internal void SetTitle(string title)
+    {
+        Title = title;
+        _label.Text = title;
+        AutomationProperties.SetName(this, title);
+    }
 
     internal void Refresh()
     {

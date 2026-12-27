@@ -28,7 +28,7 @@ namespace Bwc.UI.Dialogs;
 /// </remarks>
 public class ClassicDialog : ModalDialogWindow
 {
-    private const string StylesSource = "ms-appx:///Bwc.UI/Dialogs/ClassicDialogStyles.xaml";
+    internal const string StylesSource = "ms-appx:///Bwc.UI/Dialogs/ClassicDialogStyles.xaml";
     private const int TabStripHeightDlu = 18;
 
     private readonly ResourceDictionary _styles;
@@ -200,6 +200,12 @@ public class ClassicDialog : ModalDialogWindow
         set => SetActivePage(value);
     }
 
+    /// <summary>
+    /// The number of frame controls that come before the page in the tab order. The others follow it, as in a property
+    /// sheet, where this is 0.
+    /// </summary>
+    protected int FrameControlsBeforePage { get; init; }
+
     /// <summary>Runs after a property-sheet page becomes active.</summary>
     protected virtual void OnActivePageChanged(int pageIndex)
     {
@@ -258,6 +264,18 @@ public class ClassicDialog : ModalDialogWindow
         if (_activePageIndex < 0)
         {
             _activePageIndex = 0;
+        }
+    }
+
+    /// <summary>
+    /// Takes the tab strip away. The dialog then changes the page itself, as a wizard does, or a dialog whose settings
+    /// follow from a choice.
+    /// </summary>
+    protected void HideTabStrip()
+    {
+        if (_tabStrip is not null)
+        {
+            _tabStrip.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -1235,14 +1253,14 @@ public class ClassicDialog : ModalDialogWindow
 
     private List<ClassicHostedControl> TabStops()
     {
-        var stops = new List<ClassicHostedControl>();
-        if (ActivePageSurface is { } activePage)
-        {
-            stops.AddRange(activePage.TabStops());
-        }
-
-        stops.AddRange(_surface.TabStops());
-        return stops;
+        List<ClassicHostedControl> frame = _surface.TabStops();
+        List<ClassicHostedControl> page = ActivePageSurface?.TabStops() ?? [];
+        return
+        [
+            .. frame.Where(hosted => hosted.Index < FrameControlsBeforePage),
+            .. page,
+            .. frame.Where(hosted => hosted.Index >= FrameControlsBeforePage),
+        ];
     }
 
     private void SetCueVisible(bool visible)

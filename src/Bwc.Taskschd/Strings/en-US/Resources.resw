@@ -13,4 +13,7 @@
   <data name="HelpUri" xml:space="preserve"><value>https://learn.microsoft.com/en-us/windows/win32/taskschd/about-the-task-scheduler</value></data>
   <data name="ProjectUri" xml:space="preserve"><value>https://github.com/BurntToasters/better-windows-config</value></data>
   <data name="HelpOpenFailed" xml:space="preserve"><value>The requested help page could not be opened.</value></data>
+  <data name="FoldersFailed" xml:space="preserve"><value>The folders could not be read: {0}</value></data>
+  <data name="FolderGone" xml:space="preserve"><value>The folder {0} no longer exists.</value></data>
+  <data name="SplitterName" xml:space="preserve"><value>Height of the preview pane</value></data>
 </root>
