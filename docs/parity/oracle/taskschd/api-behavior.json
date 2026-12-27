@@ -785,6 +785,60 @@
       }
     },
     {
+      "id": "UPDATE-text-unchanged",
+      "question": "save the stored text again without a change",
+      "accepted": true,
+      "observed": {
+        "sameText": true,
+        "difference": null
+      }
+    },
+    {
+      "id": "UPDATE-text-one-field",
+      "question": "what else changes when only the description is changed in the stored text",
+      "accepted": true,
+      "observed": {
+        "againstBefore": "Task/RegistrationInfo/Description: 'first' became 'second'",
+        "againstSent": null
+      }
+    },
+    {
+      "id": "UPDATE-text-security",
+      "question": "does a save of the stored text keep the permissions of the task",
+      "accepted": true,
+      "observed": {
+        "textHoldsDescriptor": false,
+        "kept": true
+      }
+    },
+    {
+      "id": "UPDATE-text-last-run",
+      "question": "do the last run time and result survive a save",
+      "accepted": true,
+      "observed": {
+        "timeKept": true,
+        "resultKept": true
+      }
+    },
+    {
+      "id": "UPDATE-validate-good",
+      "question": "check a definition without saving it",
+      "accepted": true,
+      "observed": false
+    },
+    {
+      "id": "UPDATE-validate-bad",
+      "question": "check a wrong definition without saving it",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "UPDATE-registration-fires",
+      "question": "does a save run a task with a registration trigger",
+      "accepted": true,
+      "observed": true
+    },
+    {
       "id": "UPDATE-lower-version",
       "question": "set an older compatibility level on a task that uses newer parts",
       "accepted": false,
@@ -1063,6 +1117,180 @@
         "works": true,
         "tasksSeen": true
       }
+    },
+    {
+      "id": "TEXT-order",
+      "question": "does the order of the elements of a trigger matter",
+      "accepted": true,
+      "observed": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><EndBoundary>2099-02-01T08:00:00</EndBoundary><Enabled>false</Enabled><ExecutionTimeLimit>PT1H</ExecutionTimeLimit><Repetition><Interval>PT5M</Interval><Duration>PT1H</Duration></Repetition><RandomDelay>PT1M</RandomDelay><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>"
+    },
+    {
+      "id": "TEXT-special",
+      "question": "special characters, line breaks and characters outside the basic plane in a description",
+      "accepted": true,
+      "observed": {
+        "same": false,
+        "sameWithoutCarriageReturn": false,
+        "sameTrimmedWithLineFeeds": true,
+        "length": 42,
+        "sent": 44
+      }
+    },
+    {
+      "id": "TEXT-special-property",
+      "question": "the same description set through the definition object",
+      "accepted": true,
+      "observed": {
+        "same": false,
+        "sameWithLineFeeds": false,
+        "sameTrimmed": false,
+        "sameTrimmedWithLineFeeds": true
+      }
+    },
+    {
+      "id": "TEXT-declaration",
+      "question": "text with a UTF-16 declaration",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "TEXT-declaration-utf8",
+      "question": "text with a UTF-8 declaration",
+      "accepted": false,
+      "hresult": "0x8004131A"
+    },
+    {
+      "id": "TEXT-comment",
+      "question": "is an XML comment kept",
+      "accepted": true,
+      "observed": false
+    },
+    {
+      "id": "DURATION-month",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-year",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-mixed",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "P1DT2H3M4S"
+    },
+    {
+      "id": "DURATION-weeks",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "P14D"
+    },
+    {
+      "id": "DURATION-negative",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-fraction",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-minutes-90",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "PT1H30M"
+    },
+    {
+      "id": "START-past",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "1990-01-01T00:00:00"
+    },
+    {
+      "id": "START-date-only",
+      "question": "a start time in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "START-no-seconds",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-01-01T08:00:00"
+    },
+    {
+      "id": "START-minus-zero",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-01-01T00:00:00-08:00"
+    },
+    {
+      "id": "START-spring-gap",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-03-08T02:30:00"
+    },
+    {
+      "id": "START-year-1600",
+      "question": "a start time in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "RUNNING-list",
+      "question": "does the list of all running tasks hold a task of the user",
+      "accepted": true,
+      "observed": true
+    },
+    {
+      "id": "READ-all",
+      "question": "how many tasks and folders can not be read",
+      "accepted": true,
+      "observed": {
+        "anyTasks": true,
+        "unreadable": 0
+      }
+    },
+    {
+      "id": "CONNECT-localhost",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-loopback-address",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-own-name",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-empty",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": true,
+      "observed": {
+        "tasksSeen": true,
+        "targetIsOwnName": false,
+        "slowerThanOneSecond": false
+      }
+    },
+    {
+      "id": "CONNECT-unknown",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070035"
     }
   ]
 }

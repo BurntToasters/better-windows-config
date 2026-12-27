@@ -30,6 +30,8 @@ internal static class ProbeCommand
         Names(folder, report);
         Running(folder, report);
         Defaults(folder, report);
+        Texts(folder, report);
+        OtherConnections(folder, report);
 
         string suffix = elevated ? "-elevated" : "";
         var header = new JsonObject
@@ -315,6 +317,54 @@ internal static class ProbeCommand
                 ["afterUndo"] = TaskXml.FirstDifference(before, after.Replace(">second<", ">first<", StringComparison.Ordinal)) ?? "nothing else",
             };
         });
+        const int UpdateOnly = 4;
+        const int ValidateOnly = 1;
+        report.Case("UPDATE-text-unchanged", "save the stored text again without a change", () =>
+        {
+            folder.RegisterXml("text-unchanged", rich, OwnedTaskFolder.LogonInteractive);
+            string before = (string)folder.Get("text-unchanged").Xml;
+            folder.RegisterXml("text-unchanged", before, OwnedTaskFolder.LogonInteractive, flags: UpdateOnly);
+            string after = (string)folder.Get("text-unchanged").Xml;
+            return new JsonObject { ["sameText"] = before == after, ["difference"] = TaskXml.FirstDifference(before, after) };
+        });
+        report.Case("UPDATE-text-one-field", "what else changes when only the description is changed in the stored text", () =>
+        {
+            folder.RegisterXml("text-one", rich, OwnedTaskFolder.LogonInteractive);
+            string before = (string)folder.Get("text-one").Xml;
+            string edited = before.Replace("<Description>first</Description>", "<Description>second</Description>", StringComparison.Ordinal);
+            folder.RegisterXml("text-one", edited, OwnedTaskFolder.LogonInteractive, flags: UpdateOnly);
+            string after = (string)folder.Get("text-one").Xml;
+            return new JsonObject { ["againstBefore"] = TaskXml.FirstDifference(before, after), ["againstSent"] = TaskXml.FirstDifference(edited, after) };
+        });
+        report.Case("UPDATE-text-security", "does a save of the stored text keep the permissions of the task", () =>
+        {
+            folder.RegisterXml("text-security", rich, OwnedTaskFolder.LogonInteractive);
+            folder.SetSecurity("text-security", $"D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;{WindowsIdentity.GetCurrent().User!.Value})(A;;FR;;;WD)");
+            string set = (string)folder.Get("text-security").GetSecurityDescriptor(7);
+            string stored = (string)folder.Get("text-security").Xml;
+            folder.RegisterXml("text-security", stored, OwnedTaskFolder.LogonInteractive, flags: UpdateOnly);
+            return new JsonObject { ["textHoldsDescriptor"] = stored.Contains("<SecurityDescriptor>", StringComparison.Ordinal), ["kept"] = set == (string)folder.Get("text-security").GetSecurityDescriptor(7) };
+        });
+        report.Case("UPDATE-text-last-run", "do the last run time and result survive a save", () =>
+        {
+            folder.RegisterXml("text-last-run", TaskXml.Build(actions: Exit3, enabled: true), OwnedTaskFolder.LogonInteractive);
+            folder.Run("text-last-run");
+            WaitForResult(folder, "text-last-run", 3);
+            DateTime ran = (DateTime)folder.Get("text-last-run").LastRunTime;
+            folder.RegisterXml("text-last-run", (string)folder.Get("text-last-run").Xml, OwnedTaskFolder.LogonInteractive, flags: UpdateOnly);
+            dynamic after = folder.Get("text-last-run");
+            return new JsonObject { ["timeKept"] = ran == (DateTime)after.LastRunTime, ["resultKept"] = (int)after.LastTaskResult == 3 };
+        });
+        report.Case("UPDATE-validate-good", "check a definition without saving it", () => { folder.RegisterXml("validate-good", rich, OwnedTaskFolder.LogonInteractive, flags: ValidateOnly); return folder.Exists("validate-good"); });
+        report.Case("UPDATE-validate-bad", "check a wrong definition without saving it", () => { folder.RegisterXml("validate-bad", TaskXml.Build("<TimeTrigger/>"), OwnedTaskFolder.LogonInteractive, flags: ValidateOnly); return folder.Exists("validate-bad"); });
+        report.Case("UPDATE-registration-fires", "does a save run a task with a registration trigger", () =>
+        {
+            folder.RegisterXml("fires", TaskXml.Build("<RegistrationTrigger/>", actions: Exit3), OwnedTaskFolder.LogonInteractive);
+            string enabled = ((string)folder.Get("fires").Xml).Replace("<Enabled>false</Enabled>", "<Enabled>true</Enabled>", StringComparison.Ordinal);
+            folder.RegisterXml("fires", enabled, OwnedTaskFolder.LogonInteractive, flags: UpdateOnly);
+            WaitForResult(folder, "fires", 3);
+            return (int)folder.Get("fires").LastTaskResult == 3;
+        });
         report.Case("UPDATE-lower-version", "set an older compatibility level on a task that uses newer parts", () =>
         {
             const int Vista = 2;
@@ -404,6 +454,17 @@ internal static class ProbeCommand
         });
     }
 
+    private static readonly string Exit3 = TaskXml.Exit0.Replace("exit 0", "exit 3", StringComparison.Ordinal);
+
+    private static void WaitForResult(OwnedTaskFolder folder, string name, int result)
+    {
+        var watch = Stopwatch.StartNew();
+        while ((int)folder.Get(name).LastTaskResult != result && watch.Elapsed < TimeSpan.FromSeconds(10))
+        {
+            Thread.Sleep(50);
+        }
+    }
+
     private static void WaitForState(OwnedTaskFolder folder, string name, int state)
     {
         var watch = Stopwatch.StartNew();
@@ -421,14 +482,10 @@ internal static class ProbeCommand
     {
         report.Case("RUN-exit-code", "run a task and read its result", () =>
         {
-            folder.RegisterXml("run-exit", TaskXml.Build(actions: TaskXml.Exit0.Replace("exit 0", "exit 3", StringComparison.Ordinal), enabled: true), OwnedTaskFolder.LogonInteractive);
+            folder.RegisterXml("run-exit", TaskXml.Build(actions: Exit3, enabled: true), OwnedTaskFolder.LogonInteractive);
             int before = (int)folder.Get("run-exit").LastTaskResult;
             folder.Run("run-exit");
-            var watch = Stopwatch.StartNew();
-            while ((int)folder.Get("run-exit").LastTaskResult != 3 && watch.Elapsed < TimeSpan.FromSeconds(10))
-            {
-                Thread.Sleep(50);
-            }
+            WaitForResult(folder, "run-exit", 3);
             dynamic task = folder.Get("run-exit");
             return new JsonObject { ["resultBeforeFirstRun"] = $"0x{before:X8}", ["result"] = (int)task.LastTaskResult, ["state"] = (int)task.State };
         });
@@ -494,6 +551,97 @@ internal static class ProbeCommand
             folder.Delete("run-delete");
             return new JsonObject { ["exists"] = folder.Exists("run-delete") };
         });
+    }
+
+    private static void Texts(OwnedTaskFolder folder, ProbeReport report)
+    {
+        report.Case("TEXT-order", "does the order of the elements of a trigger matter", () =>
+        {
+            string trigger = $"<CalendarTrigger><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay><Enabled>false</Enabled><RandomDelay>PT1M</RandomDelay><ExecutionTimeLimit>PT1H</ExecutionTimeLimit><EndBoundary>2099-02-01T08:00:00</EndBoundary><StartBoundary>{TaskXml.FarStart}</StartBoundary><Repetition><Duration>PT1H</Duration><Interval>PT5M</Interval></Repetition></CalendarTrigger>";
+            return TaskXml.Part((string)folder.RegisterXml("text-order", TaskXml.Build(trigger), OwnedTaskFolder.LogonInteractive).Xml, "Triggers");
+        });
+        report.Case("TEXT-special", "special characters, line breaks and characters outside the basic plane in a description", () =>
+        {
+            const string Text = "a & b < c > \"d\" 'e' \u00E4 \u6642 \U0001F600\r\nsecond line\ttab ";
+            string info = $"<Description>{System.Security.SecurityElement.Escape(Text)}</Description>";
+            string stored = (string)folder.RegisterXml("text-special", TaskXml.Build(info: info), OwnedTaskFolder.LogonInteractive).Definition.RegistrationInfo.Description;
+            return new JsonObject { ["same"] = stored == Text, ["sameWithoutCarriageReturn"] = stored == Text.Replace("\r", "", StringComparison.Ordinal), ["sameTrimmedWithLineFeeds"] = stored == Text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim(), ["length"] = stored.Length, ["sent"] = Text.Length };
+        });
+        report.Case("TEXT-special-property", "the same description set through the definition object", () =>
+        {
+            const string Text = " a & b\r\nsecond line ";
+            folder.RegisterXml("text-property", TaskXml.Build(), OwnedTaskFolder.LogonInteractive);
+            dynamic definition = folder.Get("text-property").Definition;
+            definition.RegistrationInfo.Description = Text;
+            folder.RegisterDefinition("text-property", definition, OwnedTaskFolder.LogonInteractive);
+            string stored = (string)folder.Get("text-property").Definition.RegistrationInfo.Description;
+            return new JsonObject { ["same"] = stored == Text, ["sameWithLineFeeds"] = stored == Text.Replace("\r\n", "\n", StringComparison.Ordinal), ["sameTrimmed"] = stored == Text.Trim(), ["sameTrimmedWithLineFeeds"] = stored == Text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim() };
+        });
+        report.Case("TEXT-declaration", "text with a UTF-16 declaration", () => { folder.RegisterXml("text-declaration", "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" + TaskXml.Build(), OwnedTaskFolder.LogonInteractive); return null; });
+        report.Case("TEXT-declaration-utf8", "text with a UTF-8 declaration", () => { folder.RegisterXml("text-declaration-8", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n" + TaskXml.Build(), OwnedTaskFolder.LogonInteractive); return null; });
+        report.Case("TEXT-comment", "is an XML comment kept", () => ((string)folder.RegisterXml("text-comment", TaskXml.Build(info: "<!-- note -->"), OwnedTaskFolder.LogonInteractive).Xml).Contains("note", StringComparison.Ordinal));
+        foreach (var (id, limit) in new[] { ("month", "P1M"), ("year", "P1Y"), ("mixed", "P1DT2H3M4S"), ("weeks", "P2W"), ("negative", "-PT1H"), ("fraction", "PT1.5S"), ("minutes-90", "PT90M") })
+        {
+            report.Case("DURATION-" + id, "a run time limit in this form", () =>
+                TaskXml.Value((string)folder.RegisterXml("duration-" + id, TaskXml.Build(settings: $"<ExecutionTimeLimit>{limit}</ExecutionTimeLimit>"), OwnedTaskFolder.LogonInteractive).Xml, "Settings", "ExecutionTimeLimit"));
+        }
+        foreach (var (id, start) in new[] { ("past", "1990-01-01T00:00:00"), ("date-only", "2099-01-01"), ("no-seconds", "2099-01-01T08:00"), ("minus-zero", "2099-01-01T08:00:00-00:00"), ("spring-gap", "2099-03-08T02:30:00"), ("year-1600", "1600-01-01T00:00:00") })
+        {
+            report.Case("START-" + id, "a start time in this form", () =>
+                TaskXml.Value((string)folder.RegisterXml("start-" + id, TaskXml.Build($"<TimeTrigger><StartBoundary>{start}</StartBoundary></TimeTrigger>"), OwnedTaskFolder.LogonInteractive).Xml, "Triggers", "TimeTrigger", "StartBoundary"));
+        }
+        report.Case("RUNNING-list", "does the list of all running tasks hold a task of the user", () =>
+        {
+            folder.RegisterXml("running-list", TaskXml.Build(actions: Wait, enabled: true), OwnedTaskFolder.LogonInteractive);
+            folder.Run("running-list");
+            WaitForState(folder, "running-list", 4);
+            bool found = false;
+            foreach (dynamic running in folder.Service.GetRunningTasks(1))
+            {
+                found |= (string)running.Path == folder.Full("running-list");
+            }
+            folder.Stop("running-list");
+            return found;
+        });
+        report.Case("READ-all", "how many tasks and folders can not be read", () =>
+        {
+            int tasks = 0, unreadable = 0;
+            void Walk(dynamic place)
+            {
+                foreach (dynamic task in place.GetTasks(1))
+                {
+                    tasks++;
+                    try { _ = (string)task.Xml; } catch (Exception) { unreadable++; }
+                }
+                foreach (dynamic child in place.GetFolders(0))
+                {
+                    Walk(child);
+                }
+            }
+            Walk(folder.Service.GetFolder(@"\"));
+            return new JsonObject { ["anyTasks"] = tasks > 0, ["unreadable"] = unreadable };
+        });
+    }
+
+    private static void OtherConnections(OwnedTaskFolder folder, ProbeReport report)
+    {
+        folder.RegisterXml("connect", TaskXml.Build(), OwnedTaskFolder.LogonInteractive);
+        (string Id, string? Server)[] servers = [("localhost", "localhost"), ("loopback-address", "127.0.0.1"), ("own-name", Environment.MachineName), ("empty", ""), ("unknown", "bwc-no-such-computer.invalid")];
+        foreach (var (id, server) in servers)
+        {
+            report.Case("CONNECT-" + id, "connect to this name and read the folder of the probe", () =>
+            {
+                dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
+                var watch = Stopwatch.StartNew();
+                service.Connect(server);
+                return new JsonObject
+                {
+                    ["tasksSeen"] = (int)service.GetFolder(folder.Path).GetTasks(1).Count > 0,
+                    ["targetIsOwnName"] = string.Equals((string)service.TargetServer, Environment.MachineName, StringComparison.OrdinalIgnoreCase),
+                    ["slowerThanOneSecond"] = watch.Elapsed > TimeSpan.FromSeconds(1),
+                };
+            });
+        }
     }
 
     private static void Defaults(OwnedTaskFolder folder, ProbeReport report)
