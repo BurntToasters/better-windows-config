@@ -155,7 +155,7 @@ run from a normal shell exits 3 with NOT RUN.
 The runner selects tests tagged `[TestCategory("Elevated")]`. Its preflight checks elevation before starting the test host. Individual tests also check the privileges and fixtures they require.
 
 The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`.
-That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM contract cases that
+That filter selects 39 cases: 29 tagged test methods, and the ten shared SCM contract cases that
 `RealScmContractTests` inherits. The list below names them by file:
 
 - `Services/RealScmContractTests.cs` runs ten shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop (also for a service that gives no wait hint or reports its pending state late), change and restore the start mode and the recovery actions, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for ten passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
@@ -200,6 +200,13 @@ That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM con
   `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`. The test cannot remove them; they delete the leftover at
   the next restart and are recorded in the artifact. Results: `artifacts/e2e/installer-machine.json` (every check, plus
   the icacls and SDDL text of the folders). A stray key under `HKLM\Software\WOW6432Node\BWC-E2E` is reported, not deleted.
+
+- `Taskschd/TaskschdElevatedTests.cs`: `TaskschdElevated_HistoryIsTurnedOnAndOffAndSetBack` switches the event log of
+  the task history of this computer twice, so it ends as it was, and reads the state from Windows after each step.
+- `Taskschd/TaskschdEditorTests.Elevated.cs`: `TaskschdElevated_OptionsOfAdministratorsAreSaved` makes two tasks in the
+  folder `\BwcE2E-<run-id>` of the real Task Scheduler with the E2E app: one with a startup trigger, a sign-in trigger
+  for any user and highest privileges, and one that runs as SYSTEM. The program they name does not exist. The folder is
+  deleted at the end. Failure modes of both: `docs/failure-modes/taskschd-elevated.md`.
 
 - `Gpedit/Interop/GpeditInteropTests.cs`: four tests that start the ship editor from `publish/<rid>` and drive the real
   Local Group Policy Editor in classic. They need the administrator marker
