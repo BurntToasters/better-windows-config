@@ -36,7 +36,7 @@ what works without administrator rights, what Windows changes in a definition, a
 | TP-9 | The probe asks for a password or stores one | No case takes a password. What needs one is recorded with the refusal of Windows for a call without a password. |
 | TP-10 | A definition is compared as text | Windows adds defaults and changes the order when it loads a definition. Compare two definitions only after both went through the same load, and record the raw text too. |
 
-## 3. Captures of the classic console (`taskschd capture`, `taskschd goldens`)
+## 3. Captures of the classic console (`taskschd capture`)
 
 | ID | Failure | Required result |
 | --- | --- | --- |
@@ -51,3 +51,4 @@ what works without administrator rights, what Windows changes in a definition, a
 | TC-9 | Screenshots or Microsoft texts become tracked | They go to `artifacts/oracle/taskschd/`. Tracked files hold numbers, control names of the forms, and the XML of our own tasks. |
 | TC-10 | The console settings of the user change | Classic writes its view settings to the profile of the user at exit. The capture saves that file before the start and restores it after the process has ended. |
 | TC-11 | The run is stopped in the middle | The next run finds the saved settings file and the old task folder, restores the first and deletes the second. |
+| TC-12 | A reference task is only partly made, because a control was not found | Each control that a reference needs must be found and set, or its step fails and the tracked file keeps its old entry. |

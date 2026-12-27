@@ -34,6 +34,7 @@ internal static class Program
         "  services selftest | status | restore | capture --list | capture --groups L,E,P,M,A,C  read-only local Services observations\n" +
         "  secpol --help | selftest | capture | inventory | properties <family> <row> | properties-batch [--allow-elevated-reader] | fixture-e2e  read-only local policy observation or offline E2E fixtures\n" +
         "  taskschd probe  what the Task Scheduler accepts and changes, with tasks in a folder of the run (docs/parity/oracle/taskschd)\n" +
+        "  taskschd capture  menus and dialogs of classic taskschd.msc (artifacts/oracle/taskschd/capture)\n" +
         "  --allow-dpi  record UI captures at a DPI other than 96 (the DPI is written into each output)";
 
     private static int Main(string[] args)

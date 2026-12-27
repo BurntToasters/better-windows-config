@@ -54,6 +54,8 @@
  *     taskschd.msc into docs/parity/oracle/taskschd. Only taskschd-resource-index.json is tracked.
  *   probe: explicit-only; creates and deletes tasks in its own folder of the Task Scheduler with the rights of the caller, and
  *     records what Windows accepts and changes in docs/parity/oracle/taskschd/api-behavior.json.
+ *   capture: explicit-only; starts classic taskschd.msc, reads its menus and dialogs, and lets it make two tasks in such a
+ *     folder. Needs an unlocked desktop that nobody uses. Output goes to artifacts/oracle/taskschd/capture.
  *   docs/failure-modes/oracle-taskschd.md has the rules. The run record goes to artifacts/oracle/taskschd/last-run.json.
  *
  * Usage:
@@ -67,6 +69,7 @@
  *   npm run oracle -- --tool secpol --only resources
  *   npm run oracle -- --tool taskschd --only resources
  *   npm run oracle -- --tool taskschd --only probe  (explicit; creates and deletes tasks in its own folder)
+ *   npm run oracle -- --tool taskschd --only capture  (explicit; drives the classic console on the desktop)
  *   npm run oracle -- --tool secpol --only selftest
  *   npm run oracle -- --tool secpol --only capture  (requires an already-open local Security Policy console)
  *   npm run oracle -- --tool secpol --only inventory  (explicit; temporarily navigates the UI tree and restores it)
@@ -158,7 +161,7 @@ const TOOLS = {
   },
   taskschd: {
     steps: ["resources"],
-    optionalSteps: ["probe"],
+    optionalSteps: ["probe", "capture"],
     runRecord: path.join(ROOT, "artifacts", "oracle", "taskschd", "last-run.json"),
     resourcesOut: "docs/parity/oracle/taskschd",
   },

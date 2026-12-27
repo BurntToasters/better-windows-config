@@ -303,6 +303,10 @@ const unnamedCallAllowlist = new Allowlist("unnamedCallAllowlist", [
     "Calls DependencyObject.SetValue to store a menu action on the item. No registry API is reached.",
   ],
   [
+    "tools/Bwc.Oracle.Capture/Taskschd/CaptureCommand.cs",
+    "Calls ValuePattern.SetValue of UI Automation to fill a text box of the classic console. No registry API is reached.",
+  ],
+  [
     "tests/Bwc.Gpo.Tests/PolWriterTests.cs",
     "Calls PolDocument.SetValue, the in-memory Registry.pol model. No registry API is reached.",
   ],

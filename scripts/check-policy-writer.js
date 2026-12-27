@@ -407,6 +407,10 @@ const launchAllowlist = new Allowlist("launchAllowlist", [
     "tests/Bwc.E2E/Gpedit/Interop/GpeditInteropSupport.cs",
     "Elevated interop tests: starts mmc.exe gpedit.msc to read the policy BWC saved, and closes only the mmc.exe this test started.",
   ],
+  [
+    "tools/Bwc.Oracle.Capture/Taskschd/ClassicConsole.cs",
+    "Oracle capture: starts mmc.exe with taskschd.msc only, with the rights of the caller, and closes only the mmc.exe it started.",
+  ],
 ]);
 
 // The lists above that hold more than a reason. These note which of their entries exempted something.

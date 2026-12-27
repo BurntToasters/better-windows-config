@@ -1,0 +1,5151 @@
+{
+  "schema": 1,
+  "generator": "scripts/check-regedit-strings.js",
+  "source": "Task Scheduler managed resource entries (untracked dump, taskschd-forms.json)",
+  "compared": [
+    "src/Bwc.Taskschd/**/Strings/en-US/*.resw",
+    "src/Bwc.Taskschd.App/**/Strings/en-US/*.resw",
+    "src/Bwc.UI/Console/**/Strings/en-US/*.resw",
+    "src/Bwc.UI/Strings/en-US/Console.resw",
+    "src/Bwc.Taskschd/**/*.cs (excluding bin, obj, and BWC_E2E regions)",
+    "src/Bwc.Taskschd.App/**/*.cs (excluding bin, obj, and BWC_E2E regions)",
+    "src/Bwc.UI/Console/**/*.cs (excluding bin, obj, and BWC_E2E regions)"
+  ],
+  "counts": {
+    "equal": 420,
+    "unused": 0,
+    "differs": 0,
+    "template": 0,
+    "absent": 862
+  },
+  "strings": [
+    {
+      "id": "forms:ActionSwitchDialog.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ActionSwitchDialog.resources:buttonOk.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ActionSwitchDialog.resources:groupBoxActionSettings.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ActionSwitchDialog.resources:labelAction.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ActionSwitchDialog.resources:labelDescriptionActionSwitch.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ActiveTasksSummaryControl.resources:activeTasksSummaryLabel.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ActiveTasksSummaryControl.resources:descriptionLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ActiveTasksSummaryControl.resources:refreshStatusLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:$this.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:addButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:buttonMoveDown.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:buttonOK.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:label1.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:label2.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:removeButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:restoreButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AddRemoveColumnsDialog.resources:upButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:$this.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:buttonBrowse.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:cancelButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:okButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:systemAccountRadioButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:AtServiceAccountConfiguration.resources:thisAccountRadioButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarCheckedListComboBox.resources:buttonCalendarDrop.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFive.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFive.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFive.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFive.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFive.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFour.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFour.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFour.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFour.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupFour.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupOne.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupOne.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupOne.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupOne.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupOne.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSeven.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSeven.Items1",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSix.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSix.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSix.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSix.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupSix.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupThree.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupThree.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupThree.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupThree.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupThree.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupTwo.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupTwo.Items1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupTwo.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupTwo.Items3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CalendarPanel.resources:checkedListBoxGroupTwo.Items4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CheckedListComboBox.resources:buttonCheckedListDrop.AccessibleName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:CheckedListComboBox.resources:buttonCheckedListDrop.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ComputerChooserDialog.resources:$this.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ComputerChooserDialog.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ComputerChooserDialog.resources:buttonOK.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ConnectingToRemoteWaitForm.resources:$this.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ConnectingToRemoteWaitForm.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ConnectingToRemoteWaitForm.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlActionList.resources:buttonDelete.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlActionList.resources:buttonEdit.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlActionList.resources:buttonNew.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlActionList.resources:columnHeaderDetails.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlActionList.resources:columnHeaderType.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlActionList.resources:labelDescriptionActionList.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlActionList.resources:moveDownButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlActionList.resources:moveUpButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxActiveOn.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxDelayTask.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxDelayTaskRandomly.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxEnabled.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxExecutionLimit.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxExpire.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxIsActivateOnUtc.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxIsExpireUtc.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxRepetitionInterval.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:checkBoxStopAtDurationEnd.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlAdvancedTriggerSettings.resources:labelDurationOf.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:buttonBrowse.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:buttonSetUser.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:checkBoxAnotherUser.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:radioButtonLocal.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlComputerChooser.resources:radioButtonRemote.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:buttonBrowse.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelAddress.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelAttachment.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelFrom.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelServer.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelSubject.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlEmailAction.resources:labelText.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlExecutableAction.resources:buttonProgramBrowse.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlExecutableAction.resources:label2.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlExecutableAction.resources:labelProgramArguments.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlExecutableAction.resources:labelRunIn.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlNotificationAction.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlNotificationAction.resources:labelMessage.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlNotificationAction.resources:labelTitle.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnEventCustomTrigger.resources:buttonAdvanced.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnEventSimpleTrigger.resources:labelEventId.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnEventSimpleTrigger.resources:labelLog.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnEventSimpleTrigger.resources:labelSource.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnEventTriggerSet.resources:radioButtonCustom.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnEventTriggerSet.resources:radioButtonSimple.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnIdleTrigger.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnNoFurtherActionTrigger.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleDaily.resources:labelDays.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleDaily.resources:labelEvery.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleMonthly.resources:labelMonths.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleMonthly.resources:radioButtonDayOfWeek.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleMonthly.resources:radioButtonMonth.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:checkBoxUtcTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:labelSeparator.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:labelStartTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:radioButtonDaily.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:radioButtonMonthly.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:radioButtonOneTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleTriggerSet.resources:radioButtonWeekly.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxFriday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxMonday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxSaturday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxSunday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxThursday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxTuesday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:checkBoxWednesday.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:labelRecur.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlOnScheduleWeekly.resources:labelWeeks.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkBoxComputerIdleFor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkBoxIdleRestartOnIdle.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkBoxIdleStopOnIdleEnd.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkBoxWakeToRun.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkboxRunOnlyIfNetworkAvailable.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkboxStartIfNotGoingOnBatteries.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:checkboxStopIfGoingOnBatteries.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:labelConditionsDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:labelIdleConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:labelNetworkConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:labelPowerConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditions.resources:labelWaitIdleFor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labeRunOnlyIfNetworkAvailable.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labeStartIfNotGoingOnBatteries.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelComputerIdleFor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelConditionsReadOnlyDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelIdleConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelIdleRestartOnIdle.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelIdleStopOnIdleEnd.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelNetworkConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelPowerConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelStopIfGoingOnBatteries.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelWaitIdleFor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskConditionsPreview.resources:labelWakeToRun.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:buttonSetUserOrGroup.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:checkBoxHidden.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:checkBoxRunElevated.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:checkBoxS4U.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:groupBoxUserOptions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelAuthor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelDescriptionGeneralTaskInfo.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelLocation.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelTaskName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelUserDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:labelVersion.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:radioButtonLoggedOnUser.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralInfo.resources:radioButtonUserLoggedOnOrNot.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:groupBoxUserOptions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelAuthor.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelDescriptionGeneralTaskInfo.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelHidden.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelLocation.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelLoggedOnUser.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelRunWithHighestPrivileges.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelS4U.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelTaskName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelUserDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelUserLoggedOnOrNot.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskGeneralPreview.resources:labelVersion.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskHistory.resources:labelErrorMessage.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:buttonPermission.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelAllowHardTerminate.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelDeleteExpired.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelDemandStart.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelExecutionTimeLimit.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelMultiplePolicy.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelPermission.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelStartWhenAvailable.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelTaskFails.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelTimes.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:labelTimesEvery.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettings.resources:textBoxRestartCount.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelAllowHardTerminate.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelDeleteTaskIf.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelDemandStart.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelExecutionTimeLimit.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelMultiplePolicy.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelReadOnlyDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelStartWhenAvailable.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelTaskFails.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelTimes.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:labelTimesEvery.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTaskSettingsPreview.resources:textBoxRestartCount.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:columnHeaderDetails.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:columnHeaderStatus.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:columnHeaderType.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:deleteButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:editButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:labelDescriptionTriggerList.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlTriggerList.resources:newButton.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:buttonSetUser.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:labelSeparator.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:labelSpecificUser.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:radioButtonAnyUser.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:radioButtonLocalConnection.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:radioButtonRemoteConnection.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:ControlUserTrigger.resources:radioButtonSpecificUser.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CreateTaskWizard.resources:$this.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CreateTaskWizard.resources:backBtn.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CreateTaskWizard.resources:cancelBtn.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CreateTaskWizard.resources:nextBtn.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:CreateTaskWizard.resources:titleLabel.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:buttonOk.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabHistory.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabSettings.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabSummary.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabTasks.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:EditTaskDialog.resources:tabTriggers.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:FolderNameDlg.resources:$this.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:FolderNameDlg.resources:btnCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:FolderNameDlg.resources:btnOk.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:FolderNameDlg.resources:folderNameLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:dataReadingStatusLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:overallDescriptionLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:pastTaskSummaryLabel.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:pastTaskTimeSpanComboBox.Items",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:pastTaskTimeSpanComboBox.Items1",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:pastTaskTimeSpanComboBox.Items2",
+      "status": "equal"
+    },
+    {
+      "id": "forms:PastTaskActivitySummaryControl.resources:pastTaskTimeSpanComboBox.Items3",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryError.resources:$this.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryError.resources:btnOk.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryError.resources:colError.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryError.resources:colLogName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryError.resources:label1.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryError.resources:label2.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:btnAdvance.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:btnClear.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items1",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items3",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items4",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items5",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryFilter.resources:cboPeriod.Items6",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkCritical.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkEditQuery.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkError.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkInf.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkVerbose.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:chkWarning.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelComputer.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelEventId.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelEventLevel.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelEventSource.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelHowToEnterXPathMessage.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelTask.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:labelUser.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:lblKeywords.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:lblLog.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:lblPeriod.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:radioButtonByLog.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:radioButtonBySource.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:tabPageSimpleFilter.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:tabPageXml.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:txtEvtId.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilter.resources:txtUser.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilterDlg.resources:$this.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:QueryFilterDlg.resources:btnCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:QueryFilterDlg.resources:btnOk.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ACTION_PROPERTIES",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ASYNC_FETCH_RESUME",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ASYNC_FETCH_STOP",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ASYNC_SORT_STOP",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AT_ServiceAccountConfiguration",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AT_ServiceAccountConfigurationDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AccessTaskDenied",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AccountNameMissing",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddAdminView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddAdminViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddRemoveColumns",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddRemoveColumnsDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddTaskDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddTaskToEvent",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionAddTaskToEventDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCaptionForSelectedEvent",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionClearFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionClearFilterDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionClearLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionClearLogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCollapseAllGroups",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCollapseAllGroupsDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionConnectRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionConnectRemoteDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyDetailsAsText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyDetailsAsTextDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyTable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyTableDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyToClipboard",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyToClipboardDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionCopyViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionEventProperties",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionEventPropertiesDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExpandAllGroups",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExpandAllGroupsDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExportLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExportLogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExportView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionExportViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFilterCurrentView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFilterCurrentViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFilterDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFind",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionFindDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionGroup",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionGroupBy",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionGroupByDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionImportView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionImportViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionLogPropertiesDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionNewView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionNewViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionOpenItem",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionOpenItemDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionOpenLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionOpenLogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionPreviewPane",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionPreviewPaneHideDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionProperties",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRefresh",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRefreshDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRemoveGrouping",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRemoveGroupingDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRemoveSorting",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionRemoveSortingDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSaveAsView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSaveAsViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSelEventBackup",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSelEventBackupDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionShowDirectChannels",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionShowDirectChannelsDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSort",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionSortDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionTypeDescriptionFormatterInWizard",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionViewPropertiesDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionViewSaveas",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ActionViewSaveasDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AdminEventsViewDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AdminEventsViewName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AdminRootNodeTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AdminViewRootNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Administrator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AdvencedFilterHeaderString",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllCategories",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllComputers",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllEventID",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllKeywords",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllSources",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllTaskInstances",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AllUsers",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AppFolderNodeType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationRootNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationRootNodeTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationTaskScheduler",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationTaskSchedulerDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ApplicationViewsRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AtServiceAccountUnknownError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AutoArchiveAfterLogIsFull",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:AvailableColumns",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:BYTES",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:BackupError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:BodyTextHomePageMessageView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:BootId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ButtonEditEventFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ButtonFinish",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ButtonNext",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Byte",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:COMMON_ERROR_MESSAGE_ACCESS_DENIED",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CanNotFindFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CancelBackGroundEventsSavingMenu",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CannotConnectToTaskSchedulerService",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CannotFindMesg",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CannotOpenLink",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CannotQueryFileOnRemoteComputer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Category",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CertificateManagerText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CertificateManagerTitle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Channel",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildActionSendEmail",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildActionSendMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildActionStartEXE",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildEventType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildSelectScheduleType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildSetSchedule",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerBoot",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerDaily",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerEvent",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerLogon",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerMonthly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerOneTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ChildTriggerWeekly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CircularLog_NoAutoBackup",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClassicEventLogQueryMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClearEnabledDirectChannelError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClearEventsError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipComputerProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipDateProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipEventidProp",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipKeywordProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipLevelProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipLogNameProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipMessageProp",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipSourceProp",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipTaskProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipUserProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ClipXmlProp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CollectorServiceNotRun",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnActiveTasksSummaryLocation",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnActiveTasksSummaryNextRunTime",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnActiveTasksSummaryTaskName",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnActiveTasksSummaryTriggers",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnConfiguration",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnEntryMoreThanOneTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnHeaderDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnHeaderType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnPastTaskSummaryRunResult",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnPastTaskSummaryRunTimeEnd",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnPastTaskSummaryRunTimeStart",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnPastTaskSummaryTaskName",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnPastTaskSummaryTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerAuthor",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerCreatedOn",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerLastResult",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerLastRun",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerName",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerNextRun",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerStatus",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ColumnTaskSchedulerTriggers",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryAtLogOn",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryAtStartUp",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryDaily",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryIgnoreNewInstance",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryImmediate",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryMonthly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryNetworkAnyConnection",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnCustomTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnEvent",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnIdle",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnLock",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnSchedule",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnTSConnect",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnTSDisconnect",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOnUnlock",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryOneTime",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryQueueNewInstance",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryRunInstancesInParallel",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntrySendEmailAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntrySendMessageAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryStartProgramAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryStopExistingInstance",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryVersion1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryVersion2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryVersion3",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryVersion4",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryVersionAt",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ComboEntryWeekly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CommandLineViewName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Computer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ConnectAsAnotherUser",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ConnectAsAnotherUserNone",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ConnectAsNotSupport",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ConnectToServiceActionDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ConnectToServiceActionName",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CopyViewDialogCaption",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CorrelationId",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CreateView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Created",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringAdmin",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringAnalytic",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringDebug",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringExternalLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringOperational",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonChannelTypeStringUnknown",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonServiceNotRunning",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CrimsonServiceRestarted",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CriticalAndErrorEventsInGlobalLogs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CustomEventFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CustomHandlerAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CustomType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:CustomViewsRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Daily",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DashCharacter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DateRangeError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DateRangeFrom",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DateRangeFromTo",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DateRangeHeader",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DateRangeTo",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DayFriday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DayMonday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DaySaturday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DaySunday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DayThursday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DayTuesday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DayWednesday",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DefaultColumns",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DeleteAccessDenied",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DeleteSubscriptionDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DeletedEventLevel",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DeletedEventMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescCol",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionActionEmail",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionActionExe",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionBarForEventCount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionBarForEventCountForFiltered",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionBarForEventCountForFilteredAndForwardOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionBarForForwardOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionEventTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionGeneral",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionSendEmail",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionSendMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionStartExecutable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTaskSchedulerOverview",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerBoot",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerDaily",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerLogon",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerMonthly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerOneTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DescriptionTriggerWeekly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Disable",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisableLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisableLogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisableSubscriptionDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisplayNameSchedHomePageScopeNode",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisplayNameSchedHomePageView",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisplayNameSchedRootFolderScopeNode",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisplayNameSchedRootFolderView",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DisplayTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DoNotWait",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DummyPassword",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateCustomViewNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateCustomViewNodeReadOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateCustomViewOverwriteQuestion",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateExternalLogNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateExternalLogNodeReadOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateExternalLogOverwriteQuestion",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:DuplicateNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EMPTYUSER",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ERROR_ACCESS_DENIED",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ERROR_DUPLICATE_QRY_NODE",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ERR_INVALIDFORMAT_EVENTID",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ERR_UNABLE_TO_OPEN_LOG",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ElfExportFromEtlFail",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Ellipses",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EmptyQueryError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EmptyValue",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Enable",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EnableDirectChannelClearsLogQuestion",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EnableLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EnableLogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EnableSubscriptionDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Enabled",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EndOfSentence",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorActionMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorEvtInvalidOperationOverEnabledDirectChannel",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorForTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorLaterOSVersion",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorMessageGetChannelConfigPropertyFailed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorMessageWithNumber",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorNumber",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorPleaseEnterTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ErrorSource",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventFileFiltersForOpen",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventFilesSaveExtension",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventFilesSaveExtensionNoElf",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventGroupTitle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Event_Source",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Item_Name_Header",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Locale_ID",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Product_Name",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Product_Version",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventHelpAndSupportConfirmDlg_Value_Header",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventIDLargeError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventId",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventLogOnlineHelp",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventLogOnlineHelpOnThisEvent",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventMessageGenericError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventNavigationError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventPropertiesDialogCaption",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventProperties_XSLT_error",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventPublisherDisplayNameFormatter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventSource",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventSourceName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventViewFileExtension",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventViewerConnectToRemoteDialogDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventViewerDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventViewerIETaskDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventViewerTaskFolderName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventXmlGenericError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EventsActionCaption",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:EvtSuccessType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ExportLogNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ExportLogNodeTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ExternalLogs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Failure",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileAppendData",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileDeleteChild",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileExecute",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileNotExistError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileReadAttr",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileReadData",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileReadEA",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileWriteAttr",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileWriteData",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FileWriteEA",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Filter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FilterCurrentLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FilterCurrentView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:First",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FolderNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FolderNodeType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FormattedUserName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ForwardOnlyToolTipText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Fourth",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:From",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:FullResultColumnName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralDeposit",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralDescriptionForEventChannel",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralList",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralModify",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralPublish",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralRead",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneralTaskInfoChangeUser",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GeneratedNodeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GenericAll",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GenericExecute",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GenericLongName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GenericRead",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GenericWrite",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GigaBytes",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GlobalChannelsRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GlobalChannelsRootNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GoToThisLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:GoToThisView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Grouping",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:HistoryTabDisableText",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:HistoryTabEnableText",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:HomePageViewNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:HomePageViewNodeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:HourSeparator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:INVALID_QUERY",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ImportViewDialogTitle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ImportViewFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidConfigFileError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidEventXml",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidFileName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidGroupId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidHostNameInQueryFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidLogFilePathErr",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidNodeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidPrivilegeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidSelectedIndex",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidTaskPath",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidTaskStatus",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidUserId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:InvalidViewFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ItemSeparator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:JobsServiceException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KernelTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Keyword",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordAny",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordAuditFailure",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordAuditSuccess",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordCorrelationHint",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordEventlogClassic",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordSQM",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordWindowsDiagnostics",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KeywordWindowsDiagnosticsContext",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Keywords",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:KiloBytes",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelActiveTasksSummary",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelDescriptionActionList",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelDescriptionReadOnlyActionList",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelDescriptionReadOnlyTriggerList",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelDescriptionTriggerList",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelSingleTaskStatusEnded",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LabelSingleTaskStatusRunning",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Last",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LastHour",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LastRefreshedEventViewer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LastRetryTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LastRunResultMessageFormat",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LastRunResultNumberFormat",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Level",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Levels",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LineNumber",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LocalComputer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LocalComputerName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogDisabled",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogDisabledAppendix",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogEnabled",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogPropertiesDialogCaption",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LogSummary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Logs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:LongName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MESG_LOG_SIZE_OVER_MAX",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MSG_INVALID_QUERY",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ManualQueryEditWarningMesg",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MegaBytes",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuActionNewSubscription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuCreateNewTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuDeleteTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuDisableTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuEnableTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuEndTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuExportTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuProperties",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuRefresh",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuRunTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MenuRunWizard",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageATTaskInvalidPassword",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageAccountRestricted",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageBestGuessArguments",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageBestGuessExecutable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageBoxTitleTaskScheduler",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageCannotDeleteSubscriptionWhileItIsBeingEdited",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageCantRunDisabledTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageChooseLocale",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageDemandStartDisabled",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageDuplicateFolderExists",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageFileDirectoryNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageFilePathTooLong",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageFileTooLarge",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageFolderNotEmpty",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageFolderNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidAccountName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidArgument",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidCharacter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidEventQuery",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidTaskFormat",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageInvalidTaskName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageLogonFailure",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageMaxAdjustError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageMaxLogSizeRangeAndSizeAdjustError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageMaxLogSizeRangeError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNeedBatchPrivilege",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoDeleteHiddenTasks",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoEnableDisableTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoEndTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoModifyCustomHandlers",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoModifyInternalTriggers",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageNoRunTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageReadFileFileLoad",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageReadFileFileNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageRenderingError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageServiceDown",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageServiceDownOrFolderDeleted",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageServiceDownRestart",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageServiceNotAccessible",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageServiceNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageSpecificFolderNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageSpecificTaskNotFound",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessDeleteException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessDeleteFolderException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessEditException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessRunException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessStopException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessViewEvents",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessViewHistory",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskAccessViewStartTimes",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskCreateServiceException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskCredmanEditException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskCredmanException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskCrimsonServiceNotRunning",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskCrimsonServiceNotRunningMissingEventFields",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskDisableException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskDoesNotExist",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskEditServiceChanged",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskEnableException",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskExists",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskHistoryNotSupported",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskInUse",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskInstancesNotSupported",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageTaskSameNameAsFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageUnavailable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageUnexpectedError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MessageWriteFileNoPermission",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MicrosoftCopyRight",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MinShellEventLinkError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MinShellEventPropertiesDetailsError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MinuteSeparator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Modified",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ModifiedNodeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Module",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthApril",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthAugust",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthDecember",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthFebruary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthJanuary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthJuly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthJune",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthMarch",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthMay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthNovember",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthOctober",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MonthSeptember",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Monthly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MultipleActionsDefined",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:MultipleTriggersDefined",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:N_A",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NameCol",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NameColumnWidth",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NameContainsSpecialCharacterError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NameOfCommandLineCreatedView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NextBtnDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NextBtnText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NextRetryTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NoEventsLogAfterLogIsFull",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NoOfEventsCol",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NoRemoteServerError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NodeNameTooLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NonePermission",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NotAllDataCanBeRead",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NotAvailable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsFolderFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsFolderSubItems",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsSubFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsSubFoldersOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:NtfsSubItemsOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ObjectPickerGroup",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OpCode",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OpenLogFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OpenTechCenterLinkCustomProgramError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OpenTechCenterLinkError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OverviewOfEventViewer",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:OverviewOfEventViewerText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ParentActions",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ParentFinish",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ParentTriggers",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ParentWelcome",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:PastTaskSummaryLabelTextTemplate",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Path",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:PathTooLongError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ProcessId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ProcessorId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ProcessorTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:PublisherMetaDataErrorDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:PublisherMetaDataErrorDescriptionForPublisherNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QRYDLG_ERRMSG1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryEditRollBackMesg",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryErrorInvalidxml",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryNodeTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryProperties",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryPropertiesReadOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryRollBackDisallowed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryRootNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryRootType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QueryTooBigMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:QuestionSelectTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RangeSeparator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ReadingLogDataProgress",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RecentViews",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Refresh",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RefreshErrorWhenSorting",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RefreshPanelLabelText",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RefreshingStarted",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RelativeCorrelationId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RemoteComputerName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RemoteExportFailElfExplanation",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RemoteExportFailErrorMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RemoteExportFailFormatString",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ResetBtnDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ResetBtnText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RetentionPolicy",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Retry",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:RetrySubscriptionDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SCHED_E_ACCOUNT_DBASE_CORRUPT",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SCHED_E_ACCOUNT_NAME_NOT_FOUND",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SCHED_E_SERVICE_NOT_RUNNING",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SNAPINROOT",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveAdminViewAs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveCustomViewFilterErrorMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveCustomViewFilterMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveFilterAsView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveLogFromRemoteUncPathError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SaveSelectedEventsError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SavingEventsToFailed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SavingEventsToFinished",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SavingEventsToMultipleText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SddlTranslationFailure",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Second",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SecondSeparator",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectActionMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectAll",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectAllDays",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectAllMonths",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectLanguageLabelForExport",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectWhereSaveExportLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectWhereSaveView",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SelectedColumns",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SessionId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SetAccount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SetNetScheduleAccountInformationErrorNumber",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SetUser",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SizeCol",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Size_Max",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SortCannotBeDoneDuringFetching",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SortFailedError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Sorting",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Sources",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardDelete",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardNodeError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardNodeError2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardReadControl",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardRootNodeTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardWriteDac",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StandardWriteOwner",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusDisabled",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusIdle",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusMessageFolderRefreshComplete",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusMessageLoadingTasks",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusMessageRefreshingFolders",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusMessageTaskLoadComplete",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusQueued",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusReady",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusRunning",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StatusUnknown",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:StillRunning",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubComponent",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionActionCaption",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionActivationFailed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionNotFoundFormatString",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionPropertiesDialogRetryButton",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionPropertiesDialogTestButton",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionRetryButtonText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionSavedButActivationFailed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionStatus",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionStatusDesc",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SubscriptionTestButtonText",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Success",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SuccessTaskCreated",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SummaryOfAllEvents",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SummaryPageCancelRefresh",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SummaryPageReadingDataCancelled",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SummaryPageReadingDataFailed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:SummaryPageReadingData_Wait",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSConfigFolderName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSDisplayExternalErrors",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSSNAPINROOT",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgAtTaskMustBeUpgraded",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgContainsVistaAction",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgContainsVistaTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgDelayValueOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgDeleteExpiredRequiresEndBoundary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgExecutionLimitOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgIdleDurationOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgIdleWaitTimeoutOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgInvalidDuration",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMaximumActionCount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMaximumTriggerCount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMaximumV1ActionCount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMaximumV1SystemActionCount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMissingRequiredFields",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgMonthsDoNotIncludeDate",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgNoLastDayOfMonth",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgPreVistaGroupPrincipal",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgPreVistaSystemGroupPrincipal",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRandomDelayValueOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRepetitionDurationOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRepetitionDurationTooShort",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRepetitionIntervalOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRestartCountOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgRestartIntervalOutOfRange",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TSValidationMsgTriggerStartBoundaryLaterThanEndBoundary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Task",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskAttachError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskConfiguration",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskFileFiltersForActionEmailAttachment",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskFileFiltersForActionLaunchExecutable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskFileFiltersForImportExport",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskHiddenToNonHiddenWarning",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskInitialDirectoryForActionEmailAttachment",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskInitialDirectoryForActionLaunchExecutable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskInitialDirectoryForImportExport",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskMessageInvalidXmlFormat",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskSchedulerContextMenuImportTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskSchedulerServiceNotConnected",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskSchedulerServiceUnavailable",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskSchedulerSummary",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TaskSummaryPageNotSupportedInPreVista",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TerminatedStatus",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TextBoxOne",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TheLocalComputer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Third",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ThisAccount",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ThreadId",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeGenerated",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeSpanFormat",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeSpanImmediately",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeSpanIndefinitely",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitD",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitH",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitHr",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitHrs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitM",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitMin",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitMins",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitPluralDayDisplay",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitPluralHourDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitPluralMinuteDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitPluralSecondDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitS",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSec",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSecs",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSingleDayDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSingleHourDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSingleMinuteDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TimeUnitSingleSecondDisplay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionEmail",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionExe",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionServicePause",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionServiceResume",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionServiceStart",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActionServiceStop",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleActiveTasks",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleCreateAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleCreateTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleCreateTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleEditEventFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleFinish",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleGeneral",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleHomePageMessageView",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleModifyAction",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleModifyTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleModifyTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleNewEventFilter",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleNotifications",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleOpenLogFile",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitlePastTasks",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleScheduleType",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTaskSchedulerOverview",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTrigger",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerBoot",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerDaily",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerEvent",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerLogon",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerMonthly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerOneTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleTriggerWeekly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TitleUser",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TooManyEventPropertiesMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TooManyEventPropertiesNotAllowed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Total",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerDurationFormat",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerDurationInfinityFormat",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent107",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent108",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent109",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent117",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent118",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent119",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent120",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent121",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent122",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent123",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent124",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerEvent125",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerExpireOnDescFormat",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingCustomTriggerDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingDailyTriggerMultiDays",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingDailyTriggerSingleDay",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingEventTriggerEventIdHeader",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingEventTriggerHeader",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingEventTriggerSourceHeader",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingIdleTriggerDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingLogonTriggerAnyUserDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingLogonTriggerSpecificDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingMonthlyDOWTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingMonthlyTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingRegistrationTriggerDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerConnectAnyUserHeaderLocal",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerConnectAnyUserHeaderRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerConnectMultiUserHeaderLocal",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerConnectMultiUserHeaderRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerDisconnectAnyUserHeaderLocal",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerDisconnectAnyUserHeaderRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerDisconnectMultiUserHeaderLocal",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerDisconnectMultiUserHeaderRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerLockAnyUserHeader",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerLockMultiUserHeader",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerUnlockAnyUserHeader",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingSessionTriggerUnlockMultiUserHeader",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingStartupTriggerDescription",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingTimeTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingWeeklyTrigger",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerFormattingWeeklyTriggerSingle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TriggerRunTimeNever",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Type",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:TypeCol",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UnableToViewLog",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UnacceptableChar",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UnexpectedTaskEventID",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UnknownEventSender",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserId",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserMessagePassword",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserModeError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionDeleteFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionDeleteMultipleTasks",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionDeleteTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionEndInstanceTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionEndTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserQuestionEndTasks",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:UserTime",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ValidIntervalMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ValidNumericValuesMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ValidWeeklyIntervalValueMessage",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewDefaultName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewEventsUnderThisSummaryItem",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewEventsUnderThisSummaryItemDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewName",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewNameTemplate_WithGivenIdAndSource",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewNameTemplate_WithLevelOnly",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewNotPersistForNonAdmin",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewPropertiesCaption",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerRootNodeDescription",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerRootNodeForRemote",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewerRootTypeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewsFolderName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:ViewsRootNode",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:WSManConnectionSucceeded",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:WecServiceStartError",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:Weekly",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:WizardButtonSelectUser",
+      "status": "equal"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:WizardButtonSetPassword",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:XmlExportEventRootNodeName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:days7",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:failed",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:hours24",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelFriday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelMonday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelSaturday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelSunday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelThursday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelTuesday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:labelWednesday",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:nonNumberEntered",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:succeeded",
+      "status": "absent"
+    },
+    {
+      "id": "forms:Resources.MIGUICommon.resources:terminated",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:previewPaneSplitter.Panel1.AccessibleName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:previewPaneSplitter.Panel2.AccessibleName",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabActions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabConditions.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabGeneral.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabHistory.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabSettings.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskDetailControl.resources:tabTriggers.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskHomeMainControl.resources:refreshButton.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskHomeMainControl.resources:refreshStatusLabel.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskHomeMainControl.resources:titleLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:$this.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:buttonClose.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:buttonEndTask.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:buttonRefresh.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:columnHeaderCurrentAction.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:columnHeaderDuration.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:columnHeaderName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:columnHeaderPath.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskInstancesDialog.resources:columnHeaderStarted.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:101",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:102",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:103",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:104",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:AlreadyConnectedTo",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:LocalComputer",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescAddRemoveColumns",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescAllTasksHistory",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescConnectRemote",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescCreateTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescCreateTaskWizard",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescDeleteFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescDisableTasksPlural",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescDisableTasksSingle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescEnableTasksPlural",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescEnableTasksSingle",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescEndTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescExportTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescImportTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescNewFolder",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescPreviewPane",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescProperties",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescRunTask",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescRunningInstances",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionDescShowHiddenTasks",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameAddRemoveColumns",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameConnectRemote",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameCreateTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameCreateTaskWizard",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameDeleteFolder",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameDisableTaskHistory",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameDisableTasks",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameEnableTaskHistory",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameEnableTasks",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameEndTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameExportTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameImportTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameNewFolder",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNamePreviewPane",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameProperties",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameRunTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionNameShowHiddenTasks",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:MMCActionRunningInstancesTask",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TaskSchedulerResource.resources:TaskScheduler",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TimeSpanPicker.resources:comboBoxTimeSpan.AutoCompleteCustomSource",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TimeSpanPicker.resources:comboBoxTimeSpan.AutoCompleteCustomSource1",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TimeSpanPicker.resources:comboBoxTimeSpan.AutoCompleteCustomSource2",
+      "status": "absent"
+    },
+    {
+      "id": "forms:TriggerSwitchDialog.resources:buttonCancel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TriggerSwitchDialog.resources:buttonOK.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TriggerSwitchDialog.resources:groupBoxAdvancedSettings.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TriggerSwitchDialog.resources:groupBoxSettings.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:TriggerSwitchDialog.resources:labelBeginTask.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardActionHomeControl.resources:descriptionLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardActionHomeControl.resources:radioButtonEmail.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardActionHomeControl.resources:radioButtonExe.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardActionHomeControl.resources:radioButtonMessage.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:checkBoxOpenPropertyPage.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:label.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:label1.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:labelAction.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:labelName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskFinishControl.resources:labelTrigger.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskGeneralControl.resources:labelDescription.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTaskGeneralControl.resources:labelGeneralDescription.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:WizardTaskGeneralControl.resources:labelName.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerDailyControl.resources:checkBoxIsUtcTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerDailyControl.resources:labelStart.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerEventCustomQueryControl.resources:labelCustomQuery.Text",
+      "status": "absent"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:descriptionLabel.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonDaily.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonEvent.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonLogon.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonMonthly.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonOneTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonStartup.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerHomeControl.resources:radioButtonWeekly.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerMonthlyControl.resources:checkBoxIsUtcTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerMonthlyControl.resources:labelStart.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerOneTimeControl.resources:checkBoxIsStartTimeUtc.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerOneTimeControl.resources:labelStart.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerWeeklyControl.resources:checkBoxIsUtcTime.Text",
+      "status": "equal"
+    },
+    {
+      "id": "forms:WizardTriggerWeeklyControl.resources:labelStart.Text",
+      "status": "equal"
+    }
+  ]
+}

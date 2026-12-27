@@ -5,7 +5,7 @@
  *
  * Usage:
  *   node scripts/check-regedit-strings.js                every tool whose dump exists
- *   node scripts/check-regedit-strings.js --tool <name>  one tool (regedit, gpedit, services, or secpol)
+ *   node scripts/check-regedit-strings.js --tool <name>  one tool (regedit, gpedit, services, secpol, or taskschd)
  *   node scripts/check-regedit-strings.js --write        update the tracked files instead of comparing with them
  *   node scripts/check-regedit-strings.js --self-test    run the CLI fixture regression
  *
@@ -26,6 +26,11 @@
  *   secpol   Input artifacts/oracle/secpol/resources/secpol-resources.json (the .mui modules; each DLL repeats the
  *            strings of its .mui). Output docs/parity/oracle/secpol/string-parity.json. Ids as for services.
  *            Compared: Local Security Policy source and resources, and the shared console source and resources.
+ *
+ *   taskschd Input docs/parity/oracle/taskschd/taskschd-forms.json (the managed resources of the console and of the
+ *            library that holds its dialogs). Output docs/parity/oracle/taskschd/string-parity.json. Ids are
+ *            "forms:<resource file>:<entry name>". The library also has the texts of Event Viewer, which stay absent.
+ *            Compared: Task Scheduler source and resources, the shared console, and the shared dialogs.
  *
  * The dumps are untracked (written by `npm run oracle -- [--tool gpedit] --only resources`). When a tool's dump is
  * absent (CI, a fresh clone) the script prints a skip note for it and exits 0.
@@ -118,6 +123,10 @@ const SERVICES_UI_RESW_NAMES = new Set([
 const SECPOL_ROOTS = ["src/Bwc.Secpol", "src/Bwc.Secpol.App", "src/Bwc.SecurityPolicy", "src/Bwc.UI/Console"];
 const SECPOL_EXTRA_RESW = ["src/Bwc.UI/Strings/en-US/Console.resw"];
 
+const TASKSCHD_ROOTS = ["src/Bwc.Taskschd", "src/Bwc.Taskschd.App", "src/Bwc.UI/Console"];
+const TASKSCHD_EXTRA_RESW = ["src/Bwc.UI/Strings/en-US/Console.resw"];
+const TASKSCHD_DIALOG_NAMESPACE = "Microsoft.Windows.ManagementUI.CombinedControls.";
+
 const XML_ENTITIES = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
 
 const TOOLS = {
@@ -190,6 +199,28 @@ const TOOLS = {
     qualified: true,
     folded: true,
     readOracleStrings: (dump) => readModuleStrings(dump, "secpol-resources.json", (module) => module.endsWith(".mui")),
+  },
+  taskschd: {
+    dump: path.join("docs", "parity", "oracle", "taskschd", "taskschd-forms.json"),
+    out: path.join("docs", "parity", "oracle", "taskschd", "string-parity.json"),
+    skipHint: "npm run oracle -- --tool taskschd --only resources",
+    reswFiles: () => [...findReswFiles(TASKSCHD_ROOTS), ...TASKSCHD_EXTRA_RESW].sort(),
+    sourceRoots: TASKSCHD_ROOTS.map((root) => path.join(ROOT, root)),
+    compared: () => [
+      ...TASKSCHD_ROOTS.map((root) => `${root}/**/Strings/en-US/*.resw`),
+      ...TASKSCHD_EXTRA_RESW,
+      ...TASKSCHD_ROOTS.map((root) => `${root}/**/*.cs (excluding bin, obj, and BWC_E2E regions)`),
+    ],
+    source: "Task Scheduler managed resource entries (untracked dump, taskschd-forms.json)",
+    qualified: true,
+    folded: true,
+    readOracleStrings: (dump) => {
+      const byKey = readFormsStrings(dump);
+      if (byKey.size === 0) {
+        throw new Error("taskschd-forms.json has no texts.");
+      }
+      return byKey;
+    },
   },
 };
 
@@ -287,7 +318,8 @@ function readFormsStrings(forms) {
     if (assemblies.get(file.assembly) !== "main") {
       continue;
     }
-    const shortName = String(file.name).slice(String(file.assembly).length + 1);
+    const prefix = [`${file.assembly}.`, TASKSCHD_DIALOG_NAMESPACE].find((start) => String(file.name).startsWith(start)) ?? "";
+    const shortName = String(file.name).slice(prefix.length);
     for (const entry of file.entries ?? []) {
       if (typeof entry.name !== "string") {
         throw new Error(`a resource entry of ${file.name} has no name.`);
