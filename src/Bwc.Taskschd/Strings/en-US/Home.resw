@@ -14,7 +14,7 @@
   <data name="PeriodMonth" xml:space="preserve"><value>Last 30 days</value></data>
   <data name="RunsSummary" xml:space="preserve"><value>Summary: {0} total - {1} running, {2} succeeded, {3} stopped, {4} failed</value></data>
   <data name="RunsSince" xml:space="preserve"><value>The history starts at {0}.</value></data>
-  <data name="RunsOff" xml:space="preserve"><value>Task history is disabled. There is no status of earlier runs.</value></data>
+  <data name="RunsOff" xml:space="preserve"><value>Task history is disabled. New runs are not recorded.</value></data>
   <data name="RunsFailed" xml:space="preserve"><value>The history could not be read: {0}</value></data>
   <data name="ColumnTask" xml:space="preserve"><value>Task Name</value></data>
   <data name="ColumnResult" xml:space="preserve"><value>Run Result</value></data>
@@ -24,6 +24,7 @@
   <data name="ActiveTitle" xml:space="preserve"><value>Active Tasks</value></data>
   <data name="ActiveText" xml:space="preserve"><value>Active tasks are tasks that are currently enabled and have not expired.</value></data>
   <data name="ActiveSummary" xml:space="preserve"><value>Summary: {0} total</value></data>
+  <data name="ActiveUnread" xml:space="preserve"><value>Folders and tasks that could not be read: {0}</value></data>
   <data name="ActiveFailed" xml:space="preserve"><value>The tasks could not be read: {0}</value></data>
   <data name="ColumnNextRun" xml:space="preserve"><value>Next Run Time</value></data>
   <data name="ColumnTriggers" xml:space="preserve"><value>Triggers</value></data>

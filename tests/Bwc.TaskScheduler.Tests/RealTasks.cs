@@ -73,8 +73,8 @@ internal sealed partial class RealTasks : IDisposable
 
     internal void AddFolder(string relative) => Service.GetFolder(@"\").CreateFolder(Full(relative), null);
 
-    internal void Add(string relative, string xml) =>
-        Service.GetFolder(@"\").RegisterTask(Full(relative), xml, CreateOrUpdate, null, null, LogonInteractive, null);
+    internal void Add(string relative, string xml, int logonType = LogonInteractive) =>
+        Service.GetFolder(@"\").RegisterTask(Full(relative), xml, CreateOrUpdate, null, null, logonType, null);
 
     internal dynamic Get(string relative) => Service.GetFolder(@"\").GetTask(Full(relative));
 
@@ -128,7 +128,14 @@ internal sealed partial class RealTasks : IDisposable
                 && DateTime.TryParseExact(match.Groups[1].Value, StampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out DateTime made)
                 && DateTime.UtcNow - made > StaleAge)
             {
-                DeleteTree(@"\" + match.Value);
+                try
+                {
+                    DeleteTree(@"\" + match.Value);
+                }
+                catch (UnauthorizedAccessException) when (!Environment.IsPrivilegedProcess)
+                {
+                    // A stopped elevated run can leave tasks of SYSTEM. Its next run deletes them (taskschd-elevated.md, A3).
+                }
             }
         }
     }

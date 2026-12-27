@@ -15,6 +15,7 @@ internal sealed class DateTimeField
     private readonly TextBox _time;
     private readonly Button _choose;
     private TaskTime? _loaded;
+    private (string Date, string Time) _loadedTexts;
 
     internal DateTimeField(TextBox date, Button choose, TextBox time)
     {
@@ -54,6 +55,7 @@ internal sealed class DateTimeField
         DateTime shown = time?.Local ?? fallback;
         _date.Text = shown.ToString(DatePattern, CultureInfo.CurrentCulture);
         _time.Text = shown.ToString("T", CultureInfo.CurrentCulture);
+        _loadedTexts = (_date.Text, _time.Text);
     }
 
     /// <summary>
@@ -63,6 +65,16 @@ internal sealed class DateTimeField
     internal bool TryRead(bool isSynchronized, out TaskTime time)
     {
         time = default;
+
+        // The clock format of the user can have no seconds, so an unchanged text is not read again (failure mode A3b).
+        if (_loaded is { Local: { } stored } known && _loadedTexts == (_date.Text, _time.Text))
+        {
+            time = known.IsSynchronized == isSynchronized ? known
+                : isSynchronized ? TaskTime.FromLocalSynchronized(stored)
+                : TaskTime.FromLocal(stored);
+            return true;
+        }
+
         if (!TryReadDate(out DateTime date)
             || !DateTime.TryParse(_time.Text, CultureInfo.CurrentCulture, DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AllowWhiteSpaces, out DateTime clock)
             || clock.Date != DateTime.MinValue)

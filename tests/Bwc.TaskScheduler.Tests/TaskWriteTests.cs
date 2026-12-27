@@ -151,7 +151,56 @@ public sealed class TaskWriteTests
 
         TaskWriteResult made = manager.Create(tasks.Folder, "all", document);
         Assert.IsEmpty(made.Differences, string.Join("; ", made.Differences));
-        Assert.HasCount(triggers.Length, TaskDocument.Parse(made.Task.Xml).Triggers);
+        TaskDocument stored = TaskDocument.Parse(made.Task.Xml);
+        Assert.HasCount(triggers.Length, stored.Triggers);
+
+        // Windows drops the state of a trigger that is on.
+        foreach (TaskTrigger trigger in stored.Triggers)
+        {
+            ((KnownTrigger)trigger).Apply(trigger.Options with { IsEnabled = true });
+        }
+
+        TaskWriteResult enabled = manager.Save(tasks.Full("all"), made.Task.Xml, stored);
+        Assert.IsEmpty(enabled.Differences, string.Join("; ", enabled.Differences));
+        Assert.IsTrue(TaskDocument.Parse(enabled.Task.Xml).Triggers.All(trigger => trigger.IsEnabled));
+    }
+
+    // C6
+    [TestMethod]
+    [DataRow("1.2")]
+    [DataRow("1.3")]
+    [DataRow("1.4")]
+    [DataRow("1.5")]
+    [DataRow("1.6")]
+    public void Create_WithEveryVersionComesBackWithoutADifference(string version)
+    {
+        using RealTasks tasks = RealTasks.Create();
+        TaskDocument document = NewTask();
+        document.Version = version;
+        TaskWriteResult made = Open(tasks).Create(tasks.Folder, "task", document);
+        Assert.IsEmpty(made.Differences, string.Join("; ", made.Differences));
+        Assert.AreEqual(version, TaskDocument.Parse(made.Task.Xml).Version);
+    }
+
+    // C15
+    [TestMethod]
+    public void Create_OfATaskThatIsGoneAtOnceIsNoFailure()
+    {
+        using RealTasks tasks = RealTasks.Create();
+        TaskManager manager = Open(tasks);
+        TaskDocument document = NewTask();
+        var past = new TimeTrigger(TaskTime.FromLocal(new DateTime(2020, 1, 1)));
+        past.Apply(past.Options with { Start = past.Start, End = TaskTime.FromLocal(new DateTime(2020, 1, 2)) });
+        document.AddTrigger(past);
+        document.Settings.DeleteExpiredAfter = TaskDuration.Parse("PT0S");
+        TaskWriteResult made = manager.Create(tasks.Folder, "expired", document);
+        Assert.AreEqual(NotFound, made.Task.ErrorCode);
+        Assert.AreEqual("expired", made.Task.Name);
+        Assert.IsEmpty(made.Differences);
+        AssertCode(NotFound, () => manager.GetTask(tasks.Full("expired")));
+
+        // Windows keeps a rest that no list shows, and the folder of the test could not be deleted.
+        tasks.Delete("expired");
     }
 
     // C5, C6
@@ -168,6 +217,7 @@ public sealed class TaskWriteTests
             "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" + sent,
             sent.Replace("<Hidden>false</Hidden>", "", StringComparison.Ordinal),
             sent.Replace("<Hidden>false</Hidden>", "<Hidden>false</Hidden><WakeToRun>false</WakeToRun>", StringComparison.Ordinal),
+            sent.Replace("</TimeTrigger>", "<Enabled>true</Enabled></TimeTrigger>", StringComparison.Ordinal),
         })
         {
             Assert.IsEmpty(TaskComparison.Compare(sent, same), same);
@@ -183,6 +233,7 @@ public sealed class TaskWriteTests
             (Once, Once + Once),
             ("<Triggers>", "<Triggers><BootTrigger />"),
             ("InteractiveToken", "S4U"),
+            ("</TimeTrigger>", "<Enabled>false</Enabled></TimeTrigger>"),
         })
         {
             Assert.IsNotEmpty(TaskComparison.Compare(sent, sent.Replace(old, now, StringComparison.Ordinal)), $"{old} against {now}");
@@ -346,9 +397,13 @@ public sealed class TaskWriteTests
     {
         using RealTasks tasks = RealTasks.Create();
         TaskManager manager = Open(tasks);
-        TaskDocument document = NewTask();
-        document.Principal.SetUser(WindowsIdentity.GetCurrent().Name, TaskLogonType.Password);
-        _ = Assert.ThrowsExactly<TaskCredentialRequiredException>(() => manager.Create(tasks.Folder, "x", document));
+        foreach (TaskLogonType logon in new[] { TaskLogonType.Password, TaskLogonType.InteractiveTokenOrPassword })
+        {
+            TaskDocument document = NewTask();
+            document.Principal.SetUser(WindowsIdentity.GetCurrent().Name, logon);
+            _ = Assert.ThrowsExactly<TaskCredentialRequiredException>(() => manager.Create(tasks.Folder, "x", document));
+        }
+
         AssertCode(NotFound, () => manager.GetTask(tasks.Full("x")));
     }
 

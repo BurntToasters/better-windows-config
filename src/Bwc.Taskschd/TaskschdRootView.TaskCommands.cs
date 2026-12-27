@@ -120,9 +120,13 @@ public sealed partial class TaskschdRootView
         ClassicMenuBuilder.HideExtraSeparators(Shell.MenuBar, ConsoleCommandIds.ActionMenu);
     }
 
-    /// <summary>Of Enable and Disable only the one that applies is shown. The start page has no folder commands.</summary>
+    /// <summary>
+    /// Of Enable and Disable only the one that applies is shown, and a disabled task has no Run and End. The start
+    /// page has no folder commands.
+    /// </summary>
     private bool IsShown(int id) => id switch
     {
+        RunCommand or EndCommand => SelectedTasks().Any(TaskCommands.CanRunOrEnd),
         EnableCommand => SelectedTasks().Any(task => !task.IsEnabled),
         DisableCommand => SelectedTasks().Any(task => task.IsEnabled),
         ConnectCommand => _selectedFolder is null,
@@ -231,6 +235,11 @@ public sealed partial class TaskschdRootView
         else if (failed.Length == 0)
         {
             _notice = Format($"Done{command}", tasks[0].Name);
+        }
+
+        if (outcomes.Any(outcome => outcome.ProgramGoesOn))
+        {
+            _notice += " " + TaskschdStrings.Commands("DeleteGoesOn");
         }
 
         StartResult();

@@ -109,14 +109,24 @@ internal sealed partial class TaskEditorDialog
                 return EditProblem.From("ProblemNameInvalid", box, string.Join(" ", TaskPaths.ForbiddenCharacters.ToCharArray()));
             }
 
-            document.Registration.SetAuthor(RequireControl<TextBox>("EditorTaskAuthor").Text);
+            if (document.Registration.AuthorText.Length == 0)
+            {
+                document.Registration.SetAuthor(_currentUser);
+            }
+
             if (document.Registration.Created is null)
             {
                 document.Registration.SetCreated(TaskTime.FromLocal(DateTime.Now));
             }
         }
 
-        string description = RequireControl<TextBox>("EditorTaskDescription").Text;
+        TextBox descriptionBox = RequireControl<TextBox>("EditorTaskDescription");
+        string description = descriptionBox.Text;
+        if (EditProblem.ForCharacters(description, descriptionBox) is { } wrong)
+        {
+            return wrong;
+        }
+
         if (description != LineEnds(document.Registration.DescriptionText))
         {
             document.Registration.SetDescription(description.ReplaceLineEndings(Environment.NewLine));
@@ -147,7 +157,12 @@ internal sealed partial class TaskEditorDialog
             : IsOn("EditorNoPassword") ? TaskLogonType.S4U
             : TaskLogonType.Password;
 
-        // A logon type that the page cannot show stays until the user chooses another one.
+        // A logon type that the page cannot show stays until the user chooses another one (failure mode B5a).
+        if (_isServiceAccount && _account == _loadedAccount)
+        {
+            return;
+        }
+
         bool isShownAsPassword = _loadedLogon is TaskLogonType.InteractiveTokenOrPassword or TaskLogonType.Unknown;
         if (_account != _loadedAccount || (logon != _loadedLogon && !(isShownAsPassword && logon == TaskLogonType.Password)))
         {

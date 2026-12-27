@@ -31,6 +31,9 @@ internal sealed class DurationField
 
     internal string Text => _text.Text;
 
+    /// <summary>False while the box shows the text that it got from the task, or from the default of a missing value.</summary>
+    internal bool IsChanged => !string.Equals(_text.Text.Trim(), _loadedText, StringComparison.CurrentCulture);
+
     internal void Load(TaskDuration? value, TaskDuration? fallback = null)
     {
         _loaded = value;
@@ -45,7 +48,7 @@ internal sealed class DurationField
     internal bool TryRead(out TaskDuration? value)
     {
         string text = _text.Text.Trim();
-        if (_loaded is not null && string.Equals(text, _loadedText, StringComparison.CurrentCulture))
+        if (_loaded is not null && !IsChanged)
         {
             value = _loaded;
             return true;

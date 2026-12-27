@@ -19,7 +19,12 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 
 ## Changes in `v0.5.0:`
 
-- **Task Scheduler:** A new tool, opened from the Hub, that re-implements classic `taskschd.msc`.
+- **Task Scheduler:** A new tool, opened from the Hub, that re-implements classic `taskschd.msc`. It shows the task folders, the list of tasks with a preview pane, and a start page with the active tasks. You can run, end, enable, disable, delete, export and import tasks, make and delete folders, show hidden tasks, and see all running tasks.
+- **Task Scheduler, editing:** Create Basic Task is the classic wizard. Create Task and Properties have the General, Triggers, Actions, Conditions, Settings and History pages, with every kind of trigger of the classic tool. An event trigger can have a log, a source and an event ID, or an XML query of your own. A task that runs when nobody is logged on asks for the Windows password.
+- **Task Scheduler, safety:** An edit changes only what you edited. Triggers, actions and settings that the tool cannot show stay in the task. When another program changed the task meanwhile, you are told and nothing is overwritten. After a save, the task is read back and compared.
+- **Task Scheduler, other computers:** Connect to Another Computer browses the tasks and the history of another computer read-only, with the account you are logged on with.
+- **Task Scheduler limits:** New "Send an e-mail" and "Display a message" actions cannot be made, because Windows refuses to save a task that has one. Existing ones are shown. The AT service account setting and the large event filter window are not included.
+- **Hub and installer:** The Hub and the installer include Task Scheduler. An upgrade adds its Start menu shortcut.
 
 ## Changes in `v0.4.2:`
 

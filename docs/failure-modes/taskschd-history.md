@@ -25,7 +25,8 @@ History comes from the event log `Microsoft-Windows-TaskScheduler/Operational`. 
   refuses a quotation mark in a name (probe NAME-quote), so the path stands between quotation marks. A
   value with a quotation mark is refused and never becomes part of a query.
 - **B3. A very large log blocks the page.** Events are read newest first and a page at a time. A read can
-  be cancelled. The page never reads the whole log to count it.
+  be cancelled. The page never reads the whole log to count it. The start page needs all runs of its period,
+  so it keeps only the values of each event and not its text.
 - **B4. New events arrive between two pages.** All pages come from one open result set, newest first, so no
   event is shown twice or left out.
 - **B5. The message of an event is missing.** The event is shown with its number and its values.
@@ -47,8 +48,9 @@ History comes from the event log `Microsoft-Windows-TaskScheduler/Operational`. 
   Otherwise the end is unknown, for example after a power loss, and is not counted as success or failure.
 - **C3. A run that began before the period.** The period selects runs by their start.
 - **C4. A program that returns a number other than 0.** Classic counts by the events of the task and not
-  by the exit code. The rule is taken from a live comparison and noted in the inventory (HOME-002).
-- **C5. The log is off.** The page shows no totals at all.
+  by the exit code. The rule is noted in the inventory (HOME-002).
+- **C5. The log is off.** The page shows no totals at all. Runs from the time when it was on are still
+  listed, so the text says that new runs are not recorded, and not that there is nothing.
 - **C6. The oldest event is newer than the start of the period.** The log is limited in size. The page
   says from which time on it has data.
 - **C7. A failed start is not counted or counted twice.** It has an event without an instance id and is a

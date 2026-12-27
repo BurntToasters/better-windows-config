@@ -40,7 +40,8 @@ public sealed class TaskEventRecord
     /// <summary>The data of the event in its order. A name can be empty.</summary>
     public IReadOnlyList<KeyValuePair<string, string>> Fields { get; private init; } = [];
 
-    public string Xml { get; private init; } = string.Empty;
+    /// <summary>The whole event, or an empty text for a reader that was opened without texts.</summary>
+    public string Xml { get; internal set; } = string.Empty;
 
     public string Message { get; internal set; } = string.Empty;
 

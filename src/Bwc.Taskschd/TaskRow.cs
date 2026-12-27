@@ -46,7 +46,7 @@ internal sealed record TaskRow(TaskRecord Task)
     }
 
     internal ConsoleListRow ToListRow() => new(
-        Task.Name,
+        TaskPaths.IsUnknown(Task.Path) ? TaskschdStrings.List("UnknownTask") : Task.Name,
         Task.ErrorCode == 0 ? TaskText.State(Task.State) : string.Empty,
         Triggers,
         TaskText.Time(Task.NextRun),

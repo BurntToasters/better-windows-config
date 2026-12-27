@@ -22,6 +22,9 @@ public sealed class TaskPrincipal
     private static readonly WellKnownSidType[] ServiceAccounts =
         [WellKnownSidType.LocalSystemSid, WellKnownSidType.LocalServiceSid, WellKnownSidType.NetworkServiceSid];
 
+    // The first part of the names that Windows gives its own accounts, also in the language of this computer.
+    private static readonly Lazy<string[]> WindowsAuthorities = new(FindWindowsAuthorities);
+
     private readonly XmlPart _part;
 
     internal TaskPrincipal(XmlPart part) => _part = part;
@@ -102,6 +105,19 @@ public sealed class TaskPrincipal
     public static bool IsServiceAccount(string account)
     {
         ArgumentNullException.ThrowIfNull(account);
-        return TaskAccounts.ToSid(account) is { } sid && ServiceAccounts.Any(sid.IsWellKnown);
+        return !IsDomainName(account) && TaskAccounts.ToSid(account) is { } sid && ServiceAccounts.Any(sid.IsWellKnown);
+    }
+
+    // The search for an account of a domain can take long, and it is none of the three (view failure mode A1).
+    private static bool IsDomainName(string account)
+    {
+        int end = account.IndexOf('\\');
+        return end < 0 ? account.Contains('@') : !WindowsAuthorities.Value.Contains(account[..end], StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string[] FindWindowsAuthorities()
+    {
+        string system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Translate(typeof(NTAccount)).Value;
+        return ["NT AUTHORITY", ".", Environment.MachineName, system[..Math.Max(0, system.IndexOf('\\'))]];
     }
 }

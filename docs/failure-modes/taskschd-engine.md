@@ -15,7 +15,8 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   missing folder must raise `TaskSchedulerException` with the operation and the original code. An empty
   list means that the folder is empty.
 - **A2. One unreadable task hides the others.** A task can vanish between the listing and the read, or
-  refuse the read. The listing keeps a record for it with the error and goes on.
+  refuse the read. The listing keeps a record for it with the error and goes on. A task whose name could not
+  be read, either, gets a path of its own that no real task can have, so two of them do not become one.
 - **A3. One unreadable folder hides its siblings.** The same rule for folders: the folder is shown with
   its error.
 - **A4. Hidden tasks are lost without a notice.** Windows lists hidden tasks only on request
@@ -125,14 +126,17 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
 - **C6. The comparison reports a difference that is none.** Windows adds the path to the registration
   information, can order elements, leaves out an element that has its default value, and stores the SID
   for an account that was sent by name. The comparison knows these cases by name. It does not ignore whole
-  sections.
+  sections. The state of a trigger belongs to them: Windows drops `<Enabled>true</Enabled>`, which many
+  files and every trigger that was turned on again have. The setting `UseUnifiedSchedulingEngine` belongs to
+  them, too: from version 1.3 on Windows always stores it as on, whatever was sent.
 - **C7. The error names no field.** Windows reports a line, a column, the element and its value. The
   engine parses this and returns the element name and the value. An unparsed text is returned as it is.
 - **C8. A save without the password fails for a task with a stored password.** Windows refuses a new task
   of this kind without a password (PRINCIPAL-password-without-password, 0x8007052E). Whether it also
-  refuses every later save is not proven: it needs the elevated run. Until then the engine treats every
+  refuses every later save is not proven: no test stores a password. The engine therefore treats every
   save of such a task as one that needs the password. It asks for it through the request and never
-  guesses. An empty password and a missing password are different.
+  guesses. An empty password and a missing password are different. The type "token or password" needs the
+  password, too: without it Windows refuses the save with the same code.
 - **C9. A save removes the stored password.** Changing such a task to another logon type removes the
   password from Windows. That is the decision of the user; the engine does not do it as a way around C8.
 - **C10. The permissions of the task are lost.** The engine passes no permissions on a save. Windows
@@ -145,6 +149,14 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
 - **C13. Two saves of one manager overlap.** Writes of one manager run one after the other.
 - **C14. A cancelled save is reported as "not saved".** After the call was sent, cancellation no longer
   matters: the engine finishes, reads back and reports the real result.
+- **C15. A save that worked is reported as failed.** A task that is expired and has "delete immediately" is
+  gone before the read-back (0x80070002). The result then has the code of the read, and the caller says
+  that the task was saved but could not be read again. Windows keeps a hidden rest of it, which blocks the
+  deletion of its folder. The engine does not remove this rest, because by then the name could belong to a
+  task of another program.
+- **C16. Windows saves the task with a warning.** Two codes mean success with a limit: 0x0004131B, not all
+  triggers will start the task, and 0x0004131C, the account may not sign in as a batch job. The interface
+  of .NET hides them, so the engine asks for the raw code and returns it with the result.
 
 ## D. Commands
 
@@ -189,7 +201,7 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   `\BwcE2E-<run id>`. The run id and the path are matched as a whole. `..`, a second separator, another
   run id and a name that only starts the same are refused.
 - **E4. The E2E policy allows an account.** It refuses every request with a password, so no test in the
-  normal run can store one. The elevated run has its own policy with the same path rule.
+  run can store one. The elevated run uses the same policy (`taskschd-elevated.md`).
 - **E5. The E2E policy is part of the shipping build.** It is compiled only with `BWC_E2E`.
 - **E6. A password stays in memory or gets out.** The request holds it as characters that are cleared
   after the call, and the native copy is cleared, too. It is never part of a record, an exception, a log,

@@ -87,7 +87,7 @@ internal sealed class BasicTaskWizard : EditorDialog
     internal TaskRecord? Saved { get; private set; }
 
     /// <summary>True when the user wants to see the properties of the new task.</summary>
-    internal bool OpensProperties => Saved is not null && IsOn("WizardOpenProperties");
+    internal bool OpensProperties => Saved is { ErrorCode: 0 } && IsOn("WizardOpenProperties");
 
     protected override bool EscapeIsRefused => _isBusy;
 
@@ -262,6 +262,11 @@ internal sealed class BasicTaskWizard : EditorDialog
         }
         else if (_page == WizardPage.Program)
         {
+            if (!await SeparateArgumentsAsync())
+            {
+                return;
+            }
+
             if (TryBuild(out TaskDocument document) is { } wrong)
             {
                 await ShowProblemAsync(wrong);
@@ -277,16 +282,30 @@ internal sealed class BasicTaskWizard : EditorDialog
         }
     }
 
+    private async Task<bool> SeparateArgumentsAsync()
+    {
+        _isBusy = true;
+        try
+        {
+            return await _program.SeparateArgumentsAsync(ChooseAsync);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
     private EditProblem? Check(WizardPage page)
     {
         switch (page)
         {
             case WizardPage.General:
                 TextBox box = RequireControl<TextBox>("WizardTaskName");
+                TextBox description = RequireControl<TextBox>("WizardTaskDescription");
                 string name = box.Text.Trim();
                 return name.Length == 0 ? EditProblem.From("ProblemName", box)
                     : !TaskPaths.IsValidName(name) ? EditProblem.From("ProblemNameInvalid", box, string.Join(" ", TaskPaths.ForbiddenCharacters.ToCharArray()))
-                    : null;
+                    : EditProblem.ForCharacters(description.Text, description);
             case WizardPage.OneTime or WizardPage.Daily or WizardPage.Weekly or WizardPage.Monthly or WizardPage.Event:
                 return TryBuildTrigger(out _);
             case WizardPage.Program:
@@ -340,6 +359,9 @@ internal sealed class BasicTaskWizard : EditorDialog
             document.Registration.SetDescription(description.ReplaceLineEndings(Environment.NewLine));
         }
 
+        // Classic stores these two times, although the task does not wait for an idle computer.
+        document.Settings.IdleDuration = EditorPresets.Of(EditorPresets.Minutes(10));
+        document.Settings.IdleWaitTimeout = EditorPresets.Of(EditorPresets.Hours(1));
         document.Principal.SetUser(_currentUser, TaskLogonType.InteractiveToken);
         document.AddTrigger(trigger!);
         document.AddAction(action!);
@@ -369,11 +391,7 @@ internal sealed class BasicTaskWizard : EditorDialog
         {
             TaskWriteResult result = await Task.Run(() => _manager.Create(_folder, name, document));
             Saved = result.Task;
-            if (result.Differences.Count > 0)
-            {
-                await ShowMessageAsync(Format("Differences", string.Join(Environment.NewLine, result.Differences)), ClassicMessageIcon.Warning);
-            }
-
+            await ShowNotesAsync(result);
             Accept();
         }
         catch (TaskSchedulerException error)

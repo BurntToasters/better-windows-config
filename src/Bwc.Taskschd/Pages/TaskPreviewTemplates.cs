@@ -15,7 +15,7 @@ internal static class TaskPreviewTemplates
     private const int HistoryRoom = 110;
 
     internal static IReadOnlyList<ClassicPropertySheetPageDefinition> Create() =>
-        [General(), Items("Triggers"), Items("Actions"), Conditions(), Settings(), History()];
+        [General(), Items("Triggers", Text("TriggersDescription")), Items("Actions", Text("ActionsDescription")), Conditions(), Settings(), History()];
 
     private static ClassicPropertySheetPageDefinition General() => Page(
         Text("PageGeneral"),
@@ -43,12 +43,12 @@ internal static class TaskPreviewTemplates
             Reading("PreviewVersion", Text("GeneralVersion"), 196, 338, 380) with { GrowsInWidth = true },
         ]);
 
-    private static ClassicPropertySheetPageDefinition Items(string kind) => Page(
+    private static ClassicPropertySheetPageDefinition Items(string kind, string description) => Page(
         Text("Page" + kind),
         $"WinForms Control{kind[..^1]}List",
         Width,
         Height - ListRoom,
-        Label($"Preview{kind}Text", Text(kind + "Description"), 9, 9, 562, 32) with { GrowsInWidth = true },
+        Label($"Preview{kind}Text", description, 9, 9, 562, 32) with { GrowsInWidth = true },
         List($"Preview{kind}", Text("Page" + kind), 9, 48, 562, 308 - ListRoom) with { GrowsInWidth = true, GrowsInHeight = true });
 
     private static ClassicPropertySheetPageDefinition Conditions() => Page(

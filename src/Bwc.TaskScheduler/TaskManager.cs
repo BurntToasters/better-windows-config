@@ -189,8 +189,8 @@ public sealed class TaskManager : ITaskManager
         }
     }
 
-    private static TaskWriteResult Result(TaskDocument document, TaskRecord stored) =>
-        new(stored, TaskComparison.Compare(document.ToXml(), stored.Xml));
+    private static TaskWriteResult Result(TaskDocument document, (TaskRecord Stored, int Code) written) =>
+        new(written.Stored, written.Stored.ErrorCode == 0 ? TaskComparison.Compare(document.ToXml(), written.Stored.Xml) : [], written.Code);
 
     private static string NewPath(TaskWriteOperation operation, string folderPath, string name)
     {
@@ -219,7 +219,7 @@ public sealed class TaskManager : ITaskManager
         TaskPaths.Demand(path);
         ArgumentNullException.ThrowIfNull(document);
         Demand(operation, path, credential is not null);
-        if (credential is null && document.Principal.LogonType == TaskLogonType.Password)
+        if (credential is null && document.Principal.LogonType is TaskLogonType.Password or TaskLogonType.InteractiveTokenOrPassword)
         {
             throw new TaskCredentialRequiredException(document.Principal.UserId);
         }

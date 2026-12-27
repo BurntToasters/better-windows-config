@@ -13,6 +13,9 @@ public static class TaskComparison
         "ExecutionTimeLimit", "Interval", "Duration", "Delay", "RandomDelay", "WaitTimeout", "DeleteExpiredTaskAfter", "Period", "Deadline",
     };
 
+    // Stands for the element of a trigger of any kind.
+    private const string AnyTrigger = "Trigger";
+
     private static readonly HashSet<string> Times = new(StringComparer.Ordinal) { "StartBoundary", "EndBoundary", "Date" };
 
     // Windows leaves out an element that has the default value. The names are the element and the one that holds it.
@@ -32,12 +35,15 @@ public static class TaskComparison
         ["Settings/RunOnlyIfNetworkAvailable"] = "false",
         ["Settings/StartWhenAvailable"] = "false",
         ["Settings/StopIfGoingOnBatteries"] = "true",
-        ["Settings/UseUnifiedSchedulingEngine"] = "false",
         ["Settings/WakeToRun"] = "false",
         ["IdleSettings/RestartOnIdle"] = "false",
         ["IdleSettings/StopOnIdleEnd"] = "true",
         ["Repetition/StopAtDurationEnd"] = "false",
+        [AnyTrigger + "/Enabled"] = "true",
     };
+
+    // Windows sets these itself, whatever was sent.
+    private static readonly HashSet<string> SetByWindows = new(StringComparer.Ordinal) { "RegistrationInfo/URI", "Settings/UseUnifiedSchedulingEngine" };
 
     // The order of the children has a meaning only here. Windows sorts the others.
     private static readonly HashSet<string> Lists = new(StringComparer.Ordinal) { "Triggers", "Actions" };
@@ -65,11 +71,16 @@ public static class TaskComparison
         foreach ((string name, XElement? left, XElement? right) in Lists.Contains(sent.Name.LocalName) ? ByPosition(sent, stored) : ByName(sent, stored))
         {
             string child = path.Length == 0 ? name : path + "/" + name;
+            if (SetByWindows.Contains(child))
+            {
+                continue;
+            }
+
             if (left is not null && right is not null)
             {
                 CompareElements(left, right, child, differences);
             }
-            else if (child != "RegistrationInfo/URI" && !IsDefault((left ?? right)!))
+            else if (!IsDefault((left ?? right)!))
             {
                 differences.Add(new TaskDifference(child, left?.Value, right?.Value));
             }
@@ -127,7 +138,10 @@ public static class TaskComparison
     private static bool IsDefault(XElement element) => !element.HasAttributes
         && (element.HasElements
             ? element.Elements().All(IsDefault)
-            : Defaults.TryGetValue($"{element.Parent?.Name.LocalName}/{element.Name.LocalName}", out string? value) && IsSameValue(element, element.Value, value));
+            : Defaults.TryGetValue($"{OwnerOf(element)}/{element.Name.LocalName}", out string? value) && IsSameValue(element, element.Value, value));
+
+    private static string? OwnerOf(XElement element) =>
+        element.Parent?.Parent?.Name.LocalName == "Triggers" ? AnyTrigger : element.Parent?.Name.LocalName;
 
     private static bool IsSameValue(XElement sent, XElement stored) => IsSameValue(sent, sent.Value, stored.Value);
 
@@ -139,7 +153,7 @@ public static class TaskComparison
         }
 
         string name = sent.Name.LocalName;
-        return sent.Parent?.Name.LocalName == "RegistrationInfo" && name != "Date" ? name == "URI" || IsSameText(left, right)
+        return sent.Parent?.Name.LocalName == "RegistrationInfo" && name != "Date" ? IsSameText(left, right)
             : Durations.Contains(name) ? TaskDuration.Parse(left.Trim()) == TaskDuration.Parse(right.Trim())
             : Times.Contains(name) ? TaskTime.Parse(left.Trim()) == TaskTime.Parse(right.Trim())
             : name is "UserId" or "GroupId" && TaskAccounts.IsSame(left, right);

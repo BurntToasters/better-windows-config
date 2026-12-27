@@ -17,6 +17,12 @@ internal static class TaskErrorText
     internal const int DirectoryNotEmpty = unchecked((int)0x80070091);
     private const int LogonFailure = unchecked((int)0x8007052E);
     private const int AccessDenied = unchecked((int)0x80070005);
+    private const int FileNotFound = unchecked((int)0x80070002);
+    private const int PathNotFound = unchecked((int)0x80070003);
+
+    internal static bool IsAccessDenied(TaskSchedulerException error) => error.ErrorCode == AccessDenied;
+
+    internal static bool IsNotFound(TaskSchedulerException error) => error.ErrorCode is FileNotFound or PathNotFound;
 
     /// <summary>True when Windows did not take the name or the password of the account.</summary>
     internal static bool IsWrongPassword(TaskSchedulerException error) => error.ErrorCode == LogonFailure;

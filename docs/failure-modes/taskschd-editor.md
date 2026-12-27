@@ -12,6 +12,15 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
 - **A3. A control cannot show the value and replaces it.** Examples: a duration outside the list, a
   second in a start time, an unknown network, a level that is not offered. The value is shown as it is and
   kept until the user picks another.
+  A one-line box ends a text at its first line break. Arguments can have one, for example a script behind
+  `-Command`. The boxes for program, arguments and folder show all lines, and a text that was not changed
+  is not written.
+- **A3a. A default in a box is taken for a choice.** A box shows the default of Windows for a value that is
+  missing, for example the idle time. As long as the user does not change it, it stays missing. A stored value
+  outside the limits of the box, for example an idle time of 1 second, does not block the save of other
+  changes.
+- **A3b. A clock format without seconds removes the seconds of a start time.** A time whose texts were not
+  changed comes back as it was read.
 - **A4. Cancel keeps a part of the changes.** The sheet and each dialog work on a copy.
 - **A5. Changes are lost without a question.** Classic closes on Cancel without a question. Kept, because
   Cancel says it. The close button and Escape do the same.
@@ -33,6 +42,10 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
   not hidden. The save tells which option was refused.
 - **B5. The password prompt appears at the wrong time.** It appears on OK, once, only for a logon type
   that needs it, and names the account. Cancel returns to the sheet.
+- **B5a. A service account with a stored logon type.** The page cannot show it. It stays until another
+  account is chosen.
+- **B5b. A typed character that XML does not allow.** It can come with a paste. The window names it as the
+  problem and stays open, for every text that is saved.
 - **B6. A wrong password.** The sheet stays open and the prompt can be repeated.
 - **B7. The password is kept for the next save.** It is dropped after each save.
 - **B8. "Configure for" conflicts with a setting.** The message names the setting that Windows refused.
@@ -61,11 +74,26 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
   can be typed.
 - **C13. More than 48 triggers.** New is refused with a message.
 - **C14. A disabled trigger looks active.** The list shows its state.
+- **C15. A new session trigger starts with a choice that Windows refuses.** "Any user" needs administrator
+  rights. Without them classic starts with "Specific user" and the current user, and so does the dialog. The
+  other choice stays usable, and the save tells the reason (B4).
 
 ## D. Actions
 
-- **D1. Program without quotes, or with arguments inside the program field.** Classic asks whether to
-  split them. The rule is taken from the live capture. Until then the text is stored as typed.
+- **D1. Program without quotes, or with arguments inside the program field.** Classic asks whether to split
+  them, with Yes, No and Cancel. Yes splits, No puts the whole text in quotes, Cancel goes back. The dialog
+  and the wizard do the same, with these cases:
+  - A text without a space, or one that is a single quoted path, is taken without a question.
+  - A program that exists and has a space in its path gets its quotes without a question. Classic asks here,
+    and offers to run `C:\Program`. A full path that ends like a program (`.exe`, `.com`, `.bat`, `.cmd`) and
+    has no shorter program in it counts as one, too.
+  - The offered program is the first quoted part. For a full path it is the shortest part that is an existing
+    file, else the first part that ends like a program. In all other cases it is the part before the first
+    space.
+  - Arguments that stand in their own box already stay, after the ones that are split off.
+  - A stored program that the user did not change is never asked about and never changed.
+  - The look for the file must not block the window, for example with a server that is off. It runs in the
+    background, and a network path is not looked for.
 - **D2. Environment variables are replaced.** They stay as text.
 - **D3. The start folder is in quotes.** Windows does not remove them and the program does not start. The
   dialog refuses quotes there.
@@ -84,6 +112,7 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
   (SETTING-delete-expired-without-end). The message says which trigger setting is missing.
 - **E3. A network that this computer does not know.** It is shown with its stored name and kept.
 - **E4. The restart count or interval is out of range.** Refused with the limits.
+- **E4a. A time limit of zero.** Windows takes it as "no limit", the opposite of what was typed. Refused.
 - **E5. The rule for running instances is unknown.** Shown as unknown and kept.
 
 ## F. Create Basic Task
@@ -92,7 +121,7 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
 - **F2. Next is possible with missing input.** Next is disabled or tells the reason, as in classic.
 - **F3. The summary differs from what is saved.** The summary is made from the model that is saved.
 - **F4. "Open the Properties dialog" after a failed save.** The dialog opens only after a success.
-- **F5. The result differs from classic.** For each kind of trigger the saved task equals one made by the
-  classic wizard, apart from name, time and author.
+- **F5. The result differs from classic.** The saved task equals one made by the classic wizard, apart from
+  name, time and author. The references are in `docs/parity/oracle/taskschd/classic-tasks.json`.
 - **F6. Triggers that need administrator rights.** "When the computer starts" is offered. Without the
   rights the save is refused and the wizard stays open with all input.

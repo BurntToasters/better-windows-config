@@ -32,8 +32,12 @@
     <Compile Include="..\Bwc.Policy.Tests\Golden\GoldenCase.cs" Link="Gpedit\Replay\GoldenCase.cs" />
   </ItemGroup>
 
-  <!-- The test folder in the real Task Scheduler, shared with the engine tests. It uses the interface of Windows only. -->
+  <!--
+    The test folder in the real Task Scheduler, shared with the engine tests. It uses the interface of Windows only. The
+    elevated history test uses the engine.
+  -->
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Bwc.TaskScheduler\Bwc.TaskScheduler.csproj" />
     <Compile Include="..\Bwc.TaskScheduler.Tests\RealTasks.cs" Link="Taskschd\RealTasks.cs" />
   </ItemGroup>
 

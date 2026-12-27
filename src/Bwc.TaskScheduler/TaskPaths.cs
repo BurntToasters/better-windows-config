@@ -9,6 +9,7 @@ public static class TaskPaths
     public const string ForbiddenCharacters = "\\/:*?\"<>|";
 
     private const int MaxNameLength = 255;
+    private const char UnknownMark = '?';
 
     /// <summary>The last part of a path. The root has no name.</summary>
     public static string NameOf(string path)
@@ -44,6 +45,13 @@ public static class TaskPaths
             && name.Any(character => character != '.')
             && !name.Any(character => char.IsControl(character) || ForbiddenCharacters.Contains(character));
     }
+
+    /// <summary>True when the name of a listed task could not be read. Its path then names no task (failure mode A2).</summary>
+    public static bool IsUnknown(string path) => NameOf(path).StartsWith(UnknownMark);
+
+    /// <summary>A path for a task without a readable name. No real name can have the mark.</summary>
+    internal static string CombineUnknown(string folder, int number) =>
+        Combine(folder, UnknownMark + number.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     internal static void Demand(string path)
     {

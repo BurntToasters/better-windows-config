@@ -1,3 +1,4 @@
+using Bwc.TaskScheduler;
 using Bwc.UI.Dialogs;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -57,6 +58,35 @@ internal abstract class EditorDialog : ClassicDialog, IClassicPageHost
     {
         var message = new ClassicMessageBox(Title, text, icon, ClassicMessageButtons.Ok, textAutomationId: ProblemTextId);
         _ = await message.ShowAsync(DialogWindowHandle);
+    }
+
+    /// <summary>Tells what Windows did other than asked with a task that it saved. Nothing to tell shows nothing.</summary>
+    protected async Task ShowNotesAsync(TaskWriteResult result)
+    {
+        string?[] notes =
+        [
+            result.Task.ErrorCode == 0 ? null : Format("SavedUnread", TaskErrorText.Describe(result.Task.ErrorCode)),
+            result.WarningCode switch
+            {
+                TaskWriteResult.SomeTriggersFailed => Text("WarningTriggers"),
+                TaskWriteResult.BatchLogonProblem => Text("WarningBatchLogon"),
+                _ => null,
+            },
+            result.Differences.Count == 0 ? null : Format("Differences", string.Join(Environment.NewLine, result.Differences)),
+        ];
+        string text = string.Join(Environment.NewLine + Environment.NewLine, notes.OfType<string>());
+        if (text.Length > 0)
+        {
+            await ShowMessageAsync(text, ClassicMessageIcon.Warning);
+        }
+    }
+
+    /// <summary>A question with Yes, No and Cancel.</summary>
+    protected async Task<ClassicMessageResult> ChooseAsync(string text)
+    {
+        var question = new ClassicMessageBox(Title, text, ClassicMessageIcon.Question, ClassicMessageButtons.YesNoCancel, textAutomationId: QuestionTextId);
+        _ = await question.ShowAsync(DialogWindowHandle);
+        return question.Result;
     }
 
     protected async Task<bool> AskAsync(string text)

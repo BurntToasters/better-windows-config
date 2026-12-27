@@ -202,7 +202,7 @@ internal sealed class TaskHomeView : UserControl
         SetText("HomeActiveStatus", Text("Loading"));
         try
         {
-            List<TaskRow> rows = await Task.Run(() => ReadActive(manager, showsHidden, token), CancellationToken.None);
+            (List<TaskRow> rows, int unread) = await Task.Run(() => ReadActive(manager, showsHidden, token), CancellationToken.None);
             if (token.IsCancellationRequested)
             {
                 return;
@@ -212,7 +212,8 @@ internal sealed class TaskHomeView : UserControl
             _active.SetRows(
                 rows.Select(row => new ConsoleListRow(row.Task.Name, TaskText.Time(row.Task.NextRun), row.Triggers, TaskPaths.ParentOf(row.Task.Path)) { Tag = row.Task.Path, SmallIcon = TaskRow.Icon }),
                 keepSelectionByTag: true);
-            SetText("HomeActiveStatus", Format("ActiveSummary", rows.Count));
+            string summary = Format("ActiveSummary", rows.Count);
+            SetText("HomeActiveStatus", unread == 0 ? summary : $"{summary} {Format("ActiveUnread", unread)}");
             SetText("HomeRefreshed", Format("Refreshed", TaskText.Time(DateTime.Now)));
         }
         catch (Exception error) when (error is OperationCanceledException or TaskSchedulerException)
@@ -228,20 +229,30 @@ internal sealed class TaskHomeView : UserControl
         }
     }
 
-    private static List<TaskRow> ReadActive(ITaskManager manager, bool showsHidden, CancellationToken token)
+    /// <summary>The active tasks, and how many folders and tasks could not be read (failure mode D1a).</summary>
+    private static (List<TaskRow> Rows, int Unread) ReadActive(ITaskManager manager, bool showsHidden, CancellationToken token)
     {
         var rows = new List<TaskRow>();
+        int unread = 0;
         var open = new Stack<TaskFolderRecord>([manager.GetFolders(token)]);
         while (open.TryPop(out TaskFolderRecord? folder))
         {
             token.ThrowIfCancellationRequested();
-            if (folder.ErrorCode == 0)
+            bool isRead = folder.ErrorCode == 0;
+            if (ReadFolder(manager, folder.Path, token) is { } tasks)
             {
-                rows.AddRange(ReadFolder(manager, folder.Path, token)
+                unread += tasks.Count(task => task.ErrorCode != 0);
+                rows.AddRange(tasks
                     .Where(task => task.IsEnabled && (showsHidden || !task.IsHidden))
                     .Select(TaskRow.Read)
                     .Where(row => row.IsActive));
             }
+            else
+            {
+                isRead = false;
+            }
+
+            unread += isRead ? 0 : 1;
 
             foreach (TaskFolderRecord child in folder.Folders)
             {
@@ -249,17 +260,22 @@ internal sealed class TaskHomeView : UserControl
             }
         }
 
-        return rows;
+        return (rows, unread);
     }
 
-    // A folder that this user cannot read, or that was deleted meanwhile, leaves the others.
-    private static IReadOnlyList<TaskRecord> ReadFolder(ITaskManager manager, string path, CancellationToken token)
+    // Null for a folder that this user may not read. One that was deleted meanwhile has no tasks. Any other error, for
+    // example a lost connection, is an error of the whole list.
+    private static IReadOnlyList<TaskRecord>? ReadFolder(ITaskManager manager, string path, CancellationToken token)
     {
         try
         {
             return manager.GetTasks(path, token);
         }
-        catch (TaskSchedulerException) when (path != TaskPaths.Root)
+        catch (TaskSchedulerException error) when (path != TaskPaths.Root && TaskErrorText.IsAccessDenied(error))
+        {
+            return null;
+        }
+        catch (TaskSchedulerException error) when (path != TaskPaths.Root && TaskErrorText.IsNotFound(error))
         {
             return [];
         }

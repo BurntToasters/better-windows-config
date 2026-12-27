@@ -24,11 +24,11 @@ internal sealed partial class TaskWriter(NativeTaskBackend backend, string? comp
     internal void Validate(TaskManager.WriteTicket ticket, string path, TaskDocument document) =>
         Register(ticket, "Validate", path, document, null, ValidateOnly);
 
-    internal TaskRecord Create(TaskManager.WriteTicket ticket, string path, TaskDocument document, TaskCredential? credential) =>
-        Register(ticket, "Create", path, document, credential, CreateNew)!;
+    internal (TaskRecord Stored, int Code) Create(TaskManager.WriteTicket ticket, string path, TaskDocument document, TaskCredential? credential) =>
+        Register(ticket, "Create", path, document, credential, CreateNew);
 
-    internal TaskRecord Update(TaskManager.WriteTicket ticket, string path, TaskDocument document, TaskCredential? credential) =>
-        Register(ticket, "Save", path, document, credential, UpdateExisting)!;
+    internal (TaskRecord Stored, int Code) Update(TaskManager.WriteTicket ticket, string path, TaskDocument document, TaskCredential? credential) =>
+        Register(ticket, "Save", path, document, credential, UpdateExisting);
 
     internal TaskRecord SetEnabled(TaskManager.WriteTicket ticket, string path, bool isEnabled) =>
         ChangeTask(ticket, "SetEnabled", path, task =>
@@ -149,7 +149,7 @@ internal sealed partial class TaskWriter(NativeTaskBackend backend, string? comp
     }
 
     // The folder is opened first, because Windows makes a missing folder without a question (failure mode C12).
-    private TaskRecord? Register(TaskManager.WriteTicket ticket, string operation, string path, TaskDocument document, TaskCredential? credential, int flags)
+    private (TaskRecord Stored, int Code) Register(TaskManager.WriteTicket ticket, string operation, string path, TaskDocument document, TaskCredential? credential, int flags)
     {
         Demand(ticket);
         string xml = document.ToXml();
@@ -159,19 +159,29 @@ internal sealed partial class TaskWriter(NativeTaskBackend backend, string? comp
             PasswordVariant password = MakePassword(credential);
             try
             {
-                if (folder.RegisterTask(TaskPaths.NameOf(path), xml, flags, credential?.Account, password, logonType, null) is not { } registered)
-                {
-                    return null;
-                }
-
-                using var task = new NativeTaskBackend.ComReference<IRegisteredTask>(registered);
-                return NativeTaskBackend.ReadTask(task.Value, task.Value.Path);
+                int code = folder.RegisterTask(TaskPaths.NameOf(path), xml, flags, credential?.Account, password, logonType, null, out IRegisteredTask? registered);
+                Marshal.ThrowExceptionForHR(code);
+                return (registered is null ? new TaskRecord(path) : ReadBack(registered, path), code);
             }
             finally
             {
                 Marshal.ZeroFreeBSTR(password.Text);
             }
         }));
+    }
+
+    // The task is saved at this point, so an error of the read is no error of the save (failure mode C15).
+    private static TaskRecord ReadBack(IRegisteredTask registered, string path)
+    {
+        using var task = new NativeTaskBackend.ComReference<IRegisteredTask>(registered);
+        try
+        {
+            return NativeTaskBackend.ReadTask(task.Value, task.Value.Path);
+        }
+        catch (Exception error) when (NativeTaskBackend.IsComError(error))
+        {
+            return new TaskRecord(path) { ErrorCode = error.HResult };
+        }
     }
 
     private static unsafe PasswordVariant MakePassword(TaskCredential? credential)

@@ -46,7 +46,8 @@ public sealed class TaskschdSettings : IConsoleViewSettings, IWindowPlacementSet
     /// <summary>The part of the height that the list has above the preview, from 0 to 1.</summary>
     public double? ListShare { get; set; }
 
-    public bool ShowHiddenTasks { get; set; }
+    /// <summary>On at the first start, as in classic.</summary>
+    public bool ShowHiddenTasks { get; set; } = true;
 
     public Dictionary<string, List<string>> Sorts { get; set; } = new(StringComparer.Ordinal);
 }

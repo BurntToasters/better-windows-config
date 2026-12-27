@@ -152,6 +152,24 @@ internal static class TaskText
         ? Accounts.GetOrAdd(account, FindAccount)
         : account;
 
+    /// <summary>
+    /// Finds the names of all accounts of a task. It runs on a worker thread, because a domain can take long to answer
+    /// (failure mode A1).
+    /// </summary>
+    internal static void LoadAccounts(TaskDocument document)
+    {
+        IEnumerable<string> users = document.Triggers.Select(trigger => trigger switch
+        {
+            LogonTrigger logon => logon.UserId,
+            SessionTrigger session => session.UserId,
+            _ => string.Empty,
+        });
+        foreach (string account in users.Append(document.Principal.UserId).Append(document.Principal.GroupId))
+        {
+            _ = Account(account);
+        }
+    }
+
     internal static string Version(string version) => version switch
     {
         "1.0" or "1.1" => Get("Version1"),

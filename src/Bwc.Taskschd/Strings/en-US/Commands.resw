@@ -38,13 +38,14 @@
   <data name="QuestionDeleteFolder" xml:space="preserve"><value>Do you want to delete the task folder "{0}"?</value></data>
   <data name="DoneRun" xml:space="preserve"><value>The task "{0}" was started.</value></data>
   <data name="DoneRunMany" xml:space="preserve"><value>{0} of {1} tasks were started.</value></data>
-  <data name="DoneEnd" xml:space="preserve"><value>The task "{0}" was ended.</value></data>
-  <data name="DoneEndMany" xml:space="preserve"><value>{0} of {1} tasks were ended.</value></data>
+  <data name="DoneEnd" xml:space="preserve"><value>The task "{0}" has no running instance any more.</value></data>
+  <data name="DoneEndMany" xml:space="preserve"><value>{0} of {1} tasks have no running instance any more.</value></data>
   <data name="DoneEnable" xml:space="preserve"><value>The task "{0}" is enabled.</value></data>
   <data name="DoneEnableMany" xml:space="preserve"><value>{0} of {1} tasks were enabled.</value></data>
   <data name="DoneDisable" xml:space="preserve"><value>The task "{0}" is disabled.</value></data>
   <data name="DoneDisableMany" xml:space="preserve"><value>{0} of {1} tasks were disabled.</value></data>
   <data name="DoneDelete" xml:space="preserve"><value>The task "{0}" was deleted.</value></data>
+  <data name="DeleteGoesOn" xml:space="preserve"><value>A program that was running goes on, and it can no longer be ended here.</value></data>
   <data name="DoneDeleteMany" xml:space="preserve"><value>{0} of {1} tasks were deleted.</value></data>
   <data name="DoneExport" xml:space="preserve"><value>The task "{0}" was exported.</value></data>
   <data name="DoneNewFolder" xml:space="preserve"><value>The folder "{0}" was created.</value></data>

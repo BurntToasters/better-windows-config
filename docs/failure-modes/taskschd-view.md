@@ -7,6 +7,8 @@ connection to another computer. The property sheet and the wizard are in
 ## A. Loading and refresh
 
 - **A1. The window freezes.** Every engine call runs on a worker thread. The window shows that it loads.
+  The name of a security identifier can take long, when its domain does not answer. The editor gets the names
+  before it opens.
 - **A2. An old answer replaces a new one.** Each load has a number. An answer with an older number is
   dropped. This covers a fast change of the folder, a refresh and a change of the computer.
 - **A3. A refresh loses the place.** Selected folder, selected tasks, open branches, scroll position and
@@ -23,6 +25,7 @@ connection to another computer. The property sheet and the wizard are in
 ## B. Tree, list and preview
 
 - **B1. A folder without tasks looks like an error, or an error like an empty folder.** Two texts.
+- **B1a. A folder whose subfolders could not be read looks complete.** Its name in the tree says it.
 - **B2. Hidden tasks are not shown and nothing tells it.** The status line counts the hidden tasks of the
   folder while they are not shown.
 - **B3. Sorting is by text.** Times and results sort by their value, "never" sorts first, and equal values
@@ -57,6 +60,8 @@ connection to another computer. The property sheet and the wizard are in
   was kept.
 - **C7. The user clicks twice.** A command that runs disables itself for the same task.
 - **C8. Delete of a hidden task.** Classic refuses it and tells the way out. The view does the same.
+- **C8a. Delete of a running task leaves its program without an owner.** It can no longer be ended here. The
+  status line says that the program goes on.
 - **C9. Export proposes a name that is not valid for a file.** Task names can hold characters that file
   names cannot. They are replaced in the proposal.
 - **C10. Import of a wrong file.** The message names the file and the reason. No window opens with half of
@@ -69,16 +74,21 @@ connection to another computer. The property sheet and the wizard are in
 - **C14. The Action menu shows commands for something else than the user looks at.** It shows the commands
   of the selected tasks when the list was used last, and the commands of the folder when the tree was used
   last. A separator never stands alone.
-- **C15. A command for several tasks touches some that it does not fit.** End leaves out tasks that do not
-  run, Enable leaves out enabled ones, and so on. The status line counts only the tasks that were meant.
+- **C15. A command for several tasks touches some that it does not fit.** Enable leaves out enabled tasks,
+  Run leaves out disabled ones, and so on. The status line counts only the tasks that were meant. End is
+  offered for each enabled task, as in classic, because the state in the list can be old. For a task that does
+  not run it does nothing.
 
 ## D. Start page and running tasks
 
 - **D1. The start page is slow and blocks the tree.** It loads by itself. The tree can be used meanwhile.
+- **D1a. A list with missing folders looks complete.** A folder that the user may not read is left out, and
+  the status line has the number of these. Every other error, for example a lost connection, is an error of
+  the whole list.
 - **D2. It shows zeros while history is off.** It says that history is off, with the command to turn it
   on.
 - **D3. "Active Tasks" lists disabled or expired tasks.** Active means enabled and with a trigger that can
-  still fire. The exact rule is taken from the live comparison.
+  still fire.
 - **D4. The window with running tasks shows ended ones.** It refreshes on Refresh and after End Task. A row
   that ended meanwhile gives no error when it is ended.
 

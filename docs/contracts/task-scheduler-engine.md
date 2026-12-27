@@ -62,7 +62,10 @@ After `Create`, `Replace` and `Save` the task is read again. The result holds th
 of differences between the sent and the stored text. These are no differences: the path that Windows adds,
 white space at the ends of a text, CR LF against LF, another notation of the same duration, the same
 moment in another offset, the SID of an account that was sent by name, another order of elements outside
-the lists of triggers and actions, and a missing element whose default value was sent.
+the lists of triggers and actions, a missing element whose default value was sent, and the setting
+`UseUnifiedSchedulingEngine`, which Windows sets itself. The result also has a warning code when Windows saved the
+task but not every trigger will start it, or the account may not sign in as a batch job. When only the read after the
+save fails, the record has the error code and no definition: the task was saved.
 
 `Run` returns whether a new instance appeared. `Stop` waits up to 10 seconds and returns whether the task
 ended.

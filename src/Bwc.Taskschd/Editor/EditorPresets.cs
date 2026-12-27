@@ -11,7 +11,7 @@ internal static class EditorPresets
     internal static readonly TimeSpan[] TriggerLimits = [Minutes(30), Hours(1), Hours(2), Hours(4), Hours(8), Hours(12), Days(1), Days(3)];
     internal static readonly TimeSpan[] TaskLimits = [Hours(1), Hours(2), Hours(4), Hours(8), Hours(12), Days(1), Days(3)];
     internal static readonly TimeSpan[] IdleTimes = [Minutes(1), Minutes(5), Minutes(10), Minutes(15), Minutes(30), Hours(1)];
-    internal static readonly TimeSpan[] IdleWaits = [Minutes(30), Hours(1), Hours(2), Hours(4), Hours(8)];
+    internal static readonly TimeSpan[] IdleWaits = [Minutes(1), Minutes(5), Minutes(10), Minutes(15), Minutes(30), Hours(1), Hours(2)];
     internal static readonly TimeSpan[] Restarts = [Minutes(1), Minutes(5), Minutes(10), Minutes(15), Minutes(30), Hours(1), Hours(2)];
     internal static readonly TimeSpan[] Deletions = [Days(30), Days(90), Days(180), Days(365)];
 

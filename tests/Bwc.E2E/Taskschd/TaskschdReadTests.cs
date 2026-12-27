@@ -45,7 +45,9 @@ public sealed class TaskschdReadTests
         string daily = $"At {new DateTime(2099, 3, 4, 5, 6, 7).ToString("t", CultureInfo.CurrentCulture)} every 3 days";
 
         using TaskschdRun run = TaskschdRun.Open("taskschd-read");
-        bool isOpen = run.SelectTreeItem(tasks.Folder[1..]) && run.WaitForRows(["Alpha", "Beta", "Delta"]);
+        bool isFirst = run.SelectTreeItem(tasks.Folder[1..]) && run.WaitForRows(["Alpha", "Beta", "Delta", "Gamma"]);
+        E2EResults.Record("taskschd.read.first-start", isFirst, $"Hidden tasks show at the first start, as in classic: [{string.Join(", ", run.RowNames())}].");
+        bool isOpen = run.RunCommand(ViewMenu, HiddenCommand) && run.WaitForRows(["Alpha", "Beta", "Delta"]);
         E2EResults.Record("taskschd.read.rows", isOpen, $"Rows by name without the hidden task: [{string.Join(", ", run.RowNames())}].");
         E2EResults.Record("taskschd.read.hidden-count", run.StatusText().Contains("not shown: 1", StringComparison.Ordinal), $"The status line is '{run.StatusText()}'.");
 

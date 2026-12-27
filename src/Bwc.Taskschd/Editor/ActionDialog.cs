@@ -17,6 +17,7 @@ internal sealed class ActionDialog : EditorDialog
     private const int SettingsY = 88;
     private readonly ExecAction? _original;
     private readonly ProgramFields _program;
+    private bool _isConfirming;
 
     internal ActionDialog(ExecAction? action)
         : base(Frame(Text(action is null ? "NewAction" : "EditAction")))
@@ -40,6 +41,11 @@ internal sealed class ActionDialog : EditorDialog
 
     protected override void OnCommand(int id, string automationId)
     {
+        if (_isConfirming)
+        {
+            return;
+        }
+
         switch (id)
         {
             case 1:
@@ -75,14 +81,27 @@ internal sealed class ActionDialog : EditorDialog
 
     private async Task ConfirmAsync()
     {
-        var action = _original?.Clone() as ExecAction;
-        if (_program.TryApply(ref action) is { } problem)
+        _isConfirming = true;
+        try
         {
-            await ShowProblemAsync(problem);
-            return;
-        }
+            if (!await _program.SeparateArgumentsAsync(ChooseAsync))
+            {
+                return;
+            }
 
-        Action = action;
-        Accept();
+            var action = _original?.Clone() as ExecAction;
+            if (_program.TryApply(ref action) is { } problem)
+            {
+                await ShowProblemAsync(problem);
+                return;
+            }
+
+            Action = action;
+            Accept();
+        }
+        finally
+        {
+            _isConfirming = false;
+        }
     }
 }

@@ -227,11 +227,7 @@ internal sealed partial class TaskEditorDialog : EditorDialog
             if (await WriteAsync(document) is { } result)
             {
                 Saved = result.Task;
-                if (result.Differences.Count > 0)
-                {
-                    await ShowMessageAsync(Format("Differences", string.Join(Environment.NewLine, result.Differences)), ClassicMessageIcon.Warning);
-                }
-
+                await ShowNotesAsync(result);
                 Accept();
             }
         }

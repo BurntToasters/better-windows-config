@@ -180,11 +180,11 @@ internal sealed class TriggerDialog : EditorDialog
         SetOn(ScheduleControls[(int)ScheduleFields.KindOf(schedule)], true);
         _schedule.Load(kind == Kind.Schedule ? trigger?.Start : null, schedule);
 
-        string user = trigger switch
+        string? user = trigger switch
         {
             LogonTrigger logon => logon.UserId,
             SessionTrigger session => session.UserId,
-            _ => string.Empty,
+            _ => null,
         };
         foreach (UserFields fields in _users.Values)
         {
@@ -198,7 +198,7 @@ internal sealed class TriggerDialog : EditorDialog
 
         TaskDuration? random = (trigger as TimeTrigger)?.RandomDelay ?? (trigger as CalendarTrigger)?.RandomDelay;
         LoadOption("TriggerRandomDelay", _randomDelay, random, EditorPresets.Hours(1));
-        LoadOption("TriggerDelay", _delay, DelayOf(trigger), EditorPresets.Minutes(1));
+        LoadOption("TriggerDelay", _delay, DelayOf(trigger), EditorPresets.Minutes(15));
         TaskTriggerOptions options = trigger?.Options ?? new TaskTriggerOptions();
         LoadOption("TriggerRepeat", _interval, options.Repetition?.Interval, EditorPresets.Hours(1));
         TaskDuration? length = options.Repetition is { } repetition ? repetition.Duration : TaskDuration.From(EditorPresets.Days(1));
@@ -462,6 +462,7 @@ internal sealed class TriggerDialog : EditorDialog
         }
 
         if ((TryReadDuration("TriggerLimit", _limit, out TaskDuration? limit)
+            ?? EditProblem.ForZero(_limit, limit)
             ?? TryReadTime("TriggerExpire", true, _expire, "TriggerSynchronizeExpire", ref end)) is { } wrong)
         {
             return wrong;

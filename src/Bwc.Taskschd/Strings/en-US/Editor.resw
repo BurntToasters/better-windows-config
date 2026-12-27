@@ -99,6 +99,14 @@
 
 Do you want to load the current version? Your changes in this window will be lost. With No the window stays open with your changes.</value></data>
   <data name="Gone" xml:space="preserve"><value>The task "{0}" does not exist any more. Nothing was saved.</value></data>
+  <data name="ProblemDurationZero" xml:space="preserve"><value>Enter a duration that is longer than zero. To have no limit, clear the check box.</value></data>
+  <data name="ProblemCharacter" xml:space="preserve"><value>The text has a character that cannot be stored, for example a control character from another program. Remove it.</value></data>
+  <data name="SavedUnread" xml:space="preserve"><value>Windows saved the task, but it could not be read again: {0}</value></data>
+  <data name="WarningTriggers" xml:space="preserve"><value>Windows saved the task, but not all of its triggers will start it.</value></data>
+  <data name="WarningBatchLogon" xml:space="preserve"><value>Windows saved the task, but the account may not have the right "Log on as a batch job". Without it the task does not start when the user is not logged on.</value></data>
+  <data name="SplitQuestion" xml:space="preserve"><value>The program box seems to have arguments in it. Do you want to run this program:</value></data>
+  <data name="SplitArguments" xml:space="preserve"><value>With these arguments:</value></data>
+  <data name="SplitChoices" xml:space="preserve"><value>Yes moves the arguments to their own box. No takes the whole text as the program.</value></data>
   <data name="Differences" xml:space="preserve"><value>Windows saved the task, but it changed some values:
 
 {0}</value></data>

@@ -130,14 +130,17 @@ internal sealed class TaskschdRun : IDisposable
 
     internal bool SelectRow(string name, string listId = ListId)
     {
-        AutomationElement? row = Rows(listId).FirstOrDefault(row => row.Name == name);
+        // A page that was just opened draws its list later.
+        AutomationElement? row = null;
+        _ = ControlTestSupport.WaitUntil(() => (row = Rows(listId).FirstOrDefault(row => row.Name == name)) is not null, TimeSpan.FromSeconds(3));
         ControlTestSupport.Select(row);
         return ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(row), TimeSpan.FromSeconds(3));
     }
 
     internal bool SelectRow(int index, string listId)
     {
-        AutomationElement? row = Rows(listId).ElementAtOrDefault(index);
+        AutomationElement? row = null;
+        _ = ControlTestSupport.WaitUntil(() => (row = Rows(listId).ElementAtOrDefault(index)) is not null, TimeSpan.FromSeconds(3));
         ControlTestSupport.Select(row);
         return ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(row), TimeSpan.FromSeconds(3));
     }

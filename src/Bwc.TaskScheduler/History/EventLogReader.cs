@@ -142,6 +142,8 @@ internal sealed class EventLogReader : ITaskHistory
         TaskEventRecord record = TaskEventRecord.Parse(RenderXmlText(handle));
         if (!_withTexts)
         {
+            // A large log would fill the memory with it (failure mode B3).
+            record.Xml = string.Empty;
             return record;
         }
 

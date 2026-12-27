@@ -26,6 +26,20 @@ public sealed class TaskDocument
         + "<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><RunOnlyIfIdle>false</RunOnlyIfIdle>"
         + "<WakeToRun>false</WakeToRun><ExecutionTimeLimit>P3D</ExecutionTimeLimit><Priority>7</Priority></Settings><Actions Context=\"Author\" /></Task>";
 
+    /// <summary>False when the text has a character that XML does not allow (failure mode B13).</summary>
+    public static bool CanStore(string text)
+    {
+        try
+        {
+            _ = XmlPart.Clean(nameof(text), text);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private readonly string _original;
     private readonly XDocument _document;
     private bool _touched;

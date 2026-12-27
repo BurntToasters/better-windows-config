@@ -124,7 +124,7 @@ public sealed partial class TaskschdRootView
 
     private static TreeNode CreateNode(TaskFolderRecord folder, HashSet<string> open)
     {
-        var node = new TreeNode(folder.Name)
+        var node = new TreeNode(folder.ErrorCode == 0 ? folder.Name : string.Format(CultureInfo.CurrentCulture, TaskschdStrings.Get("FolderUnread"), folder.Name))
         {
             CanRename = false,
             Icon = IconKind.ClosedFolder,
@@ -168,6 +168,7 @@ public sealed partial class TaskschdRootView
 
     private static bool IsSame(TaskFolderRecord left, TaskFolderRecord right) =>
         left.Path == right.Path
+        && left.ErrorCode == right.ErrorCode
         && left.Folders.Count == right.Folders.Count
         && left.Folders.Zip(right.Folders).All(pair => IsSame(pair.First, pair.Second));
 }

@@ -62,7 +62,12 @@ public sealed partial class TaskschdRootView
         TaskDocument document;
         try
         {
-            document = await Task.Run(() => TaskFile.Read(path));
+            document = await Task.Run(() =>
+            {
+                TaskDocument read = TaskFile.Read(path);
+                TaskText.LoadAccounts(read);
+                return read;
+            });
         }
         catch (Exception error) when (error is TaskSchedulerException or IOException or UnauthorizedAccessException)
         {
@@ -83,7 +88,9 @@ public sealed partial class TaskschdRootView
             request = await Task.Run(() =>
             {
                 TaskRecord task = manager.GetTask(path);
-                return new TaskEditorRequest(manager, TaskPaths.ParentOf(path), TaskDocument.Parse(task.Xml)) { Task = task };
+                TaskDocument document = TaskDocument.Parse(task.Xml);
+                TaskText.LoadAccounts(document);
+                return new TaskEditorRequest(manager, TaskPaths.ParentOf(path), document) { Task = task };
             });
         }
         catch (TaskSchedulerException error)

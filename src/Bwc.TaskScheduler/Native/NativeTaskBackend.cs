@@ -179,7 +179,7 @@ internal sealed partial class NativeTaskBackend(string? computerName) : ITaskBac
 
     private static TaskRecord ReadListedTask(IRegisteredTaskCollection tasks, int index, string folderPath)
     {
-        string path = folderPath;
+        string path = TaskPaths.CombineUnknown(folderPath, index);
         try
         {
             using var task = new ComReference<IRegisteredTask>(tasks.GetItem(index));

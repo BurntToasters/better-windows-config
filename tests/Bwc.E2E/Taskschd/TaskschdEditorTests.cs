@@ -14,7 +14,7 @@ namespace Bwc.E2E.Taskschd;
 /// Windows without the app, and both tasks must then have the same text.
 /// </summary>
 [TestClass]
-public sealed class TaskschdEditorTests
+public sealed partial class TaskschdEditorTests
 {
     private const int ActionMenu = 59002;
     private const int PropertiesId = 63010;
@@ -300,12 +300,13 @@ public sealed class TaskschdEditorTests
         bool isSheet = editor.WaitFor("EditorOk") && editor.TextOf("EditorTaskName") == "Basic";
         E2EResults.Record("taskschd.wizard.properties", isSheet, $"The properties of the new task open. '{driver.TextOf(ProblemText)}'");
         driver.CloseDialogs();
-        tasks.Add("Expected", RealTasks.Xml("<CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Enabled>true</Enabled><ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Wednesday /></DaysOfWeek></ScheduleByWeek></CalendarTrigger>"));
+        string text = RealTasks.Xml("<CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Enabled>true</Enabled><ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Wednesday /></DaysOfWeek></ScheduleByWeek></CalendarTrigger>");
+        tasks.Add("Expected", text);
         string made = tasks.Exists("Basic") ? string.Concat(Elements(tasks, "Basic", "Triggers").Concat(Elements(tasks, "Basic", "Actions")).Select(Plain)) : string.Empty;
         string expected = string.Concat(Elements(tasks, "Expected", "Triggers").Concat(Elements(tasks, "Expected", "Actions")).Select(Plain));
         E2EResults.Record("taskschd.wizard.result", made == expected, $"Made: {made} Expected: {expected}");
 
-        CheckImport(run, driver, editor, tasks);
+        CheckImport(run, driver, editor, tasks, text);
         Finish(checkStart);
     }
 
@@ -370,25 +371,12 @@ public sealed class TaskschdEditorTests
         return reader.ReadToEnd();
     }
 
-    private static void CheckImport(TaskschdRun run, EditingDriver driver, TaskEditorDriver editor, RealTasks tasks)
+    private static void CheckImport(TaskschdRun run, EditingDriver driver, TaskEditorDriver editor, RealTasks tasks, string text)
     {
+        // The file is not in the form that Windows stores, for example with the state of a trigger that is on.
         string source = Path.Combine(GuiGate.Config.DataRootFor("taskschd-import"), "Imported.xml");
-        string text = tasks.Get("Expected").Xml;
         File.WriteAllText(source, text, System.Text.Encoding.Unicode);
-        _ = run.FocusTree(tasks.Folder[1..]) && run.RunCommand(ActionMenu, ImportTaskId);
-        using (var pickers = new SystemFileDialogDriver(run.Session))
-        {
-            string notes = string.Empty;
-            IntPtr dialog = pickers.WaitForDialog(DialogTime);
-            bool isAccepted = dialog != IntPtr.Zero && pickers.TrySetFileName(dialog, source, out notes) && pickers.TryAccept(dialog, "Open", out notes);
-            if (!isAccepted && dialog != IntPtr.Zero)
-            {
-                _ = pickers.TryCancel(dialog);
-            }
-
-            E2EResults.Record("taskschd.import.dialog", isAccepted, notes);
-        }
-
+        ImportFile(run, "dialog", source, tasks);
         bool isFilled = editor.WaitFor("EditorTaskName") && editor.TextOf("EditorTaskName") == "Imported";
         E2EResults.Record("taskschd.import.filled", isFilled, "Create Task opens with the name of the file.");
         editor.Press("EditorOk");
@@ -397,6 +385,21 @@ public sealed class TaskschdEditorTests
         string expected = string.Concat(new[] { "Triggers", "Settings", "Principals", "Actions" }.SelectMany(part => Elements(tasks, "Expected", part)).Select(Plain));
         E2EResults.Record("taskschd.import.result", made == expected, $"Made: {made} Expected: {expected}");
         driver.CloseDialogs();
+    }
+
+    private static void ImportFile(TaskschdRun run, string id, string source, RealTasks tasks)
+    {
+        _ = run.FocusTree(tasks.Folder[1..]) && run.RunCommand(ActionMenu, ImportTaskId);
+        using var pickers = new SystemFileDialogDriver(run.Session);
+        string notes = string.Empty;
+        IntPtr dialog = pickers.WaitForDialog(DialogTime);
+        bool isAccepted = dialog != IntPtr.Zero && pickers.TrySetFileName(dialog, source, out notes) && pickers.TryAccept(dialog, "Open", out notes);
+        if (!isAccepted && dialog != IntPtr.Zero)
+        {
+            _ = pickers.TryCancel(dialog);
+        }
+
+        E2EResults.Record("taskschd.import." + id, isAccepted, notes);
     }
 
     private static bool OpenNew(TaskschdRun run, TaskEditorDriver editor, RealTasks tasks) =>
@@ -539,13 +542,13 @@ public sealed class TaskschdEditorTests
         ];
     }
 
-    private static void AddProgram(TaskEditorDriver editor)
+    private static void AddProgram(TaskEditorDriver editor, string arguments = "a")
     {
         editor.Press("EditorNewAction");
         if (editor.WaitFor("ActionProgramPath"))
         {
-            editor.Type("ActionProgramPath", "%SystemRoot%\\System32\\bwc-no-such-program.exe");
-            editor.Type("ActionArgumentsText", "a");
+            editor.Type("ActionProgramPath", MissingProgram);
+            editor.Type("ActionArgumentsText", arguments);
             editor.Press("ActionOk");
             _ = editor.WaitForClosed("ActionProgramPath");
         }

@@ -54,7 +54,7 @@ public sealed class TaskschdCommandTests
 
         using TaskschdRun run = TaskschdRun.Open("taskschd-commands", tasks.RunId);
         using var driver = new EditingDriver(run.Session);
-        _ = run.SelectTreeItem(tasks.Folder[1..]);
+        _ = run.SelectTreeItem(tasks.Folder[1..]) && run.WaitForRows(["Long", "Other", "Secret"]) && run.RunCommand(ViewMenu, HiddenCommand);
         bool isOpen = run.WaitForRows(["Long", "Other"]) && run.FocusRow("Long");
         E2EResults.Record("taskschd.commands.menu", isOpen && run.ShownActions(RunId, EndId, DisableId, ExportId).Length == 4, "The Action menu has the commands of the selected task.");
         E2EResults.Record("taskschd.commands.menu-hidden", run.ShownActions(EnableId, NewFolderId, DeleteFolderId).Length == 0, "It has no Enable for an enabled task and no commands of the folder.");
@@ -80,10 +80,12 @@ public sealed class TaskschdCommandTests
 
         bool isDisabled = run.RunCommand(ActionMenu, DisableId) && RealTasks.WaitUntil(() => !(bool)tasks.Get("Long").Enabled) && run.WaitForCell("Long", 1, "Disabled");
         E2EResults.Record("taskschd.commands.disable", isDisabled && (bool)tasks.Get("Other").Enabled, "Disable changes the selected task only and asks nothing.");
-        bool isSwitched = run.ShownActions(EnableId, DisableId) is [EnableId] && !run.IsCommandEnabled(ActionMenu, RunId);
-        E2EResults.Record("taskschd.commands.disabled-menu", isSwitched, "A disabled task has Enable and not Disable, and Run is off.");
+        bool isSwitched = run.ShownActions(RunId, EndId, EnableId, DisableId) is [EnableId];
+        E2EResults.Record("taskschd.commands.disabled-menu", isSwitched, "A disabled task has Enable, and no Run, End and Disable.");
         bool isEnabled = run.RunCommand(ActionMenu, EnableId) && RealTasks.WaitUntil(() => (bool)tasks.Get("Long").Enabled) && run.WaitForCell("Long", 1, "Ready");
         E2EResults.Record("taskschd.commands.enable", isEnabled, "Enable turns it on again.");
+        bool isEndHarmless = run.RunCommand(ActionMenu, EndId) && driver.WaitForDialog(DialogTime) && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog() && run.WaitForStatus("no running instance");
+        E2EResults.Record("taskschd.commands.end-idle", isEndHarmless, $"End of a task that does not run is no error: '{run.StatusText()}'.");
 
         _ = run.FocusRow("Long");
         _ = driver.TypeKeys("CONTROL+KEY_A");
@@ -98,6 +100,15 @@ public sealed class TaskschdCommandTests
         run.Session.SendKeys("DELETE");
         bool isDeleted = driver.WaitForDialog(DialogTime) && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog() && run.WaitForRows(["Long"]);
         E2EResults.Record("taskschd.commands.delete", isDeleteAsked && isStillThere && isDeleted && !tasks.Exists("Other"), $"Delete asks, Enter means No, Yes deletes: '{run.StatusText()}'.");
+
+        tasks.Add("Goes on", RealTasks.Xml(actions: RealTasks.Wait.Replace("-n 60", "-n 20", StringComparison.Ordinal)));
+        tasks.Run("Goes on");
+        _ = RealTasks.WaitUntil(() => (int)tasks.Get("Goes on").State == Running);
+        run.Session.SendKeys("F5");
+        _ = run.WaitForRows(["Goes on", "Long"]) && run.FocusRow("Goes on");
+        run.Session.SendKeys("DELETE");
+        bool isGoing = driver.WaitForDialog(DialogTime) && driver.Invoke("DialogPrimary") && driver.WaitForNoDialog() && run.WaitForStatus("goes on");
+        E2EResults.Record("taskschd.commands.delete-running", isGoing && !tasks.Exists("Goes on"), $"Delete tells that the program goes on: '{run.StatusText()}'.");
 
         _ = run.RunCommand(ViewMenu, HiddenCommand) && run.WaitForRows(["Long", "Secret"]) && run.FocusRow("Secret");
         run.Session.SendKeys("DELETE");

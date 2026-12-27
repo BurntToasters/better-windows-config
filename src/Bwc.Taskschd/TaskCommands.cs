@@ -27,13 +27,20 @@ internal static class TaskCommands
         // On another computer the properties open without OK.
         TaskCommand.Properties => selected is [{ ErrorCode: 0 } single] ? [single] : [],
         _ when isReadOnly => [],
-        TaskCommand.Delete => [.. selected],
+        TaskCommand.Delete => [.. selected.Where(task => !TaskPaths.IsUnknown(task.Path))],
         TaskCommand.Run => [.. selected.Where(task => task is { ErrorCode: 0, IsEnabled: true })],
-        TaskCommand.End => [.. selected.Where(task => task is { ErrorCode: 0, State: TaskRunState.Running or TaskRunState.Queued })],
+        TaskCommand.End => [.. selected.Where(CanRunOrEnd)],
         TaskCommand.Enable => [.. selected.Where(task => task is { ErrorCode: 0, IsEnabled: false })],
         TaskCommand.Disable => [.. selected.Where(task => task is { ErrorCode: 0, IsEnabled: true })],
         _ => throw new ArgumentOutOfRangeException(nameof(command)),
     };
+
+    /// <summary>
+    /// True for a task that is enabled or runs. The state in the list can be old, so End does not depend on it alone
+    /// (failure mode C15).
+    /// </summary>
+    internal static bool CanRunOrEnd(TaskRecord task) =>
+        task is { ErrorCode: 0, IsEnabled: true } or { ErrorCode: 0, State: TaskRunState.Running or TaskRunState.Queued };
 
     /// <summary>Runs a command for one task on a worker thread. Problem is null when it worked.</summary>
     internal static TaskOutcome Execute(ITaskManager manager, TaskCommand command, TaskRecord task)
@@ -50,8 +57,7 @@ internal static class TaskCommands
                     _ = manager.SetEnabled(task.Path, command == TaskCommand.Enable);
                     return new TaskOutcome(task, null);
                 case TaskCommand.Delete:
-                    _ = manager.Delete(task.Path);
-                    return new TaskOutcome(task, null);
+                    return new TaskOutcome(task, null) { ProgramGoesOn = manager.Delete(task.Path) };
                 default:
                     throw new ArgumentOutOfRangeException(nameof(command));
             }
@@ -75,4 +81,8 @@ internal static class TaskCommands
 }
 
 /// <summary>What a command did with one task.</summary>
-internal sealed record TaskOutcome(TaskRecord Task, string? Problem, bool NeedsAdministrator = false);
+internal sealed record TaskOutcome(TaskRecord Task, string? Problem, bool NeedsAdministrator = false)
+{
+    /// <summary>True when a deleted task was running (failure mode C8a).</summary>
+    public bool ProgramGoesOn { get; init; }
+}

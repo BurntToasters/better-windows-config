@@ -47,14 +47,17 @@ internal interface ITaskFolder
 
     void DeleteTask([MarshalAs(UnmanagedType.BStr)] string name, int flags);
 
-    IRegisteredTask? RegisterTask(
+    // The code is returned as it is, because some codes of success are warnings.
+    [PreserveSig]
+    int RegisterTask(
         [MarshalAs(UnmanagedType.BStr)] string path,
         [MarshalAs(UnmanagedType.BStr)] string xml,
         int flags,
         [MarshalAs(UnmanagedType.Struct)] object? userId,
         PasswordVariant password,
         int logonType,
-        [MarshalAs(UnmanagedType.Struct)] object? sddl);
+        [MarshalAs(UnmanagedType.Struct)] object? sddl,
+        out IRegisteredTask? registered);
 }
 
 /// <summary>

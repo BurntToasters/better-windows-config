@@ -17,5 +17,6 @@
   <data name="CountWithHidden" xml:space="preserve"><value>Tasks: {0}. Hidden tasks that are not shown: {1}</value></data>
   <data name="Failed" xml:space="preserve"><value>The tasks of this folder could not be read: {0}</value></data>
   <data name="FailedOldRows" xml:space="preserve"><value>The tasks could not be read again. The list shows the earlier state. {0}</value></data>
+  <data name="UnknownTask" xml:space="preserve"><value>(task that could not be read)</value></data>
   <data name="TaskGone" xml:space="preserve"><value>The task {0} is not in this folder, or it is hidden.</value></data>
 </root>

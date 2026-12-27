@@ -37,13 +37,17 @@ internal sealed class UserFields
         layout.Push(ChangeCommand, "ChangeUser", 395, 34, 143, 27),
     ];
 
-    /// <summary>Shows a stored user. The suggestion is the user that "Specific user" starts with.</summary>
-    internal void Load(string userId, string suggestion)
+    /// <summary>
+    /// Shows a stored user. The suggestion is the user that "Specific user" starts with. Without a stored choice (null) a
+    /// normal user starts with that one, because Windows refuses "Any user" (failure mode C15).
+    /// </summary>
+    internal void Load(string? userId, string suggestion)
     {
-        _any.IsChecked = userId.Length == 0;
-        _specific.IsChecked = userId.Length > 0;
-        _change.IsEnabled = userId.Length > 0;
-        Show(userId.Length > 0 ? userId : suggestion);
+        bool isSpecific = userId is null ? !Environment.IsPrivilegedProcess : userId.Length > 0;
+        _any.IsChecked = !isSpecific;
+        _specific.IsChecked = isSpecific;
+        _change.IsEnabled = isSpecific;
+        Show(userId is { Length: > 0 } ? userId : suggestion);
     }
 
     internal void Show(string userId)

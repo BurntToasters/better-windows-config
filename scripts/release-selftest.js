@@ -2332,9 +2332,11 @@ function runRestrictedSyncAndGatePlanCases(temp, cases) {
     cases,
   );
   const scmSteps = plainQuickPlan.steps.filter((step) => step.name === "test-scm" || step.name === "test-scm-e2e");
+  const taskSteps = ["task-writer", "task-writer-selftest", "test-taskschd", "test-taskschd-e2e"];
   expectCheck(
-    "the clean quick plan has 47 steps and tests both SCM flavors",
-    plainQuickPlan.steps.length === 47 &&
+    "the clean quick plan has 51 steps, with the Task Scheduler steps, and tests both SCM flavors",
+    plainQuickPlan.steps.length === 51 &&
+      taskSteps.every((name) => plainQuickPlan.steps.some((step) => step.name === name)) &&
       scmSteps.length === 2 &&
       scmSteps.every((step) => step.project === "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj") &&
       scmSteps.some((step) => step.name === "test-scm" && !step.args.includes("-p:BwcFlavor=E2E")) &&

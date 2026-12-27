@@ -89,8 +89,11 @@ internal sealed partial class TaskEditorDialog
     private EditProblem? ApplyConditions(TaskDocument document)
     {
         TaskSettings settings = document.Settings;
+        bool wasIdle = settings.OnlyIfIdle;
         settings.OnlyIfIdle = IsOn("EditorIdleFor");
-        if (settings.OnlyIfIdle)
+
+        // A box can show the default of a missing time, or a stored time that is too short. Both stay (failure mode A3a).
+        if (settings.OnlyIfIdle && (!wasIdle || _idleDuration.IsChanged || _idleWait.IsChanged))
         {
             if (!_idleDuration.TryRead(out TaskDuration? duration))
             {
@@ -102,13 +105,14 @@ internal sealed partial class TaskEditorDialog
                 return EditProblem.ForDuration(_idleWait);
             }
 
-            if (duration is { Value: { } time } && time < TimeSpan.FromMinutes(1))
+            bool isNewDuration = !wasIdle || _idleDuration.IsChanged;
+            if (isNewDuration && duration is { Value: { } time } && time < TimeSpan.FromMinutes(1))
             {
                 return EditProblem.From("ProblemDurationShort", _idleDuration.FocusTarget, TaskText.Duration(EditorPresets.Of(TimeSpan.FromMinutes(1))));
             }
 
-            settings.IdleDuration = duration;
-            settings.IdleWaitTimeout = wait;
+            settings.IdleDuration = isNewDuration ? duration : settings.IdleDuration;
+            settings.IdleWaitTimeout = !wasIdle || _idleWait.IsChanged ? wait : settings.IdleWaitTimeout;
         }
 
         settings.StopOnIdleEnd = IsOn("EditorIdleStop");
@@ -207,6 +211,11 @@ internal sealed partial class TaskEditorDialog
         if (!_timeLimit.TryRead(out TaskDuration? limit) || limit is not { } time)
         {
             return EditProblem.ForDuration(_timeLimit);
+        }
+
+        if (EditProblem.ForZero(_timeLimit, time) is { } zero)
+        {
+            return zero;
         }
 
         settings.TimeLimit = time;
