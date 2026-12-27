@@ -50,3 +50,7 @@ docs/parity/oracle/services/services-resources.json
 docs/parity/oracle/services/services-resources.md
 docs/parity/oracle/services/services-msc.json
 docs/parity/oracle/services/services-html/
+
+# Microsoft Task Scheduler content (WinForms resources and parsed console file). Regenerated locally by `npm run oracle -- --tool taskschd --only resources`.
+docs/parity/oracle/taskschd/taskschd-forms.json
+docs/parity/oracle/taskschd/taskschd-msc.json

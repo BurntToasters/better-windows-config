@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Regenerates the classic oracle on this Windows desktop, for one tool at a time (--tool regedit, the default,
- * --tool gpedit, or --tool services).
+ * --tool gpedit, --tool services, --tool secpol, or --tool taskschd).
  *
  * Tool regedit. Steps, in order:
  *   1. Build tools/Bwc.Oracle.Resources and tools/Bwc.Oracle.Capture (Release, host platform).
@@ -49,6 +49,13 @@
  *   The run record goes to artifacts/oracle/secpol/last-run.json; observation and explicit inventory evidence go to
  *     artifacts/oracle/secpol/live and artifacts/oracle/secpol/inventory. Inventory never runs in the default step list.
  *
+ * Tool taskschd. Steps, in order:
+ *   resources: read the managed resources of the Task Scheduler snap-in, of the assembly that holds its dialogs, and
+ *     taskschd.msc into docs/parity/oracle/taskschd. Only taskschd-resource-index.json is tracked.
+ *   probe: explicit-only; creates and deletes tasks in its own folder of the Task Scheduler with the rights of the caller, and
+ *     records what Windows accepts and changes in docs/parity/oracle/taskschd/api-behavior.json.
+ *   docs/failure-modes/oracle-taskschd.md has the rules. The run record goes to artifacts/oracle/taskschd/last-run.json.
+ *
  * Usage:
  *   npm run oracle
  *   npm run oracle -- --only dialogs
@@ -58,6 +65,8 @@
  *   npm run oracle -- --tool gpedit --only resources
  *   npm run oracle -- --tool services --only resources
  *   npm run oracle -- --tool secpol --only resources
+ *   npm run oracle -- --tool taskschd --only resources
+ *   npm run oracle -- --tool taskschd --only probe  (explicit; creates and deletes tasks in its own folder)
  *   npm run oracle -- --tool secpol --only selftest
  *   npm run oracle -- --tool secpol --only capture  (requires an already-open local Security Policy console)
  *   npm run oracle -- --tool secpol --only inventory  (explicit; temporarily navigates the UI tree and restores it)
@@ -146,6 +155,12 @@ const TOOLS = {
     optionalSteps: ["inventory", "properties", "properties-batch", "route-check", "fixture"],
     runRecord: path.join(ROOT, "artifacts", "oracle", "secpol", "last-run.json"),
     resourcesOut: "artifacts/oracle/secpol/resources",
+  },
+  taskschd: {
+    steps: ["resources"],
+    optionalSteps: ["probe"],
+    runRecord: path.join(ROOT, "artifacts", "oracle", "taskschd", "last-run.json"),
+    resourcesOut: "docs/parity/oracle/taskschd",
   },
 };
 
@@ -312,7 +327,7 @@ function projectsForSteps(toolName, steps) {
     return [RESOURCES_PROJECT, ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : [])];
   }
 
-  if (toolName === "secpol") {
+  if (toolName === "secpol" || toolName === "taskschd") {
     return [
       ...(steps.includes("resources") ? [RESOURCES_PROJECT] : []),
       ...(steps.some((step) => step !== "resources") ? [CAPTURE_PROJECT] : []),
@@ -376,6 +391,15 @@ function main() {
     if (options.tool === "gpedit") {
       // The command is written in the capture tool. It needs administrator rights, so it is run by hand.
       const outcome = run(captureExe, ["gpedit", step], `capture gpedit ${step}`);
+      results.push(outcome);
+      if (outcome.status !== 0) {
+        console.error(`oracle: step '${step}' failed with status ${outcome.status}`);
+      }
+      continue;
+    }
+
+    if (options.tool === "taskschd") {
+      const outcome = run(captureExe, ["taskschd", step], `capture taskschd ${step}`);
       results.push(outcome);
       if (outcome.status !== 0) {
         console.error(`oracle: step '${step}' failed with status ${outcome.status}`);
