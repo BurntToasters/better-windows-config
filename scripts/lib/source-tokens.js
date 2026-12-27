@@ -1,5 +1,6 @@
 /**
- * The tokenizer of the writer guards (check-registry-writer.js, check-policy-writer.js, check-scm-writer.js).
+ * The tokenizer of the writer guards (check-registry-writer.js, check-policy-writer.js, check-scm-writer.js,
+ * check-task-writer.js).
  *
  * It tells code from comments and from the text of strings, so a guard matches a call and not a sentence about it.
  * It is no compiler: it knows only the forms that can move the border between code and text. A form it reads wrong

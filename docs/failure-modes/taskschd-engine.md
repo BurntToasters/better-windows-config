@@ -123,7 +123,8 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   compared with the text that was sent, under the rules of B12, B8 and the duration forms. Other
   differences are returned to the caller, which shows them.
 - **C6. The comparison reports a difference that is none.** Windows adds the path to the registration
-  information and can order elements. The comparison knows these cases by name. It does not ignore whole
+  information, can order elements, leaves out an element that has its default value, and stores the SID
+  for an account that was sent by name. The comparison knows these cases by name. It does not ignore whole
   sections.
 - **C7. The error names no field.** Windows reports a line, a column, the element and its value. The
   engine parses this and returns the element name and the value. An unparsed text is returned as it is.
@@ -148,7 +149,9 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
 ## D. Commands
 
 - **D1. Run reports success but nothing runs.** With "do not start a new instance" Windows accepts the
-  call and starts nothing (RUN-again). The engine returns whether a new instance appeared.
+  call and starts nothing (RUN-again). The engine returns whether a new instance appeared. A quick task can
+  be over before anyone can look, so a missing instance is not enough: the last result of the task must
+  also be "request refused" (0x800710E0). Both were measured on 2026-12-26.
 - **D2. Run of a disabled task or one without "on demand".** Both have their own code (RUN-disabled,
   RUN-not-on-demand). The engine keeps the codes apart.
 - **D3. End returns before the task ended.** The engine waits for the end with a limit and reports a task
@@ -157,7 +160,8 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   ends all of the task.
 - **D5. Delete removes the wrong task.** Every command takes the full path. The engine does not use the
   position in a list.
-- **D6. Delete of a running task.** Windows allows it (RUN-delete-running); the program can go on. The
+- **D6. Delete of a running task.** Windows allows it (RUN-delete-running); the program can go on, and
+  nobody can end it through the Task Scheduler any more: its instance is gone from the list at once. The
   engine reports that the task was running.
 - **D7. Delete of a folder with content.** Windows refuses it (FOLDER-4, FOLDER-7). The engine does not
   delete the content on its own.
@@ -169,6 +173,9 @@ identical (UPDATE-text-unchanged), and one edit changes one field (UPDATE-text-o
   per task. The first failure does not stop the others and does not hide them.
 - **D11. Export writes something else than Windows stores.** The file holds the stored text. The encoding
   matches its declaration. An existing file is replaced only as a whole.
+- **D13. An imported file has another encoding than it says.** Many scripts write the text of a task, with
+  its UTF-16 declaration, as UTF-8. The byte order mark decides, then the bytes themselves, and only then
+  the declaration. Bytes that are no text raise an error and never become other characters.
 - **D12. Export or import reaches a file that Windows redirects or a device.** The path comes from the
   file dialog. The engine opens regular files only.
 

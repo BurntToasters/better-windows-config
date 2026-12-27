@@ -60,8 +60,9 @@ value.
 
 After `Create`, `Replace` and `Save` the task is read again. The result holds the new record and the list
 of differences between the sent and the stored text. These are no differences: the path that Windows adds,
-white space at the ends of a text, CR LF against LF, another notation of the same duration, and the same
-moment in another offset.
+white space at the ends of a text, CR LF against LF, another notation of the same duration, the same
+moment in another offset, the SID of an account that was sent by name, another order of elements outside
+the lists of triggers and actions, and a missing element whose default value was sent.
 
 `Run` returns whether a new instance appeared. `Stop` waits up to 10 seconds and returns whether the task
 ended.

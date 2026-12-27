@@ -1,7 +1,8 @@
 /**
- * The frame of the writer guards (check-registry-writer.js, check-policy-writer.js, check-scm-writer.js): the options,
- * the walk over the source files, the allowlists, and the checks that a guard still guards something. Each guard keeps
- * its own rules. The failure cases are SG-1 to SG-11 in docs/failure-modes/quality-gate.md.
+ * The frame of the writer guards (check-registry-writer.js, check-policy-writer.js, check-scm-writer.js,
+ * check-task-writer.js): the options, the walk over the source files, the allowlists, and the checks that a guard
+ * still guards something. Each guard keeps its own rules. The failure cases are SG-1 to SG-11 in
+ * docs/failure-modes/quality-gate.md.
  */
 
 import { spawnSync } from "node:child_process";

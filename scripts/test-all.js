@@ -292,6 +292,8 @@ function sharedSteps(testPlatform) {
     nodeStep("policy-writer-selftest", "scripts/check-policy-writer.js", ["--self-test"]),
     nodeStep("scm-writer", "scripts/check-scm-writer.js", []),
     nodeStep("scm-writer-selftest", "scripts/check-scm-writer.js", ["--self-test"]),
+    nodeStep("task-writer", "scripts/check-task-writer.js", []),
+    nodeStep("task-writer-selftest", "scripts/check-task-writer.js", ["--self-test"]),
     // Walk the working tree, not only git-tracked files, so new files are checked before commit.
     nodeStep("no-em-dash", "scripts/validate-no-em-dash.js", ["--root", ROOT]),
     nodeStep("no-em-dash-selftest", "scripts/validate-no-em-dash.js", ["--self-test"]),
@@ -457,6 +459,33 @@ function sharedSteps(testPlatform) {
         NORMAL_TEST_FILTER,
       ]),
       project: "tests/Bwc.Scm.Tests/Bwc.Scm.Tests.csproj",
+    },
+    {
+      ...dotnetStep("test-taskschd", [
+        "test",
+        "tests/Bwc.TaskScheduler.Tests/Bwc.TaskScheduler.Tests.csproj",
+        "-c",
+        "Release",
+        `-p:Platform=${testPlatform}`,
+        "--nologo",
+        "--filter",
+        NORMAL_TEST_FILTER,
+      ]),
+      project: "tests/Bwc.TaskScheduler.Tests/Bwc.TaskScheduler.Tests.csproj",
+    },
+    {
+      ...dotnetStep("test-taskschd-e2e", [
+        "test",
+        "tests/Bwc.TaskScheduler.Tests/Bwc.TaskScheduler.Tests.csproj",
+        "-c",
+        "Release",
+        `-p:Platform=${testPlatform}`,
+        "-p:BwcFlavor=E2E",
+        "--nologo",
+        "--filter",
+        NORMAL_TEST_FILTER,
+      ]),
+      project: "tests/Bwc.TaskScheduler.Tests/Bwc.TaskScheduler.Tests.csproj",
     },
   ].map((step) => ({ ...step, rid: null }));
 }

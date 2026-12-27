@@ -71,8 +71,8 @@ A minimal self-contained WinUI app published this way is about 280 MB (x64) and 
 The shared steps run once, in this order:
 
 - Static checks: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
-  `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
-  `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
+  `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `task-writer`, `task-writer-selftest`,
+  `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`, `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
   `oracle-selftest`, `e2e-timing-selftest`, `changelog-version`, and `comment-lint`.
 - Release tooling self-tests: `release-selftest`, `release-flow-selftest`, `release-assets-selftest`,
   `embed-key-selftest`, and `signing-selftest`.
@@ -80,8 +80,9 @@ The shared steps run once, in this order:
 - Test projects: `test-core` (`Bwc.Core.Tests`), `test-gpo` (`Bwc.Gpo.Tests`), `test-policy`
   (`Bwc.Policy.Tests`), `test-registry-e2e` (`Bwc.Registry.Tests`), `test-registry-shipping`
   (`Bwc.Registry.Shipping.Tests`), `test-update` (`Bwc.Update.Tests`), `test-update-e2e`
-  (`Bwc.Update.Tests` compiled in the E2E flavor), `test-scm` (`Bwc.Scm.Tests`), and `test-scm-e2e`
-  (`Bwc.Scm.Tests` compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
+  (`Bwc.Update.Tests` compiled in the E2E flavor), `test-scm` (`Bwc.Scm.Tests`), `test-scm-e2e`
+  (`Bwc.Scm.Tests` compiled in the E2E flavor), `test-taskschd` (`Bwc.TaskScheduler.Tests`), and
+  `test-taskschd-e2e` (the same project compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
   `ReleaseGate`.
 `--quick` runs only the shared steps. Without it, each RID then runs
 `publish-ship`, `verify-flavor-ship`, `e2e-ship`, `publish-e2e`, `verify-flavor-e2e`, and `e2e-flavor`.
