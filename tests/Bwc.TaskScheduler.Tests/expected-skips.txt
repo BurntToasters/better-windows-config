@@ -1,0 +1,14 @@
+# Tests of this project that the quality gate may skip. One <class>.<method> per line, # starts a comment.
+# An entry with "when <condition>" counts only while the gate finds the condition true on this computer.
+# Add a line only with the reason for the skip (docs/failure-modes/quality-gate.md, TR-4 and SK-1).
+
+# Read an event log. Windows allows that only to administrators and to users at the desktop, so not over SSH (SK-16).
+TaskHistoryTests.Events_AreTheEventsOfWevtutil when no-event-log-access
+TaskHistoryTests.OldestEvent_IsTheFirstOfTheLog when no-event-log-access
+TaskHistoryTests.FieldQuery_ReturnsOnlyEventsWithThatValue when no-event-log-access
+TaskHistoryTests.HistoryOfUnknownTask_IsEmpty when no-event-log-access
+TaskHistoryTests.CancelledOrClosedRead_EndsAtOnce when no-event-log-access
+TaskHistoryTests.RunsOfThisComputer_CanBeRead when no-event-log-access
+
+# Save an event trigger for the System log. Windows refuses it when the user cannot read that log.
+TaskWriteTests.Save_OfEveryKindOfTriggerComesBackWithoutADifference when no-event-log-access

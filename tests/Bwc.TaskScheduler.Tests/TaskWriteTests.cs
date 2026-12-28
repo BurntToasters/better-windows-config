@@ -110,6 +110,8 @@ public sealed class TaskWriteTests
     [TestMethod]
     public void Save_OfEveryKindOfTriggerComesBackWithoutADifference()
     {
+        // Windows refuses an event trigger for a log that the user cannot read.
+        EventLogAccess.Require("System");
         using RealTasks tasks = RealTasks.Create();
         TaskManager manager = Open(tasks);
         TaskTime start = TaskTime.FromLocal(new DateTime(2099, 5, 6, 7, 8, 9));

@@ -1,8 +1,8 @@
 /**
  * What a computer may lack so that a test cannot run on it. An entry of a skip list names one of these conditions, and
- * the entry counts only while the condition is true. docs/failure-modes/quality-gate.md (SK-1 to SK-15) lists the cases.
+ * the entry counts only while the condition is true. docs/failure-modes/quality-gate.md (SK-1 to SK-19) lists the cases.
  *
- * Run directly, the script prints what the temporary folder allows as JSON. The gate starts it that way with the
+ * Run directly, the script prints what the temporary folder and the event log allow as JSON. The gate starts it that way with the
  * restricted token of its test steps. With --restricted the script starts itself again with that token.
  */
 import { spawnSync } from "node:child_process";
@@ -19,6 +19,8 @@ const LONG_NAME = "long folder name";
 const SHORT_NAME = "LONGFO~1";
 /** ERROR_UNTRUSTED_MOUNT_POINT: the redirection trust policy of this process refuses a junction of a standard user. */
 const UNTRUSTED_MOUNT_POINT = 448;
+/** ERROR_ACCESS_DENIED, which wevtutil also has as its exit code. */
+const ACCESS_DENIED = 5;
 
 /** The names that an entry of a skip list may use after "when". */
 export const SKIP_CONDITIONS = [
@@ -28,6 +30,7 @@ export const SKIP_CONDITIONS = [
   "no-registry-pol",
   "no-policy-files",
   "no-policy-folder",
+  "no-event-log-access",
 ];
 
 /** The temporary folder of the tests. .NET asks for TMP first, Node.js for TEMP. */
@@ -105,6 +108,18 @@ export function probeTempFolder(parent = testTempFolder(), api = fs, windowsErro
   }
 }
 
+/** Reads one event of the System log and returns the exit code of Windows: 0 when it was read, null when nothing is known. */
+export function probeEventLog(start = spawnSync) {
+  const tool = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "wevtutil.exe");
+  const query = start(tool, ["qe", "System", "/c:1", "/f:text"], { stdio: "ignore", windowsHide: true, timeout: PROBE_TIMEOUT_MS });
+  return query.error ? null : query.status;
+}
+
+/** Everything that is tried on this computer. */
+export function probeComputer() {
+  return { ...probeTempFolder(), eventLogError: probeEventLog() };
+}
+
 /** The same attempt with the restricted token that an elevated gate gives its test steps. */
 export function probeRestricted(env) {
   const run = runRestrictedSync(process.execPath, [fileURLToPath(import.meta.url)], { env, timeoutMs: PROBE_TIMEOUT_MS });
@@ -118,13 +133,13 @@ export function probeRestricted(env) {
  * The conditions of this computer. Nothing is tried before a condition is asked for, and each answer is kept in
  * `found`. An attempt that ends with an unknown error makes no condition true.
  */
-export function skipConditions({ probe = probeTempFolder, policyFolder, api } = {}) {
+export function skipConditions({ probe = probeComputer, policyFolder, api } = {}) {
   let attempt = null;
-  const tempFolder = () => (attempt ??= probe());
+  const computer = () => (attempt ??= probe());
 
   const answers = {
     "no-symbolic-links": () => {
-      const { linkError } = tempFolder();
+      const { linkError } = computer();
       if (linkError === null) {
         return { holds: false, detail: "a symbolic link could be made" };
       }
@@ -133,11 +148,11 @@ export function skipConditions({ probe = probeTempFolder, policyFolder, api } = 
         : { holds: false, detail: `the attempt to make a symbolic link failed: ${linkError.message}` };
     },
     "no-short-names": () =>
-      tempFolder().shortNames
+      computer().shortNames
         ? { holds: false, detail: "a new folder got an 8.3 name" }
         : { holds: true, detail: "a new folder got no 8.3 name" },
     "no-junction-traversal": () => {
-      const { junctionError } = tempFolder();
+      const { junctionError } = computer();
       if (junctionError === null) {
         return { holds: false, detail: "a new junction could be followed" };
       }
@@ -145,6 +160,15 @@ export function skipConditions({ probe = probeTempFolder, policyFolder, api } = 
       return windowsError === UNTRUSTED_MOUNT_POINT
         ? { holds: true, detail: "Windows refused to follow a new junction (error 448, redirection trust policy)" }
         : { holds: false, detail: `the attempt to follow a junction failed: ${message} (Windows error ${windowsError ?? "not read"})` };
+    },
+    "no-event-log-access": () => {
+      const { eventLogError } = computer();
+      if (eventLogError === 0) {
+        return { holds: false, detail: "an event of the System log could be read" };
+      }
+      return eventLogError === ACCESS_DENIED
+        ? { holds: true, detail: "Windows refused to read the System log (error 5, no administrator and not at the desktop)" }
+        : { holds: false, detail: `the attempt to read the System log failed (Windows error ${eventLogError ?? "not read"})` };
     },
     ...localPolicyConditions(policyFolder, api),
   };
@@ -164,5 +188,5 @@ export function skipConditions({ probe = probeTempFolder, policyFolder, api } = 
 }
 
 if (isDirectExecutionOf(import.meta.url)) {
-  console.log(JSON.stringify(process.argv.includes("--restricted") ? probeRestricted(process.env) : probeTempFolder()));
+  console.log(JSON.stringify(process.argv.includes("--restricted") ? probeRestricted(process.env) : probeComputer()));
 }

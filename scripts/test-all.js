@@ -20,7 +20,7 @@ import {
 import { resolveExecutable, runRestrictedSync, windowsPowerShell } from "./lib/run-restricted.js";
 import { sameCleanSourceState } from "./lib/release-policy.js";
 import { POLICY_FILES, REGISTRY_POL } from "./lib/local-policy-files.js";
-import { probeRestricted, probeTempFolder, SKIP_CONDITIONS, skipConditions } from "./lib/skip-conditions.js";
+import { probeComputer, probeEventLog, probeRestricted, probeTempFolder, SKIP_CONDITIONS, skipConditions } from "./lib/skip-conditions.js";
 import { judgeTestOutput, parseDotnetSkipped, readSkipList, stripAnsi, testEnvironment } from "./lib/test-run.js";
 
 const SCRIPT = "scripts/test-all.js";
@@ -1304,7 +1304,7 @@ function runTestOutputCases(check) {
   );
 }
 
-/** Skips that depend on the computer: SK-1 to SK-9 in docs/failure-modes/quality-gate.md. */
+/** Skips that depend on the computer: SK-1 to SK-19 in docs/failure-modes/quality-gate.md. */
 function runSkipConditionCases(check) {
   const text = (value) => JSON.stringify(value);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "bwc-gate-selftest-"));
@@ -1405,6 +1405,16 @@ function runSkipConditionCases(check) {
     const shortNames = [true, false].map((exists) => tempFolder({ existsSync: () => exists }).of("no-short-names").holds);
     check("no-short-names follows the 8.3 name of a new folder", text(shortNames) === text([false, true]), text(shortNames));
 
+    const eventLog = (result) => skipConditions({ probe: () => ({ eventLogError: probeEventLog(() => result) }), policyFolder: root }).of("no-event-log-access");
+    const refusedLog = eventLog({ status: 5 });
+    check("an event log that Windows refuses with 5 makes its condition true", refusedLog.holds === true && refusedLog.detail.includes("error 5"), text(refusedLog));
+    const otherLogs = [{ status: 0 }, { status: 1722 }, { status: null }, { status: 5, error: denied }].map(eventLog);
+    check(
+      "an event log that can be read, a stopped service or a query without an answer makes no condition true",
+      otherLogs.every((result) => result.holds === false && result.detail.length > 0),
+      text(otherLogs),
+    );
+
     const policy = path.join(root, "policy");
     const states = {};
     const policyState = (label) => {
@@ -1436,7 +1446,7 @@ function runSkipConditionCases(check) {
   }
 
   if (process.platform === "win32") {
-    const here = probeTempFolder();
+    const here = probeComputer();
     let restricted;
     try {
       restricted = probeRestricted(process.env);
@@ -1445,7 +1455,7 @@ function runSkipConditionCases(check) {
     }
     check(
       "the attempt runs with the restricted token of a test step too",
-      typeof restricted.linkError !== "undefined" && restricted.shortNames === here.shortNames,
+      typeof restricted.linkError !== "undefined" && restricted.shortNames === here.shortNames && Number.isInteger(restricted.eventLogError),
       text({ here, restricted }),
     );
 

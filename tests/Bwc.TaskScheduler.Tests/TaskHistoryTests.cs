@@ -9,7 +9,7 @@ namespace Bwc.TaskScheduler.Tests;
 
 /// <summary>
 /// The event log reader (taskschd-history.md). The history log is off on most computers and only administrators can turn
-/// it on, so the reader is compared with wevtutil on the System log. The elevated run covers the history log itself.
+/// it on, so the reader is compared with wevtutil on the System log. The elevated run covers the switch of that log.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -23,6 +23,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void Events_AreTheEventsOfWevtutil()
     {
+        EventLogAccess.Require(SystemLog);
         const int Count = 200;
         Dictionary<long, XElement> expected = Wevtutil(Count);
         var actual = new List<TaskEventRecord>();
@@ -63,6 +64,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void OldestEvent_IsTheFirstOfTheLog()
     {
+        EventLogAccess.Require(SystemLog);
         XElement first = XElement.Parse(RunWevtutil("qe", SystemLog, "/c:1", "/f:xml", "/uni:true"));
         DateTime expected = DateTimeOffset.Parse((string)first.Element(Ns + "System")!.Element(Ns + "TimeCreated")!.Attribute("SystemTime")!, CultureInfo.InvariantCulture).LocalDateTime;
         Assert.AreEqual(expected, EventLogReader.ReadOldestTime(null, SystemLog));
@@ -72,6 +74,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void FieldQuery_ReturnsOnlyEventsWithThatValue()
     {
+        EventLogAccess.Require(SystemLog);
         using var all = new EventLogReader(null, SystemLog, "*");
         IReadOnlyList<TaskEventRecord> sample = all.ReadNext(1000);
         var (name, value) = sample.SelectMany(item => item.Fields).First(field => field.Key.Length > 0 && field.Value.Length is > 3 and < 100 && !field.Value.Contains('"', StringComparison.Ordinal));
@@ -109,6 +112,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void HistoryOfUnknownTask_IsEmpty()
     {
+        EventLogAccess.Require(EventLogReader.HistoryLog);
         using ITaskHistory history = new TaskManager().OpenHistory(@"\BwcE2E-does-not-exist\a'b");
         Assert.IsEmpty(history.ReadNext(10));
         Assert.IsEmpty(history.ReadNext(10), "a second read after the end");
@@ -118,6 +122,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void CancelledOrClosedRead_EndsAtOnce()
     {
+        EventLogAccess.Require(SystemLog);
         using var events = new EventLogReader(null, SystemLog, "*");
         Assert.ThrowsExactly<OperationCanceledException>(() => events.ReadNext(10, new CancellationToken(canceled: true)));
         Assert.HasCount(10, events.ReadNext(10));
@@ -208,6 +213,7 @@ public sealed class TaskHistoryTests
     [TestMethod]
     public void RunsOfThisComputer_CanBeRead()
     {
+        EventLogAccess.Require(EventLogReader.HistoryLog);
         TaskRunHistory history = new TaskManager().GetRunHistory(TimeSpan.FromHours(24));
         IReadOnlyList<TaskRunHistoryRecord> runs = history.Runs;
         Assert.IsTrue(runs.Count == 0 || history.OldestEvent <= runs.Min(run => run.Time));
@@ -224,12 +230,8 @@ public sealed class TaskHistoryTests
 
     private static string RunWevtutil(params string[] arguments)
     {
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "wevtutil.exe"), arguments) { RedirectStandardOutput = true, CreateNoWindow = true };
-        start.StandardOutputEncoding = arguments.Contains("/uni:true") ? Encoding.Unicode : null;
-        using Process process = Process.Start(start)!;
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
-        Assert.AreEqual(0, process.ExitCode, string.Join(' ', arguments));
+        (int exitCode, string output) = EventLogAccess.RunWevtutil(arguments);
+        Assert.AreEqual(0, exitCode, string.Join(' ', arguments));
         return output;
     }
 }

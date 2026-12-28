@@ -380,6 +380,7 @@ not know it. The `policy-writer` guard fails when one file does both.
 | `no-registry-pol` | `System32\GroupPolicy` has no `Registry.pol` for the computer or for the user | `PolRoundTripTests` |
 | `no-policy-files` | It has no `gpt.ini` and no `comment.cmtx` | `GpoStoreRealFolderTests` |
 | `no-policy-folder` | It does not exist | `GpoStoreRealFolderTests` |
+| `no-event-log-access` | Windows refuses the token of the test steps to read the System log | `TaskHistoryTests`, one test of `TaskWriteTests` |
 
 | ID | Case | Risk | Required result |
 |----|------|------|-----------------|
@@ -398,6 +399,10 @@ not know it. The `policy-writer` guard fails when one file does both.
 | SK-13 | The attempt cleans up through the junction | The files behind the junction are deleted | The junction itself is removed first, then the folder. |
 | SK-14 | The skips are accepted on the release VM, and no other computer runs the three tests | Nothing proves any longer that a held data folder is not redirected | The full gate of a stable release runs on a developer's computer, and its `result.json` shows each skip and each condition. Do not take the proof from a computer where this condition is true. |
 | SK-15 | The shell is elevated (the release VM over SSH, CI), and the attempt makes its junction with the full token | Windows trusts a junction that an administrator made, also with the policy on. The attempt then finds no error although the test steps, which run with the restricted token, do | The gate already makes the attempt with the token of the step (SK-4). The self-test case with the real policy uses the restricted token in every shell. |
+| SK-16 | The gate runs over SSH. Windows lets only administrators and users at the desktop read the event logs, and the restricted token of the test steps is neither | The history tests of the Task Scheduler engine, and the test that saves an event trigger, fail on the release VM although nothing is wrong | The tests are listed with `when no-event-log-access`. The gate asks Windows (`wevtutil`) for one event of the System log with the token of the step. Only exit code 5 (access denied) makes the condition true. |
+| SK-17 | The query fails for another reason: the Event Log service is stopped, the tool is missing, the query takes too long | A broken computer looks like a refusal and the tests are skipped | Any other exit code, and a query that did not start or end, makes the condition false. The gate prints the reason. |
+| SK-18 | Windows refuses the log, and the engine reports something else, for example an empty history | The skip hides a defect of failure mode A2 in `taskschd-history.md` | Before a test is skipped, the engine must have failed with "access denied", too. Otherwise the test fails. |
+| SK-19 | The skips are accepted on the release VM, and no other computer reads the logs | Nothing proves the reader any longer | As in SK-14: the full gate runs at the desktop of a developer's computer, where the condition is false. |
 
 ## Git hooks and the co-author rule (release 0.4.2)
 

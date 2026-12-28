@@ -16,6 +16,8 @@ Evidence names:
   `docs/parity/oracle/taskschd/taskschd-resource-index.json`. The texts stay in ignored local files.
 - **probe**: `node scripts/oracle.js --tool taskschd --only probe`, result in
   `docs/parity/oracle/taskschd/api-behavior.json`. Names in capitals are case ids of that file.
+- **elevated**: `node scripts/elevated-runner/run.js`, the tests `TaskschdElevated_*` (`docs/elevated-runner.md`).
+  They passed on build 26200 on 2026-12-28.
 - **live**: `node scripts/oracle.js --tool taskschd --only capture`, a capture of the running console on build
   26200 (2026-12-27, normal rights). Pictures and texts stay in ignored local files. The definitions of the
   tasks that it made are tracked in `docs/parity/oracle/taskschd/classic-tasks.json`.
@@ -79,7 +81,7 @@ resource key and never copied.
 | TRG-004 | Monthly by day numbers and "Last" | forms; probe TRIGGER-monthly, TRIGGER-monthly-february-30 | pass |
 | TRG-005 | Monthly by week and weekday | forms; probe TRIGGER-monthly-dow | pass |
 | TRG-006 | At log on, any user or one user. Without administrator rights classic turns "Any user" off. Better Windows Config starts with the current user, too, and leaves the choice: the save then says what is missing | live create-task; probe TRIGGER-logon-me, TRIGGER-logon-any | declared-difference |
-| TRG-007 | At startup; needs administrator rights | probe TRIGGER-boot | open |
+| TRG-007 | At startup; needs administrator rights | probe TRIGGER-boot; elevated `create-Startup` | pass |
 | TRG-008 | On idle; no settings of its own | forms; probe TRIGGER-idle | pass |
 | TRG-009 | On an event, basic: log, source, event ID | forms (`ControlOnEventSimpleTrigger`); probe TRIGGER-event | pass |
 | TRG-010 | On an event, custom: an XML query. Classic opens a large filter dialog. Better Windows Config shows the query text | forms (`ControlOnEventCustomTrigger`) | declared-difference |
@@ -115,7 +117,7 @@ resource key and never copied.
 | CMD-007 | New Folder: one name field; OK only with a name | forms (`FolderNameDlg`); probe FOLDER-* | pass |
 | CMD-008 | Delete Folder, after a question; a folder with content is refused | forms (`MessageFolderNotEmpty`); probe FOLDER-4 | pass |
 | CMD-009 | All Running Tasks: Task Name, Started, Run Duration, Current Action, Task Folder; Refresh, End Task, Close | forms (`TaskInstancesDialog`); probe RUNNING-list | pass |
-| CMD-010 | History on or off for all tasks; needs administrator rights | plan: only administrators can change the log | open |
+| CMD-010 | History on or off for all tasks; needs administrator rights | elevated `history-on`, `history-off`: the engine changes the log, and Windows shows the new state. The app of the GUI tests may not change it, so there the command is only refused | pass |
 | WIZ-001 | Create Basic Task: name and description, trigger, trigger details, action, action details, finish with "Open the Properties dialog". The task has the idle times 10 minutes and 1 hour, which the dialog does not write | live wizard-*; `classic-tasks.json` | pass |
 | WIZ-002 | Classic turns off OK or Next while a needed input is missing, for example a day of the week. Better Windows Config leaves them on and says what is missing | live wizard-Weekly | declared-difference |
 | CONN-001 | Connect to Another Computer: this computer or a name, Browse | forms (`ControlComputerChooser`) | pass |
@@ -152,4 +154,3 @@ resource key and never copied.
 ## 8. Open questions
 
 1. When classic asks for the password again after a change (DLG-002). It needs a task with a stored password.
-2. Rows that need administrator rights: TRG-007 and CMD-010.

@@ -101,6 +101,7 @@ others run from a normal shell.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1
 
 # Before a run: enable the task. Elevated. The runner disables it first, and again when it finishes.
+# Without the marker, 13 tests of the real policy are skipped and the run ends with exit 1 (see Results).
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1 -Enable
 
 # Once: authorize the real policy save by the gpedit interop tests, and enable the task. Elevated.
@@ -142,8 +143,8 @@ only Administrators and SYSTEM can write it, so only an elevated install can cre
 
 | Exit | Meaning |
 |---|---|
-| 0 | At least one selected test passed, all recorded checks passed, and the task disabled itself. See `testRun.skipped` for prerequisites that prevented individual tests from running. |
-| 1 | An Elevated test failed, or the runner failed after it started (for example, the task could not be disabled). |
+| 0 | Every selected test ran and passed, all recorded checks passed, and the task disabled itself. |
+| 1 | An Elevated test failed or was skipped, or the runner failed after it started (for example, the task could not be disabled). A test is skipped when its prerequisite is missing: the marker for the 13 tests of the real policy, or `--prepare` for the installer tests. `testRun` in the result artifact has the number of failed tests and the name of each skipped one. |
 | 2 | Not set up, or the runner refused before any test ran. The message says what to do. |
 | 3 | NOT RUN. The task did not start, stopped without a final result, or timed out, or no Elevated test ran. |
 
