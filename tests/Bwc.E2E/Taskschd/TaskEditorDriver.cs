@@ -30,7 +30,9 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
     /// <summary>Selects a tab of the window with this control. The preview behind it has tabs with the same ids.</summary>
     internal bool Page(int index)
     {
-        AutomationElement? tab = WindowOf("EditorCancel")?.FindFirstDescendant(cf => cf.ByAutomationId("ClassicDialogTab_" + index));
+        AutomationElement? tab = null;
+        _ = ControlTestSupport.WaitUntil(
+            () => (tab = WindowOf("EditorCancel")?.FindFirstDescendant(cf => cf.ByAutomationId("ClassicDialogTab_" + index))) is not null, ShortTime);
         ControlTestSupport.Select(tab);
         return Note("page " + index, ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(tab), ShortTime));
     }
@@ -96,10 +98,7 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
     /// <summary>Types into a text box, or into the text of a combo box.</summary>
     internal void Type(string id, string text)
     {
-        AutomationElement? element = driver.WaitForElement(id, ShortTime);
-        AutomationElement? box = element?.Properties.ControlType.ValueOrDefault == ControlType.ComboBox
-            ? element.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit))
-            : element;
+        AutomationElement? box = TextBoxOf(id);
         bool isTyped = false;
         if (box is not null)
         {
@@ -129,11 +128,8 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
 
     internal string TextOf(string id)
     {
-        AutomationElement? element = driver.WaitForElement(id, ShortTime);
-        AutomationElement? box = element?.Properties.ControlType.ValueOrDefault == ControlType.ComboBox
-            ? element.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit))
-            : element;
-        return box?.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault ?? element?.Name ?? string.Empty;
+        AutomationElement? box = TextBoxOf(id);
+        return box?.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault ?? box?.Name ?? string.Empty;
     }
 
     /// <summary>Opens a list of check boxes and sets its items by their index.</summary>
@@ -153,6 +149,23 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
     {
         Type(id + "Date", DateText(time));
         Type(id + "Time", TimeText(time));
+    }
+
+    /// <summary>The text box with this id, or the one in a combo box, which a new page has a moment later.</summary>
+    private AutomationElement? TextBoxOf(string id)
+    {
+        AutomationElement? box = null;
+        _ = ControlTestSupport.WaitUntil(
+            () =>
+            {
+                AutomationElement? element = driver.WaitForElement(id, TimeSpan.FromMilliseconds(100));
+                box = element?.Properties.ControlType.ValueOrDefault == ControlType.ComboBox
+                    ? element.FindFirstDescendant(cf => cf.ByControlType(ControlType.Edit))
+                    : element;
+                return box is not null;
+            },
+            ShortTime);
+        return box;
     }
 
     private AutomationElement? WindowOf(string id)

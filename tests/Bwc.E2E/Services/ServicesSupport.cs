@@ -570,17 +570,8 @@ internal sealed class ServicesRun : IDisposable
 
     internal bool ToolbarEnabled(string name) => Session.Find("ConsoleToolbar_" + name)?.IsEnabled == true;
 
-    internal bool InvokeToolbar(string name)
-    {
-        AutomationElement? button = Session.Find("ConsoleToolbar_" + name);
-        if (button?.IsEnabled != true || !button.Patterns.Invoke.IsSupported)
-        {
-            return false;
-        }
-
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool InvokeToolbar(string name) =>
+        ControlTestSupport.InvokeWhenReady(() => Session.Find("ConsoleToolbar_" + name));
 
     internal bool WaitForRows(int count, TimeSpan timeout) => WaitUntil(() => ServiceNames().Count == count, timeout);
 

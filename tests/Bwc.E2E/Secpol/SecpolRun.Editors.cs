@@ -14,6 +14,7 @@ namespace Bwc.E2E.Secpol;
 internal sealed partial class SecpolRun
 {
     private static readonly TimeSpan DialogTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan LookTime = TimeSpan.FromMilliseconds(150);
     private readonly UIA3Automation _dialogAutomation = new();
     private const uint BmClick = 0x00F5;
 
@@ -226,17 +227,8 @@ internal sealed partial class SecpolRun
         }
     }
 
-    internal bool ClickProperties()
-    {
-        AutomationElement? button = Session.Find("ConsoleToolbar_Properties");
-        if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
-        {
-            return false;
-        }
-
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool ClickProperties() =>
+        ControlTestSupport.InvokeWhenReady(() => Session.Find("ConsoleToolbar_Properties"));
 
     internal bool WaitForDialog(string automationId, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(() => FindDialog(automationId, TimeSpan.FromMilliseconds(150)) is not null, timeout);
@@ -1269,14 +1261,17 @@ internal sealed partial class SecpolRun
     internal bool SetDialogValue(string automationId, string value)
     {
         AutomationElement? element = FindDialog(automationId, DialogTimeout);
-        if (element?.Patterns.Value.IsSupported != true || element.Patterns.Value.Pattern.IsReadOnly.ValueOrDefault)
+        if (element is null || !ControlTestSupport.WaitUntil(
+                () => (element = FindDialog(automationId, LookTime)) is { } found && found.Patterns.Value.IsSupported &&
+                    !found.Patterns.Value.Pattern.IsReadOnly.ValueOrDefault,
+                ControlTestSupport.StateTimeout))
         {
             return false;
         }
 
         try
         {
-            element.AsTextBox().Text = value;
+            element!.AsTextBox().Text = value;
             return true;
         }
         catch (Exception)
@@ -1301,7 +1296,9 @@ internal sealed partial class SecpolRun
             }
 
             combo.AsComboBox().Select(displayedValue);
-            return string.Equals(combo.AsComboBox().SelectedItem?.Name, displayedValue, StringComparison.Ordinal);
+            return ControlTestSupport.WaitUntil(
+                () => string.Equals(combo.AsComboBox().SelectedItem?.Name, displayedValue, StringComparison.Ordinal),
+                ControlTestSupport.StateTimeout);
         }
         catch (Exception)
         {
@@ -1332,29 +1329,24 @@ internal sealed partial class SecpolRun
             return false;
         }
 
-        if (element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault != (isChecked ? ToggleState.On : ToggleState.Off))
+        ToggleState wanted = isChecked ? ToggleState.On : ToggleState.Off;
+        if (element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault != wanted)
         {
             element.Patterns.Toggle.Pattern.Toggle();
         }
 
-        return element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault == (isChecked ? ToggleState.On : ToggleState.Off);
+        return ControlTestSupport.WaitUntil(
+            () => element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault == wanted,
+            ControlTestSupport.StateTimeout);
     }
 
-    internal bool ClickDialogButton(string automationId)
-    {
-        AutomationElement? button = FindDialog(automationId, DialogTimeout);
-        if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
-        {
-            return false;
-        }
-
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool ClickDialogButton(string automationId) =>
+        FindDialog(automationId, DialogTimeout) is not null &&
+        ControlTestSupport.InvokeWhenReady(() => FindDialog(automationId, LookTime));
 
     internal bool StartDialogButtonInvoke(string automationId)
     {
-        if (FindDialog(automationId, DialogTimeout) is not { IsEnabled: true })
+        if (!DialogButtonEnabled(automationId))
         {
             return false;
         }
@@ -1398,21 +1390,26 @@ internal sealed partial class SecpolRun
         return true;
     }
 
-    internal bool DialogButtonEnabled(string automationId) =>
-        FindDialog(automationId, DialogTimeout)?.IsEnabled == true;
+    internal bool DialogButtonEnabled(string automationId) => DialogControlEnabled(automationId);
 
+    /// <summary>
+    /// True when the control becomes enabled. A page that has just changed shows and enables its controls a moment later,
+    /// so this and the next two wait a short time for the state they are named after.
+    /// </summary>
     internal bool DialogControlEnabled(string automationId) =>
-        FindDialog(automationId, DialogTimeout)?.IsEnabled == true;
+        FindDialog(automationId, DialogTimeout) is not null &&
+        ControlTestSupport.WaitUntil(() => FindDialog(automationId, LookTime) is { IsEnabled: true }, ControlTestSupport.StateTimeout);
 
     /// <summary>True only when the control exists and is disabled. A missing control is not disabled.</summary>
     internal bool DialogControlDisabled(string automationId) =>
-        FindDialog(automationId, DialogTimeout) is { IsEnabled: false };
+        FindDialog(automationId, DialogTimeout) is not null &&
+        ControlTestSupport.WaitUntil(() => FindDialog(automationId, LookTime) is { IsEnabled: false }, ControlTestSupport.StateTimeout);
 
-    internal bool DialogControlVisible(string automationId)
-    {
-        AutomationElement? element = FindDialog(automationId, TimeSpan.FromMilliseconds(250));
-        return element is not null && !element.Properties.IsOffscreen.ValueOrDefault;
-    }
+    /// <summary>A control of a hidden page is not in the automation tree, so a missing control gets the same time.</summary>
+    internal bool DialogControlVisible(string automationId) =>
+        ControlTestSupport.WaitUntil(
+            () => FindDialog(automationId, LookTime) is { } element && !element.Properties.IsOffscreen.ValueOrDefault,
+            ControlTestSupport.StateTimeout);
 
     internal bool WaitForDialogControlVisibleAndEnabled(string automationId, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(() =>

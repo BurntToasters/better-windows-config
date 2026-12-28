@@ -514,13 +514,11 @@ public sealed class ConsoleExportTests
         try
         {
             _ = ControlTestSupport.EnsureForeground(run.Session);
-            FlaUI.Core.AutomationElements.AutomationElement? button = run.Find(ShellRun.ButtonId("ExportList"));
-            if (button is null || !button.IsEnabled)
+            if (!ControlTestSupport.InvokeWhenReady(() => run.Find(ShellRun.ButtonId("ExportList"))))
             {
                 return false;
             }
 
-            button.Patterns.Invoke.Pattern.Invoke();
             Thread.Sleep(ShellRun.KeySettle);
             return true;
         }

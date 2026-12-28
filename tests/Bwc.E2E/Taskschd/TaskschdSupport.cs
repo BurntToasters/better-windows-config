@@ -165,10 +165,13 @@ internal sealed class TaskschdRun : IDisposable
 
     internal bool SelectPage(string title)
     {
-        AutomationElement? tab = Session.Find("TaskschdPreview")?.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
-            .FirstOrDefault(tab => tab.Name.StartsWith(title, StringComparison.Ordinal));
+        AutomationElement? tab = null;
+        _ = ControlTestSupport.WaitUntil(
+            () => (tab = Session.Find("TaskschdPreview")?.FindAllDescendants(cf => cf.ByControlType(ControlType.TabItem))
+                .FirstOrDefault(item => item.Name.StartsWith(title, StringComparison.Ordinal))) is not null,
+            ControlTestSupport.StateTimeout);
         ControlTestSupport.Select(tab);
-        return ControlTestSupport.IsSelected(tab);
+        return ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(tab), ControlTestSupport.StateTimeout);
     }
 
     internal string PageTitle(int index) => Session.Find("ClassicDialogTab_" + index)?.Name ?? string.Empty;

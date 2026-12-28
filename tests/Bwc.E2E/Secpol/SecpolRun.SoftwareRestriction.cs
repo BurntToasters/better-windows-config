@@ -29,17 +29,8 @@ internal sealed partial class SecpolRun
 
     internal bool ClickSoftwareRestrictionNewPathRule() => ClickSoftwareRestrictionCommand("SecpolSoftwareRestrictionNewPathRule");
 
-    internal bool ClickSoftwareRestrictionCommand(string automationId)
-    {
-        AutomationElement? button = Session.Find("ConsoleToolbar_" + automationId);
-        if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
-        {
-            return false;
-        }
-
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool ClickSoftwareRestrictionCommand(string automationId) =>
+        ControlTestSupport.InvokeWhenReady(() => Session.Find("ConsoleToolbar_" + automationId));
 
     /// <summary>Opens the sheet of a rule. The editor is a control that the sheet shows for that kind of rule.</summary>
     internal bool OpenSoftwareRestrictionRule(string name, string editor) =>

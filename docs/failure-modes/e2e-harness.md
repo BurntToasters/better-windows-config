@@ -1070,6 +1070,20 @@ element only once.
 | UI Automation finds nothing, or throws, for a moment | `AppSession.Find` looks three times within about 200 ms before it says that an element is missing. |
 | The longer lookup hides an element that should be gone | "Missing" now needs three misses in a row, so a check for a missing element became stricter. |
 
+## 71. A test looks at a state once, right after a page changed
+
+Two tests failed once in a full run on 2026-12-28. `SecpolFirewall_WizardTakesTheFormsOfWindows` pressed Next and looked
+once for the next page. `TaskschdEditor_ValuesThatABoxShowsInAnotherWayStay` opened a page and looked once for the text box
+inside a combo box. Both pages came a moment later, as the screenshot and the wait record of the run show. A control of a
+page that is not shown yet is not in the automation tree.
+
+| Failure | Guard |
+| --- | --- |
+| A button is not enabled yet | `ControlTestSupport.InvokeWhenReady` waits up to two seconds. The toolbar and dialog helpers of Services, policy, security policy and the console use it. |
+| A control is not visible, enabled, disabled or writable yet | `SecpolRun.DialogControlVisible`, `DialogControlEnabled`, `DialogControlDisabled` and `SetDialogValue` wait for the state that they are named after. |
+| The inner text box of a combo box is not there yet | `TaskEditorDriver.TextBoxOf` waits for it. |
+| The longer wait hides a control that should not be visible | `!DialogControlVisible` is true only when the control stayed away for the whole time, so this check became stricter. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
