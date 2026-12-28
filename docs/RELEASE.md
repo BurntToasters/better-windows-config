@@ -113,6 +113,12 @@ Windows then refuses to follow a junction that a standard user made (error 448),
 same error. The full desktop gate runs the three tests, so do not take the E2E proof from a computer
 where `result.json` shows the condition `no-junction-traversal` as true.
 
+Windows lets only administrators and users at the desktop read the event logs. The test steps over SSH
+are neither, so seven tests of `test-taskschd` and `test-taskschd-e2e` skip. The gate accepts that only
+when Windows refuses it one event of the System log with access denied (error 5), which `result.json`
+shows as the condition `no-event-log-access`. Three other tests of these steps start a task that runs only
+while its user is signed in, so stay signed in at the desktop of the signing VM during the gate.
+
 Read the refusal reason, fix its cause, then resume from the failed step. Do not restart signing
 after a draft exists: re-signed bytes do not match the draft, and a stable draft is never replaced.
 
@@ -752,8 +758,8 @@ end. No network and no real `gh` call.
 The installer's Windows files are Authenticode-signed with Azure Artifact Signing, the same way
 Zinnia signs them. The build signs these files in a verified staging copy, and nothing else:
 
-- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
-  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, and `Bwc.*.dll`.
+- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcTaskschd.exe`,
+  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, `BwcTaskschd.dll`, and `Bwc.*.dll`.
   Microsoft and third-party runtime files are not touched.
 - The setup EXE (NSIS `!finalize`) and the uninstaller (NSIS `!uninstfinalize`, signed before it is
   embedded, so the setup signature covers it).

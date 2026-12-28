@@ -132,7 +132,7 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
 - Every managed `Bwc*` and `BetterWindowsConfig*` `.dll` or `.exe` must carry exactly the
   folder's value: `publish/<rid>` expects `ship`, and `publish/<rid>-e2e` expects `E2E`.
   A missing value, a value from the other flavor, or two values fails the check.
-- The five managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`) must be
+- The six managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, `BwcTaskschd.dll`) must be
   present.
 - Native apphost `.exe` files have no managed metadata and are listed as skipped.
 - The self-contained runtime must be there: `hostfxr.dll`, `hostpolicy.dll`, `coreclr.dll`, `System.Private.CoreLib.dll`, and
@@ -149,10 +149,10 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
   unexpected-error log line (`src/Bwc.Update/Cli/BuildFlavor.cs`), so the trimmer keeps it. The folder
   must hold exactly its own value. In a ship folder the exe is also searched for `BWC_E2E_UPDATE_` as
   UTF-8 and UTF-16LE.
-- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
+- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcTaskschd.exe`,
   `BetterWindowsConfig.exe`, `BwcUpdate.exe`) must declare one `requestedExecutionLevel`. In `publish/<rid>-e2e` it must be
   `asInvoker`. In `publish/<rid>` it must be the level in that project's source manifest:
-  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, `src/Bwc.Services.App/app.manifest`, and `src/Bwc.Secpol.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
+  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, `src/Bwc.Services.App/app.manifest`, `src/Bwc.Secpol.App/app.manifest`, and `src/Bwc.Taskschd.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
   and `asInvoker` (`src/Bwc.Update/app.manifest`). The check reads the manifest bytes
   in both ASCII and UTF-16LE. It ignores closing tags.
 
