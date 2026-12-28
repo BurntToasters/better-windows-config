@@ -18,8 +18,10 @@ public sealed class TaskschdElevatedTests
     [TestMethod]
     [TestCategory("Taskschd")]
     [TestCategory("Elevated")]
+    [TestCategory("E2EOnly")]
     public void TaskschdElevated_HistoryIsTurnedOnAndOffAndSetBack()
     {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
         if (!MachineNative.IsCurrentProcessElevated())
         {
             Assert.Inconclusive(NotElevated);
