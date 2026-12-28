@@ -21,6 +21,10 @@ prompts and the Create Basic Task wizard. Saving itself is in [taskschd-engine.m
   changes.
 - **A3b. A clock format without seconds removes the seconds of a start time.** A time whose texts were not
   changed comes back as it was read.
+- **A3c. A box with a list drops a text that came without a key.** Another program can set the text, for example
+  a voice control or a screen reader. When the box has the focus for the first time, WinUI does not count that
+  as an edit, and it shows the old choice again when the focus leaves. The text stays, and a later choice from the list
+  still replaces it. Typing, Ctrl+V and Paste in the menu do not have this fault.
 - **A4. Cancel keeps a part of the changes.** The sheet and each dialog work on a copy.
 - **A5. Changes are lost without a question.** Classic closes on Cancel without a question. Kept, because
   Cancel says it. The close button and Escape do the same.

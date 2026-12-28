@@ -181,6 +181,50 @@ public sealed partial class TaskschdEditorTests
         Finish(checkStart);
     }
 
+    /// <summary>
+    /// Another program, for example a voice control, sets the text of a box with a list that has the focus. The text must
+    /// stay when the focus leaves, once and again (failure mode A3c).
+    /// </summary>
+    [TestMethod]
+    [TestCategory("Taskschd")]
+    [TestCategory("E2EOnly")]
+    public void TaskschdEditor_TextFromAnotherProgramStaysInABoxWithAList()
+    {
+        E2EGuards.RequireE2EOnlyFlavor(GuiGate.Config);
+        int checkStart = E2EResults.CheckCount;
+        using RealTasks tasks = RealTasks.Create();
+        using TaskschdRun run = TaskschdRun.Open("taskschd-editor-text", tasks.RunId);
+        using var driver = new EditingDriver(run.Session);
+        var editor = new TaskEditorDriver(driver);
+        _ = OpenNew(run, editor, tasks);
+        editor.Type("EditorTaskName", "Text");
+        _ = editor.Page(2);
+        AddProgram(editor);
+        _ = editor.Page(3);
+        editor.Check("EditorIdleFor");
+
+        // The fault is in the first visit of a box, so each case has its own box, and Tab does not go to one of the others.
+        // Two texts are in the list and two are not.
+        CheckTextStays(driver, editor, "EditorIdleWaitTime", "2 hours");
+        CheckTextStays(driver, editor, "EditorIdleDuration", "7 minutes", next: "EditorWake");
+        _ = editor.Page(4);
+        editor.Check("EditorRestart");
+        CheckTextStays(driver, editor, "EditorRestartInterval", "9 minutes");
+        CheckTextStays(driver, editor, "EditorTimeLimitTime", "4 hours", next: "EditorHardTerminate");
+
+        Visit(driver, editor, "EditorRestartInterval", "11 minutes");
+        editor.Pick("EditorRestartInterval", "30 minutes");
+        Visit(driver, editor, "EditorRestartInterval");
+        E2EResults.Record("taskschd.editor.text-choice", editor.TextOf("EditorRestartInterval") == "30 minutes", $"A choice from the list replaces the text: '{editor.TextOf("EditorRestartInterval")}'. {editor.Problems}");
+        editor.Press("EditorOk");
+        bool isSaved = editor.WaitForClosed("EditorOk") && run.WaitForStatus("was created");
+        driver.CloseDialogs();
+        string settings = isSaved ? string.Join(" ", Elements(tasks, "Text", "Settings").Select(Plain)) : driver.TextOf(ProblemText);
+        bool isRight = new[] { "<Duration>PT7M<", "<WaitTimeout>PT2H<", "<ExecutionTimeLimit>PT4H<", "<Interval>PT30M<" }.All(part => settings.Contains(part, StringComparison.Ordinal));
+        E2EResults.Record("taskschd.editor.text-saved", isRight, $"The task has the texts of the boxes: {settings} {editor.Problems}");
+        Finish(checkStart);
+    }
+
     [TestMethod]
     [TestCategory("Taskschd")]
     [TestCategory("E2EOnly")]
@@ -540,6 +584,46 @@ public sealed partial class TaskschdEditorTests
                 editor.Choose("SessionSpecificUser");
             }),
         ];
+    }
+
+    private static void CheckTextStays(EditingDriver driver, TaskEditorDriver editor, string id, string text, string? next = null)
+    {
+        Visit(driver, editor, id, text, next);
+        string first = editor.TextOf(id);
+        Visit(driver, editor, id, next: next);
+        string second = editor.TextOf(id);
+        E2EResults.Record($"taskschd.editor.text-stays.{id}", first == text && second == text, $"'{text}' after the focus left: '{first}', after one more visit: '{second}'. {editor.Problems}");
+    }
+
+    /// <summary>
+    /// Gives a box the focus, sets its text as another program does, and leaves with Tab or to the next control. The pauses
+    /// let the combo box handle each step before the next one, because its fault needs the focus to be there before the text.
+    /// </summary>
+    private static void Visit(EditingDriver driver, TaskEditorDriver editor, string id, string? text = null, string? next = null)
+    {
+        const string InnerBox = "EditableText";
+        TimeSpan pause = TimeSpan.FromMilliseconds(250);
+        driver.WaitForElement(id)?.FindFirstDescendant(cf => cf.ByAutomationId(InnerBox))?.Focus();
+        bool isInside = ControlTestSupport.WaitUntil(() => driver.FocusedAutomationId() == InnerBox, DialogTime);
+        Thread.Sleep(pause);
+        if (text is not null)
+        {
+            editor.Type(id, text);
+            Thread.Sleep(pause);
+        }
+
+        if (next is null)
+        {
+            _ = editor.Key(id, FlaUI.Core.WindowsAPI.VirtualKeyShort.TAB);
+        }
+        else
+        {
+            driver.WaitForElement(next)?.Focus();
+        }
+
+        bool isOutside = ControlTestSupport.WaitUntil(() => driver.FocusedAutomationId() != InnerBox, DialogTime);
+        Thread.Sleep(pause);
+        E2EResults.Note("taskschd.editor.visit", $"{id} '{text}': focus came {isInside}, focus left {isOutside}");
     }
 
     private static void AddProgram(TaskEditorDriver editor, string arguments = "a")

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.System;
 
 namespace Bwc.Taskschd.Editor;
 
@@ -28,6 +29,16 @@ internal sealed class ComboText
                 SetPending(text);
             }
         };
+
+        // Tab and Enter commit before the focus leaves. All other ways out commit when it has left.
+        _box.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key is VirtualKey.Tab or VirtualKey.Enter)
+            {
+                MatchChoiceToText();
+            }
+        };
+        _box.LosingFocus += (_, _) => MatchChoiceToText();
 
         // A focus on the box itself, by an access key or by automation, goes to its text.
         _box.GotFocus += (sender, args) =>
@@ -65,6 +76,18 @@ internal sealed class ComboText
     {
         _text = text ?? string.Empty;
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// WinUI does not count a text that another program sets, for example a voice control, as an edit. When it commits, it
+    /// shows its choice from the list again. So the choice must be the one of the text by then (failure mode A3c).
+    /// </summary>
+    private void MatchChoiceToText()
+    {
+        if (_inner is not null && _box.SelectedItem is string choice && !string.Equals(choice, _inner.Text, StringComparison.Ordinal))
+        {
+            Text = _inner.Text;
+        }
     }
 
     private void Attach()
