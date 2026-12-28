@@ -10,7 +10,7 @@ namespace Bwc.UI.Dialogs;
 
 /// <summary>
 /// The classic column list of the resource viewers: a header row of column titles over a single-select list. Each row
-/// is one line of cells with equal column widths. Double-click and Enter raise <see cref="RowActivated"/>.
+/// is one line of cells with equal column widths. A double-click on a row and Enter raise <see cref="RowActivated"/>.
 /// </summary>
 public sealed class ClassicColumnList : Grid, IClassicFocusHost
 {
@@ -62,7 +62,7 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
     /// <summary>Raised when the selected row changes.</summary>
     public event EventHandler? SelectionChanged;
 
-    /// <summary>Raised on double-click or Enter for the selected row.</summary>
+    /// <summary>Raised on a double-click on a row, or on Enter for the selected row.</summary>
     public event EventHandler? RowActivated;
 
     /// <summary>The selected row, or -1.</summary>
@@ -115,10 +115,26 @@ public sealed class ClassicColumnList : Grid, IClassicFocusHost
 
     private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (_list.SelectedIndex >= 0)
+        // The empty area below the rows and the scroll bar belong to the list, not to the selected row.
+        if (_list.SelectedIndex >= 0 && IsOnRow(e.OriginalSource as DependencyObject))
         {
             RowActivated?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    private bool IsOnRow(DependencyObject? source)
+    {
+        for (DependencyObject? current = source;
+            current is not null && !ReferenceEquals(current, _list);
+            current = VisualTreeHelper.GetParent(current))
+        {
+            if (current is ListViewItem)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)

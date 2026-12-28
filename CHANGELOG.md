@@ -25,6 +25,7 @@ Better Windows Config! Faithful, modern re-implementations of the classic Window
 - **Task Scheduler, other computers:** Connect to Another Computer browses the tasks and the history of another computer read-only, with the account you are logged on with.
 - **Task Scheduler limits:** New "Send an e-mail" and "Display a message" actions cannot be made, because Windows refuses to save a task that has one. Existing ones are shown. The AT service account setting and the large event filter window are not included.
 - **Hub and installer:** The Hub and the installer include Task Scheduler. An upgrade adds its Start menu shortcut.
+- **Registry Editor:** In the windows for resource lists, a double click on the empty area below the rows no longer opens the selected row.
 
 ## Changes in `v0.4.2:`
 

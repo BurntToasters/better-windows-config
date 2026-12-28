@@ -1050,6 +1050,15 @@ in front the key went there, and the check then failed for the wrong reason.
 | --- | --- |
 | The editor is behind another window | `TaskEditorDriver.Key` asks `ForegroundGuard` first. It sends nothing when the editor cannot come to the front, and names it in `Problems`. |
 
+## 69. A click that is lost makes a check pass
+
+`ClassicInput_ColumnListActivatesRowsOnly` passed for a defect that was there. Its first click came right after the window
+opened and was lost, so no row was selected and nothing could open. On 2026-12-28 the click arrived and the check failed.
+
+| Failure | Guard |
+| --- | --- |
+| A check that "nothing happens" passes because the state before it is missing | The test records the state first (`input.columns.selected`). It clicks again when the first click was lost. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run

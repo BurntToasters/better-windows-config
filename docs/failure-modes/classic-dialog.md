@@ -441,10 +441,13 @@ E2E: `ClassicInput_FindKeepsTheFocusedControl`.
 
 ### 3.18 A double click beside the rows of a column list opens a row
 
-`ClassicColumnList` opens the selected row on a double click and does not check where the click was. In a run a double
-click in the empty area below the last row opened nothing, so there is no check in the code, and a test watches it. A
-double click on the scroll bar was not measured. E2E: `ClassicInput_ColumnListActivatesRowsOnly` (host scenario
-`columns`).
+`ClassicColumnList` opened the selected row on a double click and did not check where the click was. With a selected
+row, each double click in the empty area below the last row opened that row. Version 0.4.2 kept this, because its test
+clicked on a row right after the window opened, this click was lost, and with no selected row nothing opened.
+
+Guard: only a double click on a row raises `RowActivated`. The empty area and the scroll bar are not rows. A double
+click on the scroll bar was not measured. E2E: `ClassicInput_ColumnListActivatesRowsOnly` (host scenario `columns`)
+first checks that the row is selected.
 
 ### 3.19 The default button is hidden
 

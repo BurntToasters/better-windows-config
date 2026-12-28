@@ -175,10 +175,18 @@ public sealed class ClassicInputTests
             System.Drawing.Rectangle last = rows[1].BoundingRectangle;
             var onRow = new System.Drawing.Point(first.Left + 20, first.Top + (first.Height / 2));
             var belowRows = new System.Drawing.Point(area.Left + 40, (last.Bottom + area.Bottom) / 2);
-            Mouse.Click(onRow);
 
-            // Longer than the double click time, so the next press does not join the click on the row.
-            Thread.Sleep(1200);
+            // A click right after the window opens can get lost. With no selected row, nothing can open and the check
+            // below would prove nothing. The pause is longer than the double click time, so no press joins another one.
+            bool selected = false;
+            for (int attempt = 0; attempt < 3 && !selected; attempt++)
+            {
+                Mouse.Click(onRow);
+                Thread.Sleep(1200);
+                selected = ControlTestSupport.IsSelected(rows[0]);
+            }
+
+            E2EResults.Record("input.columns.selected", selected, $"the first row is selected={selected}.");
             Mouse.DoubleClick(belowRows);
             Thread.Sleep(1200);
             Mouse.DoubleClick(onRow);
