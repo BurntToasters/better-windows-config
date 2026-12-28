@@ -441,7 +441,7 @@ public sealed class InstallerMachineTests
     }
 
     /// <summary>
-    /// All-users shortcuts from <see cref="InstallerRun.ProductShortcuts"/>: Hub, Registry, Group Policy Editor and Services.
+    /// All-users shortcuts from <see cref="InstallerRun.ProductShortcuts"/>: the Hub and all five tools.
     /// They have their AUMIDs, with no folder for this run in the user's own Start menu.
     /// </summary>
     private static void CheckShortcuts(InstallerRun run, string prefix)

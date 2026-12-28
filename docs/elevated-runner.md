@@ -172,7 +172,7 @@ That filter selects 39 cases: 29 tagged test methods, and the ten shared SCM con
   task has, and never prompts). They need `--prepare` (above). Failure modes: `docs/failure-modes/installer-e2e.md`,
   43 to 81, 152 and 153. Each test uses its own run id and writes only the names below; `finally` removes them.
   - `InstallerMachine_FreshInstallOfB`: installs B. Checks the files, the HKLM key (64-bit view, nothing under
-    WOW6432Node), the `_?=` uninstall strings, the five all-users shortcuts and their AppUserModelIDs, and that the
+    WOW6432Node), the `_?=` uninstall strings, the six all-users shortcuts and their AppUserModelIDs, and that the
     folder inherits from Program Files with no write access for Users.
   - `InstallerMachine_RawDirNamingAnotherFolderIsIgnored`: B is installed per machine with `/D=` naming a folder the
     test owns inside its run folder. B goes to Program Files and that folder is unchanged.
@@ -182,7 +182,7 @@ That filter selects 39 cases: 29 tagged test methods, and the ten shared SCM con
   - `InstallerMachine_LaunchHubStartsAtMediumIntegrity`: `--launch-hub` from the elevated test starts the (stand-in)
     Hub at medium integrity through the desktop shell.
   - `InstallerMachine_CloseRunningClosesElevatedRegedit`: `--close-running` closes an elevated Registry Editor of the
-    test install (the shortcut checks of the other tests read all five product shortcuts and their AUMIDs),
+    test install (the shortcut checks of the other tests read all six product shortcuts and their AUMIDs),
     and the helper's token shows SeDebugPrivilege enabled while it scans.
   - `InstallerMachine_UninstallThroughTheUninstallString`: the QuietUninstallString (in place, `_?=`) removes the key,
     shortcuts, files, and `.upd`. Only `Uninstall.exe` may be left, queued for the restart.
