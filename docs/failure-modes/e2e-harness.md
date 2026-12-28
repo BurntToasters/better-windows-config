@@ -1059,6 +1059,17 @@ opened and was lost, so no row was selected and nothing could open. On 2026-12-2
 | --- | --- |
 | A check that "nothing happens" passes because the state before it is missing | The test records the state first (`input.columns.selected`). It clicks again when the first click was lost. |
 
+## 70. One lookup misses an element that is there
+
+`ContextMenus_OpenAndInvokeCommands` failed once in a full run on 2026-12-28 with "ListControl was not found", right after
+a dialog closed. The screenshot shows the list, and the next check used it. More than 100 places in the tests look up an
+element only once.
+
+| Failure | Guard |
+| --- | --- |
+| UI Automation finds nothing, or throws, for a moment | `AppSession.Find` looks three times within about 200 ms before it says that an element is missing. |
+| The longer lookup hides an element that should be gone | "Missing" now needs three misses in a row, so a check for a missing element became stricter. |
+
 ## Verification artifact
 
 A successful harness run leaves `artifacts/e2e/result-<rid>-<flavor>.json` with schema 2, the run
