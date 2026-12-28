@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using Bwc.E2E.Controls;
 using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Input;
@@ -39,7 +40,7 @@ internal static class HubUi
                         return found;
                     }
                 }
-                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
                 {
                     // The window closed while it was being searched.
                 }
@@ -102,7 +103,7 @@ internal static class HubUi
                         return window;
                     }
                 }
-                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
                 {
                     // The window is still loading or has closed.
                 }
@@ -164,7 +165,7 @@ internal static class HubUi
         {
             return element.Name ?? string.Empty;
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
         {
             return string.Empty;
         }
@@ -298,7 +299,7 @@ internal static class HubUi
         {
             element.Patterns.Invoke.Pattern.Invoke();
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or FlaUI.Core.Exceptions.FlaUIException)
         {
             element.Click();
         }
@@ -363,7 +364,7 @@ internal static class HubUi
 
                 last = current;
             }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
             {
                 last = null;
             }
@@ -391,7 +392,7 @@ internal static class HubUi
                     return found;
                 }
             }
-            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
             {
                 // The window is still loading or has closed.
             }
@@ -482,17 +483,8 @@ internal static class HubUi
         return count == 0 ? 0 : (double)total / count;
     }
 
-    public static string SafeName(AutomationElement element)
-    {
-        try
-        {
-            return element.Name ?? string.Empty;
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            return string.Empty;
-        }
-    }
+    /// <summary>The name of an element. A window that opens or closes can have none, and the caller looks again.</summary>
+    public static string SafeName(AutomationElement element) => ControlTestSupport.SafeName(element);
 
     private static bool IsProcess(AutomationElement element, int processId)
     {
@@ -500,7 +492,7 @@ internal static class HubUi
         {
             return element.Properties.ProcessId.ValueOrDefault == processId;
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or FlaUI.Core.Exceptions.FlaUIException)
         {
             return false;
         }

@@ -1,8 +1,11 @@
 using System.Globalization;
 using Bwc.E2E.Controls;
 using Bwc.E2E.Editing;
+using Bwc.E2E.Harness;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using FlaUI.Core.Input;
+using FlaUI.Core.WindowsAPI;
 
 namespace Bwc.E2E.Taskschd;
 
@@ -27,16 +30,28 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
     /// <summary>Selects a tab of the window with this control. The preview behind it has tabs with the same ids.</summary>
     internal bool Page(int index)
     {
-        AutomationElement? window = driver.WaitForElement("EditorCancel", ShortTime);
-        while (window is not null && window.Properties.ControlType.ValueOrDefault != ControlType.Window)
-        {
-            window = window.Parent;
-        }
-
-        AutomationElement? tab = window?.FindFirstDescendant(cf => cf.ByAutomationId("ClassicDialogTab_" + index));
+        AutomationElement? tab = WindowOf("EditorCancel")?.FindFirstDescendant(cf => cf.ByAutomationId("ClassicDialogTab_" + index));
         ControlTestSupport.Select(tab);
         return Note("page " + index, ControlTestSupport.WaitUntil(() => ControlTestSupport.IsSelected(tab), ShortTime));
     }
+
+    /// <summary>
+    /// Presses a key in the window with this control. A key goes to the window in front, which can be another program, so
+    /// nothing is sent when this window cannot come to the front.
+    /// </summary>
+    internal bool Key(string id, VirtualKeyShort key)
+    {
+        bool isInFront = IsInFront(id);
+        if (isInFront)
+        {
+            Keyboard.Type(key);
+        }
+
+        return Note($"{key} in {id}", isInFront);
+    }
+
+    internal bool IsInFront(string id) =>
+        WindowOf(id)?.Properties.NativeWindowHandle.ValueOrDefault is { } handle && handle != IntPtr.Zero && ForegroundGuard.Ensure(handle, "taskschd.editor.foreground");
 
     internal void Press(string id) => Note(id, driver.Invoke(id));
 
@@ -130,7 +145,7 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
             Check($"{id}_{item}");
         }
 
-        FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.ESCAPE);
+        _ = Key(id, VirtualKeyShort.ESCAPE);
         Note("close " + id, ControlTestSupport.WaitUntil(() => driver.WaitForElement($"{id}_{items[0]}", TimeSpan.FromMilliseconds(100)) is null, ShortTime));
     }
 
@@ -138,6 +153,17 @@ internal sealed class TaskEditorDriver(EditingDriver driver)
     {
         Type(id + "Date", DateText(time));
         Type(id + "Time", TimeText(time));
+    }
+
+    private AutomationElement? WindowOf(string id)
+    {
+        AutomationElement? window = driver.WaitForElement(id, ShortTime);
+        while (window is not null && window.Properties.ControlType.ValueOrDefault != ControlType.Window)
+        {
+            window = window.Parent;
+        }
+
+        return window;
     }
 
     private bool Note(string what, bool isDone)
