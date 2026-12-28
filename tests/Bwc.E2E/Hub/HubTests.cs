@@ -309,8 +309,7 @@ public sealed partial class HubTests
         AutomationElement? toolList = WaitFor(hub, "ToolList");
         E2EResults.Record("hub.rows.list", toolList is not null, toolList is null ? "ToolList was not found." : "ToolList was found.");
 
-        // Full row ids: a bare "regedit" literal reads as a launch of the classic tool to the registry-writer scan.
-        string[] expectedIds = new[] { "ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol", "ToolRow_taskschd" }.Select(row => row["ToolRow_".Length..]).ToArray();
+        string[] expectedIds = ToolRowIds.Select(row => row["ToolRow_".Length..]).ToArray();
         string[] expectedNames = { "Registry Editor", "Local Group Policy Editor", "Services", "Local Security Policy", "Task Scheduler" };
         string[] expectedDescriptions = { "Browse and edit the Windows registry.", "Browse and edit local group policy.", "Manage Windows services.", "View and edit local security policy.", "Create and manage scheduled tasks." };
         List<AutomationElement> rows = new();
