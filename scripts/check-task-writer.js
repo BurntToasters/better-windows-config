@@ -88,9 +88,11 @@ const countedUses = new Map([
   ["scripts/elevated-runner/run.js", { count: 2, reason: elevatedRunner }],
   ["scripts/elevated-runner/selftest.js", { count: 2, reason: elevatedRunner }],
   ["scripts/elevated-runner/uninstall.ps1", { count: 2, reason: elevatedRunner }],
+  ["scripts/lib/skip-conditions.js", { count: 1, reason: "Reads one event of the System log, to see whether Windows allows it." }],
   ["scripts/release-selftest.js", { count: 1, reason: "Holds a replacement of the command for a test, and starts nothing." }],
+  ["tests/Bwc.TaskScheduler.Tests/EventLogAccess.cs", { count: 1, reason: "Starts the command line tool of Windows for the event logs. Its callers only read." }],
   ["tests/Bwc.TaskScheduler.Tests/RealTasks.cs", { count: 10, reason: testFolder }],
-  ["tests/Bwc.TaskScheduler.Tests/TaskHistoryTests.cs", { count: 3, reason: "Compares the history reader with the command line tool of Windows, which only reads here." }],
+  ["tests/Bwc.TaskScheduler.Tests/TaskHistoryTests.cs", { count: 2, reason: "Compares the history reader with the command line tool of Windows, which only reads here." }],
   ["tools/Bwc.Oracle.Capture/Taskschd/OwnedTaskFolder.cs", { count: 14, reason: testFolder }],
   ["tools/Bwc.Oracle.Capture/Taskschd/ProbeCommand.cs", { count: 28, reason: testFolder }],
 ]);
