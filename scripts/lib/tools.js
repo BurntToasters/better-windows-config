@@ -83,6 +83,18 @@ const TOOL_ROWS = [
     executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
     flavorIsolated: true,
   },
+  {
+    id: "taskschd",
+    project: "Bwc.Taskschd.App",
+    projectFile: "src/Bwc.Taskschd.App/Bwc.Taskschd.App.csproj",
+    projectDir: "src/Bwc.Taskschd.App",
+    exe: "BwcTaskschd.exe",
+    assembly: "BwcTaskschd.dll",
+    sourceManifest: "src/Bwc.Taskschd.App/app.manifest",
+    icon: { png: "resources/bwc-taskschd.png", ico: "resources/bwc-taskschd.ico" },
+    executionLevel: { ship: "highestAvailable", e2e: "asInvoker" },
+    flavorIsolated: true,
+  },
 ];
 
 const UPDATE_ROW = {

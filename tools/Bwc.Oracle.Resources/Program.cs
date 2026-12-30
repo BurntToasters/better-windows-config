@@ -22,12 +22,15 @@ namespace Bwc.Oracle.Resources;
 ///   --tool secpol: secpol.msc, required and optional security-policy snap-in modules, available en-US MUI, and MMC modules into
 ///   artifacts/oracle/secpol/resources. Missing optional snap-ins and MUI files are listed in secpol-inputs.json; static
 ///   Windows Firewall connection-security wizard strings are recorded in secpol-firewall-wizard-resources.json.
+///   --tool taskschd: the managed WinForms resources of the Task Scheduler snap-in and of the shared control assembly that
+///   holds its dialogs, and taskschd.msc, into docs/parity/oracle/taskschd (see docs/failure-modes/oracle-taskschd.md).
 internal static class Program
 {
     private const string DefaultOutRelative = "docs/parity/oracle";
     private const string GpeditOutRelative = "docs/parity/oracle/gpedit";
     private const string ServicesOutRelative = "docs/parity/oracle/services";
     private const string SecpolOutRelative = "artifacts/oracle/secpol/resources";
+    private const string TaskschdOutRelative = "docs/parity/oracle/taskschd";
     private const string JsonFileName = "regedit-resources.json";
     private const string MarkdownFileName = "regedit-resources.md";
 
@@ -77,9 +80,9 @@ internal static class Program
                 }
             }
 
-            if (tool is not ("regedit" or "gpedit" or "services" or "secpol"))
+            if (tool is not ("regedit" or "gpedit" or "services" or "secpol" or "taskschd"))
             {
-                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit, services, secpol)");
+                Console.Error.WriteLine($"error: unknown tool '{tool}' (valid: regedit, gpedit, services, secpol, taskschd)");
                 PrintUsage();
                 return 2;
             }
@@ -90,6 +93,7 @@ internal static class Program
                 "gpedit" => GpeditOutRelative,
                 "services" => ServicesOutRelative,
                 "secpol" => SecpolOutRelative,
+                "taskschd" => TaskschdOutRelative,
                 _ => DefaultOutRelative,
             };
             string outDir = Path.GetFullPath(Path.Combine(repoRoot, outArg ?? defaultOut));
@@ -98,6 +102,7 @@ internal static class Program
                 "gpedit" => RunGpedit(outDir),
                 "services" => RunServices(outDir),
                 "secpol" => RunSecpol(outDir),
+                "taskschd" => RunTaskschd(outDir),
                 _ => RunRegedit(outDir),
             };
         }
@@ -387,6 +392,61 @@ internal static class Program
         return 0;
     }
 
+    private static int RunTaskschd(string outDir)
+    {
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string gacBase = Path.Combine(windowsDir, "Microsoft.NET", "assembly");
+        string mscPath = Path.Combine(Environment.SystemDirectory, "taskschd.msc");
+
+        // Resolve every input first and fail with one message, so nothing is written from a partial set.
+        var problems = new List<string>();
+        var assemblies = new List<(string Name, string Role, string? Culture, List<GacLocator.Located> Copies)>();
+        foreach (string name in TaskschdForms.Assemblies)
+        {
+            assemblies.Add((name, "main", null, GacLocator.FindAll(gacBase, name, culture: null)));
+            assemblies.Add((name + ".Resources", "satellite", "en-US", GacLocator.FindAll(gacBase, name + ".Resources", culture: "en-US")));
+        }
+        string probed = string.Join(", ", GacLocator.RootOrder()) + " under " + gacBase;
+        problems.AddRange(assemblies.Where(a => a.Copies.Count == 0).Select(a => $"{a.Name}.dll not found in the GAC folders ({probed})"));
+        if (!File.Exists(mscPath))
+        {
+            problems.Add($"required console file not found: {mscPath}");
+        }
+        if (problems.Count > 0)
+        {
+            throw new FileNotFoundException("taskschd static oracle inputs are missing:" + Environment.NewLine + "  " + string.Join(Environment.NewLine + "  ", problems));
+        }
+
+        var forms = new FormsFile();
+        foreach (var (name, role, culture, copies) in assemblies)
+        {
+            forms.Assemblies.Add(GacLocator.Describe(name, role, culture, copies));
+            ManagedResources.Read(name, copies[0].Path, forms);
+        }
+        TaskschdForms.KeepTaskSchedulerForms(forms);
+
+        var msc = ConsoleFileParser.Parse(mscPath);
+        IndexFile index = ResourceIndex.Build(new GoldenFile(), "taskschd");
+        ResourceIndex.AddWinForms(index, forms);
+        // Checked before anything is written: a failed check leaves every output file as it was.
+        string indexText = ResourceIndex.Serialize(index);
+
+        Directory.CreateDirectory(outDir);
+        (string Path, string Text)[] outputs =
+        [
+            (Path.Combine(outDir, "taskschd-forms.json"), GoldenJson.Serialize(forms)),
+            (Path.Combine(outDir, "taskschd-msc.json"), GoldenJson.Serialize(msc)),
+            (Path.Combine(outDir, "taskschd-resource-index.json"), indexText),
+        ];
+        foreach (var (path, text) in outputs)
+        {
+            WriteAtomic(path, text);
+            Console.WriteLine($"wrote {path}");
+        }
+        Console.WriteLine($"forms: {forms.ResourceFiles.Count}, entries {forms.ResourceFiles.Sum(f => f.EntryCount)}, skipped {forms.Skipped.Count}, entry errors {forms.ResourceFiles.Sum(f => f.Entries.Count(e => e.Error is not null))}");
+        return 0;
+    }
+
     /// The Editor form is the reason the extractor exists, so its absence or failure fails the run.
     private static void CheckForms(FormsFile forms)
     {
@@ -514,8 +574,8 @@ internal static class Program
 
     private static void PrintUsage()
     {
-        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit|services|secpol] [--out <dir>]");
-        Console.Error.WriteLine("  --tool <name>  regedit (default), gpedit, services, or secpol");
+        Console.Error.WriteLine("usage: dotnet run --project tools/Bwc.Oracle.Resources -- [--tool regedit|gpedit|services|secpol|taskschd] [--out <dir>]");
+        Console.Error.WriteLine("  --tool <name>  regedit (default), gpedit, services, secpol, or taskschd");
         Console.Error.WriteLine($"  --out <dir>    output folder, relative to the repository root (default: {DefaultOutRelative}, {GpeditOutRelative} for gpedit, {ServicesOutRelative} for services, or {SecpolOutRelative} for secpol)");
     }
 }

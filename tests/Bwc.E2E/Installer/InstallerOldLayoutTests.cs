@@ -102,8 +102,8 @@ public sealed partial class InstallerUpdateTests
                     holdRegedit: false,
                     targetSetup: inputs.InstallerA,
                     targetVersion: inputs.VersionA,
-                    afterHubStart: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".hub.rows.before", gpeditInstalled: false, servicesInstalled: false, secpolInstalled: false),
-                    afterRelaunch: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".after.hub.rows", gpeditInstalled: true, servicesInstalled: true, secpolInstalled: true));
+                    afterHubStart: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".hub.rows.before", gpeditInstalled: false, servicesInstalled: false, secpolInstalled: false, taskschdInstalled: false),
+                    afterRelaunch: (automation, pid) => CheckHubToolRows(automation, pid, OldCaseId + ".after.hub.rows", gpeditInstalled: true, servicesInstalled: true, secpolInstalled: true, taskschdInstalled: true));
 
                 CheckLayoutAfterUpdate(config, run, inputs.VersionA, keepPath, keepHash);
                 CheckLayoutUninstall(run, OldCaseId, keepPath, keepHash);
@@ -160,12 +160,13 @@ public sealed partial class InstallerUpdateTests
         bool manifestOk = !listed.Contains(InstallerRun.GpeditExeName, StringComparer.OrdinalIgnoreCase)
             && !listed.Contains(InstallerRun.ServicesExeName, StringComparer.OrdinalIgnoreCase)
             && !listed.Contains(InstallerRun.SecpolExeName, StringComparer.OrdinalIgnoreCase)
+            && !listed.Contains(InstallerRun.TaskschdExeName, StringComparer.OrdinalIgnoreCase)
             && new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.UpdaterExeName }
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase));
         InstallerChecks.Record(
             OldCaseId + ".a.manifest",
             manifestOk,
-            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, Registry Editor and updater exes and not {InstallerRun.GpeditExeName}, {InstallerRun.ServicesExeName}, or {InstallerRun.SecpolExeName}.");
+            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, Registry Editor and updater exes and not {InstallerRun.GpeditExeName}, {InstallerRun.ServicesExeName}, {InstallerRun.SecpolExeName}, or {InstallerRun.TaskschdExeName}.");
 
         string? hubVersion = InstallerRun.VersionOf(run.HubExe);
         InstallerChecks.Record(
@@ -174,7 +175,7 @@ public sealed partial class InstallerUpdateTests
             $"The old {InstallerRun.HubExeName} reports {hubVersion}, expected {oldVersion}.");
     }
 
-    /// <summary>After the update: five shortcuts, all four tools present and starting, data kept.</summary>
+    /// <summary>After the update: six shortcuts, all five tools present and starting, data kept.</summary>
     private static void CheckLayoutAfterUpdate(E2EConfig config, InstallerRun run, string targetVersion, string keepPath, string keepHash)
     {
         RecordInstalledVersion(run, InstallerRun.HubExeName, targetVersion, OldCaseId + ".after.hub.version");
@@ -217,12 +218,14 @@ public sealed partial class InstallerUpdateTests
                 ? InstallerRun.SecpolExeName + " is missing from the install folder after the update."
                 : $"The installed {InstallerRun.SecpolExeName} reports {secpolVersion}, expected {targetVersion}.");
 
+        RecordInstalledVersion(run, InstallerRun.TaskschdExeName, targetVersion, OldCaseId + ".after.taskschd.version");
+
         string[] listed = ReadManifest(run);
         InstallerChecks.Record(
             OldCaseId + ".after.manifest",
-            new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.SecpolExeName, InstallerRun.UpdaterExeName }
+            new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.SecpolExeName, InstallerRun.TaskschdExeName, InstallerRun.UpdaterExeName }
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase)),
-            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, all four tools and the updater.");
+            $"{ManifestFileName} lists {listed.Length} file(s); it must name the Hub, all five tools and the updater.");
 
         bool keptExists = File.Exists(keepPath);
         InstallerChecks.Record(
@@ -233,6 +236,7 @@ public sealed partial class InstallerUpdateTests
         CheckGpeditStarts(config, run);
         CheckServicesStarts(config, run);
         CheckSecpolStarts(config, run);
+        CheckInstalledTaskschdStarts(config, run, OldCaseId);
     }
 
     /// <summary>Starts BwcGpedit.exe from the install folder and requires a live process with the editor's window.</summary>
@@ -320,10 +324,10 @@ public sealed partial class InstallerUpdateTests
     }
 
     /// <summary>
-    /// The Hub lists all four tools by row id and shows each one's install status. The Registry Editor is installed in both
-    /// layouts; Gpedit, Services, and Secpol are "Not installed" before the update and "Installed" after.
+    /// The Hub lists all five tools by row id and shows each one's install status. The Registry Editor is installed in both
+    /// layouts; the later tools are "Not installed" before the update and "Installed" after.
     /// </summary>
-    private static void CheckHubToolRows(UIA3Automation automation, int hubPid, string checkId, bool gpeditInstalled, bool servicesInstalled, bool secpolInstalled)
+    private static void CheckHubToolRows(UIA3Automation automation, int hubPid, string checkId, bool gpeditInstalled, bool servicesInstalled, bool secpolInstalled, bool taskschdInstalled)
     {
         var notes = new List<string>();
         bool all = true;
@@ -333,6 +337,7 @@ public sealed partial class InstallerUpdateTests
             ("ToolRow_gpedit", gpeditInstalled),
             ("ToolRow_services", servicesInstalled),
             ("ToolRow_secpol", secpolInstalled),
+            ("ToolRow_taskschd", taskschdInstalled),
         })
         {
             AutomationElement? row = HubUi.FindInProcess(automation, hubPid, rowId, ElementTimeout);

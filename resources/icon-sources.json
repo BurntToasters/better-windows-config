@@ -31,6 +31,12 @@
       "iconSha256": "f341457cab377b3be61552ead266c32a541c274c61b4561603103c64c043786b",
       "source": "resources/bwc-secpol.png",
       "sourceSha256": "2a5550d54e9df482c8ae5c501ac68a12fb70cc43f5cb1fe54ec01c1229a97c08"
+    },
+    {
+      "icon": "resources/bwc-taskschd.ico",
+      "iconSha256": "3cd17f68607f6114cdfbcff75442447ac8d45bdfc728367d96ae4683db3981b6",
+      "source": "resources/bwc-taskschd.png",
+      "sourceSha256": "f36585f8c2ad46f2737ca9a0bf4d056f628aee1980f87d97355e36dcff7d7dce"
     }
   ]
 }

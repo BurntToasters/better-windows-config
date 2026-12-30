@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Refresh" xml:space="preserve"><value>Re&amp;fresh</value></data>
+  <data name="ViewLargeIcons" xml:space="preserve"><value>Lar&amp;ge Icons</value></data>
+  <data name="ViewSmallIcons" xml:space="preserve"><value>S&amp;mall Icons</value></data>
+  <data name="ViewList" xml:space="preserve"><value>&amp;List</value></data>
+  <data name="ViewDetail" xml:space="preserve"><value>&amp;Detail</value></data>
+  <data name="RunningTasks" xml:space="preserve"><value>Display All Running &amp;Tasks</value></data>
+  <data name="Preview" xml:space="preserve"><value>Show &amp;Preview Pane</value></data>
+  <data name="HiddenTasks" xml:space="preserve"><value>&amp;Show Hidden Tasks</value></data>
+  <data name="Run" xml:space="preserve"><value>&amp;Run</value></data>
+  <data name="End" xml:space="preserve"><value>E&amp;nd</value></data>
+  <data name="Enable" xml:space="preserve"><value>&amp;Enable</value></data>
+  <data name="Disable" xml:space="preserve"><value>D&amp;isable</value></data>
+  <data name="Export" xml:space="preserve"><value>&amp;Export...</value></data>
+  <data name="Delete" xml:space="preserve"><value>&amp;Delete</value></data>
+  <data name="Properties" xml:space="preserve"><value>&amp;Properties</value></data>
+  <data name="Connect" xml:space="preserve"><value>&amp;Connect to Another Computer...</value></data>
+  <data name="CreateBasicTask" xml:space="preserve"><value>Create &amp;Basic Task...</value></data>
+  <data name="CreateTask" xml:space="preserve"><value>C&amp;reate Task...</value></data>
+  <data name="ImportTask" xml:space="preserve"><value>I&amp;mport Task...</value></data>
+  <data name="DoneCreate" xml:space="preserve"><value>The task "{0}" was created.</value></data>
+  <data name="DoneSave" xml:space="preserve"><value>The task "{0}" was saved.</value></data>
+  <data name="NewFolder" xml:space="preserve"><value>&amp;New Folder...</value></data>
+  <data name="DeleteFolder" xml:space="preserve"><value>De&amp;lete Folder</value></data>
+  <data name="EnableHistory" xml:space="preserve"><value>&amp;Enable All Tasks History</value></data>
+  <data name="DisableHistory" xml:space="preserve"><value>&amp;Disable All Tasks History</value></data>
+  <data name="QuestionEnd" xml:space="preserve"><value>Do you want to end all instances of the task "{0}"?</value></data>
+  <data name="QuestionEndMany" xml:space="preserve"><value>Do you want to end all instances of these {0} tasks?</value></data>
+  <data name="QuestionEndInstance" xml:space="preserve"><value>Do you want to end the selected instance of the task "{0}"?</value></data>
+  <data name="QuestionEndInstances" xml:space="preserve"><value>Do you want to end the {0} selected instances?</value></data>
+  <data name="QuestionDelete" xml:space="preserve"><value>Do you want to delete the task "{0}"?</value></data>
+  <data name="QuestionDeleteMany" xml:space="preserve"><value>Do you want to delete these {0} tasks?</value></data>
+  <data name="QuestionDeleteFolder" xml:space="preserve"><value>Do you want to delete the task folder "{0}"?</value></data>
+  <data name="DoneRun" xml:space="preserve"><value>The task "{0}" was started.</value></data>
+  <data name="DoneRunMany" xml:space="preserve"><value>{0} of {1} tasks were started.</value></data>
+  <data name="DoneEnd" xml:space="preserve"><value>The task "{0}" has no running instance any more.</value></data>
+  <data name="DoneEndMany" xml:space="preserve"><value>{0} of {1} tasks have no running instance any more.</value></data>
+  <data name="DoneEnable" xml:space="preserve"><value>The task "{0}" is enabled.</value></data>
+  <data name="DoneEnableMany" xml:space="preserve"><value>{0} of {1} tasks were enabled.</value></data>
+  <data name="DoneDisable" xml:space="preserve"><value>The task "{0}" is disabled.</value></data>
+  <data name="DoneDisableMany" xml:space="preserve"><value>{0} of {1} tasks were disabled.</value></data>
+  <data name="DoneDelete" xml:space="preserve"><value>The task "{0}" was deleted.</value></data>
+  <data name="DeleteGoesOn" xml:space="preserve"><value>A program that was running goes on, and it can no longer be ended here.</value></data>
+  <data name="DoneDeleteMany" xml:space="preserve"><value>{0} of {1} tasks were deleted.</value></data>
+  <data name="DoneExport" xml:space="preserve"><value>The task "{0}" was exported.</value></data>
+  <data name="DoneNewFolder" xml:space="preserve"><value>The folder "{0}" was created.</value></data>
+  <data name="DoneDeleteFolder" xml:space="preserve"><value>The folder "{0}" was deleted.</value></data>
+  <data name="DoneEnableHistory" xml:space="preserve"><value>The history of all tasks is on.</value></data>
+  <data name="DoneDisableHistory" xml:space="preserve"><value>The history of all tasks is off.</value></data>
+  <data name="NotStarted" xml:space="preserve"><value>The task was not started, because it runs already and allows only one instance.</value></data>
+  <data name="StillRunning" xml:space="preserve"><value>The task still runs. Windows did not end it within ten seconds.</value></data>
+  <data name="FailedRun" xml:space="preserve"><value>The task could not be started.</value></data>
+  <data name="FailedEnd" xml:space="preserve"><value>The task could not be ended.</value></data>
+  <data name="FailedEnable" xml:space="preserve"><value>The task could not be enabled.</value></data>
+  <data name="FailedDisable" xml:space="preserve"><value>The task could not be disabled.</value></data>
+  <data name="FailedDelete" xml:space="preserve"><value>The task could not be deleted.</value></data>
+  <data name="FailedExport" xml:space="preserve"><value>The task could not be exported.</value></data>
+  <data name="FailedNewFolder" xml:space="preserve"><value>The folder could not be created.</value></data>
+  <data name="FailedDeleteFolder" xml:space="preserve"><value>The folder could not be deleted.</value></data>
+  <data name="FailedHistory" xml:space="preserve"><value>The history setting could not be changed.</value></data>
+  <data name="FailedMore" xml:space="preserve"><value>{0} more tasks failed.</value></data>
+  <data name="HiddenDelete" xml:space="preserve"><value>A hidden task cannot be deleted. To delete it, clear the Hidden check box on the General tab of its properties first.</value></data>
+  <data name="FolderNotEmpty" xml:space="preserve"><value>The folder is not empty. Delete its tasks and folders first. View &gt; Show Hidden Tasks shows the hidden ones.</value></data>
+  <data name="NeedsAdministrator" xml:space="preserve"><value>This change needs administrator rights.</value></data>
+  <data name="ExportTitle" xml:space="preserve"><value>Export Task</value></data>
+  <data name="FilterXml" xml:space="preserve"><value>XML files (*.xml)</value></data>
+  <data name="FilterAll" xml:space="preserve"><value>All files (*.*)</value></data>
+  <data name="FolderNameTitle" xml:space="preserve"><value>Enter name of the new folder</value></data>
+  <data name="FolderNameLabel" xml:space="preserve"><value>&amp;Name</value></data>
+  <data name="FolderNameInvalid" xml:space="preserve"><value>A folder name cannot have the characters {0} and cannot consist only of dots.</value></data>
+</root>

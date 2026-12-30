@@ -101,6 +101,7 @@ others run from a normal shell.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1
 
 # Before a run: enable the task. Elevated. The runner disables it first, and again when it finishes.
+# Without the marker, 13 tests of the real policy are skipped and the run ends with exit 1 (see Results).
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\elevated-runner\install.ps1 -Enable
 
 # Once: authorize the real policy save by the gpedit interop tests, and enable the task. Elevated.
@@ -142,8 +143,8 @@ only Administrators and SYSTEM can write it, so only an elevated install can cre
 
 | Exit | Meaning |
 |---|---|
-| 0 | At least one selected test passed, all recorded checks passed, and the task disabled itself. See `testRun.skipped` for prerequisites that prevented individual tests from running. |
-| 1 | An Elevated test failed, or the runner failed after it started (for example, the task could not be disabled). |
+| 0 | Every selected test ran and passed, all recorded checks passed, and the task disabled itself. |
+| 1 | An Elevated test failed or was skipped, or the runner failed after it started (for example, the task could not be disabled). A test is skipped when its prerequisite is missing: the marker for the 13 tests of the real policy, or `--prepare` for the installer tests. `testRun` in the result artifact has the number of failed tests and the name of each skipped one. |
 | 2 | Not set up, or the runner refused before any test ran. The message says what to do. |
 | 3 | NOT RUN. The task did not start, stopped without a final result, or timed out, or no Elevated test ran. |
 
@@ -155,7 +156,7 @@ run from a normal shell exits 3 with NOT RUN.
 The runner selects tests tagged `[TestCategory("Elevated")]`. Its preflight checks elevation before starting the test host. Individual tests also check the privileges and fixtures they require.
 
 The E2E tests (`tests/Bwc.E2E`) are run by `run.js` through `test-e2e.js --filter "TestCategory=Elevated"`.
-That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM contract cases that
+That filter selects 39 cases: 29 tagged test methods, and the ten shared SCM contract cases that
 `RealScmContractTests` inherits. The list below names them by file:
 
 - `Services/RealScmContractTests.cs` runs ten shared contract cases. They read service configuration and dependencies, exercise start/pause/continue/stop (also for a service that gives no wait hint or reports its pending state late), change and restore the start mode and the recovery actions, verify Win32 error codes, and check cancellation before dispatch. Each case creates run-owned services under LocalService and checks their removal on disposal. To verify Services, look for ten passing `test.RealScmContractTests.*.outcome` entries in the run-specific JSON. The unelevated fixture-policy tests cover directory and permission checks separately. See the [fixture contract](failure-modes/scm-fixture.md).
@@ -172,7 +173,7 @@ That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM con
   task has, and never prompts). They need `--prepare` (above). Failure modes: `docs/failure-modes/installer-e2e.md`,
   43 to 81, 152 and 153. Each test uses its own run id and writes only the names below; `finally` removes them.
   - `InstallerMachine_FreshInstallOfB`: installs B. Checks the files, the HKLM key (64-bit view, nothing under
-    WOW6432Node), the `_?=` uninstall strings, the five all-users shortcuts and their AppUserModelIDs, and that the
+    WOW6432Node), the `_?=` uninstall strings, the six all-users shortcuts and their AppUserModelIDs, and that the
     folder inherits from Program Files with no write access for Users.
   - `InstallerMachine_RawDirNamingAnotherFolderIsIgnored`: B is installed per machine with `/D=` naming a folder the
     test owns inside its run folder. B goes to Program Files and that folder is unchanged.
@@ -182,7 +183,7 @@ That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM con
   - `InstallerMachine_LaunchHubStartsAtMediumIntegrity`: `--launch-hub` from the elevated test starts the (stand-in)
     Hub at medium integrity through the desktop shell.
   - `InstallerMachine_CloseRunningClosesElevatedRegedit`: `--close-running` closes an elevated Registry Editor of the
-    test install (the shortcut checks of the other tests read all five product shortcuts and their AUMIDs),
+    test install (the shortcut checks of the other tests read all six product shortcuts and their AUMIDs),
     and the helper's token shows SeDebugPrivilege enabled while it scans.
   - `InstallerMachine_UninstallThroughTheUninstallString`: the QuietUninstallString (in place, `_?=`) removes the key,
     shortcuts, files, and `.upd`. Only `Uninstall.exe` may be left, queued for the restart.
@@ -200,6 +201,13 @@ That filter selects 37 cases: 27 tagged test methods, and the ten shared SCM con
   `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager`. The test cannot remove them; they delete the leftover at
   the next restart and are recorded in the artifact. Results: `artifacts/e2e/installer-machine.json` (every check, plus
   the icacls and SDDL text of the folders). A stray key under `HKLM\Software\WOW6432Node\BWC-E2E` is reported, not deleted.
+
+- `Taskschd/TaskschdElevatedTests.cs`: `TaskschdElevated_HistoryIsTurnedOnAndOffAndSetBack` switches the event log of
+  the task history of this computer twice, so it ends as it was, and reads the state from Windows after each step.
+- `Taskschd/TaskschdEditorTests.Elevated.cs`: `TaskschdElevated_OptionsOfAdministratorsAreSaved` makes two tasks in the
+  folder `\BwcE2E-<run-id>` of the real Task Scheduler with the E2E app: one with a startup trigger, a sign-in trigger
+  for any user and highest privileges, and one that runs as SYSTEM. The program they name does not exist. The folder is
+  deleted at the end. Failure modes of both: `docs/failure-modes/taskschd-elevated.md`.
 
 - `Gpedit/Interop/GpeditInteropTests.cs`: four tests that start the ship editor from `publish/<rid>` and drive the real
   Local Group Policy Editor in classic. They need the administrator marker

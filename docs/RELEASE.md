@@ -3,7 +3,7 @@
 This document covers the release tooling: the minisign signer, the manifest validator, the
 offline dry run, the release session and preflight, the GitHub draft, verify, and publish
 commands, and the Windows release VM flow (`npm run release:win`) that builds, signs, and uploads
-the stable release. Releases go out on the stable channel, with no beta. The release ships five apps (the Hub, the Registry Editor, the Local Group Policy Editor, Services, and Local Security Policy) in one setup EXE per architecture, plus the BwcUpdate helper.
+the stable release. Releases go out on the stable channel, with no beta. The release ships six apps (the Hub, the Registry Editor, the Local Group Policy Editor, Services, Local Security Policy, and Task Scheduler) in one setup EXE per architecture, plus the BwcUpdate helper.
 
 The update format is fixed by [contracts/update-manifest.md](contracts/update-manifest.md).
 The release failure cases are in [failure-modes/release.md](failure-modes/release.md).
@@ -79,12 +79,13 @@ This runs, in order:
 2. `release:preflight --require-trusted-key`. Before anything is built, it checks the update key (decrypts, and is embedded in `TrustedKeys.cs`), the GPG key (a probe file is signed in a temporary folder), `AFTER_PACK_LOC` (exists, is writable, is outside the repository), the Azure variables and SignTool, `makensis.exe`, the Node version, that HEAD is pushed to `origin/main`, `gh auth status`, that no published release exists for the tag, that the version is newer than the latest published release, and that the tag `v<version>` is not on GitHub yet or is already at HEAD. Every local failure is listed in one run. The reasons are RP1 to RP26 in [failure-modes/release.md](failure-modes/release.md).
 3. The VM quality gate (`node scripts/test-all.js --quick --release-gate --rid all`). It runs all static checks and self-tests, builds the solution for both architectures, runs the non-GUI `dotnet test` projects once on the host architecture, and runs `test-policy-release-gate` last on the host architecture (automatically de-elevated through `scripts/run-restricted.ps1` when called from an elevated OpenSSH shell). GUI E2E steps are skipped here because they run locally before releasing. The gate stops at the first failure and writes `artifacts/gate/result.json`. Its steps run in this order:
    - Shared steps, run once: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
-     `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
-     `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
+     `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `task-writer`, `task-writer-selftest`,
+     `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`, `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
      `oracle-selftest`, `e2e-timing-selftest`, `changelog-version`, `comment-lint`, `release-selftest`, `release-flow-selftest`,
      `release-assets-selftest`, `embed-key-selftest`, and `signing-selftest`.
    - Builds and test projects, run once: `build-arm64`, `build-x64`, `test-core`, `test-gpo`, `test-policy`,
-     `test-registry-e2e`, `test-registry-shipping`, `test-update`, `test-update-e2e`, `test-scm`, and `test-scm-e2e`.
+     `test-registry-e2e`, `test-registry-shipping`, `test-update`, `test-update-e2e`, `test-scm`, `test-scm-e2e`,
+     `test-taskschd`, and `test-taskschd-e2e`.
    - `test-policy-release-gate`, last. It runs the tests tagged `ReleaseGate` in `tests/Bwc.Policy.Tests` and fails while a capture case still awaits a recapture. `qualityGateProof` refuses `gate-release-step-not-run` when it is missing or did not pass.
 4. A release session that records the gate. A beta quick gate records `mode: "quick"`, both rids, and `e2e: "skipped"`. A stable quick gate also needs `artifacts/gate/e2e-proof.json` for HEAD. The session is refused with `gate-e2e-not-run` when the proof is missing, from another commit, from a quick run, or lacks a passing `e2e-ship` and `e2e-flavor` for `win-x64` or `win-arm64`. The session it writes records `mode: "quick"`, `e2e: "passed"`, `e2eRids` (for example `["win-x64"]`), and `e2eSource: "artifacts/gate/e2e-proof.json"`. A full gate records `mode: "full"` and `e2e: "passed"` and needs no proof file. Failure reasons are Q17 to Q22 in [failure-modes/release.md](failure-modes/release.md).
 5. A clean `artifacts/release/<version>/` folder, then `npm run release:win:continue`.
@@ -111,6 +112,12 @@ Windows then refuses to follow a junction that a standard user made (error 448),
 `test-core` skip. The gate accepts these skips only after it has made a junction itself and got the
 same error. The full desktop gate runs the three tests, so do not take the E2E proof from a computer
 where `result.json` shows the condition `no-junction-traversal` as true.
+
+Windows lets only administrators and users at the desktop read the event logs. The test steps over SSH
+are neither, so seven tests of `test-taskschd` and `test-taskschd-e2e` skip. The gate accepts that only
+when Windows refuses it one event of the System log with access denied (error 5), which `result.json`
+shows as the condition `no-event-log-access`. Three other tests of these steps start a task that runs only
+while its user is signed in, so stay signed in at the desktop of the signing VM during the gate.
 
 Read the refusal reason, fix its cause, then resume from the failed step. Do not restart signing
 after a draft exists: re-signed bytes do not match the draft, and a stable draft is never replaced.
@@ -751,8 +758,8 @@ end. No network and no real `gh` call.
 The installer's Windows files are Authenticode-signed with Azure Artifact Signing, the same way
 Zinnia signs them. The build signs these files in a verified staging copy, and nothing else:
 
-- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
-  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, and `Bwc.*.dll`.
+- The BWC binaries copied from the publish folder root: `BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcTaskschd.exe`,
+  `BwcUpdate.exe` (NativeAOT, so there is no `BwcUpdate.dll`), `BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, `BwcTaskschd.dll`, and `Bwc.*.dll`.
   Microsoft and third-party runtime files are not touched.
 - The setup EXE (NSIS `!finalize`) and the uninstaller (NSIS `!uninstfinalize`, signed before it is
   embedded, so the setup signature covers it).

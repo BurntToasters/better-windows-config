@@ -195,6 +195,33 @@ public static unsafe class CommonFileDialogs
     }
 
     /// <summary>
+    /// Shows a common item save dialog owned by <paramref name="ownerHwnd"/> with a title and a list of filters (a name and a
+    /// pattern each; the first is the default). It asks before it returns a file that exists. Returns the chosen path, or
+    /// null when the user cancelled. Nothing is written.
+    /// </summary>
+    public static string? ShowSave(
+        nint ownerHwnd,
+        string title,
+        IReadOnlyList<(string Name, string Spec)> filters,
+        string? defaultFileName,
+        string defaultExtension)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(title);
+        ArgumentNullException.ThrowIfNull(filters);
+
+        var dialog = (IFileSaveDialog)new FileSaveDialog();
+        return ShowCore(
+            dialog,
+            ownerHwnd,
+            defaultFileName,
+            save: true,
+            [.. filters],
+            defaultExtension,
+            title: title,
+            extraOptions: FILEOPENDIALOGOPTIONS.FOS_NOCHANGEDIR);
+    }
+
+    /// <summary>
     /// Shows the Export List save dialog owned by <paramref name="ownerHwnd"/>: four file types, plain text with tabs (the
     /// default), plain text with commas, Unicode text with tabs and Unicode text with commas. Returns the chosen path and
     /// type, or null when the user cancelled. Nothing is written.

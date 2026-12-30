@@ -469,8 +469,8 @@ also said nothing about the libraries, and the sandbox code is in the libraries.
 | Failure | Guard |
 | --- | --- |
 | A new app is added and nobody adds it to the guard | The guard reads the names from the publish folder: every `Bwc*.dll` and `BetterWindowsConfig*.dll`, the apps and the libraries, must declare `E2E`. |
-| An app is missing from the folder, so there is nothing to read and the guard passes | `E2EConfig.AppExeNames` names the five apps. Each needs its exe and its assembly in the folder. `EnsureExecutablesExist` uses the same list. |
-| A sixth app is published and the list of five stays as it is | `HarnessTests` compares the list with the apps in the publish folder (an exe with a managed assembly of the same name beside it). |
+| An app is missing from the folder, so there is nothing to read and the guard passes | `E2EConfig.AppExeNames` names every app. Each needs its exe and its assembly in the folder. `EnsureExecutablesExist` uses the same list. |
+| Another app is published and the list stays as it is | `HarnessTests` compares the list with the apps in the publish folder (an exe with a managed assembly of the same name beside it). |
 | A shipping library is mixed into an e2e folder. The app says `E2E`, and the library works on the real machine | The libraries are part of the first rule. |
 | A ship run points at a folder that holds one e2e app. The e2e guard refuses the mix, and the ship guard read that refusal as "not e2e" | The ship guard asks another question: `FlavorMetadata.FirstE2EFile` names the first file that declares `E2E`, and one is enough to refuse (section 55). |
 | The proof of the guard needs a mixed publish folder that nobody has | `HarnessTests` writes small assemblies with the attribute into a temporary folder and changes one app at a time. |
@@ -1029,6 +1029,60 @@ that were sent.
 | The wait hides a menu that needs two clicks | Only the lookup repeats. The test still sends one right click, and a click that opens no menu fails the check. |
 | The click is not sent, and the failure blames the app | The note `gpedit.contextlayout.click` says that no click was sent. |
 | The submenu is empty, and "every entry is enabled" passes | `arrange.enabled` needs at least one entry. |
+
+## 67. A window has no name yet, and the lookup throws
+
+`Hub_UpdateFailures_SayWhatFailed` failed once in a full run on 2026-12-28. The test looks for a message by its title. It
+met a window that was just opening, and UI Automation said that the name is not supported. FlaUI has its own exception
+for this, and the lookup did not expect it. The message was open and right, so the app had no fault.
+
+| Failure | Guard |
+| --- | --- |
+| The name of a window cannot be read for a moment, and the test ends | `HubUi.SafeName` gives an empty name for every error, as the same helper of the other tests does. The lookup then tries again until its time is over. |
+| Another read of `HubUi` meets such a window | Its waits treat every exception of FlaUI as "not there yet". A window that never comes still fails the check. |
+
+## 68. Keys go to another program
+
+A key goes to the window in front. The tests of the task editor sent Tab and Escape without a check, so with the terminal
+in front the key went there, and the check then failed for the wrong reason.
+
+| Failure | Guard |
+| --- | --- |
+| The editor is behind another window | `TaskEditorDriver.Key` asks `ForegroundGuard` first. It sends nothing when the editor cannot come to the front, and names it in `Problems`. |
+
+## 69. A click that is lost makes a check pass
+
+`ClassicInput_ColumnListActivatesRowsOnly` passed for a defect that was there. Its first click came right after the window
+opened and was lost, so no row was selected and nothing could open. On 2026-12-28 the click arrived and the check failed.
+
+| Failure | Guard |
+| --- | --- |
+| A check that "nothing happens" passes because the state before it is missing | The test records the state first (`input.columns.selected`). It clicks again when the first click was lost. |
+
+## 70. One lookup misses an element that is there
+
+`ContextMenus_OpenAndInvokeCommands` failed once in a full run on 2026-12-28 with "ListControl was not found", right after
+a dialog closed. The screenshot shows the list, and the next check used it. More than 100 places in the tests look up an
+element only once.
+
+| Failure | Guard |
+| --- | --- |
+| UI Automation finds nothing, or throws, for a moment | `AppSession.Find` looks three times within about 200 ms before it says that an element is missing. |
+| The longer lookup hides an element that should be gone | "Missing" now needs three misses in a row, so a check for a missing element became stricter. |
+
+## 71. A test looks at a state once, right after a page changed
+
+Two tests failed once in a full run on 2026-12-28. `SecpolFirewall_WizardTakesTheFormsOfWindows` pressed Next and looked
+once for the next page. `TaskschdEditor_ValuesThatABoxShowsInAnotherWayStay` opened a page and looked once for the text box
+inside a combo box. Both pages came a moment later, as the screenshot and the wait record of the run show. A control of a
+page that is not shown yet is not in the automation tree.
+
+| Failure | Guard |
+| --- | --- |
+| A button is not enabled yet | `ControlTestSupport.InvokeWhenReady` waits up to two seconds. The toolbar and dialog helpers of Services, policy, security policy and the console use it. |
+| A control is not visible, enabled, disabled or writable yet | `SecpolRun.DialogControlVisible`, `DialogControlEnabled`, `DialogControlDisabled` and `SetDialogValue` wait for the state that they are named after. |
+| The inner text box of a combo box is not there yet | `TaskEditorDriver.TextBoxOf` waits for it. |
+| The longer wait hides a control that should not be visible | `!DialogControlVisible` is true only when the control stayed away for the whole time, so this check became stricter. |
 
 ## Verification artifact
 

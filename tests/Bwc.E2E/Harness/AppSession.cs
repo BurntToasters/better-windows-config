@@ -17,6 +17,8 @@ public sealed class AppSession : IDisposable
     private static readonly TimeSpan DefaultWindowTimeout = TimeSpan.FromSeconds(30);
 
     private readonly E2EConfig _config;
+    private const int LookupAttempts = 3;
+    private static readonly TimeSpan LookupPause = TimeSpan.FromMilliseconds(100);
     private readonly string _exePath;
     private readonly string _exeName;
     private readonly Process _process;
@@ -144,16 +146,30 @@ public sealed class AppSession : IDisposable
     /// <summary>
     /// Looks up an automation id below the current main window. The root element is re-acquired
     /// from MainHwnd on every call so stale element references do not survive a modal or rebuild.
+    /// A lookup can miss an element while a dialog closes, so null means that it was missing three times in a row.
     /// </summary>
     public AutomationElement? Find(string automationId)
     {
-        try
+        for (int attempt = 1; ; attempt++)
         {
-            return FindFromRoot(automationId);
-        }
-        catch (Exception)
-        {
-            return null;
+            try
+            {
+                if (FindFromRoot(automationId) is { } element)
+                {
+                    return element;
+                }
+            }
+            catch (Exception)
+            {
+                // The window changes. The next attempt starts at its root again.
+            }
+
+            if (attempt == LookupAttempts)
+            {
+                return null;
+            }
+
+            Thread.Sleep(LookupPause);
         }
     }
 

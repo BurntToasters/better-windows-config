@@ -98,7 +98,8 @@ treated as an E2E step that did not run.
 | G1 | `git.dirty` is missing, null, or not `false` | The artifact cannot prove that the gate ran on a clean checkout of HEAD | Refuse with `gate-dirty-tree`; require `git.dirty: false`. |
 | G2 | A full-gate E2E result has a missing, malformed, null, zero, negative, or unsafe `total`, `passed` differs from `total`, or `failed` is not zero | Empty or incomplete E2E evidence can be recorded as passing | Refuse with `gate-e2e-not-run`; require a positive safe-integer total, `passed === total`, and `failed === 0` for each required result. |
 | G3 | The checkout is dirty, unavailable, or changes commit between the start and end of `test-all.js` | Passing steps may describe different or uncommitted source than the artifact's single starting commit | Record both source identities and use `sameCleanSourceState` for release proof. A dirty developer quick run may finish its steps, but cannot certify release proof. |
-| G4 | `test-scm` or `test-scm-e2e` is missing from the quick gate | Ship and E2E SCM flavors can regress without the ordinary gate running the SCM test project | Run both `tests/Bwc.Scm.Tests` flavors as ordinary steps; a clean quick plan has 47 steps. |
+| G4 | `test-scm` or `test-scm-e2e` is missing from the quick gate | Ship and E2E SCM flavors can regress without the ordinary gate running the SCM test project | Run both `tests/Bwc.Scm.Tests` flavors as ordinary steps. |
+| G4a | `test-taskschd` or `test-taskschd-e2e` is missing from the quick gate | The Task Scheduler engine can regress in one flavor without a failed gate | Run both `tests/Bwc.TaskScheduler.Tests` flavors as ordinary steps. They use an own folder in the real Task Scheduler and delete it. |
 | G5 | Every selected E2E test is skipped or inconclusive while `dotnet test` exits 0, or Microsoft.Testing.Platform exits 8 with no run result because the filter selected zero tests | Passing setup checks can make an E2E artifact look successful even though no selected test ran; stale aliases can be mistaken for this invocation | Read `test.<class>.<method>.outcome` entries only from the identity-validated run result: a failed outcome or ordinary nonzero process remains failure; require at least one passed outcome for exit 0; all-skipped, all-inconclusive, or zero-outcome runs exit 3 as NOT RUN. MTP exit 8 is NOT RUN only when this run has no result file; an unexpected run file is refused, and prior aliases are never used. A real pass mixed with skips passes. |
 
 The harness only touches what it started. The test host gets a filtered environment (`BWC_E2E_*`, `BWC_DATA_ROOT`,
@@ -379,6 +380,7 @@ not know it. The `policy-writer` guard fails when one file does both.
 | `no-registry-pol` | `System32\GroupPolicy` has no `Registry.pol` for the computer or for the user | `PolRoundTripTests` |
 | `no-policy-files` | It has no `gpt.ini` and no `comment.cmtx` | `GpoStoreRealFolderTests` |
 | `no-policy-folder` | It does not exist | `GpoStoreRealFolderTests` |
+| `no-event-log-access` | Windows refuses the token of the test steps to read the System log | `TaskHistoryTests`, one test of `TaskWriteTests` |
 
 | ID | Case | Risk | Required result |
 |----|------|------|-----------------|
@@ -397,6 +399,10 @@ not know it. The `policy-writer` guard fails when one file does both.
 | SK-13 | The attempt cleans up through the junction | The files behind the junction are deleted | The junction itself is removed first, then the folder. |
 | SK-14 | The skips are accepted on the release VM, and no other computer runs the three tests | Nothing proves any longer that a held data folder is not redirected | The full gate of a stable release runs on a developer's computer, and its `result.json` shows each skip and each condition. Do not take the proof from a computer where this condition is true. |
 | SK-15 | The shell is elevated (the release VM over SSH, CI), and the attempt makes its junction with the full token | Windows trusts a junction that an administrator made, also with the policy on. The attempt then finds no error although the test steps, which run with the restricted token, do | The gate already makes the attempt with the token of the step (SK-4). The self-test case with the real policy uses the restricted token in every shell. |
+| SK-16 | The gate runs over SSH. Windows lets only administrators and users at the desktop read the event logs, and the restricted token of the test steps is neither | The history tests of the Task Scheduler engine, and the test that saves an event trigger, fail on the release VM although nothing is wrong | The tests are listed with `when no-event-log-access`. The gate asks Windows (`wevtutil`) for one event of the System log with the token of the step. Only exit code 5 (access denied) makes the condition true. |
+| SK-17 | The query fails for another reason: the Event Log service is stopped, the tool is missing, the query takes too long | A broken computer looks like a refusal and the tests are skipped | Any other exit code, and a query that did not start or end, makes the condition false. The gate prints the reason. |
+| SK-18 | Windows refuses the log, and the engine reports something else, for example an empty history | The skip hides a defect of failure mode A2 in `taskschd-history.md` | Before a test is skipped, the engine must have failed with "access denied", too. Otherwise the test fails. |
+| SK-19 | The skips are accepted on the release VM, and no other computer reads the logs | Nothing proves the reader any longer | As in SK-14: the full gate runs at the desktop of a developer's computer, where the condition is false. |
 
 ## Git hooks and the co-author rule (release 0.4.2)
 
@@ -475,7 +481,7 @@ Written before the code, per AGENTS.md. `scripts/check-regedit-strings.js` compa
 | STR-6 | A resource has the classic text, but no code of the shipped app names its key | The text counts as shown, and no user can see it | State `unused`, not `equal`. The run prints the keys. |
 | STR-7 | The code builds a key from parts (`"Tool" + id + "Description"`) | A used key is reported as unused | A key counts as named when code has its first part as a literal that is joined to something, or as a constant whose name ends in `Prefix`. |
 | STR-8 | A key is named only in a comment, or only in code of the test flavor | An unused text counts as used | Comments and test flavor code are left out. |
-| STR-9 | One of the five apps has no comparison | Its texts can change and nothing fails | `--tool secpol` compares the Local Security Policy texts. |
+| STR-9 | One of the apps has no comparison | Its texts can change and nothing fails | `--tool secpol` compares the Local Security Policy texts. |
 
 ## App icons and oracle tools (release 0.4.2)
 

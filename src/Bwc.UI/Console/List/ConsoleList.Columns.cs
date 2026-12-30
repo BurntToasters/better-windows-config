@@ -119,7 +119,7 @@ public sealed partial class ConsoleList
         }
 
         bool first = _visible.Count > 0 && ReferenceEquals(_visible[0], column);
-        double inset = first && _mode == ConsoleListViewMode.Detail ? ConsoleListMetrics.LabelLeft : ConsoleListMetrics.CellPad;
+        double inset = first && _mode == ConsoleListViewMode.Detail ? FirstColumnInset : ConsoleListMetrics.CellPad;
         double width = MeasureText(column.Header) + (ConsoleListMetrics.CellPad * 2);
 
         // Measuring every row of a large list on the UI thread would stall input. The first rows, the longest texts

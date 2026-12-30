@@ -1,0 +1,1296 @@
+{
+  "schemaVersion": 1,
+  "tool": "taskschd-interface-probe",
+  "windowsBuild": "10.0.26200.0",
+  "interfaceVersion": "0x00010006",
+  "administratorRights": false,
+  "utcOffset": "-08:00:00",
+  "cases": [
+    {
+      "id": "FOLDER-1",
+      "question": "create a folder in a folder",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "FOLDER-2",
+      "question": "create a folder that exists",
+      "accepted": false,
+      "hresult": "0x800700B7"
+    },
+    {
+      "id": "FOLDER-3",
+      "question": "create a folder whose name differs only in case",
+      "accepted": false,
+      "hresult": "0x800700B7"
+    },
+    {
+      "id": "FOLDER-4",
+      "question": "delete a folder that holds a folder",
+      "accepted": false,
+      "hresult": "0x80070091"
+    },
+    {
+      "id": "FOLDER-5",
+      "question": "create two levels in one call",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "FOLDER-6",
+      "question": "register a task into a folder that does not exist",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "FOLDER-7",
+      "question": "delete a folder that holds a task",
+      "accepted": false,
+      "hresult": "0x80070091"
+    },
+    {
+      "id": "FOLDER-8",
+      "question": "a folder and a task with the same name",
+      "accepted": false,
+      "hresult": "0x800700B7"
+    },
+    {
+      "id": "FOLDER-9",
+      "question": "delete a folder that does not exist",
+      "accepted": false,
+      "hresult": "0x80070002"
+    },
+    {
+      "id": "TRIGGER-time",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 1,
+        "stored": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary></TimeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-time-utc",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 1,
+        "stored": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T00:00:00-08:00</StartBoundary></TimeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-time-offset",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 1,
+        "stored": "<Triggers><TimeTrigger><StartBoundary>2098-12-31T18:30:00-08:00</StartBoundary></TimeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-time-fraction",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 1,
+        "stored": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary></TimeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-time-no-start",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "TRIGGER-daily",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 2,
+        "stored": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><ScheduleByDay><DaysInterval>3</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-weekly",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 3,
+        "stored": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><ScheduleByWeek><WeeksInterval>2</WeeksInterval><DaysOfWeek><Monday /><Friday /></DaysOfWeek></ScheduleByWeek></CalendarTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-weekly-no-day",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "TRIGGER-monthly",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 4,
+        "stored": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><ScheduleByMonth><Months><January /><June /></Months><DaysOfMonth><Day>1</Day><Day>31</Day><Day>Last</Day></DaysOfMonth></ScheduleByMonth></CalendarTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-monthly-february-30",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "TRIGGER-monthly-dow",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 5,
+        "stored": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><ScheduleByMonthDayOfWeek><Months><March /></Months><Weeks><Week>1</Week><Week>Last</Week></Weeks><DaysOfWeek><Tuesday /></DaysOfWeek></ScheduleByMonthDayOfWeek></CalendarTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-idle",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 6,
+        "stored": "<Triggers><IdleTrigger /></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-registration",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 7,
+        "stored": "<Triggers><RegistrationTrigger><Delay>PT1M</Delay></RegistrationTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-boot",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-logon-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-logon-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 9,
+        "stored": "<Triggers><LogonTrigger><UserId><user></UserId></LogonTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-logon-system",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-event",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 0,
+        "stored": "<Triggers><EventTrigger><Subscription>&lt;QueryList&gt;&lt;Query Id=\"0\" Path=\"Application\"&gt;&lt;Select Path=\"Application\"&gt;*[System[Provider[@Name='BwcOracle'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription></EventTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-event-values",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 0,
+        "stored": "<Triggers><EventTrigger><Delay>PT2M</Delay><Subscription>&lt;QueryList&gt;&lt;Query Id=\"0\" Path=\"Application\"&gt;&lt;Select Path=\"Application\"&gt;*[System[Provider[@Name='BwcOracle'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription><ValueQueries><Value name=\"id\">Event/System/EventID</Value></ValueQueries></EventTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-event-bad-query",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80073A98"
+    },
+    {
+      "id": "TRIGGER-session-ConsoleConnect-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-ConsoleConnect-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>ConsoleConnect</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-session-ConsoleDisconnect-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-ConsoleDisconnect-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>ConsoleDisconnect</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-session-RemoteConnect-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-RemoteConnect-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>RemoteConnect</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-session-RemoteDisconnect-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-RemoteDisconnect-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>RemoteDisconnect</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-session-SessionLock-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-SessionLock-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>SessionLock</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-session-SessionUnlock-any",
+      "question": "register a task with this trigger and read it back",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "TRIGGER-session-SessionUnlock-me",
+      "question": "register a task with this trigger and read it back",
+      "accepted": true,
+      "observed": {
+        "type": 11,
+        "stored": "<Triggers><SessionStateChangeTrigger><StateChange>SessionUnlock</StateChange><UserId><user></UserId></SessionStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "TRIGGER-custom-1.2",
+      "question": "register a task with an internal trigger of Windows at this definition version",
+      "accepted": false,
+      "hresult": "0x80041316"
+    },
+    {
+      "id": "TRIGGER-custom-1.3",
+      "question": "register a task with an internal trigger of Windows at this definition version",
+      "accepted": false,
+      "hresult": "0x80041316"
+    },
+    {
+      "id": "TRIGGER-custom-1.4",
+      "question": "register a task with an internal trigger of Windows at this definition version",
+      "accepted": true,
+      "observed": {
+        "type": 12,
+        "stored": "<Triggers><WnfStateChangeTrigger><StateName>7508BCA3380C960C</StateName><Data>01</Data></WnfStateChangeTrigger></Triggers>"
+      }
+    },
+    {
+      "id": "ADVANCED-repeat",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Repetition><Interval>PT5M</Interval><Duration>P1D</Duration><StopAtDurationEnd>true</StopAtDurationEnd></Repetition></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-repeat-hours",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Repetition><Interval>PT1H</Interval><Duration>P1D</Duration></Repetition></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-repeat-forever",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Repetition><Interval>PT1M</Interval></Repetition></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-repeat-too-short",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "ADVANCED-repeat-too-long",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "ADVANCED-repeat-longer-than-duration",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "ADVANCED-limit",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><ExecutionTimeLimit>PT30M</ExecutionTimeLimit></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-end-before-start",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "ADVANCED-end",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><EndBoundary>2099-02-01T08:00:00</EndBoundary></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-disabled",
+      "question": "register a one-time trigger with this advanced setting",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><Enabled>false</Enabled></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "ADVANCED-random-delay",
+      "question": "register a one-time trigger with a random delay",
+      "accepted": true,
+      "observed": "<Triggers><TimeTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><RandomDelay>PT30M</RandomDelay></TimeTrigger></Triggers>"
+    },
+    {
+      "id": "TRIGGER-count-48",
+      "question": "register 48 triggers",
+      "accepted": true,
+      "observed": 48
+    },
+    {
+      "id": "TRIGGER-count-49",
+      "question": "register 49 triggers",
+      "accepted": false,
+      "hresult": "0x8004131D"
+    },
+    {
+      "id": "PRINCIPAL-interactive",
+      "question": "register a task that runs as this account",
+      "accepted": true,
+      "observed": {
+        "logonType": 3,
+        "runLevel": 0,
+        "stored": "<Principals><Principal id=\"Author\"><UserId><sid></UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>",
+        "update": {
+          "accepted": true,
+          "observed": null
+        }
+      }
+    },
+    {
+      "id": "PRINCIPAL-interactive-highest",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-s4u",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-s4u-highest",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-password-without-password",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x8007052E"
+    },
+    {
+      "id": "PRINCIPAL-group-users",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-group-administrators",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-local-service",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-system",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "PRINCIPAL-unknown-account",
+      "question": "register a task that runs as this account",
+      "accepted": false,
+      "hresult": "0x80070534"
+    },
+    {
+      "id": "PRINCIPAL-from-xml",
+      "question": "register a task that runs as this account",
+      "accepted": true,
+      "observed": {
+        "logonType": 3,
+        "runLevel": 0,
+        "stored": "<Principals><Principal id=\"Author\"><UserId><sid></UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>",
+        "update": {
+          "accepted": true,
+          "observed": null
+        }
+      }
+    },
+    {
+      "id": "SETTING-none",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-policy-parallel",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-policy-stop",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>StopExisting</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-batteries",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-limit-none",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-limit-hours",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-limit-days",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-restart",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><RestartOnFailure><Count>3</Count><Interval>PT1M</Interval></RestartOnFailure><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-restart-short",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "SETTING-restart-zero",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "SETTING-delete-expired-without-end",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "SETTING-idle",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><RunOnlyIfIdle>true</RunOnlyIfIdle><IdleSettings><Duration>PT5M</Duration><WaitTimeout>PT2H</WaitTimeout><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>true</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-network",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-network-unknown",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x8000FFFF"
+    },
+    {
+      "id": "SETTING-wake",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><WakeToRun>true</WakeToRun><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-priority",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Priority>4</Priority><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings></Settings>"
+    },
+    {
+      "id": "SETTING-priority-realtime",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "SETTING-maintenance",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine><MaintenanceSettings><Period>P1D</Period><Deadline>P2D</Deadline></MaintenanceSettings></Settings>"
+    },
+    {
+      "id": "SETTING-volatile",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine><Volatile>true</Volatile></Settings>"
+    },
+    {
+      "id": "SETTING-unified-engine",
+      "question": "register a task with this setting",
+      "accepted": true,
+      "observed": "<Settings><DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>true</StopIfGoingOnBatteries><Enabled>false</Enabled><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><IdleSettings><StopOnIdleEnd>true</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine></Settings>"
+    },
+    {
+      "id": "SETTING-unknown-element",
+      "question": "register a task with this setting",
+      "accepted": false,
+      "hresult": "0x80041316"
+    },
+    {
+      "id": "SETTING-hidden",
+      "question": "is a hidden task listed only on request",
+      "accepted": true,
+      "observed": {
+        "listedByDefault": 0,
+        "listedWithHidden": 1
+      }
+    },
+    {
+      "id": "COMPATIBILITY-0",
+      "question": "register a task with this compatibility level",
+      "accepted": false,
+      "hresult": "0x800700A1"
+    },
+    {
+      "id": "COMPATIBILITY-1",
+      "question": "register a task with this compatibility level",
+      "accepted": false,
+      "hresult": "0x800700A1"
+    },
+    {
+      "id": "COMPATIBILITY-2",
+      "question": "register a task with this compatibility level",
+      "accepted": true,
+      "observed": {
+        "version": "1.2",
+        "readBack": 2
+      }
+    },
+    {
+      "id": "COMPATIBILITY-3",
+      "question": "register a task with this compatibility level",
+      "accepted": true,
+      "observed": {
+        "version": "1.3",
+        "readBack": 3
+      }
+    },
+    {
+      "id": "COMPATIBILITY-4",
+      "question": "register a task with this compatibility level",
+      "accepted": true,
+      "observed": {
+        "version": "1.4",
+        "readBack": 4
+      }
+    },
+    {
+      "id": "COMPATIBILITY-5",
+      "question": "register a task with this compatibility level",
+      "accepted": true,
+      "observed": {
+        "version": "1.5",
+        "readBack": 5
+      }
+    },
+    {
+      "id": "COMPATIBILITY-6",
+      "question": "register a task with this compatibility level",
+      "accepted": true,
+      "observed": {
+        "version": "1.6",
+        "readBack": 6
+      }
+    },
+    {
+      "id": "COMPATIBILITY-7",
+      "question": "register a task with this compatibility level",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "ACTION-exec",
+      "question": "register a task with this action",
+      "accepted": true,
+      "observed": "<Actions Context=\"Author\"><Exec id=\"one\"><Command>cmd.exe</Command><Arguments>/c exit 0</Arguments><WorkingDirectory>%SystemRoot%</WorkingDirectory></Exec></Actions>"
+    },
+    {
+      "id": "ACTION-exec-empty",
+      "question": "register a task with this action",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "ACTION-com-handler",
+      "question": "register a task with this action",
+      "accepted": true,
+      "observed": "<Actions Context=\"Author\"><ComHandler><ClassId>{00000000-0000-0000-0000-000000000001}</ClassId><Data><![CDATA[probe <data>]]></Data></ComHandler></Actions>"
+    },
+    {
+      "id": "ACTION-send-email",
+      "question": "register a task with this action",
+      "accepted": false,
+      "hresult": "0x80041330"
+    },
+    {
+      "id": "ACTION-show-message",
+      "question": "register a task with this action",
+      "accepted": false,
+      "hresult": "0x80041330"
+    },
+    {
+      "id": "ACTION-none",
+      "question": "register a task with this action",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "ACTION-count-32",
+      "question": "register a task with this action",
+      "accepted": true,
+      "observed": 32
+    },
+    {
+      "id": "ACTION-count-33",
+      "question": "register a task with this action",
+      "accepted": false,
+      "hresult": "0x8004131D"
+    },
+    {
+      "id": "XML-malformed",
+      "question": "register text that is not XML",
+      "accepted": false,
+      "hresult": "0x8004131A"
+    },
+    {
+      "id": "XML-other-namespace",
+      "question": "register XML of another kind",
+      "accepted": false,
+      "hresult": "0x80041317"
+    },
+    {
+      "id": "XML-newer-version",
+      "question": "register a definition of a version that does not exist",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "XML-validate-only",
+      "question": "does the validate flag register anything",
+      "accepted": true,
+      "observed": false
+    },
+    {
+      "id": "UPDATE-canonical-stable",
+      "question": "is a definition stable after the first load by Windows",
+      "accepted": true,
+      "observed": "stable"
+    },
+    {
+      "id": "UPDATE-stored-equals-loaded",
+      "question": "does the stored text equal the loaded definition",
+      "accepted": true,
+      "observed": {
+        "storedAgainstDefinition": "Task/RegistrationInfo/Version: <Version> became <Source>",
+        "storedCanonicalAgainstDefinition": "equal"
+      }
+    },
+    {
+      "id": "UPDATE-one-field",
+      "question": "what else changes when only the description is changed",
+      "accepted": true,
+      "observed": {
+        "first": "Task/RegistrationInfo/Description: 'first' became 'second'",
+        "afterUndo": "nothing else"
+      }
+    },
+    {
+      "id": "UPDATE-text-unchanged",
+      "question": "save the stored text again without a change",
+      "accepted": true,
+      "observed": {
+        "sameText": true,
+        "difference": null
+      }
+    },
+    {
+      "id": "UPDATE-text-one-field",
+      "question": "what else changes when only the description is changed in the stored text",
+      "accepted": true,
+      "observed": {
+        "againstBefore": "Task/RegistrationInfo/Description: 'first' became 'second'",
+        "againstSent": null
+      }
+    },
+    {
+      "id": "UPDATE-text-security",
+      "question": "does a save of the stored text keep the permissions of the task",
+      "accepted": true,
+      "observed": {
+        "textHoldsDescriptor": false,
+        "kept": true
+      }
+    },
+    {
+      "id": "UPDATE-text-last-run",
+      "question": "do the last run time and result survive a save",
+      "accepted": true,
+      "observed": {
+        "timeKept": true,
+        "resultKept": true
+      }
+    },
+    {
+      "id": "UPDATE-validate-good",
+      "question": "check a definition without saving it",
+      "accepted": true,
+      "observed": false
+    },
+    {
+      "id": "UPDATE-validate-bad",
+      "question": "check a wrong definition without saving it",
+      "accepted": false,
+      "hresult": "0x80041319"
+    },
+    {
+      "id": "UPDATE-registration-fires",
+      "question": "does a save run a task with a registration trigger",
+      "accepted": true,
+      "observed": true
+    },
+    {
+      "id": "UPDATE-lower-version",
+      "question": "set an older compatibility level on a task that uses newer parts",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "UPDATE-security",
+      "question": "does an update without a descriptor keep the permissions of the task",
+      "accepted": true,
+      "observed": {
+        "new": "O:<sid>G:<sid>D:(A;ID;0x1f019f;;;BA)(A;ID;0x1f019f;;;SY)(A;ID;FA;;;<sid>)(A;;FR;;;<sid>)",
+        "set": "O:<sid>G:<sid>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;<sid>)(A;;FR;;;WD)(A;;FR;;;<sid>)",
+        "afterUpdate": "O:<sid>G:<sid>D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FA;;;<sid>)(A;;FR;;;WD)(A;;FR;;;<sid>)",
+        "kept": true
+      }
+    },
+    {
+      "id": "UPDATE-enabled",
+      "question": "is the enabled state part of the definition",
+      "accepted": true,
+      "observed": {
+        "xmlAfterDisable": "false",
+        "definitionAfterDisable": false,
+        "stateAfterDisable": 1,
+        "enabledAfterUpdate": false
+      }
+    },
+    {
+      "id": "UPDATE-create-only",
+      "question": "register over a task that exists with the create flag",
+      "accepted": false,
+      "hresult": "0x800700B7"
+    },
+    {
+      "id": "UPDATE-update-only",
+      "question": "register with the update flag when the task is gone",
+      "accepted": false,
+      "hresult": "0x80070002"
+    },
+    {
+      "id": "UPDATE-uri",
+      "question": "does Windows write the path into the definition",
+      "accepted": true,
+      "observed": "\\BwcOracle-<run>\\update-uri"
+    },
+    {
+      "id": "UPDATE-running",
+      "question": "is a running task ended by an update",
+      "accepted": true,
+      "observed": {
+        "stateAfterUpdate": 4
+      }
+    },
+    {
+      "id": "NAME-space-end",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 5
+      }
+    },
+    {
+      "id": "NAME-dot-end",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 5
+      }
+    },
+    {
+      "id": "NAME-dot-only",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "NAME-slash",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "NAME-colon",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "NAME-star",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-question",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-quote",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-less",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-pipe",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-tab",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x8007007B"
+    },
+    {
+      "id": "NAME-device",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 3
+      }
+    },
+    {
+      "id": "NAME-unicode",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 13
+      }
+    },
+    {
+      "id": "NAME-percent",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 6
+      }
+    },
+    {
+      "id": "NAME-long-190",
+      "question": "register a task with this name",
+      "accepted": true,
+      "observed": {
+        "sameName": true,
+        "length": 190
+      }
+    },
+    {
+      "id": "NAME-long-255",
+      "question": "register a task with this name",
+      "accepted": false,
+      "hresult": "0x80070057"
+    },
+    {
+      "id": "NAME-case",
+      "question": "is the name of a task case sensitive",
+      "accepted": true,
+      "observed": {
+        "storedName": "Case",
+        "description": "two"
+      }
+    },
+    {
+      "id": "RUN-exit-code",
+      "question": "run a task and read its result",
+      "accepted": true,
+      "observed": {
+        "resultBeforeFirstRun": "0x00041303",
+        "result": 3,
+        "state": 3
+      }
+    },
+    {
+      "id": "RUN-stop",
+      "question": "end a running task",
+      "accepted": true,
+      "observed": {
+        "instances": 1,
+        "currentAction": "%SystemRoot%\\System32\\cmd.exe",
+        "runningWhileListed": 4,
+        "resultWhileRunning": "0x00041301",
+        "resultAfterEnd": "0x00041306"
+      }
+    },
+    {
+      "id": "RUN-again",
+      "question": "run a task that runs already and starts no second instance",
+      "accepted": true,
+      "observed": {
+        "second": {
+          "accepted": true,
+          "observed": null
+        },
+        "instances": 1
+      }
+    },
+    {
+      "id": "RUN-disabled",
+      "question": "run a disabled task",
+      "accepted": false,
+      "hresult": "0x80041326"
+    },
+    {
+      "id": "RUN-not-on-demand",
+      "question": "run a task that does not allow it",
+      "accepted": false,
+      "hresult": "0x80041328"
+    },
+    {
+      "id": "RUN-stop-idle",
+      "question": "end a task that does not run",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "RUN-missing-program",
+      "question": "run a task whose program does not exist",
+      "accepted": true,
+      "observed": {
+        "result": "0x80070002",
+        "state": 3
+      }
+    },
+    {
+      "id": "RUN-times-local",
+      "question": "are the times of the interface local times",
+      "accepted": true,
+      "observed": {
+        "start": "2099-01-01T08:00:00",
+        "next": "2099-01-01T08:00:00"
+      }
+    },
+    {
+      "id": "RUN-times",
+      "question": "what are the times of a task that never ran and never will",
+      "accepted": true,
+      "observed": {
+        "last": "1999-11-30T00:00:00",
+        "next": "1899-12-30T00:00:00",
+        "missed": 0
+      }
+    },
+    {
+      "id": "RUN-delete-running",
+      "question": "delete a task while it runs",
+      "accepted": true,
+      "observed": {
+        "exists": false
+      }
+    },
+    {
+      "id": "DEFAULT-new",
+      "question": "the definition of a new task",
+      "accepted": true,
+      "observed": "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <RegistrationInfo />\r\n  <Triggers />\r\n  <Settings>\r\n    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n    <DisallowStartIfOnBatteries>true</DisallowStartIfOnBatteries>\r\n    <StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>\r\n    <AllowHardTerminate>true</AllowHardTerminate>\r\n    <StartWhenAvailable>false</StartWhenAvailable>\r\n    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n    <IdleSettings>\r\n      <Duration>PT10M</Duration>\r\n      <WaitTimeout>PT1H</WaitTimeout>\r\n      <StopOnIdleEnd>true</StopOnIdleEnd>\r\n      <RestartOnIdle>false</RestartOnIdle>\r\n    </IdleSettings>\r\n    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n    <Enabled>true</Enabled>\r\n    <Hidden>false</Hidden>\r\n    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n    <WakeToRun>false</WakeToRun>\r\n    <ExecutionTimeLimit>PT72H</ExecutionTimeLimit>\r\n    <Priority>7</Priority>\r\n  </Settings>\r\n  <Actions />\r\n</Task>"
+    },
+    {
+      "id": "DEFAULT-threads",
+      "question": "can one connection be used from another thread",
+      "accepted": true,
+      "observed": {
+        "works": true,
+        "tasksSeen": true
+      }
+    },
+    {
+      "id": "TEXT-order",
+      "question": "does the order of the elements of a trigger matter",
+      "accepted": true,
+      "observed": "<Triggers><CalendarTrigger><StartBoundary>2099-01-01T08:00:00</StartBoundary><EndBoundary>2099-02-01T08:00:00</EndBoundary><Enabled>false</Enabled><ExecutionTimeLimit>PT1H</ExecutionTimeLimit><Repetition><Interval>PT5M</Interval><Duration>PT1H</Duration></Repetition><RandomDelay>PT1M</RandomDelay><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>"
+    },
+    {
+      "id": "TEXT-special",
+      "question": "special characters, line breaks and characters outside the basic plane in a description",
+      "accepted": true,
+      "observed": {
+        "same": false,
+        "sameWithoutCarriageReturn": false,
+        "sameTrimmedWithLineFeeds": true,
+        "length": 42,
+        "sent": 44
+      }
+    },
+    {
+      "id": "TEXT-special-property",
+      "question": "the same description set through the definition object",
+      "accepted": true,
+      "observed": {
+        "same": false,
+        "sameWithLineFeeds": false,
+        "sameTrimmed": false,
+        "sameTrimmedWithLineFeeds": true
+      }
+    },
+    {
+      "id": "TEXT-declaration",
+      "question": "text with a UTF-16 declaration",
+      "accepted": true,
+      "observed": null
+    },
+    {
+      "id": "TEXT-declaration-utf8",
+      "question": "text with a UTF-8 declaration",
+      "accepted": false,
+      "hresult": "0x8004131A"
+    },
+    {
+      "id": "TEXT-comment",
+      "question": "is an XML comment kept",
+      "accepted": true,
+      "observed": false
+    },
+    {
+      "id": "DURATION-month",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-year",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-mixed",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "P1DT2H3M4S"
+    },
+    {
+      "id": "DURATION-weeks",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "P14D"
+    },
+    {
+      "id": "DURATION-negative",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-fraction",
+      "question": "a run time limit in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "DURATION-minutes-90",
+      "question": "a run time limit in this form",
+      "accepted": true,
+      "observed": "PT1H30M"
+    },
+    {
+      "id": "START-past",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "1990-01-01T00:00:00"
+    },
+    {
+      "id": "START-date-only",
+      "question": "a start time in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "START-no-seconds",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-01-01T08:00:00"
+    },
+    {
+      "id": "START-minus-zero",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-01-01T00:00:00-08:00"
+    },
+    {
+      "id": "START-spring-gap",
+      "question": "a start time in this form",
+      "accepted": true,
+      "observed": "2099-03-08T02:30:00"
+    },
+    {
+      "id": "START-year-1600",
+      "question": "a start time in this form",
+      "accepted": false,
+      "hresult": "0x80041318"
+    },
+    {
+      "id": "RUNNING-list",
+      "question": "does the list of all running tasks hold a task of the user",
+      "accepted": true,
+      "observed": true
+    },
+    {
+      "id": "READ-all",
+      "question": "how many tasks and folders can not be read",
+      "accepted": true,
+      "observed": {
+        "anyTasks": true,
+        "unreadable": 0
+      }
+    },
+    {
+      "id": "CONNECT-localhost",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-loopback-address",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-own-name",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070005"
+    },
+    {
+      "id": "CONNECT-empty",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": true,
+      "observed": {
+        "tasksSeen": true,
+        "targetIsOwnName": false,
+        "slowerThanOneSecond": false
+      }
+    },
+    {
+      "id": "CONNECT-unknown",
+      "question": "connect to this name and read the folder of the probe",
+      "accepted": false,
+      "hresult": "0x80070035"
+    }
+  ]
+}

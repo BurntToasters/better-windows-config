@@ -169,13 +169,11 @@ internal static class GpeditCommandRun
                 _ = ControlTestSupport.EnsureForeground(run.Shell.Session);
             }
 
-            AutomationElement? element = run.Shell.Find(ShellRun.ButtonId(button));
-            if (element is null || !element.IsEnabled)
+            if (!ControlTestSupport.InvokeWhenReady(() => run.Shell.Find(ShellRun.ButtonId(button))))
             {
                 return false;
             }
 
-            element.Patterns.Invoke.Pattern.Invoke();
             Thread.Sleep(ShellRun.KeySettle);
             return true;
         }

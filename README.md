@@ -3,7 +3,7 @@
 
   <h1>Better Windows Config</h1>
 
-  <p>Modern versions of the classic Windows Registry Editor, Local Group Policy Editor, Services console, and Local Security Policy.</p>
+  <p>Modern versions of the classic Windows Registry Editor, Local Group Policy Editor, Services console, Local Security Policy, and Task Scheduler.</p>
 
   <p>
     <a href="https://github.com/BurntToasters/better-windows-config/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/BurntToasters/better-windows-config?label=release" /></a>
@@ -29,8 +29,8 @@ Config keeps the classic layout and behavior and rebuilds the tools on .NET 10 a
 proper light, dark, and high contrast themes.
 
 The **Registry Editor** and **Local Group Policy Editor** follow `regedit.exe` and `gpedit.msc`.
-Version 0.3.0 added **Services**, with `services.msc` as its reference, and version 0.4.0 added **Local Security Policy**,
-with `secpol.msc` as its reference.
+Version 0.3.0 added **Services**, with `services.msc` as its reference, version 0.4.0 added **Local Security Policy**,
+with `secpol.msc` as its reference, and version 0.5.0 adds **Task Scheduler**, with `taskschd.msc` as its reference.
 
 > [!WARNING]
 > Better Windows Config is early and unstable. Keep a backup (`File` > `Export`) before you change
@@ -87,6 +87,17 @@ with `secpol.msc` as its reference.
       Re-implements classic <code>secpol.msc</code>, showing Local Group Policy overrides and effective
       Windows values in separate views. Administrators can edit most of its policy areas; the rest are
       read-only in this release.
+    </td>
+  </tr>
+  <tr>
+    <td width="96" align="center" valign="top"><img src="resources/bwc-taskschd.png" alt="Task Scheduler icon" width="64" /></td>
+    <td valign="top">
+      <b>Task Scheduler</b> (since 0.5.0)<br />
+      Re-implements classic <code>taskschd.msc</code>: the folders, the task list with its preview pane, and a start page
+      with the active tasks. Create a task with the wizard or the full sheet, edit, run, end, export, import, and delete
+      tasks, and read their history. An edit changes only what you edited: the rest of the task stays as it is, also the
+      parts that this tool cannot show. Choose <b>Action → Connect to Another Computer</b> to browse the tasks of another
+      computer read-only.
     </td>
   </tr>
 </table>
@@ -200,6 +211,7 @@ new `## Changes in` section). Replace the placeholder notes before you release.
 | `src/Bwc.Gpedit.App` | The Local Group Policy Editor app. Its engines are `src/Bwc.Policy` and `src/Bwc.Gpo`. |
 | `src/Bwc.Services.App` | The Services app. Its views are in `src/Bwc.Services`, and its service engine is `src/Bwc.Scm`. |
 | `src/Bwc.Secpol.App` | The Local Security Policy app. Its views are in `src/Bwc.Secpol`, and its engine is `src/Bwc.SecurityPolicy`. |
+| `src/Bwc.Taskschd.App` | The Task Scheduler app. Its views are in `src/Bwc.Taskschd`, and its engine is `src/Bwc.TaskScheduler`. |
 | `src/Bwc.Hub` | The Hub launcher. |
 | `src/Bwc.Update` | The self-updater. |
 | `installer/` | The NSIS installer script. |

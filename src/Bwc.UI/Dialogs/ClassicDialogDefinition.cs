@@ -63,6 +63,12 @@ public enum ClassicControlKind
 
     /// <summary>A named system stock icon.</summary>
     Icon,
+
+    /// <summary>
+    /// The list of the console frame for long or sorted rows. Built as <see cref="ClassicDetailList"/>. The dialog sets the
+    /// columns and the rows. <see cref="ClassicControlDefinition.Text"/> is its accessible name.
+    /// </summary>
+    DetailList,
 }
 
 /// <summary>The system stock icon used by a classic <see cref="ClassicControlKind.Icon"/>.</summary>
@@ -105,8 +111,27 @@ public sealed record ClassicControlDefinition(
     /// <summary>True for a native edit without the WS_BORDER frame.</summary>
     public bool Borderless { get; init; }
 
+    /// <summary>
+    /// The space above the text of a single-line edit. A native edit starts at the top; a WinForms text box centers its text.
+    /// </summary>
+    public double TextTop { get; init; }
+
     /// <summary>True for a multi-line edit (ES_MULTILINE). Enter inserts a line break.</summary>
     public bool Multiline { get; init; }
+
+    /// <summary>The accessible name when it is not the visible text, for example of a box whose caption is a label.</summary>
+    public string? AccessibleName { get; init; }
+
+    /// <summary>
+    /// True when a <see cref="ClassicPageView"/> gives this control the width that its template does not use.
+    /// </summary>
+    public bool GrowsInWidth { get; init; }
+
+    /// <summary>
+    /// True when a <see cref="ClassicPageView"/> gives this control the height that its template does not use. The controls
+    /// below it move down.
+    /// </summary>
+    public bool GrowsInHeight { get; init; }
 
     /// <summary>True when a label wraps its text within the template rectangle.</summary>
     public bool WrapText { get; init; }
@@ -116,6 +141,12 @@ public sealed record ClassicControlDefinition(
 
     /// <summary>Initial checked state for a check box or radio button (BST_CHECKED).</summary>
     public bool Checked { get; init; }
+
+    /// <summary>
+    /// The group of a radio button when its surface has more than one, as WS_GROUP separates them in a template. The buttons
+    /// without a name are one group.
+    /// </summary>
+    public string RadioGroup { get; init; } = string.Empty;
 
     /// <summary>True when the control starts disabled (WS_DISABLED).</summary>
     public bool Disabled { get; init; }

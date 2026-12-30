@@ -34,6 +34,14 @@ public sealed partial class HubTests
     private const string ZeroSizeJson = "{\n  \"CheckForUpdatesOnStartup\": false,\n  \"SettingsVersion\": 2," +
         "\n  \"WindowBounds\": { \"X\": 120, \"Y\": 140, \"Width\": 0, \"Height\": 0 }\n}";
     private const double DefaultWidthDip = 600;
+
+    /// <summary>
+    /// The rows of the Hub in their order. Full row ids: a bare "regedit" literal reads as a launch of the classic tool to
+    /// the registry-writer scan.
+    /// </summary>
+    private static readonly string[] ToolRowIds =
+        ["ToolRow_regedit", "ToolRow_gpedit", "ToolRow_services", "ToolRow_secpol", "ToolRow_taskschd"];
+
     private const uint SystemCommandMessage = 0x0112;
     private const int CloseCommand = 0xF060;
 
@@ -337,11 +345,16 @@ public sealed partial class HubTests
 
         // UI Automation cuts a row at the edge of the visible part, so a hidden part shows as a shorter last row. The
         // rectangle of the list itself has no rounded borders: at 150 percent it is up to 2 pixels shorter than on the screen.
-        bool whole = rows.Length == 4 && rows[^1].Height == rows[0].Height && rows[^1].Bottom <= frame.Bottom + 2;
-        E2EResults.Record(checkPrefix + ".lastRow", whole, $"The last of four rows must be as tall as the first and end inside the list: {measured}.");
+        // The cut rectangle is rounded, too: a last row that is whole on the screen can be reported 1 pixel shorter.
+        int count = ToolRowIds.Length;
+        bool whole = rows.Length == count && rows[0].Height - rows[^1].Height is 0 or 1 && rows[^1].Bottom <= frame.Bottom + 2;
+        E2EResults.Record(
+            checkPrefix + ".lastRow",
+            whole,
+            $"The last of {count} rows must be as tall as the first, or 1 pixel less, and end inside the list: {measured}.");
         E2EResults.Record(
             checkPrefix + ".noBand",
-            rows.Length == 4 && frame.Bottom - rows[^1].Bottom <= 2,
+            rows.Length == count && frame.Bottom - rows[^1].Bottom <= 2,
             $"At most 2 pixels may be left under the last row: {measured}.");
         int client = WaitFor(hub, "HubRoot")?.BoundingRectangle.Width ?? 0;
         E2EResults.Record(

@@ -38,6 +38,8 @@ import { BWC_UPDATE, TOOLS } from "./lib/tools.js";
 import {
   installerResultPath,
   installerResultProblems,
+  fourToolLayoutFiles,
+  fourToolLayoutNsisSource,
   oldLayoutFiles,
   oldLayoutNsisSource,
   threeToolLayoutFiles,
@@ -88,6 +90,11 @@ const PUBLISH_FIXTURE = [
   "BwcSecpol.pdb",
   "Bwc.Secpol.dll",
   "Bwc.SecurityPolicy.dll",
+  "BwcTaskschd.exe",
+  "BwcTaskschd.dll",
+  "BwcTaskschd.pdb",
+  "Bwc.Taskschd.dll",
+  "Bwc.TaskScheduler.dll",
   "bwc.ico",
   "BwcUpdate.exe",
   "Bwc.Core.dll",
@@ -115,6 +122,8 @@ const EXPECTED_TARGETS = [
   "Bwc.Secpol.dll",
   "Bwc.SecurityPolicy.dll",
   "Bwc.Services.dll",
+  "Bwc.TaskScheduler.dll",
+  "Bwc.Taskschd.dll",
   "Bwc.UI.dll",
   "BwcGpedit.dll",
   "BwcGpedit.exe",
@@ -124,6 +133,8 @@ const EXPECTED_TARGETS = [
   "BwcSecpol.exe",
   "BwcServices.dll",
   "BwcServices.exe",
+  "BwcTaskschd.dll",
+  "BwcTaskschd.exe",
   "BwcUpdate.exe",
 ];
 const NSIS_REQUIRED_DEFINES = [
@@ -347,7 +358,8 @@ function checkToolCatalog() {
       REGEDIT: "gpeditCheck",
       GPEDIT: "servicesCheck",
       SERVICES: "secpolCheck",
-      SECPOL: "done",
+      SECPOL: "taskschdCheck",
+      TASKSCHD: "done",
     }[key];
     const nextCheckLabel = `BwcRestoreShell_${nextCheck}`;
     const deleteFailureLabel = `BwcRestoreShell_${restoreKey}DeleteFailed`;
@@ -445,6 +457,9 @@ function checkToolLists() {
   if (packageJson.scripts?.["run:secpol"] !== "node scripts/run-app.js secpol") {
     problems.push(`package.json run:secpol is ${JSON.stringify(packageJson.scripts?.["run:secpol"])}, expected node scripts/run-app.js secpol`);
   }
+  if (packageJson.scripts?.["run:taskschd"] !== "node scripts/run-app.js taskschd") {
+    problems.push(`package.json run:taskschd is ${JSON.stringify(packageJson.scripts?.["run:taskschd"])}, expected node scripts/run-app.js taskschd`);
+  }
   if (!REQUIRED_PUBLISH_FILES.includes("bwc.ico")) {
     problems.push("bwc.ico is not a required publish asset for the Hub window icon");
   }
@@ -487,14 +502,17 @@ function checkToolLists() {
   else pass(name, `${TOOLS.length} exe heads and BwcUpdate agree with the catalog, Directory.Build.props, E2EConfig.cs, BWC_ROOT_APPS, and the NSIS defines`);
 }
 
-/** Historical setup inventories exclude Secpol outputs while retaining the shared suite icon and older tools. */
+/** Historical setup inventories exclude the outputs of later tools and keep the shared suite icon and the older tools. */
 function checkHistoricalInstallerLayouts() {
-  const name = "installer E2E: legacy layouts omit Secpol without losing shared assets";
+  const name = "installer E2E: legacy layouts omit later tools without losing shared assets";
   const files = PUBLISH_FIXTURE.map((rel) => ({ rel, abs: rel, size: 0 }));
+  const secpol = ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"];
+  const taskschd = ["BwcTaskschd.exe", "BwcTaskschd.dll", "Bwc.Taskschd.dll", "Bwc.TaskScheduler.dll"];
   const cases = [
-    ["0.1.x", oldLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
-    ["0.2.x", twoToolLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
-    ["0.3.0", threeToolLayoutFiles(files), ["BwcSecpol.exe", "BwcSecpol.dll", "Bwc.Secpol.dll", "Bwc.SecurityPolicy.dll"]],
+    ["0.1.x", oldLayoutFiles(files), [...secpol, ...taskschd]],
+    ["0.2.x", twoToolLayoutFiles(files), [...secpol, ...taskschd]],
+    ["0.3.0", threeToolLayoutFiles(files), [...secpol, ...taskschd]],
+    ["0.4.2", fourToolLayoutFiles(files), taskschd],
   ];
   const problems = [];
   for (const [label, kept, dropped] of cases) {
@@ -508,15 +526,20 @@ function checkHistoricalInstallerLayouts() {
   const old01 = oldLayoutNsisSource(source, "C:\\installer");
   const old02 = twoToolLayoutNsisSource(source, "C:\\installer");
   const old03 = threeToolLayoutNsisSource(source, "C:\\installer");
-  for (const [label, text] of [["0.1.x", old01], ["0.2.x", old02], ["0.3.0", old03]]) {
-    if (/CreateShortCut[^\n]*BWC_SECPOL_SHORTCUT/.test(text)) problems.push(`${label} NSIS fixture creates the Secpol shortcut`);
-    if (/BWC_SET_AUMID_BODY[^\n]*BWC_SECPOL_AUMID/.test(text)) problems.push(`${label} NSIS fixture sets the Secpol AUMID`);
+  const old04 = fourToolLayoutNsisSource(source, "C:\\installer");
+  for (const [label, text, omitted] of [["0.1.x", old01, ["SECPOL", "TASKSCHD"]], ["0.2.x", old02, ["SECPOL", "TASKSCHD"]], ["0.3.0", old03, ["SECPOL", "TASKSCHD"]], ["0.4.2", old04, ["TASKSCHD"]]]) {
+    for (const key of omitted) {
+      if (new RegExp(`CreateShortCut[^\\n]*BWC_${key}_SHORTCUT`).test(text)) problems.push(`${label} NSIS fixture creates the ${key} shortcut`);
+      if (new RegExp(`BWC_SET_AUMID_BODY[^\\n]*BWC_${key}_AUMID`).test(text)) problems.push(`${label} NSIS fixture sets the ${key} AUMID`);
+    }
     if (!text.includes('!define BWC_ROOT "C:\\installer"')) problems.push(`${label} NSIS fixture did not point BWC_ROOT at the installer folder`);
   }
   if (!/CreateShortCut[^\n]*BWC_SERVICES_SHORTCUT/.test(old03)) problems.push("0.3.0 NSIS fixture lost the Services shortcut");
   if (!/BWC_SET_AUMID_BODY[^\n]*BWC_SERVICES_AUMID/.test(old03)) problems.push("0.3.0 NSIS fixture lost the Services AUMID");
+  if (!/CreateShortCut[^\n]*BWC_SECPOL_SHORTCUT/.test(old04)) problems.push("0.4.2 NSIS fixture lost the Secpol shortcut");
+  if (!/BWC_SET_AUMID_BODY[^\n]*BWC_SECPOL_AUMID/.test(old04)) problems.push("0.4.2 NSIS fixture lost the Secpol AUMID");
   if (problems.length) fail(name, problems.join("; "));
-  else pass(name, "0.1.x, 0.2.x, and 0.3.0 payloads omit Secpol, preserve bwc.ico, and retain the prior shortcut sets");
+  else pass(name, "0.1.x, 0.2.x, 0.3.0 and 0.4.2 payloads omit the later tools, preserve bwc.ico, and retain the prior shortcut sets");
 }
 
 function checkRunAppHelp() {
@@ -531,6 +554,7 @@ function checkRunAppHelp() {
   }
   if (!result.output.toLowerCase().includes("services")) problems.push("help omitted the Services tool");
   if (!result.output.toLowerCase().includes("secpol")) problems.push("help omitted the Secpol tool");
+  if (!result.output.toLowerCase().includes("taskschd")) problems.push("help omitted the Task Scheduler tool");
   if (problems.length) fail(name, problems.join("; "));
   else pass(name, expected + " shown by --help without launching an app");
 }
@@ -766,7 +790,7 @@ function checkInstallerResultBinding() {
     rid: "win-x64",
     flavor: "e2e",
     runId: "20261201T120000Z-deadbeef",
-    versions: { from: "0.3.0", to: "0.3.1", oldLayout: "0.1.99", oldTwoToolLayout: "0.2.99", oldThreeToolLayout: "0.3.0" },
+    versions: { from: "0.3.0", to: "0.3.1", oldLayout: "0.1.99", oldTwoToolLayout: "0.2.99", oldThreeToolLayout: "0.3.0", oldFourToolLayout: "0.4.2" },
   };
   const valid = {
     schema: 1,
@@ -785,6 +809,7 @@ function checkInstallerResultBinding() {
     ["different 0.1.x version", { ...valid, versions: { ...expected.versions, oldLayout: "0.1.98" } }, 0, required, true],
     ["different 0.2.x version", { ...valid, versions: { ...expected.versions, oldTwoToolLayout: "0.2.98" } }, 0, required, true],
     ["different 0.3.0 legacy version", { ...valid, versions: { ...expected.versions, oldThreeToolLayout: "0.3.1" } }, 0, required, true],
+    ["different 0.4.2 legacy version", { ...valid, versions: { ...expected.versions, oldFourToolLayout: "0.4.1" } }, 0, required, true],
     ["empty checks", { ...valid, checks: [] }, 0, required, true],
     ["failed check", { ...valid, pass: false, checks: [{ id: "proof.required", pass: false }] }, 0, required, true],
     ["missing proof", valid, 0, ["proof.missing"], true],

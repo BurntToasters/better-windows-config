@@ -5,7 +5,7 @@ automated gate does not have. Record the result, the commit, and the machine in 
 candidate notes when one is done, then remove its line here.
 
 - Native ARM64 execution of the shipped apps and the installer on a real Arm64 device.
-- On Windows 10 version 2004 (build 19041) or later, install 0.4.0 or later, upgrade from an earlier version, and open each of the five apps.
+- On Windows 10 version 2004 (build 19041) or later, install 0.4.0 or later, upgrade from an earlier version, and open each of the six apps.
 - Reboot path: the installer's restart-first refusal, then a reinstall after the restart.
 - Live remote registry: a rename that collides with a key another writer creates on the remote
   computer during the rename.
@@ -77,3 +77,12 @@ Details are in [the 0.4.2 audit](docs/audits/0.4.2.md). The ids are those of its
 - The Windows "Text size" setting changed to 150 percent while Edit Binary Value is open: the columns still fit (UIC-17).
 - The Windows "Text size" setting at 110 or 130 percent with a long binary value: a drag at the end of the value selects
   the bytes under the pointer, and PageDown moves by one page.
+
+## Added by 0.5.0
+
+- Task Scheduler: a task with "Run whether user is logged on or not" and the real Windows password, saved, started while
+  nobody is logged on, and then edited again (docs/parity/taskschd-inventory.md, section 8).
+- Task Scheduler: Connect to Another Computer with a second Windows computer. Check the title, the tasks, the history, that
+  every command which changes something is off, and the message when the account has no rights there.
+- Task Scheduler on Windows 10 version 2004 (build 19041) or later, and on a real Arm64 device.
+- The Task Scheduler icon at Start menu and taskbar sizes. It is still a copy of the suite icon.

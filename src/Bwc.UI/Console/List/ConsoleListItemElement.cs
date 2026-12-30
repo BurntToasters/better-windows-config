@@ -213,7 +213,7 @@ public sealed class ConsoleListItemElement : Panel
         for (int i = 0; i < _cells.Length; i++)
         {
             double width = i < columns.Count ? columns[i].Width : 0;
-            double inset = i == 0 ? ConsoleListMetrics.LabelLeft : ConsoleListMetrics.CellPad;
+            double inset = i == 0 ? Owner.FirstColumnInset : ConsoleListMetrics.CellPad;
             _cells[i].Visibility = i < columns.Count ? Visibility.Visible : Visibility.Collapsed;
             _cells[i].Measure(new Size(Math.Max(0, width - inset - ConsoleListMetrics.CellPad), height));
         }
@@ -238,7 +238,7 @@ public sealed class ConsoleListItemElement : Panel
         for (int i = 0; i < columns.Count && i < _cells.Length; i++)
         {
             double width = columns[i].Width + (i == columns.Count - 1 ? extra : 0);
-            double inset = i == 0 ? ConsoleListMetrics.LabelLeft : ConsoleListMetrics.CellPad;
+            double inset = i == 0 ? Owner.FirstColumnInset : ConsoleListMetrics.CellPad;
             double textHeight = Math.Min(height, _cells[i].DesiredSize.Height);
             _cells[i].Arrange(new Rect(left + inset, (height - textHeight) / 2, Math.Max(0, width - inset - ConsoleListMetrics.CellPad), textHeight));
             left += columns[i].Width;

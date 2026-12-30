@@ -20,17 +20,8 @@ internal sealed partial class SecpolRun
             WaitForRowsContaining("Enforcement mode", TimeSpan.FromSeconds(8));
     }
 
-    internal bool ClickAppLockerNewRule()
-    {
-        AutomationElement? button = Session.Find("ConsoleToolbar_SecpolAppLockerNewRule");
-        if (button?.IsEnabled != true || button.Patterns.Invoke.IsSupported != true)
-        {
-            return false;
-        }
-
-        button.Patterns.Invoke.Pattern.Invoke();
-        return true;
-    }
+    internal bool ClickAppLockerNewRule() =>
+        ControlTestSupport.InvokeWhenReady(() => Session.Find("ConsoleToolbar_SecpolAppLockerNewRule"));
 
     internal bool WaitForAppLockerText(string automationId, string expected, TimeSpan timeout) =>
         ControlTestSupport.WaitUntil(

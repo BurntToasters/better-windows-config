@@ -15,18 +15,21 @@
 !define BWC_GPEDIT_EXE "BwcGpedit.exe"
 !define BWC_SERVICES_EXE "BwcServices.exe"
 !define BWC_SECPOL_EXE "BwcSecpol.exe"
+!define BWC_TASKSCHD_EXE "BwcTaskschd.exe"
 !define BWC_UPDATER_EXE "BwcUpdate.exe"
 !define BWC_HUB_SHORTCUT "Better Windows Config.lnk"
 !define BWC_REGEDIT_SHORTCUT "Registry Editor (BWC).lnk"
 !define BWC_GPEDIT_SHORTCUT "Local Group Policy Editor (BWC).lnk"
 !define BWC_SERVICES_SHORTCUT "Services (BWC).lnk"
 !define BWC_SECPOL_SHORTCUT "Local Security Policy (BWC).lnk"
+!define BWC_TASKSCHD_SHORTCUT "Task Scheduler (BWC).lnk"
 ; Must match Bwc.Core AppIdentity and ShortcutAumidRules.
 !define BWC_HUB_AUMID "BetterWindowsConfig.Hub"
 !define BWC_REGEDIT_AUMID "BetterWindowsConfig.Regedit"
 !define BWC_GPEDIT_AUMID "BetterWindowsConfig.Gpedit"
 !define BWC_SERVICES_AUMID "BetterWindowsConfig.Services"
 !define BWC_SECPOL_AUMID "BetterWindowsConfig.Secpol"
+!define BWC_TASKSCHD_AUMID "BetterWindowsConfig.Taskschd"
 ; Uninstall key of ship builds (HKLM, 64-bit view). E2E builds use a key under BWC-E2E\<RUNID>, in HKCU for the
 ; per-user sandbox and in HKLM for the E2E-only /MACHINE mode. Registry code uses SHCTX, so SetShellVarContext
 ; picks the hive.
@@ -410,6 +413,7 @@ Function BwcCheckShortcutPathDirectories
   !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_GPEDIT_SHORTCUT}"
   !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_SERVICES_SHORTCUT}"
   !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_SECPOL_SHORTCUT}"
+  !insertmacro BWC_CHECK_SHORTCUT_PATH "${BWC_TASKSCHD_SHORTCUT}"
   Return
   BwcShortcutPathDirectory_found:
   !insertmacro BWC_DIR_REFUSE "A directory is in the way of a ${BWC_PRODUCT} shortcut at $R9. Move it, then run setup again. Nothing was changed."
@@ -471,7 +475,7 @@ FunctionEnd
   BwcClose_${ID}_session:
   DetailPrint "Better Windows Config runs in another Windows session (see the lines above). It was not closed."
   IfSilent BwcClose_${ID}_sessionSilent 0
-  MessageBox MB_OK|MB_ICONSTOP "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), or Local Security Policy (BWC) is running in another Windows session, for example for another signed-in user. Sign that user out or close the apps there, then run setup again. Nothing was changed."
+  MessageBox MB_OK|MB_ICONSTOP "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), Local Security Policy (BWC), or Task Scheduler (BWC) is running in another Windows session, for example for another signed-in user. Sign that user out or close the apps there, then run setup again. Nothing was changed."
   Abort "Stopped: Better Windows Config runs in another Windows session. Nothing was changed."
   BwcClose_${ID}_sessionSilent:
   SetErrorLevel 4
@@ -479,7 +483,7 @@ FunctionEnd
   BwcClose_${ID}_busy:
   DetailPrint "Better Windows Config is still running from ${DIR}."
   IfSilent BwcClose_${ID}_silent 0
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), or Local Security Policy (BWC) is still running from ${DIR}.$\r$\n$\r$\nClose those windows, then click Retry. Click Cancel to stop without changing anything." IDRETRY BwcClose_${ID}_run
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${BWC_PRODUCT}, Registry Editor (BWC), Local Group Policy Editor (BWC), Services (BWC), Local Security Policy (BWC), or Task Scheduler (BWC) is still running from ${DIR}.$\r$\n$\r$\nClose those windows, then click Retry. Click Cancel to stop without changing anything." IDRETRY BwcClose_${ID}_run
   Abort "Stopped: Better Windows Config is still running. Nothing was changed."
   BwcClose_${ID}_silent:
   SetErrorLevel 2
@@ -1642,6 +1646,7 @@ Function BwcSaveShellState
   !insertmacro BWC_SAVE_SHORTCUT "gpedit" "${BWC_GPEDIT_SHORTCUT}"
   !insertmacro BWC_SAVE_SHORTCUT "services" "${BWC_SERVICES_SHORTCUT}"
   !insertmacro BWC_SAVE_SHORTCUT "secpol" "${BWC_SECPOL_SHORTCUT}"
+  !insertmacro BWC_SAVE_SHORTCUT "taskschd" "${BWC_TASKSCHD_SHORTCUT}"
   Return
   BwcSaveShell_failed:
   StrCpy $BwcShellStateFailed "1"
@@ -1690,6 +1695,7 @@ Function BwcRestoreShellState
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_GPEDIT_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SERVICES_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SECPOL_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_TASKSCHD_SHORTCUT}" BwcRestoreShell_shortcutDirFailedNeeded 0
   Goto BwcRestoreShell_done
   BwcRestoreShell_shortcutDirFailedNeeded:
   StrCpy $BwcShellRestoreFailed "1"
@@ -1767,17 +1773,34 @@ Function BwcRestoreShellState
   ClearErrors
   Delete "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}"
   IfFileExists "$BwcShortcutDir\${BWC_SECPOL_SHORTCUT}" BwcRestoreShell_secpolDeleteFailed 0
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_taskschdCheck
   BwcRestoreShell_secpolDeleteFailed:
   StrCpy $BwcShellRestoreFailed "1"
   DetailPrint "The ${BWC_SECPOL_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_taskschdCheck
   BwcRestoreShell_secpolCopy:
   ClearErrors
   CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_SECPOL_SHORTCUT}" "$BwcShortcutDir"
   IfErrors BwcRestoreShell_secpolFailed 0
-  Goto BwcRestoreShell_done
+  Goto BwcRestoreShell_taskschdCheck
   BwcRestoreShell_secpolFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  BwcRestoreShell_taskschdCheck:
+  IfFileExists "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_TASKSCHD_SHORTCUT}" BwcRestoreShell_taskschdCopy 0
+  ClearErrors
+  Delete "$BwcShortcutDir\${BWC_TASKSCHD_SHORTCUT}"
+  IfFileExists "$BwcShortcutDir\${BWC_TASKSCHD_SHORTCUT}" BwcRestoreShell_taskschdDeleteFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_taskschdDeleteFailed:
+  StrCpy $BwcShellRestoreFailed "1"
+  DetailPrint "The ${BWC_TASKSCHD_SHORTCUT} shortcut remains after rollback tried to delete it; retaining the backup."
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_taskschdCopy:
+  ClearErrors
+  CopyFiles /SILENT "$INSTDIR${BWC_BACKUP_SUFFIX}\rollback-state\shortcuts\${BWC_TASKSCHD_SHORTCUT}" "$BwcShortcutDir"
+  IfErrors BwcRestoreShell_taskschdFailed 0
+  Goto BwcRestoreShell_done
+  BwcRestoreShell_taskschdFailed:
   StrCpy $BwcShellRestoreFailed "1"
   BwcRestoreShell_done:
 FunctionEnd

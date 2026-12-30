@@ -113,14 +113,7 @@ public sealed class SecpolExportListTests
         try
         {
             _ = ControlTestSupport.EnsureForeground(run.Session);
-            AutomationElement? button = run.Session.Find("ConsoleToolbar_ExportList");
-            if (button is not { IsEnabled: true } || !button.Patterns.Invoke.IsSupported)
-            {
-                return false;
-            }
-
-            button.Patterns.Invoke.Pattern.Invoke();
-            return true;
+            return ControlTestSupport.InvokeWhenReady(() => run.Session.Find("ConsoleToolbar_ExportList"));
         }
         catch (Exception)
         {

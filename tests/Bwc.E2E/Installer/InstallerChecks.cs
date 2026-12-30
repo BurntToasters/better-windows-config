@@ -47,6 +47,11 @@ internal static class InstallerChecks
             versions["oldThreeToolLayout"] = inputs.OldThreeToolVersion;
         }
 
+        if (inputs.OldFourToolVersion is not null)
+        {
+            versions["oldFourToolLayout"] = inputs.OldFourToolVersion;
+        }
+
         var document = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["schema"] = 1,

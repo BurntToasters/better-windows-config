@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="ColumnName" xml:space="preserve"><value>Name</value></data>
+  <data name="ColumnStatus" xml:space="preserve"><value>Status</value></data>
+  <data name="ColumnTriggers" xml:space="preserve"><value>Triggers</value></data>
+  <data name="ColumnNextRun" xml:space="preserve"><value>Next Run Time</value></data>
+  <data name="ColumnLastRun" xml:space="preserve"><value>Last Run Time</value></data>
+  <data name="ColumnLastResult" xml:space="preserve"><value>Last Run Result</value></data>
+  <data name="ColumnAuthor" xml:space="preserve"><value>Author</value></data>
+  <data name="ColumnCreated" xml:space="preserve"><value>Created</value></data>
+  <data name="Loading" xml:space="preserve"><value>Reading tasks...</value></data>
+  <data name="Count" xml:space="preserve"><value>Tasks: {0}</value></data>
+  <data name="CountWithHidden" xml:space="preserve"><value>Tasks: {0}. Hidden tasks that are not shown: {1}</value></data>
+  <data name="Failed" xml:space="preserve"><value>The tasks of this folder could not be read: {0}</value></data>
+  <data name="FailedOldRows" xml:space="preserve"><value>The tasks could not be read again. The list shows the earlier state. {0}</value></data>
+  <data name="UnknownTask" xml:space="preserve"><value>(task that could not be read)</value></data>
+  <data name="TaskGone" xml:space="preserve"><value>The task {0} is not in this folder, or it is hidden.</value></data>
+</root>

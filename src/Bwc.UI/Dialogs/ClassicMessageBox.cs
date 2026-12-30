@@ -62,10 +62,12 @@ public class ClassicMessageBox : ClassicDialog
     private const int ButtonHeightDlu = 14;
     private const int MinimumWidthDlu = 170;
     private const string IconAutomationId = "DialogIcon";
+    private const string SecondaryAutomationId = "DialogSecondary";
     private const string TextScrollAutomationId = "DialogTextScroll";
     private const double ScrollBarDip = 16;
 
     private readonly ClassicMessageButtons _set;
+    private readonly bool _isSecondaryDefault;
     private readonly TextBlock _text;
     private readonly ScrollViewer _textScroll;
     private readonly Grid _layout;
@@ -76,7 +78,9 @@ public class ClassicMessageBox : ClassicDialog
     /// <summary>
     /// Creates the message box. <paramref name="primaryText"/>, <paramref name="secondaryText"/>, and
     /// <paramref name="tertiaryText"/> replace the default labels. A label without an ampersand gets
-    /// the mnemonic on its first letter, so every button can be reached with Alt.
+    /// the mnemonic on its first letter, so every button can be reached with Alt. With
+    /// <paramref name="isSecondaryDefault"/> the second button is the default one, for a question about something that
+    /// cannot be undone. Escape then closes a box with Yes and No, and the result is not Yes.
     /// </summary>
     public ClassicMessageBox(
         string caption,
@@ -87,7 +91,8 @@ public class ClassicMessageBox : ClassicDialog
         string? secondaryText = null,
         string? tertiaryText = null,
         string textAutomationId = "DialogMessage",
-        bool selectableText = false)
+        bool selectableText = false,
+        bool isSecondaryDefault = false)
         : base(caption, ClassicFontSpec.MessageFont)
     {
         ArgumentException.ThrowIfNullOrEmpty(caption);
@@ -95,6 +100,7 @@ public class ClassicMessageBox : ClassicDialog
         ArgumentException.ThrowIfNullOrEmpty(textAutomationId);
 
         _set = buttons;
+        _isSecondaryDefault = isSecondaryDefault;
         _text = new TextBlock
         {
             Text = text,
@@ -139,7 +145,7 @@ public class ClassicMessageBox : ClassicDialog
                 0)
             {
                 TabStop = true,
-                IsDefault = spec.IsDefault,
+                IsDefault = isSecondaryDefault ? spec.AutomationId == SecondaryAutomationId : spec.IsDefault,
             };
             var element = (Button)CreateControl(definition);
             _buttons.Add(element);
@@ -196,7 +202,7 @@ public class ClassicMessageBox : ClassicDialog
     public ClassicMessageResult Result { get; private set; }
 
     /// <summary>A box with Yes and No and without Cancel needs an answer, as the Win32 message box does.</summary>
-    protected override bool EscapeIsRefused => _set == ClassicMessageButtons.YesNo;
+    protected override bool EscapeIsRefused => _set == ClassicMessageButtons.YesNo && !_isSecondaryDefault;
 
     /// <summary>The keys that scroll a text that does not fit. The buttons keep the focus.</summary>
     protected override bool OnDialogKey(VirtualKey key, bool control, bool shift)
@@ -253,7 +259,7 @@ public class ClassicMessageBox : ClassicDialog
     /// <summary>Focuses the default button, as the Win32 message box does.</summary>
     protected override void OnDialogLoaded()
     {
-        Button? primary = _buttons.FirstOrDefault(button => button.IsTabStop);
+        Button? primary = _buttons.Skip(_isSecondaryDefault ? 1 : 0).FirstOrDefault(button => button.IsTabStop);
         _ = (primary ?? _buttons.FirstOrDefault())?.Focus(FocusState.Programmatic);
     }
 
@@ -308,17 +314,17 @@ public class ClassicMessageBox : ClassicDialog
             ClassicMessageButtons.OkCancel =>
             [
                 new ButtonSpec(OkId, "DialogPrimary", primaryText ?? "OK", IsDefault: true),
-                new ButtonSpec(CancelId, "DialogSecondary", secondaryText ?? "Cancel", IsDefault: false),
+                new ButtonSpec(CancelId, SecondaryAutomationId, secondaryText ?? "Cancel", IsDefault: false),
             ],
             ClassicMessageButtons.YesNo =>
             [
                 new ButtonSpec(YesId, "DialogPrimary", primaryText ?? "Yes", IsDefault: true),
-                new ButtonSpec(NoId, "DialogSecondary", secondaryText ?? "No", IsDefault: false),
+                new ButtonSpec(NoId, SecondaryAutomationId, secondaryText ?? "No", IsDefault: false),
             ],
             ClassicMessageButtons.YesNoCancel =>
             [
                 new ButtonSpec(YesId, "DialogPrimary", primaryText ?? "Yes", IsDefault: true),
-                new ButtonSpec(NoId, "DialogSecondary", secondaryText ?? "No", IsDefault: false),
+                new ButtonSpec(NoId, SecondaryAutomationId, secondaryText ?? "No", IsDefault: false),
                 new ButtonSpec(CancelId, "DialogTertiary", tertiaryText ?? "Cancel", IsDefault: false),
             ],
             _ => throw new ArgumentOutOfRangeException(nameof(buttons), buttons, "Unknown button set."),

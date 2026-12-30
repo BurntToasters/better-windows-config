@@ -21,6 +21,9 @@ internal static class ControlTestSupport
     internal const string ListRowPrefix = "ListRow_";
 
     internal static readonly TimeSpan UiTimeout = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long a control that is there may take to get the state a test expects.</summary>
+    internal static readonly TimeSpan StateTimeout = TimeSpan.FromSeconds(2);
     internal static readonly TimeSpan ExpandTimeout = TimeSpan.FromSeconds(10);
 
     private static readonly IntPtr PerMonitorV2 = new(-4);
@@ -72,6 +75,29 @@ internal static class ControlTestSupport
         {
             E2ETimings.Current.EndWait(callerFile, callerLine, started, timedOut: !satisfied);
         }
+    }
+
+    /// <summary>
+    /// Invokes a button as soon as it is there and enabled. A page or a window that has just changed enables its
+    /// buttons a moment later. False when the button is not ready in time.
+    /// </summary>
+    internal static bool InvokeWhenReady(
+        Func<AutomationElement?> find,
+        [CallerFilePath] string callerFile = "",
+        [CallerLineNumber] int callerLine = 0)
+    {
+        AutomationElement? button = null;
+        bool isReady = WaitUntil(
+            () => (button = find()) is { IsEnabled: true } && button.Patterns.Invoke.IsSupported,
+            StateTimeout,
+            callerFile,
+            callerLine);
+        if (isReady)
+        {
+            button!.Patterns.Invoke.Pattern.Invoke();
+        }
+
+        return isReady;
     }
 
     private static bool PollUntil(Func<bool> condition, TimeSpan timeout)

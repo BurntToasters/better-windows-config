@@ -236,6 +236,52 @@ public static class ClassicMenuBuilder
     }
 
     /// <summary>
+    /// Hides each separator of a menu that has no visible entry before or after it in its group. Call it after entries were
+    /// shown or hidden.
+    /// </summary>
+    public static void HideExtraSeparators(MenuBar menuBar, int menuId)
+    {
+        MenuFlyoutSeparator? pending = null;
+        bool hasEntry = false;
+        foreach (MenuFlyoutItemBase entry in FindTopLevelItem(menuBar, menuId)?.Items ?? [])
+        {
+            if (entry is MenuFlyoutSeparator separator)
+            {
+                separator.Visibility = Visibility.Collapsed;
+                pending = hasEntry ? separator : pending;
+                hasEntry = false;
+            }
+            else if (entry.Visibility == Visibility.Visible)
+            {
+                if (pending is not null)
+                {
+                    pending.Visibility = Visibility.Visible;
+                    pending = null;
+                }
+
+                hasEntry = true;
+            }
+        }
+    }
+
+    /// <summary>Sets the check mark of every check entry with this command id.</summary>
+    public static void SetCommandChecked(MenuBar menuBar, int commandId, bool isChecked)
+    {
+        ArgumentNullException.ThrowIfNull(menuBar);
+
+        foreach (var item in menuBar.Items.OfType<MenuBarItem>())
+        {
+            WalkFlyout(item.Items, entry =>
+            {
+                if (entry is CheckMenuFlyoutItem check && check.Tag is int id && id == commandId)
+                {
+                    check.IsChecked = isChecked;
+                }
+            });
+        }
+    }
+
+    /// <summary>
     /// Marks the radio item of the group whose command id is <paramref name="checkedId"/> and clears the others in
     /// that group. Call after the menu is built and after each change.
     /// </summary>

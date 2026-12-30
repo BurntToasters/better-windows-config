@@ -39,7 +39,7 @@ signing variables and the Artifact Signing Client Tools (unless `SKIP_WIN_CODESI
 flavor, and exact HEAD commit with a clean worktree at both build start and finish. A legacy record
 without that proof, a dirty or changed source state, or any mismatch triggers
 `scripts/dotnet-build.js` again. The installer then requires
-`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcUpdate.exe`, and `bwc.ico` in the
+`BetterWindowsConfig.exe`, `BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcTaskschd.exe`, `BwcUpdate.exe`, and `bwc.ico` in the
 publish folder, signs the BWC binaries in that folder, generates the notices, writes the payload include, checks the NSIS source,
 runs `makensis` (which signs the setup EXE and the uninstaller), audits the manifest level of the built
 EXE (below), verifies every signed file, and writes a JSON record next to the EXE. The record holds the
@@ -79,7 +79,7 @@ node scripts/build-installer.js --rid win-arm64 --dry-run
 ## Third-party notices
 
 `scripts/generate-nuget-licenses.js` reads the selected flavor's `obj/<flavor>/project.assets.json` for `Bwc.Hub`,
-`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, `Bwc.Secpol.App`, and `Bwc.Update`. Every product project under `src/` uses
+`Bwc.Regedit.App`, `Bwc.Gpedit.App`, `Bwc.Services.App`, `Bwc.Secpol.App`, `Bwc.Taskschd.App`, and `Bwc.Update`. Every product project under `src/` uses
 flavor-specific intermediate and output roots; the legacy unflavored `obj/project.assets.json` files are not read. It keeps
 the NuGet packages that ship for the chosen RID
 (runtime, native, resource, or runtime-target assets) and reads each license from the local NuGet
@@ -119,14 +119,15 @@ or a build first.
   The same version is a repair and installs again. A recorded version that is not `X.Y.Z` or
   `X.Y.Z-beta.N` never blocks.
 - Copies the whole published folder, plus `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and the uninstaller.
-- Writes five all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
+- Writes six all-users Start menu shortcuts (`SetShellVarContext all`), each with the icon of its own exe (index 0):
   - `Better Windows Config` runs `BetterWindowsConfig.exe`.
   - `Registry Editor (BWC)` runs `BwcRegedit.exe`.
   - `Local Group Policy Editor (BWC)` runs `BwcGpedit.exe` and shows the gpedit icon (`resources/bwc-gpo.ico`, embedded in the exe).
   - `Services (BWC)` runs `BwcServices.exe` and shows the Services icon (`resources/bwc-services.ico`, embedded in the exe).
   - `Local Security Policy (BWC)` runs `BwcSecpol.exe` and shows the Local Security Policy icon (`resources/bwc-secpol.ico`, embedded in the exe).
+  - `Task Scheduler (BWC)` runs `BwcTaskschd.exe` and shows the Task Scheduler icon (`resources/bwc-taskschd.ico`, embedded in the exe).
   The shortcuts carry the AppUserModelIDs the apps set at startup (`BetterWindowsConfig.Hub`,
-  `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, `BetterWindowsConfig.Services`, and `BetterWindowsConfig.Secpol`). Failing to write the AppUserModelID is a logged warning. Failing to
+  `BetterWindowsConfig.Regedit`, `BetterWindowsConfig.Gpedit`, `BetterWindowsConfig.Services`, `BetterWindowsConfig.Secpol`, and `BetterWindowsConfig.Taskschd`). Failing to write the AppUserModelID is a logged warning. Failing to
   write a shortcut is an error: the install rolls back. The AppUserModelIDs are written by the installed
   `BwcUpdate.exe --set-aumid`, never by a script, because the setup is elevated.
 - Finds the all-users Start menu and `%ProgramData%` without the environment. Windows resolves both through the
@@ -271,7 +272,7 @@ starts the Hub through the helper. The updater does not start the Hub.
 The uninstaller closes running BWC processes with the `BwcUpdate.exe` in the install folder, with the
 same exit-code rules. If that copy is missing, the uninstall stops and changes nothing.
 
-It deletes the installed files listed at build time, the five all-users shortcuts (the Hub, Registry Editor, Local Group Policy Editor, Services, and Local Security Policy), `LICENSE`,
+It deletes the installed files listed at build time, the six all-users shortcuts (the Hub, Registry Editor, Local Group Policy Editor, Services, Local Security Policy, and Task Scheduler), `LICENSE`,
 `THIRD-PARTY-NOTICES.txt`, `installed-files.txt`, `upgrade-cleanup-pending`, and `Uninstall.exe`. A backup left by a finished
 upgrade, `<install folder>.old`, is removed too, but only when `upgrade-cleanup-pending` exists and `.old` is a plain folder (never a
 link or junction). It removes folders only when they are empty. It removes the

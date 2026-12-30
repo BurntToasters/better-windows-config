@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="Title" xml:space="preserve"><value>Task Scheduler</value></data>
+  <data name="RootLocal" xml:space="preserve"><value>Task Scheduler (Local)</value></data>
+  <data name="RootRemote" xml:space="preserve"><value>Task Scheduler ({0})</value></data>
+  <data name="ConnectPrompt" xml:space="preserve"><value>Select the computer whose tasks you want to view:</value></data>
+  <data name="ConnectLocal" xml:space="preserve"><value>&amp;Local computer</value></data>
+  <data name="ConnectAnother" xml:space="preserve"><value>&amp;Another computer</value></data>
+  <data name="ConnectComputer" xml:space="preserve"><value>Computer &amp;name:</value></data>
+  <data name="ConnectBrowse" xml:space="preserve"><value>&amp;Browse...</value></data>
+  <data name="ConnectTitle" xml:space="preserve"><value>Connect to Another Computer</value></data>
+  <data name="ConnectNameRequired" xml:space="preserve"><value>Enter a computer name.</value></data>
+  <data name="ConnectNameInvalid" xml:space="preserve"><value>Enter a valid computer name.</value></data>
+  <data name="ConnectReading" xml:space="preserve"><value>Reading the task folders of the computer</value></data>
+  <data name="ConnectStatus" xml:space="preserve"><value>Connecting to {0}...</value></data>
+  <data name="ConnectFailed" xml:space="preserve"><value>Could not connect to {0}. {1}</value></data>
+  <data name="Connected" xml:space="preserve"><value>Connected to {0}. Tasks on another computer can be viewed but not changed.</value></data>
+  <data name="Library" xml:space="preserve"><value>Task Scheduler Library</value></data>
+  <data name="ListName" xml:space="preserve"><value>Scheduled tasks</value></data>
+  <data name="AboutVersion" xml:space="preserve"><value>Version {0}</value></data>
+  <data name="UnknownVersion" xml:space="preserve"><value>Unknown version</value></data>
+  <data name="HelpUri" xml:space="preserve"><value>https://learn.microsoft.com/en-us/windows/win32/taskschd/about-the-task-scheduler</value></data>
+  <data name="ProjectUri" xml:space="preserve"><value>https://github.com/BurntToasters/better-windows-config</value></data>
+  <data name="HelpOpenFailed" xml:space="preserve"><value>The requested help page could not be opened.</value></data>
+  <data name="FoldersFailed" xml:space="preserve"><value>The folders could not be read: {0}</value></data>
+  <data name="FolderUnread" xml:space="preserve"><value>{0} (not all folders in it could be read)</value></data>
+  <data name="FolderGone" xml:space="preserve"><value>The folder {0} no longer exists.</value></data>
+  <data name="SplitterName" xml:space="preserve"><value>Height of the preview pane</value></data>
+</root>

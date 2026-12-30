@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value></resheader>
+  <data name="PreviewName" xml:space="preserve"><value>Selected task</value></data>
+  <data name="PageGeneral" xml:space="preserve"><value>General</value></data>
+  <data name="PageTriggers" xml:space="preserve"><value>Triggers</value></data>
+  <data name="PageActions" xml:space="preserve"><value>Actions</value></data>
+  <data name="PageConditions" xml:space="preserve"><value>Conditions</value></data>
+  <data name="PageSettings" xml:space="preserve"><value>Settings</value></data>
+  <data name="PageHistory" xml:space="preserve"><value>History</value></data>
+  <data name="PageHistoryDisabled" xml:space="preserve"><value>History (disabled)</value></data>
+  <data name="GeneralName" xml:space="preserve"><value>Name:</value></data>
+  <data name="GeneralLocation" xml:space="preserve"><value>Location:</value></data>
+  <data name="GeneralAuthor" xml:space="preserve"><value>Author:</value></data>
+  <data name="GeneralDescription" xml:space="preserve"><value>Description:</value></data>
+  <data name="GeneralSecurity" xml:space="preserve"><value>Security options</value></data>
+  <data name="GeneralAccount" xml:space="preserve"><value>When running the task, use the following user account:</value></data>
+  <data name="GeneralLoggedOn" xml:space="preserve"><value>Run only when user is logged on</value></data>
+  <data name="GeneralAnyLogon" xml:space="preserve"><value>Run whether user is logged on or not</value></data>
+  <data name="GeneralS4U" xml:space="preserve"><value>Do not store password. The task will only have access to local resources</value></data>
+  <data name="GeneralHighest" xml:space="preserve"><value>Run with highest privileges</value></data>
+  <data name="GeneralHidden" xml:space="preserve"><value>Hidden</value></data>
+  <data name="GeneralVersion" xml:space="preserve"><value>Configure for:</value></data>
+  <data name="TriggersDescription" xml:space="preserve"><value>The task starts when one of these triggers fires. To change them, open the properties of the task.</value></data>
+  <data name="ActionsDescription" xml:space="preserve"><value>The task does these actions one after the other when it starts. To change them, open the properties of the task.</value></data>
+  <data name="ColumnTrigger" xml:space="preserve"><value>Trigger</value></data>
+  <data name="ColumnAction" xml:space="preserve"><value>Action</value></data>
+  <data name="ColumnDetails" xml:space="preserve"><value>Details</value></data>
+  <data name="ColumnLevel" xml:space="preserve"><value>Level</value></data>
+  <data name="ColumnTime" xml:space="preserve"><value>Date and Time</value></data>
+  <data name="ColumnEventId" xml:space="preserve"><value>Event ID</value></data>
+  <data name="ColumnCategory" xml:space="preserve"><value>Task Category</value></data>
+  <data name="ColumnOpcode" xml:space="preserve"><value>Operational Code</value></data>
+  <data name="ColumnCorrelation" xml:space="preserve"><value>Correlation Id</value></data>
+  <data name="ConditionsDescription" xml:space="preserve"><value>The task starts only if a trigger fires and all of these conditions are met. To change them, open the properties of the task.</value></data>
+  <data name="ConditionsIdle" xml:space="preserve"><value>Idle</value></data>
+  <data name="ConditionsIdleFor" xml:space="preserve"><value>Start the task only if the computer is idle for:</value></data>
+  <data name="ConditionsIdleWait" xml:space="preserve"><value>Wait for idle for:</value></data>
+  <data name="ConditionsIdleStop" xml:space="preserve"><value>Stop if the computer ceases to be idle</value></data>
+  <data name="ConditionsIdleRestart" xml:space="preserve"><value>Restart if the idle state resumes</value></data>
+  <data name="ConditionsPower" xml:space="preserve"><value>Power</value></data>
+  <data name="ConditionsMainsPower" xml:space="preserve"><value>Start the task only if the computer is on AC power</value></data>
+  <data name="ConditionsStopOnBattery" xml:space="preserve"><value>Stop if the computer switches to battery power</value></data>
+  <data name="ConditionsWake" xml:space="preserve"><value>Wake the computer to run this task</value></data>
+  <data name="ConditionsNetwork" xml:space="preserve"><value>Network</value></data>
+  <data name="ConditionsNetworkOnly" xml:space="preserve"><value>Start only if the following network connection is available:</value></data>
+  <data name="ConditionsAnyNetwork" xml:space="preserve"><value>Any connection</value></data>
+  <data name="SettingsDescription" xml:space="preserve"><value>These settings control how the task runs. To change them, open the properties of the task.</value></data>
+  <data name="SettingsDemandStart" xml:space="preserve"><value>Allow task to be run on demand</value></data>
+  <data name="SettingsStartWhenAvailable" xml:space="preserve"><value>Run task as soon as possible after a scheduled start is missed</value></data>
+  <data name="SettingsRestart" xml:space="preserve"><value>If the task fails, restart every:</value></data>
+  <data name="SettingsRestartCount" xml:space="preserve"><value>Attempt to restart up to:</value></data>
+  <data name="SettingsRestartTimes" xml:space="preserve"><value>times</value></data>
+  <data name="SettingsTimeLimit" xml:space="preserve"><value>Stop the task if it runs longer than:</value></data>
+  <data name="SettingsHardTerminate" xml:space="preserve"><value>If the running task does not end when requested, force it to stop</value></data>
+  <data name="SettingsDeleteExpired" xml:space="preserve"><value>If the task is not scheduled to run again, delete it after:</value></data>
+  <data name="SettingsImmediately" xml:space="preserve"><value>Immediately</value></data>
+  <data name="SettingsPolicy" xml:space="preserve"><value>If the task is already running, then the following rule applies:</value></data>
+  <data name="HistoryEvent" xml:space="preserve"><value>Selected event</value></data>
+  <data name="HistoryLoading" xml:space="preserve"><value>Reading data, please wait...</value></data>
+  <data name="HistoryCount" xml:space="preserve"><value>Number of events: {0}</value></data>
+  <data name="HistoryNewest" xml:space="preserve"><value>Newest events: {0}. Older events are not shown.</value></data>
+  <data name="HistoryOff" xml:space="preserve"><value>Task history is disabled. New events are not recorded.</value></data>
+  <data name="HistoryFailed" xml:space="preserve"><value>The history could not be read: {0}</value></data>
+</root>

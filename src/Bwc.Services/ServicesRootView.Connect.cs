@@ -24,7 +24,7 @@ public sealed partial class ServicesRootView
         string? attemptedComputerName = _targetComputerName;
         try
         {
-            var dialog = new ServicesConnectDialog();
+            var dialog = new ComputerChooserDialog("ServicesConnect", ServicesConnectStrings.Chooser());
             if (!await dialog.ShowAsync(owner) || _closed)
             {
                 return;
@@ -93,41 +93,22 @@ public sealed partial class ServicesRootView
     private async Task<IReadOnlyList<ServiceRowState>?> ReadTargetAsync(nint owner, IServiceManager candidate, string? computerName)
     {
         using var cancellation = new CancellationTokenSource();
-        CancellationToken token = cancellation.Token;
         _connectCancellation = cancellation;
-        var progress = new ClassicProgressDialog(
+        var texts = new CancellableReadTexts(
             ServicesConnectStrings.Get("ServicesConnectDialogTitle"),
             ServicesConnectStrings.Get("ServicesConnectProgressTitle"),
             ServicesConnectStrings.Get("ServicesConnectCancel"),
-            cancellation.Cancel);
-        Task<bool> progressCompletion = progress.ShowAsync(owner);
-        progress.SetIndeterminate(string.Format(
-            CultureInfo.CurrentCulture,
-            ServicesConnectStrings.Get("ServicesConnectConnectingStatus"),
-            computerName ?? ServicesConnectStrings.Get("ServicesConnectLocal")));
-        Task<IReadOnlyList<ServiceRowState>> read = Task.Run(() => ReadServiceRows(candidate, token));
+            string.Format(
+                CultureInfo.CurrentCulture,
+                ServicesConnectStrings.Get("ServicesConnectConnectingStatus"),
+                computerName ?? ServicesConnectStrings.Get("ServicesConnectLocal")));
         try
         {
-            return await read.WaitAsync(token);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            // A call to a computer that does not answer cannot be ended. Its late answer is dropped.
-            read.Forget("Services connection after Cancel");
-            return null;
+            return await CancellableRead.RunAsync(owner, texts, cancellation, token => ReadServiceRows(candidate, token));
         }
         finally
         {
             _connectCancellation = null;
-            progress.CompleteFromHost();
-            try
-            {
-                _ = await progressCompletion;
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                Log.Warn("Services connection progress closed unexpectedly: " + exception.Message);
-            }
         }
     }
 

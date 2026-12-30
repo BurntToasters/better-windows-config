@@ -48,7 +48,7 @@ internal sealed partial class GpeditDriver
         return text.Replace("&&", "\u0001", StringComparison.Ordinal).Replace("&", string.Empty, StringComparison.Ordinal).Replace("\u0001", "&", StringComparison.Ordinal).Trim();
     }
 
-    private JsonArray ReadMenu(IntPtr hmenu, int depth)
+    internal static JsonArray ReadMenu(IntPtr hmenu, int depth)
     {
         var items = new JsonArray();
         int count = Math.Max(0, Win32.GetMenuItemCount(hmenu));

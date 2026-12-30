@@ -10,11 +10,11 @@ namespace Bwc.Core.Tests;
 public sealed class ToolCatalogTests
 {
     [TestMethod]
-    public void Tools_ListRegeditThenGpeditThenServicesThenSecpolInCatalogOrder()
+    public void Tools_AreInCatalogOrder()
     {
         string[] ids = ToolCatalog.Tools.Select(tool => tool.Id).ToArray();
 
-        CollectionAssert.AreEqual(new[] { "regedit", "gpedit", "services", "secpol" }, ids);
+        CollectionAssert.AreEqual(new[] { "regedit", "gpedit", "services", "secpol", "taskschd" }, ids);
     }
 
     [TestMethod]
@@ -67,6 +67,7 @@ public sealed class ToolCatalogTests
             AppIdentity.GpeditAppUserModelId,
             AppIdentity.ServicesAppUserModelId,
             AppIdentity.SecpolAppUserModelId,
+            AppIdentity.TaskschdAppUserModelId,
         };
         Assert.AreEqual(aumids.Length, aumids.Distinct(StringComparer.Ordinal).Count());
     }

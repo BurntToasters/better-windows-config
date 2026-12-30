@@ -9,16 +9,37 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace Bwc.E2E.Installer;
 
 /// <summary>
-/// Updates actual 0.2.x and 0.3.0 layouts directly to 0.4.0. Each failed attempt must restore the complete prior payload,
-/// registration version, shortcut bytes, and seeded data before a successful retry.
+/// Updates actual 0.2.x, 0.3.0 and 0.4.2 layouts directly to the current version. Each failed attempt must restore the
+/// complete prior payload, registration version, shortcut bytes, and seeded data before a successful retry.
 /// </summary>
 public sealed partial class InstallerUpdateTests
 {
     private const string TwoToolCaseId = "old02";
-    private const string ThreeToolCaseId = "old03";
     private const string ServicesShortcutName = "Services (BWC).lnk";
     private const string SecpolShortcutName = "Local Security Policy (BWC).lnk";
     private const string UpdateSettingsTitle = "Update Settings";
+
+    /// <summary>A tool that an old layout does not have. The id is the one in the check names and in the Hub row.</summary>
+    private sealed record MissingTool(string Id, string ExeName);
+
+    /// <summary>One old layout that is updated by its setup: what it has and what the update must add.</summary>
+    private sealed record OldLayout(
+        string CaseId,
+        string Label,
+        IReadOnlyList<InstallerRun.ProductShortcut> Shortcuts,
+        IReadOnlyList<MissingTool> Missing);
+
+    private static readonly OldLayout ThreeToolLayout = new(
+        "old03",
+        "0.3.0",
+        InstallerRun.ThreeToolLayoutShortcuts,
+        [new("secpol", InstallerRun.SecpolExeName), new("taskschd", InstallerRun.TaskschdExeName)]);
+
+    private static readonly OldLayout FourToolLayout = new(
+        "old04",
+        "0.4.2",
+        InstallerRun.FourToolLayoutShortcuts,
+        [new("taskschd", InstallerRun.TaskschdExeName)]);
 
     [TestMethod]
     [TestCategory("Installer")]
@@ -44,7 +65,7 @@ public sealed partial class InstallerUpdateTests
     [TestMethod]
     [TestCategory("Installer")]
     [TestCategory("E2EOnly")]
-    public void Installer_Update_From030LegacyLayoutTo040AddsSecpolAndRollsBackCleanly()
+    public void Installer_Update_From030LayoutAddsSecpolAndTaskSchedulerAndRollsBackCleanly()
     {
         InstallerInputs? inputs = InstallerInputs.TryRead();
         if (inputs is null)
@@ -59,10 +80,31 @@ public sealed partial class InstallerUpdateTests
             return;
         }
 
-        RunThreeToolLayoutUpdateCase(inputs, inputs.OldThreeToolInstaller, inputs.OldThreeToolVersion);
+        RunLayoutUpdateCase(ThreeToolLayout, inputs, inputs.OldThreeToolInstaller, inputs.OldThreeToolVersion);
     }
 
-    private static void RunThreeToolLayoutUpdateCase(InstallerInputs inputs, string oldSetup, string oldVersion)
+    [TestMethod]
+    [TestCategory("Installer")]
+    [TestCategory("E2EOnly")]
+    public void Installer_Update_From042LayoutAddsTaskSchedulerAndRollsBackCleanly()
+    {
+        InstallerInputs? inputs = InstallerInputs.TryRead();
+        if (inputs is null)
+        {
+            Assert.Inconclusive("The installer E2E is started by scripts/test-installer-e2e.js.");
+            return;
+        }
+
+        if (inputs.OldFourToolInstaller is null || inputs.OldFourToolVersion is null)
+        {
+            Assert.Inconclusive("The driver passed no four-tool 0.4.2 setup; scripts/test-installer-e2e.js builds it.");
+            return;
+        }
+
+        RunLayoutUpdateCase(FourToolLayout, inputs, inputs.OldFourToolInstaller, inputs.OldFourToolVersion);
+    }
+
+    private static void RunLayoutUpdateCase(OldLayout layout, InstallerInputs inputs, string oldSetup, string oldVersion)
     {
         E2EConfig config = GuiGate.Config;
         E2EGuards.RequireE2EOnlyFlavor(config);
@@ -71,16 +113,16 @@ public sealed partial class InstallerUpdateTests
 
         int start = InstallerChecks.Count;
         var stopwatch = Stopwatch.StartNew();
-        string installerStaging = InstallEvidence.StagingRoot(config, "installer-" + ThreeToolCaseId);
+        string installerStaging = InstallEvidence.StagingRoot(config, "installer-" + layout.CaseId);
         HashSet<string> stagingBefore = InstallEvidence.StagingFolders(installerStaging);
         try
         {
-            using InstallerRun run = InstallerRun.Create(config, ThreeToolCaseId);
-            if (InstallSilently(run, oldSetup, oldVersion, ThreeToolCaseId + ".a", InstallerRun.ThreeToolLayoutShortcuts))
+            using InstallerRun run = InstallerRun.Create(config, layout.CaseId);
+            if (InstallSilently(run, oldSetup, oldVersion, layout.CaseId + ".a", layout.Shortcuts))
             {
-                CheckThreeToolLayoutBeforeUpdate(config, run, oldVersion);
+                CheckOldLayoutBeforeUpdate(layout, config, run, oldVersion);
 
-                string settingsPath = Path.Combine(config.DataRootFor("installer-" + ThreeToolCaseId), "hub", "settings.json");
+                string settingsPath = Path.Combine(config.DataRootFor("installer-" + layout.CaseId), "hub", "settings.json");
                 Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
                 const string settings = "{\n  \"CheckForUpdatesOnStartup\": false,\n  \"SettingsVersion\": 2,\n  \"WindowBounds\": { \"X\": 80, \"Y\": 80, \"Width\": 1100, \"Height\": 760 },\n  \"WindowMaximized\": true\n}\n";
                 File.WriteAllText(settingsPath, settings);
@@ -88,7 +130,7 @@ public sealed partial class InstallerUpdateTests
                 string[] oldManifest = ReadManifest(run);
                 Dictionary<string, string> oldPayload = SnapshotInstalledPayload(run, oldManifest);
 
-                Dictionary<string, byte[]> oldShortcuts = SnapshotShortcutBytes(run, InstallerRun.ThreeToolLayoutShortcuts);
+                Dictionary<string, byte[]> oldShortcuts = SnapshotShortcutBytes(run, layout.Shortcuts);
 
                 var failAfterRegistration = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -99,95 +141,108 @@ public sealed partial class InstallerUpdateTests
                 bool oldVersionRestored = run.ReadUninstallValue("DisplayVersion") == oldVersion
                     && InstallerRun.VersionOf(run.HubExe) == oldVersion
                     && File.Exists(run.ServicesExe)
-                    && !File.Exists(run.SecpolExe)
+                    && layout.Missing.All(tool => !File.Exists(Path.Combine(run.InstallDir, tool.ExeName)))
                     && !Directory.Exists(run.InstallDir + ".new")
                     && !Directory.Exists(run.InstallDir + ".old")
                     && payloadMatches;
                 InstallerChecks.Record(
-                    ThreeToolCaseId + ".rollback.payloadRestored",
+                    layout.CaseId + ".rollback.payloadRestored",
                     failedExit != 0 && oldVersionRestored,
-                    $"The injected 0.4.0 setup exited {failedExit}; DisplayVersion and Hub stayed at {oldVersion}, Services stayed present, Secpol stayed absent, {payloadNotes}, and no staging or backup folder remained.");
+                    $"The injected setup exited {failedExit}; DisplayVersion and Hub stayed at {oldVersion}, Services stayed present, the later tools stayed absent, {payloadNotes}, and no staging or backup folder remained.");
 
-                bool oldShortcutBytesRestored = ShortcutBytesMatch(run, InstallerRun.ThreeToolLayoutShortcuts, oldShortcuts, out string shortcutNotes);
+                bool oldShortcutBytesRestored = ShortcutBytesMatch(run, layout.Shortcuts, oldShortcuts, out string shortcutNotes);
                 InstallerChecks.Record(
-                    ThreeToolCaseId + ".rollback.shortcutsRestored",
+                    layout.CaseId + ".rollback.shortcutsRestored",
                     failedExit != 0 && oldShortcutBytesRestored,
                     shortcutNotes);
                 string rollbackSettingsHash = File.Exists(settingsPath) ? Hash(settingsPath) : "missing";
                 bool settingsRestored = rollbackSettingsHash == settingsHash;
                 InstallerChecks.Record(
-                    ThreeToolCaseId + ".rollback.userData",
+                    layout.CaseId + ".rollback.userData",
                     failedExit != 0 && settingsRestored,
                     $"Rollback retained seeded settings bytes={settingsRestored}; seeded SHA-256 {settingsHash}, post-rollback SHA-256 {rollbackSettingsHash}.");
 
                 int updateExit = run.RunSetup(inputs.InstallerA, SetupTimeout);
                 InstallerChecks.Record(
-                    ThreeToolCaseId + ".after.setup",
+                    layout.CaseId + ".after.setup",
                     updateExit == 0 && run.ReadUninstallValue("DisplayVersion") == inputs.VersionA,
                     $"The retry exited {updateExit}; the installed DisplayVersion is '{run.ReadUninstallValue("DisplayVersion")}', expected {inputs.VersionA}.");
 
-                CheckFiveToolLayoutAfterUpdate(config, run, inputs.VersionA, settingsPath, settingsHash, ThreeToolCaseId);
-                CheckLayoutUninstall(run, ThreeToolCaseId, settingsPath);
+                CheckCurrentLayoutAfterUpdate(config, run, inputs.VersionA, settingsPath, settingsHash, layout.CaseId);
+                CheckLayoutUninstall(run, layout.CaseId, settingsPath);
             }
         }
         catch (Exception ex)
         {
-            InstallerChecks.Record(ThreeToolCaseId + ".exception", false, ex.GetType().Name + ": " + ex.Message);
+            InstallerChecks.Record(layout.CaseId + ".exception", false, ex.GetType().Name + ": " + ex.Message);
         }
         finally
         {
             InstallEvidence.RemoveStagingSince(installerStaging, stagingBefore);
-            InstallerChecks.Duration(ThreeToolCaseId, stopwatch.ElapsedMilliseconds);
+            InstallerChecks.Duration(layout.CaseId, stopwatch.ElapsedMilliseconds);
         }
 
         AssertNoFailures(start);
     }
 
-    private static void CheckThreeToolLayoutBeforeUpdate(E2EConfig config, InstallerRun run, string oldVersion)
+    private static void CheckOldLayoutBeforeUpdate(OldLayout layout, E2EConfig config, InstallerRun run, string oldVersion)
     {
-        bool secpolExeAbsent = !File.Exists(run.SecpolExe);
+        foreach (MissingTool tool in layout.Missing)
+        {
+            bool exeAbsent = !File.Exists(Path.Combine(run.InstallDir, tool.ExeName));
+            InstallerChecks.Record(
+                $"{layout.CaseId}.before.{tool.Id}Absent",
+                exeAbsent,
+                $"{tool.ExeName} {(exeAbsent ? "is absent from" : "unexpectedly exists in")} the {layout.Label} install.");
+            string shortcut = InstallerRun.ProductShortcuts.Single(row => row.ExeName == tool.ExeName).Name;
+            bool shortcutAbsent = !File.Exists(Path.Combine(run.ShortcutDir, shortcut));
+            InstallerChecks.Record(
+                $"{layout.CaseId}.before.{tool.Id}ShortcutAbsent",
+                shortcutAbsent,
+                $"{shortcut} {(shortcutAbsent ? "is absent from" : "unexpectedly exists in")} the {layout.Label} shortcuts.");
+        }
+
         InstallerChecks.Record(
-            ThreeToolCaseId + ".before.secpolAbsent",
-            secpolExeAbsent,
-            secpolExeAbsent ? InstallerRun.SecpolExeName + " is absent from the 0.3.0 install." : InstallerRun.SecpolExeName + " unexpectedly exists in the 0.3.0 install.");
-        bool secpolShortcutAbsent = !File.Exists(Path.Combine(run.ShortcutDir, SecpolShortcutName));
-        InstallerChecks.Record(
-            ThreeToolCaseId + ".before.secpolShortcutAbsent",
-            secpolShortcutAbsent,
-            secpolShortcutAbsent ? SecpolShortcutName + " is absent from the 0.3.0 shortcuts." : SecpolShortcutName + " unexpectedly exists in the 0.3.0 shortcuts.");
-        bool exactShortcuts = run.ShortcutCount() == InstallerRun.ThreeToolLayoutShortcuts.Count;
-        InstallerChecks.Record(
-            ThreeToolCaseId + ".before.shortcuts",
-            exactShortcuts,
-            $"The 0.3.0 legacy layout has {run.ShortcutCount()} shortcuts; expected exactly {InstallerRun.ThreeToolLayoutShortcuts.Count} (Hub and three tools).");
+            layout.CaseId + ".before.shortcuts",
+            run.ShortcutCount() == layout.Shortcuts.Count,
+            $"The {layout.Label} layout has {run.ShortcutCount()} shortcuts; expected exactly {layout.Shortcuts.Count}.");
 
         string[] listed = ReadManifest(run);
-        bool manifestOk = !listed.Contains(InstallerRun.SecpolExeName, StringComparer.OrdinalIgnoreCase)
-            && new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.UpdaterExeName }
+        bool manifestOk = layout.Missing.All(tool => !listed.Contains(tool.ExeName, StringComparer.OrdinalIgnoreCase))
+            && layout.Shortcuts.Select(shortcut => shortcut.ExeName).Append(InstallerRun.UpdaterExeName)
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase));
         InstallerChecks.Record(
-            ThreeToolCaseId + ".before.manifest",
+            layout.CaseId + ".before.manifest",
             manifestOk,
-            $"{ManifestFileName} lists the Hub, three tools and updater, and does not list {InstallerRun.SecpolExeName}.");
+            $"{ManifestFileName} lists the updater and every app of the {layout.Label} layout, and not {string.Join(" or ", layout.Missing.Select(tool => tool.ExeName))}.");
 
         string? hubVersion = InstallerRun.VersionOf(run.HubExe);
         InstallerChecks.Record(
-            ThreeToolCaseId + ".before.hubVersion",
+            layout.CaseId + ".before.hubVersion",
             hubVersion == oldVersion,
-            $"The Hub reports {hubVersion}, expected the 0.3.0 fixture version {oldVersion}.");
+            $"The Hub reports {hubVersion}, expected the {layout.Label} fixture version {oldVersion}.");
 
-        using var hub = new AppSession(config, run.HubExe, environment: config.DataRootEnvironment("installer-" + ThreeToolCaseId));
+        using var hub = new AppSession(config, run.HubExe, environment: config.DataRootEnvironment("installer-" + layout.CaseId));
         using var automation = new UIA3Automation();
-        AutomationElement? row = HubUi.FindInProcess(automation, hub.ProcessId, "ToolRow_secpol", DialogTimeout);
+        foreach (MissingTool tool in layout.Missing)
+        {
+            RecordHubStatus(automation, hub, tool.Id, NotInstalledText, $"{layout.CaseId}.before.hub.{tool.Id}Status");
+        }
+
+        hub.Close();
+    }
+
+    /// <summary>The status cell of one tool in the Hub.</summary>
+    private static void RecordHubStatus(UIA3Automation automation, AppSession hub, string toolId, string expected, string checkId)
+    {
+        AutomationElement? row = HubUi.FindInProcess(automation, hub.ProcessId, "ToolRow_" + toolId, DialogTimeout);
         string[] texts = row is null
             ? []
             : row.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text)).Select(text => text.Name ?? string.Empty).ToArray();
-        bool secpolNotInstalled = row is not null && texts.Contains(NotInstalledText, StringComparer.Ordinal);
         InstallerChecks.Record(
-            ThreeToolCaseId + ".before.hub.secpolStatus",
-            secpolNotInstalled,
-            row is null ? "The Hub has no Secpol row for the 0.3.0 legacy layout." : $"The Secpol row cells were [{string.Join(" | ", texts)}]; expected Not installed.");
-        hub.Close();
+            checkId,
+            row is not null && texts.Contains(expected, StringComparer.Ordinal),
+            row is null ? $"The Hub has no row for {toolId}." : $"The {toolId} row cells were [{string.Join(" | ", texts)}]; expected {expected}.");
     }
 
     private static void RunTwoToolLayoutUpdateCase(InstallerInputs inputs, string oldSetup, string oldVersion)
@@ -228,13 +283,14 @@ public sealed partial class InstallerUpdateTests
                     && InstallerRun.VersionOf(run.HubExe) == oldVersion
                     && !File.Exists(run.ServicesExe)
                     && !File.Exists(run.SecpolExe)
+                    && !File.Exists(run.TaskschdExe)
                     && !Directory.Exists(run.InstallDir + ".new")
                     && !Directory.Exists(run.InstallDir + ".old")
                     && payloadMatches;
                 InstallerChecks.Record(
                     TwoToolCaseId + ".rollback.payloadRestored",
                     failedExit != 0 && oldVersionRestored,
-                    $"The injected 0.4.0 setup exited {failedExit}; DisplayVersion and Hub stayed at {oldVersion}, Services and Secpol stayed absent, {payloadNotes}, and no staging or backup folder remained.");
+                    $"The injected setup exited {failedExit}; DisplayVersion and Hub stayed at {oldVersion}, Services and Secpol stayed absent, {payloadNotes}, and no staging or backup folder remained.");
 
                 bool oldShortcutBytesRestored = ShortcutBytesMatch(run, InstallerRun.TwoToolLayoutShortcuts, oldShortcuts, out string shortcutNotes);
                 InstallerChecks.Record(
@@ -254,7 +310,7 @@ public sealed partial class InstallerUpdateTests
                     updateExit == 0 && run.ReadUninstallValue("DisplayVersion") == inputs.VersionA,
                     $"The retry exited {updateExit}; the installed DisplayVersion is '{run.ReadUninstallValue("DisplayVersion")}', expected {inputs.VersionA}.");
 
-                CheckFiveToolLayoutAfterUpdate(config, run, inputs.VersionA, settingsPath, settingsHash, TwoToolCaseId);
+                CheckCurrentLayoutAfterUpdate(config, run, inputs.VersionA, settingsPath, settingsHash, TwoToolCaseId);
                 CheckLayoutUninstall(run, TwoToolCaseId, settingsPath);
             }
         }
@@ -305,6 +361,7 @@ public sealed partial class InstallerUpdateTests
         string[] listed = ReadManifest(run);
         bool manifestOk = !listed.Contains(InstallerRun.ServicesExeName, StringComparer.OrdinalIgnoreCase)
             && !listed.Contains(InstallerRun.SecpolExeName, StringComparer.OrdinalIgnoreCase)
+            && !listed.Contains(InstallerRun.TaskschdExeName, StringComparer.OrdinalIgnoreCase)
             && new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.UpdaterExeName }
                 .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase));
         InstallerChecks.Record(
@@ -341,7 +398,7 @@ public sealed partial class InstallerUpdateTests
         hub.Close();
     }
 
-    private static void CheckFiveToolLayoutAfterUpdate(
+    private static void CheckCurrentLayoutAfterUpdate(
         E2EConfig config,
         InstallerRun run,
         string expectedVersion,
@@ -368,11 +425,12 @@ public sealed partial class InstallerUpdateTests
         RecordInstalledVersion(run, InstallerRun.GpeditExeName, expectedVersion, checkId + ".after.gpedit.version");
         RecordInstalledVersion(run, InstallerRun.ServicesExeName, expectedVersion, checkId + ".after.services.version");
         RecordInstalledVersion(run, InstallerRun.SecpolExeName, expectedVersion, checkId + ".after.secpol.version");
+        RecordInstalledVersion(run, InstallerRun.TaskschdExeName, expectedVersion, checkId + ".after.taskschd.version");
 
         string[] listed = ReadManifest(run);
-        bool manifestOk = new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.SecpolExeName, InstallerRun.UpdaterExeName }
+        bool manifestOk = new[] { InstallerRun.HubExeName, InstallerRun.RegeditExeName, InstallerRun.GpeditExeName, InstallerRun.ServicesExeName, InstallerRun.SecpolExeName, InstallerRun.TaskschdExeName, InstallerRun.UpdaterExeName }
             .All(name => listed.Contains(name, StringComparer.OrdinalIgnoreCase));
-        InstallerChecks.Record(checkId + ".after.manifest", manifestOk, $"{ManifestFileName} lists {listed.Length} entries and includes all six app executables.");
+        InstallerChecks.Record(checkId + ".after.manifest", manifestOk, $"{ManifestFileName} lists {listed.Length} entries and includes all seven app executables.");
 
         string settingsAfterUpdateHash = File.Exists(settingsPath) ? Hash(settingsPath) : "missing";
         bool settingsKept = settingsAfterUpdateHash == settingsHash;
@@ -384,24 +442,9 @@ public sealed partial class InstallerUpdateTests
         using (var hub = new AppSession(config, run.HubExe, environment: config.DataRootEnvironment("installer-" + checkId)))
         using (var automation = new UIA3Automation())
         {
-            AutomationElement? row = HubUi.FindInProcess(automation, hub.ProcessId, "ToolRow_services", DialogTimeout);
-            string[] texts = row is null
-                ? []
-                : row.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text)).Select(text => text.Name ?? string.Empty).ToArray();
-            bool statusInstalled = row is not null && texts.Contains(InstalledText, StringComparer.Ordinal);
-            InstallerChecks.Record(
-                checkId + ".after.hub.serviceStatus",
-                statusInstalled,
-                row is null ? "The Services row was not found in the updated Hub." : $"The Services row cells were [{string.Join(" | ", texts)}]; expected Installed.");
-            AutomationElement? secpolRow = HubUi.FindInProcess(automation, hub.ProcessId, "ToolRow_secpol", DialogTimeout);
-            string[] secpolTexts = secpolRow is null
-                ? []
-                : secpolRow.FindAllDescendants(cf => cf.ByControlType(FlaUI.Core.Definitions.ControlType.Text)).Select(text => text.Name ?? string.Empty).ToArray();
-            bool secpolInstalled = secpolRow is not null && secpolTexts.Contains(InstalledText, StringComparer.Ordinal);
-            InstallerChecks.Record(
-                checkId + ".after.hub.secpolStatus",
-                secpolInstalled,
-                secpolRow is null ? "The Secpol row was not found in the updated Hub." : $"The Secpol row cells were [{string.Join(" | ", secpolTexts)}]; expected Installed.");
+            RecordHubStatus(automation, hub, "services", InstalledText, checkId + ".after.hub.serviceStatus");
+            RecordHubStatus(automation, hub, "secpol", InstalledText, checkId + ".after.hub.secpolStatus");
+            RecordHubStatus(automation, hub, "taskschd", InstalledText, checkId + ".after.hub.taskschdStatus");
 
             HubUi.OpenHelpMenuByMouse(hub, automation);
             AutomationElement? updateSettingsMenu = HubUi.FindInProcess(automation, hub.ProcessId, "MenuItem_UpdateSettings", DialogTimeout);
@@ -438,6 +481,7 @@ public sealed partial class InstallerUpdateTests
 
         CheckInstalledServicesStarts(config, run, checkId);
         CheckInstalledSecpolStarts(config, run, checkId);
+        CheckInstalledTaskschdStarts(config, run, checkId);
     }
 
     private static void CheckInstalledServicesStarts(E2EConfig config, InstallerRun run, string checkId)
@@ -492,6 +536,34 @@ public sealed partial class InstallerUpdateTests
             if (secpol is not null)
             {
                 CloseStartedTool(secpol, InstallerRun.SecpolExeName, checkId + ".after.secpol.closes");
+            }
+        }
+    }
+
+    private static void CheckInstalledTaskschdStarts(E2EConfig config, InstallerRun run, string checkId)
+    {
+        var environment = new Dictionary<string, string>(config.DataRootEnvironment("installer-" + checkId), StringComparer.Ordinal)
+        {
+            ["__COMPAT_LAYER"] = "RunAsInvoker",
+        };
+        Process? taskschd = null;
+        try
+        {
+            taskschd = run.StartTracked(run.TaskschdExe, environment);
+            using var automation = new UIA3Automation();
+            AutomationElement? window = HubUi.FindWindowInProcess(automation, taskschd.Id, "Task Scheduler", DialogTimeout);
+            InstallerChecks.Record(
+                checkId + ".after.taskschd.starts",
+                !taskschd.HasExited && window is not null,
+                taskschd.HasExited
+                    ? $"{InstallerRun.TaskschdExeName} exited with code {taskschd.ExitCode}."
+                    : window is null ? $"{InstallerRun.TaskschdExeName} showed no Task Scheduler window." : $"{InstallerRun.TaskschdExeName} (pid {taskschd.Id}) showed its Task Scheduler window.");
+        }
+        finally
+        {
+            if (taskschd is not null)
+            {
+                CloseStartedTool(taskschd, InstallerRun.TaskschdExeName, checkId + ".after.taskschd.closes");
             }
         }
     }

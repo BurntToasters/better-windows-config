@@ -16,6 +16,7 @@ public sealed class E2EConfig
     public const string GpeditExeName = "BwcGpedit.exe";
     public const string ServicesExeName = "BwcServices.exe";
     public const string SecpolExeName = "BwcSecpol.exe";
+    public const string TaskschdExeName = "BwcTaskschd.exe";
     public const string DataRootEnvironmentVariable = "BWC_DATA_ROOT";
 
     /// <summary>Set by scripts/test-e2e.js: "full" when the run has no user filter, otherwise "filtered".</summary>
@@ -23,7 +24,7 @@ public sealed class E2EConfig
 
     /// <summary>The apps of a publish folder. HarnessTests compares this list with the folder under test.</summary>
     public static readonly IReadOnlyList<string> AppExeNames =
-        [HubExeName, RegeditExeName, GpeditExeName, ServicesExeName, SecpolExeName];
+        [HubExeName, RegeditExeName, GpeditExeName, ServicesExeName, SecpolExeName, TaskschdExeName];
 
     private const string SolutionFileName = "BetterWindowsConfig.slnx";
     private const string SandboxParentPath = @"HKCU\Software\BWC-E2E";
@@ -88,6 +89,8 @@ public sealed class E2EConfig
     public string ServicesExePath => Path.Combine(PublishDir, ServicesExeName);
 
     public string SecpolExePath => Path.Combine(PublishDir, SecpolExeName);
+
+    public string TaskschdExePath => Path.Combine(PublishDir, TaskschdExeName);
 
     public string PublishCommand => $"node scripts/dotnet-build.js --rid {Rid} --flavor {Flavor}";
 

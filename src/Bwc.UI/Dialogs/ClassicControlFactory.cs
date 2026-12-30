@@ -103,6 +103,7 @@ internal static class ClassicControlFactory
 {
     internal const string DefaultRadioGroupName = "BwcClassicGroup";
     private const string TextControlThemeMinHeight = "TextControlThemeMinHeight";
+    private const string TextControlThemeMinWidth = "TextControlThemeMinWidth";
     private const string TextControlBorderThemeThicknessFocused = "TextControlBorderThemeThicknessFocused";
 
     internal static ClassicHostedControl Create(
@@ -120,7 +121,7 @@ internal static class ClassicControlFactory
 
         FrameworkElement element;
         TextBlock? textView = null;
-        string name = mnemonic?.Plain ?? definition.Text;
+        string name = definition.AccessibleName ?? mnemonic?.Plain ?? definition.Text;
 
         switch (definition.Kind)
         {
@@ -151,8 +152,9 @@ internal static class ClassicControlFactory
             case ClassicControlKind.PasswordEdit:
                 ArgumentException.ThrowIfNullOrEmpty(definition.Text);
                 var password = new PasswordBox();
-                SetClassicSingleLineHeight(password);
+                RemoveThemeMinimum(password);
                 password.Style = StyleOf(styles, "BwcClassicPasswordBoxStyle");
+                CenterText(password, definition);
                 password.Background = BwcBrushes.Window;
                 password.FontFamily = new FontFamily(font.Face);
                 password.FontSize = font.DipSize;
@@ -287,6 +289,11 @@ internal static class ClassicControlFactory
                 element = new ClassicIconControl(definition.IconKind, styles, font);
                 break;
 
+            case ClassicControlKind.DetailList:
+                ArgumentException.ThrowIfNullOrEmpty(definition.Text);
+                element = new ClassicDetailList(definition.AutomationId, definition.Text, definition.MultiSelect);
+                break;
+
             case ClassicControlKind.ComboBox:
                 element = new ComboBox
                 {
@@ -301,8 +308,13 @@ internal static class ClassicControlFactory
                 throw new ArgumentOutOfRangeException(nameof(definition), definition.Kind, "Unknown control kind.");
         }
 
-        AutomationProperties.SetAutomationId(element, definition.AutomationId);
-        AutomationProperties.SetName(element, name);
+        // The list in the frame has the id and the name. With them the frame would be an element of its own.
+        if (element is not ClassicDetailList)
+        {
+            AutomationProperties.SetAutomationId(element, definition.AutomationId);
+            AutomationProperties.SetName(element, name);
+        }
+
         if (element is Control control)
         {
             control.IsEnabled = !definition.Disabled;
@@ -363,7 +375,7 @@ internal static class ClassicControlFactory
 
         if (!definition.Multiline)
         {
-            SetClassicSingleLineHeight(box);
+            RemoveThemeMinimum(box);
         }
 
         if (definition.Borderless)
@@ -375,6 +387,7 @@ internal static class ClassicControlFactory
         }
 
         box.Style = StyleOf(styles, "BwcClassicTextBoxStyle");
+        CenterText(box, definition);
         // A classic edit is painted in COLOR_WINDOW (the window color), not in the dialog face.
         box.Background = BwcBrushes.Window;
         box.FontFamily = new FontFamily(font.Face);
@@ -397,12 +410,23 @@ internal static class ClassicControlFactory
     }
 
     /// <summary>
-    /// The stock WinUI text templates give their inner border a 32-DIP minimum even when the classic dialog has
-    /// supplied a shorter DLU rectangle. Override that theme resource on the individual classic control so its native
+    /// The stock WinUI text templates give their inner border a minimum of 64 by 32 DIP even when the classic dialog has
+    /// supplied a smaller DLU rectangle. Override those theme resources on the individual classic control so its native
     /// TextBox or PasswordBox template keeps its editing and accessibility behavior inside the assigned rectangle.
     /// </summary>
-    private static void SetClassicSingleLineHeight(Control control) =>
+    private static void RemoveThemeMinimum(Control control)
+    {
         control.Resources[TextControlThemeMinHeight] = 0d;
+        control.Resources[TextControlThemeMinWidth] = 0d;
+    }
+
+    private static void CenterText(Control box, ClassicControlDefinition definition)
+    {
+        if (definition.TextTop > 0)
+        {
+            box.Padding = new Thickness(3, definition.TextTop, 3, 0);
+        }
+    }
 
     internal static Style? StyleOf(ResourceDictionary styles, string key) =>
         styles.TryGetValue(key, out object? value) ? value as Style : null;

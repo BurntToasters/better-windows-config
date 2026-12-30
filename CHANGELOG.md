@@ -2,7 +2,7 @@
 
 | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/windows.png" /> Windows | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/mac.png" /> macOS | <img height="20" src="https://raw.githubusercontent.com/BurntToasters/bcls/main/media/linux.png" /> Linux |
 | :--- | :--- | :--- |
-| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.2/BetterWindowsConfig-0.4.2-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.4.2/BetterWindowsConfig-0.4.2-win-arm64-setup.exe) | | |
+| **Setup EXE:** [x64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.5.0/BetterWindowsConfig-0.5.0-win-x64-setup.exe) / [arm64](https://github.com/BurntToasters/better-windows-config/releases/download/v0.5.0/BetterWindowsConfig-0.5.0-win-arm64-setup.exe) | | |
 
 > Better Windows Config is Windows only. It needs Windows 10 version 2004 (build 19041) or later, or Windows 11.
 
@@ -16,6 +16,16 @@
 ### ℹ️ Enjoying Better Windows Config? Consider [❤️ Supporting Me! ❤️](https://rosie.run/support)
 
 Better Windows Config! Faithful, modern re-implementations of the classic Windows tools, starting with the Registry Editor.
+
+## Changes in `v0.5.0:`
+
+- **Task Scheduler:** A new tool, opened from the Hub, that re-implements classic `taskschd.msc`. It shows the task folders, the list of tasks with a preview pane, and a start page with the active tasks. You can run, end, enable, disable, delete, export and import tasks, make and delete folders, show hidden tasks, and see all running tasks.
+- **Task Scheduler, editing:** Create Basic Task is the classic wizard. Create Task and Properties have the General, Triggers, Actions, Conditions, Settings and History pages, with every kind of trigger of the classic tool. An event trigger can have a log, a source and an event ID, or an XML query of your own. A task that runs when nobody is logged on asks for the Windows password.
+- **Task Scheduler, safety:** An edit changes only what you edited. Triggers, actions and settings that the tool cannot show stay in the task. When another program changed the task meanwhile, you are told and nothing is overwritten. After a save, the task is read back and compared.
+- **Task Scheduler, other computers:** Connect to Another Computer browses the tasks and the history of another computer read-only, with the account you are logged on with.
+- **Task Scheduler limits:** New "Send an e-mail" and "Display a message" actions cannot be made, because Windows refuses to save a task that has one. Existing ones are shown. The AT service account setting and the large event filter window are not included.
+- **Hub and installer:** The Hub and the installer include Task Scheduler. An upgrade adds its Start menu shortcut.
+- **Registry Editor:** In the windows for resource lists, a double click on the empty area below the rows no longer opens the selected row.
 
 ## Changes in `v0.4.2:`
 

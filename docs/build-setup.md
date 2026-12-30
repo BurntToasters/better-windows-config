@@ -71,8 +71,8 @@ A minimal self-contained WinUI app published this way is about 280 MB (x64) and 
 The shared steps run once, in this order:
 
 - Static checks: `sync-version`, `sync-version-selftest`, `registry-writer`, `registry-writer-selftest`, `policy-writer`,
-  `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`,
-  `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
+  `policy-writer-selftest`, `scm-writer`, `scm-writer-selftest`, `task-writer`, `task-writer-selftest`,
+  `no-em-dash`, `no-em-dash-selftest`, `regedit-strings`, `regedit-strings-selftest`, `tracked-paths-selftest`, `tracked-paths`, `oracle-json-selftest`, `oracle-json`,
   `oracle-selftest`, `e2e-timing-selftest`, `changelog-version`, and `comment-lint`.
 - Release tooling self-tests: `release-selftest`, `release-flow-selftest`, `release-assets-selftest`,
   `embed-key-selftest`, and `signing-selftest`.
@@ -80,8 +80,9 @@ The shared steps run once, in this order:
 - Test projects: `test-core` (`Bwc.Core.Tests`), `test-gpo` (`Bwc.Gpo.Tests`), `test-policy`
   (`Bwc.Policy.Tests`), `test-registry-e2e` (`Bwc.Registry.Tests`), `test-registry-shipping`
   (`Bwc.Registry.Shipping.Tests`), `test-update` (`Bwc.Update.Tests`), `test-update-e2e`
-  (`Bwc.Update.Tests` compiled in the E2E flavor), `test-scm` (`Bwc.Scm.Tests`), and `test-scm-e2e`
-  (`Bwc.Scm.Tests` compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
+  (`Bwc.Update.Tests` compiled in the E2E flavor), `test-scm` (`Bwc.Scm.Tests`), `test-scm-e2e`
+  (`Bwc.Scm.Tests` compiled in the E2E flavor), `test-taskschd` (`Bwc.TaskScheduler.Tests`), and
+  `test-taskschd-e2e` (the same project compiled in the E2E flavor). The normal steps skip tests tagged `Elevated` or
   `ReleaseGate`.
 `--quick` runs only the shared steps. Without it, each RID then runs
 `publish-ship`, `verify-flavor-ship`, `e2e-ship`, `publish-e2e`, `verify-flavor-e2e`, and `e2e-flavor`.
@@ -131,7 +132,7 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
 - Every managed `Bwc*` and `BetterWindowsConfig*` `.dll` or `.exe` must carry exactly the
   folder's value: `publish/<rid>` expects `ship`, and `publish/<rid>-e2e` expects `E2E`.
   A missing value, a value from the other flavor, or two values fails the check.
-- The five managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`) must be
+- The six managed app main assemblies (`BetterWindowsConfig.dll`, `BwcRegedit.dll`, `BwcGpedit.dll`, `BwcServices.dll`, `BwcSecpol.dll`, `BwcTaskschd.dll`) must be
   present.
 - Native apphost `.exe` files have no managed metadata and are listed as skipped.
 - The self-contained runtime must be there: `hostfxr.dll`, `hostpolicy.dll`, `coreclr.dll`, `System.Private.CoreLib.dll`, and
@@ -148,10 +149,10 @@ Every assembly carries `BwcFlavor` from `Directory.Build.props`: `ship` in ship 
   unexpected-error log line (`src/Bwc.Update/Cli/BuildFlavor.cs`), so the trimmer keeps it. The folder
   must hold exactly its own value. In a ship folder the exe is also searched for `BWC_E2E_UPDATE_` as
   UTF-8 and UTF-16LE.
-- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`,
+- Each exe head's embedded manifest (`BwcRegedit.exe`, `BwcGpedit.exe`, `BwcServices.exe`, `BwcSecpol.exe`, `BwcTaskschd.exe`,
   `BetterWindowsConfig.exe`, `BwcUpdate.exe`) must declare one `requestedExecutionLevel`. In `publish/<rid>-e2e` it must be
   `asInvoker`. In `publish/<rid>` it must be the level in that project's source manifest:
-  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, `src/Bwc.Services.App/app.manifest`, and `src/Bwc.Secpol.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
+  `highestAvailable` (`src/Bwc.Regedit.App/app.manifest`, `src/Bwc.Gpedit.App/app.manifest`, `src/Bwc.Services.App/app.manifest`, `src/Bwc.Secpol.App/app.manifest`, and `src/Bwc.Taskschd.App/app.manifest`), `asInvoker` (`src/Bwc.Hub/app.manifest`),
   and `asInvoker` (`src/Bwc.Update/app.manifest`). The check reads the manifest bytes
   in both ASCII and UTF-16LE. It ignores closing tags.
 
@@ -191,7 +192,7 @@ The E2E flavor must not raise UAC when an agent or developer starts an exe direc
 linker copies the manifest from the managed build output into `BwcUpdate.exe`, and the manifest check
 below reads it back from the exe.
 `src/Bwc.Hub` needs no override because its ship manifest is already asInvoker. Every product project under `src/`
-uses separate intermediate and output roots per flavor, including the Hub, all four app hosts, shared libraries,
+uses separate intermediate and output roots per flavor, including the Hub, every app host, shared libraries,
 and the updater. This keeps compiled dependencies, apphosts, merged manifests, and PRI output in the selected
 flavor's tree. The flavor check above enforces the published levels.
 

@@ -185,3 +185,17 @@ not build or run `tests/Bwc.E2E`.
 | P28 | 6 | Shell and console frame | `src/Bwc.UI/{Shell,Console}/`, `tests/Bwc.E2E/{AppServices,Console}/`, `docs/failure-modes/{app-services,console-frame,console-list,console-extended}.md` |
 | P29 | 6 | Security policy view, option sheets and fixture | the rest of `src/Bwc.Secpol/`, `src/Bwc.Secpol.App/` (not `App.xaml`), the rest of `tests/Bwc.E2E/Secpol/` |
 | P30 | 6 | E2E suites | `tests/Bwc.E2E/{ValueDisplay,Icons,Shell,Print}/`, `tests/Bwc.E2E/CommandLine/CommandLineTests.cs` |
+
+## 0.5.0 additions (Task Scheduler)
+
+The rules above still apply. The contract is `docs/contracts/task-scheduler-engine.md`, and the failure lists are
+`docs/failure-modes/taskschd-*.md` and `docs/failure-modes/oracle-taskschd.md`.
+
+| Lane | Owns | Work |
+| --- | --- | --- |
+| Task Scheduler oracle | `tools/Bwc.Oracle.Capture/Taskschd/`, `docs/parity/oracle/taskschd/`, `docs/parity/taskschd-inventory.md` | Resources, the interface probe and the capture of the classic console |
+| Task Scheduler engine | `src/Bwc.TaskScheduler/`, `tests/Bwc.TaskScheduler.Tests/`, `scripts/check-task-writer.js` | Reads, the task document, the history reader and the one writer, `Native/TaskWriter.cs` |
+| Task Scheduler view | `src/Bwc.Taskschd/`, `src/Bwc.Taskschd.App/`, `tests/Bwc.E2E/Taskschd/` | Console, preview pages, commands, editor, wizard and the read-only connection |
+| Shared dialogs | `src/Bwc.UI/Dialogs/ComputerChooserDialog.cs`, `src/Bwc.UI/Dialogs/CancellableRead.cs` | The connect window that Services and Task Scheduler share |
+
+Tests that change tasks work on the real Task Scheduler, and only below a folder with the name of their own run.
