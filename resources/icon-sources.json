@@ -34,9 +34,9 @@
     },
     {
       "icon": "resources/bwc-taskschd.ico",
-      "iconSha256": "53e4ce967bb092c6a605cac570c8a1de079e765b5a5a0f623e52d7ea35371fbd",
+      "iconSha256": "3cd17f68607f6114cdfbcff75442447ac8d45bdfc728367d96ae4683db3981b6",
       "source": "resources/bwc-taskschd.png",
-      "sourceSha256": "099bd9c20857068c700f95a4fc8f75573d3cbff128f90c65de61897f7994c96d"
+      "sourceSha256": "f36585f8c2ad46f2737ca9a0bf4d056f628aee1980f87d97355e36dcff7d7dce"
     }
   ]
 }
